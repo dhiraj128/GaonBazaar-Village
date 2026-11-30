@@ -29,7 +29,11 @@ from app.schemas.order import (
 )
 from app.core.security import get_current_user_payload
 from app.services.geo_service import calculate_haversine_distance, is_within_service_radius
-from app.services.pricing_service import calculate_order_totals
+from app.services.pricing_service import (
+    calculate_order_totals,
+    calculate_vendor_order_earnings,
+    apply_vendor_online_deduction,
+)
 from app.core.config import settings
 from app.core.ws import ws_manager
 
@@ -210,9 +214,10 @@ async def create_order(
     cancel_until = now + timedelta(seconds=settings.CUSTOMER_CANCEL_WINDOW_SECONDS)
     delivery_otp = str(random.randint(1000, 9999)) # 4-digit OTP
     
-    # Genuine payment methods: COD or ONLINE
-    payment_method = data.payment_method.upper() if data.payment_method in ["COD", "ONLINE"] else "COD"
-    # Zero online gateway fee deduction - 100% partner payouts preserved
+    # Genuine payment methods: COD or ONLINE (map legacy UPI label -> ONLINE)
+    raw_method = (data.payment_method or "COD").strip().upper()
+    payment_method = "ONLINE" if raw_method in ["ONLINE", "UPI"] else "COD"
+    # Legacy 3% column remains 0.0; Razorpay vendor deduction applies only upon confirmed payment capture
     online_gw_fee = 0.0
 
     order = Order(
@@ -233,7 +238,9 @@ async def create_order(
         cancel_until=cancel_until,
         customer_notes=data.customer_notes,
         online_gateway_fee=online_gw_fee,
-        collection_mode="CASH"
+        vendor_processing_deduction=0.0,
+        vendor_processing_gst=0.0,
+        collection_mode="RAZORPAY" if payment_method == "ONLINE" else "CASH"
     )
     db.add(order)
     await db.flush()
@@ -548,14 +555,19 @@ async def get_vendor_finances(
     )
     delivered_orders = orders_res.scalars().all()
 
-    def _vendor_payout(o):
-        # 100% of vendor price for items sold (vendor_price * quantity), 0% hidden deduction
-        if hasattr(o, "items") and o.items:
-            v_sum = sum((getattr(i, "vendor_price", None) or i.unit_price) * i.quantity for i in o.items)
-            return round(v_sum, 2)
-        return round(o.subtotal, 2)
+    eligible_orders = [o for o in delivered_orders if o.payment_status != "REFUNDED" and o.refund_status != "PROCESSED"]
+    order_breakdowns = [(o, calculate_vendor_order_earnings(o)) for o in eligible_orders]
 
-    total_sales = round(sum(_vendor_payout(o) for o in delivered_orders if o.payment_status != "REFUNDED" and o.refund_status != "PROCESSED"), 2)
+    gross_sales = round(sum(b["gross_vendor_price"] for _, b in order_breakdowns), 2)
+    online_processing_deduction = round(sum(b["processing_deduction"] for _, b in order_breakdowns), 2)
+    online_processing_gst = round(sum(b["processing_gst"] for _, b in order_breakdowns), 2)
+    total_online_deductions = round(online_processing_deduction + online_processing_gst, 2)
+    total_sales = round(sum(b["net_vendor_earning"] for _, b in order_breakdowns), 2)
+
+    cod_orders_count = sum(1 for o, _ in order_breakdowns if (o.payment_method or "COD").upper() == "COD")
+    online_orders_count = sum(1 for o, _ in order_breakdowns if (o.payment_method or "COD").upper() != "COD")
+    cod_gross_sales = round(sum(b["gross_vendor_price"] for o, b in order_breakdowns if (o.payment_method or "COD").upper() == "COD"), 2)
+    online_gross_sales = round(sum(b["gross_vendor_price"] for o, b in order_breakdowns if (o.payment_method or "COD").upper() != "COD"), 2)
 
     # Fetch recorded manual payouts for this vendor store
     payouts_res = await db.execute(
@@ -581,21 +593,27 @@ async def get_vendor_finances(
         aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
         return aware >= threshold
 
-    today_sales = round(sum(_vendor_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED"), 2)
-    weekly_sales = round(sum(_vendor_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start) and o.payment_status != "REFUNDED"), 2)
-    today_orders_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED")
-    
-    recent_settlements = [
-        {
+    today_sales = round(sum(b["net_vendor_earning"] for o, b in order_breakdowns if _is_after(o.delivered_at or o.placed_at, today_start)), 2)
+    weekly_sales = round(sum(b["net_vendor_earning"] for o, b in order_breakdowns if _is_after(o.delivered_at or o.placed_at, week_start)), 2)
+    today_orders_count = sum(1 for o, _ in order_breakdowns if _is_after(o.delivered_at or o.placed_at, today_start))
+
+    recent_settlements = []
+    for o in delivered_orders[:25]:
+        b = calculate_vendor_order_earnings(o)
+        recent_settlements.append({
             "order_id": o.id,
             "date": o.delivered_at.strftime("%d %b %Y, %I:%M %p") if o.delivered_at else (o.placed_at.strftime("%d %b %Y") if o.placed_at else "-"),
-            "amount": f"₹{_vendor_payout(o):.2f}",
+            "gross_amount": f"₹{b['gross_vendor_price']:.2f}",
+            "deduction_amount": f"₹{b['processing_deduction']:.2f}",
+            "gst_amount": f"₹{b['processing_gst']:.2f}",
+            "total_deduction": b["total_deduction"],
+            "net_amount": f"₹{b['net_vendor_earning']:.2f}",
+            "amount": f"₹{b['net_vendor_earning']:.2f}",
             "payment_method": o.payment_method,
-            "customer_payment_status": "Paid (Online UPI)" if o.payment_status == "PAID" else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Payment Pending"),
+            "deduction_policy_version": getattr(o, "deduction_policy_version", None),
+            "customer_payment_status": "Paid (Razorpay UPI)" if o.payment_status == "PAID" and o.payment_method != "COD" else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Payment Pending"),
             "status": "Awaiting Admin Payout" if unpaid_balance > 0 else "Settled by Admin"
-        }
-        for o in delivered_orders[:25]
-    ]
+        })
 
     payout_history = [
         {
@@ -609,12 +627,20 @@ async def get_vendor_finances(
         }
         for p in recorded_payouts
     ]
-    
+
     commission_rate = 0.0 # Strict 0% platform commission
     commission_deducted = 0.0
 
     return {
         "store_id": store.id,
+        "gross_sales": gross_sales,
+        "cod_gross_sales": cod_gross_sales,
+        "online_gross_sales": online_gross_sales,
+        "cod_orders_count": cod_orders_count,
+        "online_orders_count": online_orders_count,
+        "online_processing_deduction": online_processing_deduction,
+        "online_processing_gst": online_processing_gst,
+        "total_online_deductions": total_online_deductions,
         "total_sales": total_sales,
         "total_eligible_earnings": total_sales,
         "total_paid": total_paid,
@@ -626,8 +652,8 @@ async def get_vendor_finances(
         "today_orders_count": today_orders_count,
         "commission_rate": commission_rate,
         "commission_deducted": commission_deducted,
-        "online_gateway_fee": 0.0,
-        "fee_label": "Online Bank Settlement Fee",
+        "online_gateway_fee": total_online_deductions,
+        "fee_label": "Razorpay Processing Deduction (2% + 18% GST on Online Orders Only; ₹0 on COD)",
         "total_delivered_orders": len(delivered_orders),
         "upi_id": store.upi_id or "Not configured",
         "payout_history": payout_history,
@@ -1048,12 +1074,12 @@ async def vendor_order_action(
     now = datetime.now(timezone.utc)
     
     if act in ["ACCEPT", "PREPARING", "PREPARE"]:
-        if order.status not in ["PLACED", "PENDING"]:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot ACCEPT order in status '{order.status}'. Order must be 'PENDING' or 'PLACED'.")
+        if order.status not in ["PLACED", "PENDING", "CONFIRMED"]:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot ACCEPT order in status '{order.status}'. Order must be 'PENDING', 'PLACED', or 'CONFIRMED'.")
         order.status = "ACCEPTED"
         title = "दुकानदार ने स्वीकार किया (Accepted & Preparing)"
     elif act in ["PACK", "PACKED", "READY_FOR_PICKUP"]:
-        if order.status not in ["ACCEPTED", "PREPARING", "PLACED", "PENDING"]:
+        if order.status not in ["ACCEPTED", "PREPARING", "PLACED", "PENDING", "CONFIRMED"]:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot PACK order in status '{order.status}'.")
         order.status = "PACKED" if act in ["PACK", "PACKED"] else "READY_FOR_PICKUP"
         title = "सामान पैक हो गया (Packed & Ready)"
@@ -1074,8 +1100,8 @@ async def vendor_order_action(
         order.status = "PICKED_UP"
         title = "डिलीवरी साथी को सौंपा (Handed off to Runner)"
     elif act == "REJECT":
-        if order.status not in ["PLACED", "ACCEPTED"]:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot REJECT order in status '{order.status}'. Order must be 'PLACED' or 'ACCEPTED'.")
+        if order.status not in ["PLACED", "PENDING", "CONFIRMED", "ACCEPTED"]:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot REJECT order in status '{order.status}'. Order must be 'PLACED', 'CONFIRMED', or 'ACCEPTED'.")
         order.status = "CANCELLED"
         title = "दुकानदार द्वारा अस्वीकृत (Rejected)"
     else:
@@ -1209,8 +1235,11 @@ async def runner_job_action(
                 order.payment_status = "PAID"
             else:
                 order.payment_status = "PENDING"
-            # Crucial: As order originated as COD, keep online_gateway_fee = 0.0 (100% partner payout)
+            # Crucial: As order originated as COD, keep zero Razorpay/online deductions (100% partner payout)
             order.online_gateway_fee = 0.0
+            order.vendor_processing_deduction = 0.0
+            order.vendor_processing_gst = 0.0
+            order.deduction_policy_version = None
             
         title = "सफलतापूर्वक डिलीवर हुआ (Delivered)"
     else:
@@ -1350,8 +1379,14 @@ async def _format_order_response(
         total_amount=order.total_amount,
         payment_method=order.payment_method,
         payment_status=order.payment_status,
+        collection_mode=getattr(order, "collection_mode", None),
         payment_order_id=getattr(order, "payment_order_id", None),
         transaction_id=getattr(order, "transaction_id", None),
+        vendor_processing_deduction=getattr(order, "vendor_processing_deduction", None) or 0.0,
+        vendor_processing_gst=getattr(order, "vendor_processing_gst", None) or 0.0,
+        razorpay_gateway_fee_actual=getattr(order, "razorpay_gateway_fee_actual", None),
+        razorpay_gateway_tax_actual=getattr(order, "razorpay_gateway_tax_actual", None),
+        deduction_policy_version=getattr(order, "deduction_policy_version", None),
         refund_status=getattr(order, "refund_status", None),
         refund_amount=getattr(order, "refund_amount", None),
         razorpay_refund_id=getattr(order, "razorpay_refund_id", None),
@@ -1593,7 +1628,11 @@ async def switch_order_to_cod(
     """
     user_id = payload.get("sub")
     role = payload.get("role")
-    res = await db.execute(select(Order).where((Order.id == order_id) | (Order.order_id == order_id)))
+    res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where((Order.id == order_id) | (Order.order_id == order_id))
+    )
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -1607,6 +1646,49 @@ async def switch_order_to_cod(
     if order.status in ["CANCELLED", "DELIVERED"]:
         raise HTTPException(status_code=400, detail="Cannot modify closed order")
 
+    # Duplicate collection guard: verify with Razorpay Orders API that pending payment didn't just capture
+    if order.payment_order_id:
+        try:
+            from app.api.v1.payments import is_razorpay_configured, get_razorpay_client, razorpay as rzp_sdk
+            if is_razorpay_configured() and rzp_sdk:
+                client = get_razorpay_client()
+                existing_payments = client.order.payments(order.payment_order_id) or {}
+                expected_paise = int(round(order.total_amount * 100))
+                for p_ent in (existing_payments.get("items") or []):
+                    if (
+                        p_ent.get("status") == "captured"
+                        and int(p_ent.get("amount") or 0) == expected_paise
+                        and (p_ent.get("currency") or "INR") == "INR"
+                    ):
+                        order.payment_status = "PAID"
+                        order.payment_method = "ONLINE"
+                        order.collection_mode = "RAZORPAY"
+                        order.transaction_id = p_ent.get("id")
+                        if order.status == "PLACED":
+                            order.status = "CONFIRMED"
+                        apply_vendor_online_deduction(
+                            order,
+                            razorpay_fee_paise=p_ent.get("fee"),
+                            razorpay_tax_paise=p_ent.get("tax"),
+                        )
+                        db.add(OrderTimeline(
+                            order_id=order.id,
+                            status=order.status,
+                            title="ऑनलाइन भुगतान पहले ही सफल (Online Payment Already Captured)",
+                            description=f"Captured Razorpay Payment {p_ent.get('id')} detected before COD switch.",
+                            timestamp=datetime.now(timezone.utc),
+                        ))
+                        await db.commit()
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Online payment was already completed on Razorpay! Order marked PAID to avoid double collection."
+                        )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(f"switch-to-cod payment check failed cleanly: {exc}")
+
     # Invalidate any superseded online payment attempts to prevent duplicate collection
     previous_payment_method = order.payment_method
     order.payment_method = "COD"
@@ -1614,6 +1696,11 @@ async def switch_order_to_cod(
     order.collection_mode = "CASH"
     order.payment_order_id = None
     order.transaction_id = None
+    order.vendor_processing_deduction = 0.0
+    order.vendor_processing_gst = 0.0
+    order.razorpay_gateway_fee_actual = None
+    order.razorpay_gateway_tax_actual = None
+    order.deduction_policy_version = None
 
     timeline_entry = OrderTimeline(
         order_id=order.id,

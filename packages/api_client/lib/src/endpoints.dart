@@ -78,6 +78,7 @@ class Endpoints {
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
   static const String verifyUpi = '/payments/verify-upi';
+  static String upiStatus(String id) => '/payments/upi-status/$id';
   static String switchToCod(String id) => '/orders/$id/switch-to-cod';
   static const String recordManualPayout = '/admin/settlements/record-payout';
   static const String payoutHistory = '/admin/settlements/payout-history';

@@ -828,9 +828,17 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   Widget _buildTab3Ledger(VendorAppState state, bool isHi, bool isDark) {
     final finances = state.finances;
     final todaySales = (finances?['today_sales'] as num?)?.toDouble() ?? 0.0;
-    final weeklySales = (finances?['weekly_sales'] as num?)?.toDouble() ?? (todaySales * 5.2);
-    final commissionDeductions = (finances?['commission_deductions'] as num?)?.toDouble() ?? 0.0;
-    final netPayout = (finances?['net_payout'] as num?)?.toDouble() ?? (todaySales - commissionDeductions);
+    final weeklySales = (finances?['weekly_sales'] as num?)?.toDouble() ?? 0.0;
+    final grossSales = (finances?['gross_sales'] as num?)?.toDouble() ?? 0.0;
+    final onlineDeduction = (finances?['online_processing_deduction'] as num?)?.toDouble() ?? 0.0;
+    final onlineGst = (finances?['online_processing_gst'] as num?)?.toDouble() ?? 0.0;
+    final commissionDeductions = (finances?['commission_deducted'] as num?)?.toDouble() ??
+        (finances?['commission_deductions'] as num?)?.toDouble() ??
+        0.0;
+    final netPayout = (finances?['unpaid_balance'] as num?)?.toDouble() ??
+        (finances?['total_eligible_earnings'] as num?)?.toDouble() ??
+        0.0;
+    final payoutHistory = (finances?['payout_history'] as List<dynamic>?) ?? [];
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -909,6 +917,52 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         ),
         const SizedBox(height: 12),
 
+        // Razorpay Online Processing Fee & GST Transparency Tile (₹0 on COD)
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isHi
+                    ? 'Razorpay ऑनलाइन कटौती (केवल ऑनलाइन भुगतान पर; COD ₹0)'
+                    : 'Razorpay Processing Deductions (Online Orders Only; ₹0 on COD)',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(isHi ? 'सकल वस्तु बिक्री (मूल कीमत):' : 'Gross Item Sales:', style: const TextStyle(fontSize: 12)),
+                  Text('₹${grossSales.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(isHi ? 'प्रोसेसिंग शुल्क (2%):' : 'Processing Deduction (2%):', style: const TextStyle(fontSize: 12)),
+                  Text('- ₹${onlineDeduction.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.orange.shade800)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(isHi ? 'प्रोसेसिंग GST (18% on 2%):' : 'GST on Deduction (18%):', style: const TextStyle(fontSize: 12)),
+                  Text('- ₹${onlineGst.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.orange.shade800)),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
         // Net Bank Payout
         Container(
           padding: const EdgeInsets.all(16),
@@ -923,12 +977,12 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isHi ? 'बैंक में शुद्ध देय पेआउट:' : 'Net Bank Payout Accrued:',
+                    isHi ? 'बैंक में बकाया शुद्ध पेआउट:' : 'Net Unpaid Bank Balance:',
                     style: const TextStyle(color: Colors.white70, fontSize: 12),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '₹${netPayout.toStringAsFixed(0)}',
+                    '₹${netPayout.toStringAsFixed(2)}',
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 24),
                   ),
                 ],
@@ -950,11 +1004,26 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         ),
         const SizedBox(height: 10),
 
-        ...[
-          {'date': '02 Nov 2026', 'amount': '₹1,450', 'status': 'SETTLED', 'ref': 'CMS_9823101'},
-          {'date': '01 Nov 2026', 'amount': '₹2,100', 'status': 'SETTLED', 'ref': 'CMS_9812902'},
-          {'date': '31 Oct 2026', 'amount': '₹1,850', 'status': 'SETTLED', 'ref': 'CMS_9798114'},
-        ].map((h) => Card(
+        if (payoutHistory.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                isHi
+                    ? 'अभी तक एडमिन द्वारा कोई मैनुअल बैंक पेआउट दर्ज नहीं किया गया है।'
+                    : 'No manual admin payouts recorded yet.',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ),
+          )
+        else
+          ...payoutHistory.map((raw) {
+            final h = raw as Map<String, dynamic>;
+            final amt = (h['amount'] as num?)?.toDouble() ?? 0.0;
+            final date = (h['payment_date'] as String?)?.split('T').first ?? 'Recent';
+            final ref = (h['transaction_reference'] as String?) ?? 'UTR';
+            final method = (h['payment_method'] as String?) ?? 'UPI';
+            return Card(
               margin: const EdgeInsets.only(bottom: 8),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               child: ListTile(
@@ -962,8 +1031,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                   backgroundColor: Color(0xFFE8F5E9),
                   child: Icon(Icons.account_balance, color: GBColors.primary, size: 20),
                 ),
-                title: Text(h['amount']!, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: Text('${h['date']} • Ref: ${h['ref']}'),
+                title: Text('₹${amt.toStringAsFixed(2)} ($method)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                subtitle: Text('$date • Ref: $ref'),
                 trailing: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(6)),
@@ -973,7 +1042,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                   ),
                 ),
               ),
-            )),
+            );
+          }),
       ],
     );
   }

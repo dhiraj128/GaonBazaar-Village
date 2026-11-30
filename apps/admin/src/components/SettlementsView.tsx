@@ -117,7 +117,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
           </div>
           <h2 className="text-xl font-black">Apna GaonBazaar Payout Clearinghouse</h2>
           <p className="text-xs text-slate-300 mt-1 max-w-xl leading-relaxed">
-            Direct bank and UPI settlement queue. GaonBazaar operates at 0% vendor commission with 100% pass-through of product subtotals to Kirana shopkeepers and delivery fees to runners.
+            Direct manual bank and UPI settlement queue. GaonBazaar charges 0% platform commission, ₹0 online fee on COD orders, and only 2% + 18% GST processing deduction on paid Razorpay online orders.
           </p>
         </div>
 

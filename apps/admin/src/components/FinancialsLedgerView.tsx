@@ -261,7 +261,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
           </h2>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
             Direct external UPI, NEFT, and Cash payouts recorded manually by Super Admin.
-            Enforces strictly 0% vendor commission, zero automated splits, and prevents duplicate UTR entries.
+            Enforces 0% vendor commission, 0% deduction on COD orders, and transparent 2% + 18% GST processing deduction on Razorpay online orders only.
           </p>
         </div>
 
@@ -313,11 +313,11 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
           </div>
         </div>
 
-        {/* Card 2: Vendor Payable (100% Pass-Through) */}
+        {/* Card 2: Vendor Net Payable */}
         <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10px] font-extrabold text-emerald-700 uppercase tracking-wider">
-              Vendor Payable (100%)
+              Vendor Net Payable
             </span>
             <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
               <Store className="w-3.5 h-3.5" />
@@ -327,7 +327,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
             ₹{(ledger?.total_vendor_payable || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 flex justify-between font-medium">
-            <span>Paid: ₹{(ledger?.total_vendor_paid || 0).toLocaleString('en-IN')}</span>
+            <span>Gross: ₹{(ledger?.vendor_gross_payable ?? ledger?.total_vendor_payable ?? 0).toLocaleString('en-IN')}</span>
             <span className="text-amber-700 font-bold">Due: ₹{(ledger?.total_vendor_unpaid || 0).toLocaleString('en-IN')}</span>
           </div>
         </div>
@@ -389,19 +389,19 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
       </div>
 
       {/* Clear Revenue Audit Breakdown */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4.5 shadow-xs">
-        <h4 className="text-[11px] font-black text-slate-800 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4.5 shadow-xs space-y-3">
+        <h4 className="text-[11px] font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-          <span>Platform Revenue Audit Breakdown (Strictly Enforced Rules)</span>
+          <span>Platform Revenue & Razorpay Gateway Fee Accounting</span>
         </h4>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
             <span className="text-[10px] font-bold text-slate-500 block">1. Item Markup Margins</span>
             <span className="text-base font-black text-slate-900">
               ₹{(ledger?.item_margins_total || 0).toFixed(2)}
             </span>
             <p className="text-[10px] text-slate-500 mt-0.5">
-              ₹2 (packaged below MRP) & ₹4 (loose items). 0% vendor fee.
+              ₹2 (packaged below MRP) & ₹4 (loose items). Kept separate from deductions.
             </p>
           </div>
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
@@ -410,7 +410,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
               ₹{(ledger?.platform_delivery_share_total || 0).toFixed(2)}
             </span>
             <p className="text-[10px] text-slate-500 mt-0.5">
-              Exact 20% platform cut of distance-based delivery fee.
+              Exact 20% platform cut; Runner 80% share has ₹0 gateway deduction.
             </p>
           </div>
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
@@ -420,6 +420,24 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
             </span>
             <p className="text-[10px] text-slate-500 mt-0.5">
               Fixed ₹3.00 customer checkout fee per delivered order.
+            </p>
+          </div>
+          <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200">
+            <span className="text-[10px] font-bold text-amber-800 block">4. Vendor Online Deductions (2% + 18% GST)</span>
+            <span className="text-base font-black text-amber-900">
+              ₹{(ledger?.total_vendor_deductions || 0).toFixed(2)}
+            </span>
+            <p className="text-[10px] text-amber-800 mt-0.5">
+              2%: ₹{(ledger?.vendor_processing_deduction_total || 0).toFixed(2)} + GST: ₹{(ledger?.vendor_processing_gst_total || 0).toFixed(2)} (Online only)
+            </p>
+          </div>
+          <div className="p-3 bg-rose-50/70 rounded-xl border border-rose-200">
+            <span className="text-[10px] font-bold text-rose-800 block">5. Actual Razorpay Fees (Total Order)</span>
+            <span className="text-base font-black text-rose-900">
+              ₹{(ledger?.razorpay_actual_gateway_fee_total || 0).toFixed(2)}
+            </span>
+            <p className="text-[10px] text-rose-800 mt-0.5">
+              Incl. Razorpay GST ₹{(ledger?.razorpay_actual_gateway_tax_total || 0).toFixed(2)}. Charged on full payment; separate from Vendor 2%.
             </p>
           </div>
         </div>
@@ -501,7 +519,10 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                   <th className="px-5 py-3">Store Name</th>
                   <th className="px-5 py-3">Bank / UPI Account</th>
                   <th className="px-5 py-3">Delivered Orders</th>
-                  <th className="px-5 py-3">Total Eligible (₹)</th>
+                  <th className="px-5 py-3">Gross Price (₹)</th>
+                  <th className="px-5 py-3">Online 2% Fee</th>
+                  <th className="px-5 py-3">18% GST</th>
+                  <th className="px-5 py-3">Net Eligible (₹)</th>
                   <th className="px-5 py-3">Total Paid (₹)</th>
                   <th className="px-5 py-3">Unpaid Balance (₹)</th>
                   <th className="px-5 py-3">Payout Status</th>
@@ -511,13 +532,16 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                 {(ledger?.vendor_settlements || []).length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-5 py-10 text-center text-slate-400">
+                    <td colSpan={11} className="px-5 py-10 text-center text-slate-400">
                       No delivered vendor orders recorded yet.
                     </td>
                   </tr>
                 ) : (
                   (ledger?.vendor_settlements || []).map((v) => {
-                    const eligible = v.total_eligible_earnings ?? v.gross_sales ?? v.total_payout;
+                    const gross = v.gross_sales ?? v.total_eligible_earnings ?? v.total_payout;
+                    const ded = v.online_processing_deduction ?? 0;
+                    const gst = v.online_processing_gst ?? 0;
+                    const eligible = v.total_eligible_earnings ?? v.total_payout;
                     const paid = v.total_paid ?? 0;
                     const unpaid = v.unpaid_balance ?? v.total_payout;
                     const status = v.payout_status || (unpaid === 0 && paid > 0 ? 'FULLY_PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
@@ -543,8 +567,17 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                         <td className="px-5 py-4">
                           <span className="font-bold text-slate-900">{v.order_count}</span>
                           <span className="text-[10px] text-slate-400 block">
-                            (COD: {v.cod_orders_count ?? 0} | UPI: {v.upi_orders_count ?? 0})
+                            (COD: {v.cod_orders_count ?? 0} | Online: {v.upi_orders_count ?? 0})
                           </span>
+                        </td>
+                        <td className="px-5 py-4 font-semibold text-slate-700">
+                          ₹{gross.toFixed(2)}
+                        </td>
+                        <td className="px-5 py-4 font-semibold text-amber-800">
+                          {ded > 0 ? `-₹${ded.toFixed(2)}` : '₹0.00'}
+                        </td>
+                        <td className="px-5 py-4 font-semibold text-amber-800">
+                          {gst > 0 ? `-₹${gst.toFixed(2)}` : '₹0.00'}
                         </td>
                         <td className="px-5 py-4 font-bold text-slate-900">
                           ₹{eligible.toFixed(2)}

@@ -9,29 +9,33 @@ from app.core.security import create_access_token
 
 @pytest.mark.asyncio
 async def test_merchant_config_endpoint():
-    """Verify merchant-config endpoint returns approved merchant UPI credentials."""
+    """Verify merchant-config and status endpoints never expose hardcoded direct-UPI VPA bypasses."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         res = await client.get("/api/v1/payments/merchant-config")
         assert res.status_code == 200
         data = res.json()
-        assert data["merchant_upi_id"] == "gaonbazaar@icici"
+        assert data["merchant_upi_id"] is None
         assert data["merchant_name"] == "Apna GaonBazaar"
         assert "online_enabled" in data
+        assert "mode" in data
+        assert "webhook_configured" in data
         assert data["cod_enabled"] is True
 
         status_res = await client.get("/api/v1/payments/status")
         assert status_res.status_code == 200
-        assert status_res.json()["merchant_upi_id"] == "gaonbazaar@icici"
+        assert status_res.json()["merchant_upi_id"] is None
         assert status_res.json()["merchant_name"] == "Apna GaonBazaar"
+        assert status_res.json()["mode"] in ("test", "live", "unconfigured")
 
 
 @pytest.mark.asyncio
 async def test_direct_upi_intent_flow_and_secure_verification():
     """
-    Verify Direct UPI intent marks PENDING_VERIFICATION.
-    Customer submitting UTR retains PENDING_VERIFICATION (never marks PAID).
-    Super admin confirms payment to transition to PAID.
+    Verify deprecated /payments/verify-upi direct VPA/UTR bypass rejects customers cleanly (410 Gone)
+    while preserving 401/403 authorization guards, and verified payments go through Razorpay order+verify.
     """
+    import hmac
+    import hashlib
     import secrets
     settings.TESTING = True
 
@@ -117,7 +121,7 @@ async def test_direct_upi_intent_flow_and_secure_verification():
         )
         assert unauth_user_res.status_code == 403
 
-        # 3. Legitimate Customer opens UPI Intent (No UTR yet) -> status is PENDING_VERIFICATION
+        # 3. Legitimate Customer calling deprecated direct-UPI bypass gets 410 Gone (never PAID)
         init_res = await client.post(
             "/api/v1/payments/verify-upi",
             headers={"Authorization": f"Bearer {cust_token}"},
@@ -127,18 +131,9 @@ async def test_direct_upi_intent_flow_and_secure_verification():
                 "amount": 273.0
             }
         )
-        assert init_res.status_code == 200
-        init_data = init_res.json()
-        assert init_data["status"] == "PENDING_VERIFICATION"
-        assert init_data["payment_status"] == "PENDING_VERIFICATION"
+        assert init_res.status_code == 410
 
-        # 4. Check pollable status endpoint
-        poll_res = await client.get(f"/api/v1/payments/upi-status/{order_id}")
-        assert poll_res.status_code == 200
-        assert poll_res.json()["payment_status"] == "PENDING_VERIFICATION"
-        assert poll_res.json()["amount"] == 273.0
-
-        # 5. Customer submits 12-digit UTR -> MUST REMAIN PENDING_VERIFICATION (Never marked PAID based only on UTR!)
+        # 4. Submitting UTR to /verify-upi also fails with 410 Gone (cannot mark PAID via UTR)
         utr_res = await client.post(
             "/api/v1/payments/verify-upi",
             headers={"Authorization": f"Bearer {cust_token}"},
@@ -149,37 +144,40 @@ async def test_direct_upi_intent_flow_and_secure_verification():
                 "amount": 273.0
             }
         )
-        assert utr_res.status_code == 200
-        utr_data = utr_res.json()
-        assert utr_data["status"] == "PENDING_VERIFICATION"
-        assert utr_data["payment_status"] == "PENDING_VERIFICATION"
-        assert utr_data["utr_number"] == "431829103842"
+        assert utr_res.status_code == 410
 
-        # Check status again -> still PENDING_VERIFICATION with UTR recorded
-        poll_res2 = await client.get(f"/api/v1/payments/upi-status/{order_id}")
-        assert poll_res2.status_code == 200
-        assert poll_res2.json()["payment_status"] == "PENDING_VERIFICATION"
-        assert poll_res2.json()["transaction_id"] == "431829103842"
+        # 5. Legitimate Razorpay Order + HMAC Signature Verification flow marks PAID
+        rzp_order_res = await client.post(
+            "/api/v1/payments/razorpay/order",
+            headers={"Authorization": f"Bearer {cust_token}"},
+            json={"order_id": order_id}
+        )
+        assert rzp_order_res.status_code == 200
+        rzp_order_id = rzp_order_res.json()["razorpay_order_id"]
+        pay_id = "pay_rzp_valid_upi_001"
+        sig = hmac.new(
+            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
+            f"{rzp_order_id}|{pay_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
 
-        # 6. Admin Confirms Payment against merchant bank statement -> Marks PAID
-        admin_confirm_res = await client.post(
-            "/api/v1/payments/confirm-upi",
-            headers={"Authorization": f"Bearer {admin_token}"},
+        verify_res = await client.post(
+            "/api/v1/payments/razorpay/verify",
+            headers={"Authorization": f"Bearer {cust_token}"},
             json={
                 "order_id": order_id,
-                "bank_reference": "431829103842",
-                "notes": "Verified in ICICI statement credit"
+                "razorpay_order_id": rzp_order_id,
+                "razorpay_payment_id": pay_id,
+                "razorpay_signature": sig,
             }
         )
-        assert admin_confirm_res.status_code == 200
-        assert admin_confirm_res.json()["status"] == "SUCCESS"
-        assert admin_confirm_res.json()["payment_status"] == "PAID"
+        assert verify_res.status_code == 200
+        assert verify_res.json()["status"] == "SUCCESS"
 
-        # Final check -> PAID
         final_poll = await client.get(f"/api/v1/payments/upi-status/{order_id}")
         assert final_poll.status_code == 200
         assert final_poll.json()["payment_status"] == "PAID"
-        assert final_poll.json()["transaction_id"] == "431829103842"
+        assert final_poll.json()["transaction_id"] == pay_id
 
 
 @pytest.mark.asyncio

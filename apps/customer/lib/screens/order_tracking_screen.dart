@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'order_chat_screen.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
+import '../services/razorpay_checkout_helper.dart';
 import '../state/app_state.dart';
 
 class OrderTrackingScreen extends StatefulWidget {
@@ -22,6 +23,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   int _secondsRemaining = 0;
   Timer? _timer;
   bool _isCancelling = false;
+  bool _isProcessingPayment = false;
+  final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
 
   @override
   void initState() {
@@ -43,7 +46,100 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _razorpayHelper.dispose();
     super.dispose();
+  }
+
+  Future<void> _retryOnlinePayment() async {
+    if (_isProcessingPayment) return;
+    setState(() => _isProcessingPayment = true);
+    final state = AppStateProvider.of(context);
+    final loc = GBLocalizations.of(context);
+    final isHi = loc.isHindi;
+
+    final outcome = await _razorpayHelper.payForOrder(
+      apiClient: state.apiClient,
+      order: _order,
+      customerName: state.currentUser?.name ?? _order.customerName ?? 'Customer',
+      customerPhone: state.currentUser?.phone ?? _order.customerPhone ?? '',
+    );
+
+    final refreshed = await state.apiClient.getOrderDetails(_order.id);
+    if (!mounted) return;
+    setState(() {
+      _isProcessingPayment = false;
+      if (refreshed.isSuccess && refreshed.data != null) {
+        _order = refreshed.data!;
+        state.upsertOrder(_order);
+      } else if (outcome.updatedOrder != null) {
+        _order = outcome.updatedOrder!;
+        state.upsertOrder(_order);
+      }
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome.paid
+              ? (isHi ? 'ऑनलाइन भुगतान सफल हो गया!' : 'Payment verified and confirmed!')
+              : (outcome.message ?? (isHi ? 'भुगतान पूरा नहीं हुआ' : 'Payment not completed yet.')),
+        ),
+        backgroundColor: outcome.paid ? GBColors.success : GBColors.warning,
+      ),
+    );
+  }
+
+  Future<void> _refreshPaymentStatus() async {
+    if (_isProcessingPayment) return;
+    setState(() => _isProcessingPayment = true);
+    final state = AppStateProvider.of(context);
+    final poll = await state.apiClient.getUpiStatus(_order.id);
+    final details = await state.apiClient.getOrderDetails(_order.id);
+    if (!mounted) return;
+    setState(() {
+      _isProcessingPayment = false;
+      if (details.isSuccess && details.data != null) {
+        _order = details.data!;
+        state.upsertOrder(_order);
+      }
+    });
+    final pStat = (poll.data?['payment_status'] as String?) ?? _order.paymentStatus;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Payment status: $pStat')),
+    );
+  }
+
+  Future<void> _switchOrderToCod() async {
+    if (_isProcessingPayment) return;
+    setState(() => _isProcessingPayment = true);
+    final state = AppStateProvider.of(context);
+    final loc = GBLocalizations.of(context);
+    final isHi = loc.isHindi;
+
+    final res = await state.apiClient.switchToCod(_order.id);
+    final details = await state.apiClient.getOrderDetails(_order.id);
+    if (!mounted) return;
+    setState(() {
+      _isProcessingPayment = false;
+      if (details.isSuccess && details.data != null) {
+        _order = details.data!;
+        state.upsertOrder(_order);
+      } else if (res.isSuccess) {
+        _order = _order.copyWith(paymentMethod: 'COD', paymentStatus: 'PENDING');
+        state.upsertOrder(_order);
+      }
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          res.isSuccess
+              ? (isHi ? 'ऑर्डर कैश ऑन डिलीवरी (COD) में बदल दिया गया' : 'Switched to Cash on Delivery (COD)')
+              : (res.errorMessage ?? 'Unable to switch to COD'),
+        ),
+        backgroundColor: res.isSuccess ? GBColors.success : GBColors.warning,
+      ),
+    );
   }
 
   Future<void> _handleCancel() async {
@@ -986,17 +1082,23 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         decoration: BoxDecoration(
                           color: _order.paymentStatus == 'PAID'
                               ? GBColors.success.withAlpha(25)
-                              : GBColors.warning.withAlpha(25),
+                              : (_order.paymentStatus == 'FAILED'
+                                  ? GBColors.error.withAlpha(25)
+                                  : GBColors.warning.withAlpha(25)),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
                           _order.paymentStatus == 'PAID'
                               ? (loc.isHindi ? 'भुगतान संपन्न (PAID)' : 'PAID')
-                              : (loc.isHindi ? 'भुगतान बकाया (PENDING)' : 'PENDING'),
+                              : (_order.paymentStatus == 'FAILED'
+                                  ? (loc.isHindi ? 'भुगतान विफल (FAILED)' : 'PAYMENT FAILED')
+                                  : (loc.isHindi ? 'भुगतान बकाया (PENDING)' : 'PENDING')),
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
-                            color: _order.paymentStatus == 'PAID' ? GBColors.success : GBColors.warning,
+                            color: _order.paymentStatus == 'PAID'
+                                ? GBColors.success
+                                : (_order.paymentStatus == 'FAILED' ? GBColors.error : GBColors.warning),
                           ),
                         ),
                       ),
@@ -1107,11 +1209,77 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '${loc.isHindi ? "भुगतान विधि" : "Payment"}: ${_order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी (COD)" : "Cash on Delivery (COD)") : "Online Payment"}',
+                        '${loc.isHindi ? "भुगतान विधि" : "Payment"}: ${_order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी (COD)" : "Cash on Delivery (COD)") : "Razorpay Online UPI"}',
                         style: const TextStyle(fontSize: 12, color: Colors.grey),
                       ),
                     ],
                   ),
+                  if (_order.paymentMethod != 'COD' &&
+                      _order.paymentStatus != 'PAID' &&
+                      _order.paymentStatus != 'REFUNDED' &&
+                      _order.status != 'CANCELLED' &&
+                      _order.status != 'DELIVERED') ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.amber.shade200),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            loc.isHindi
+                                ? 'ऑनलाइन भुगतान पूरा नहीं हुआ (${_order.paymentStatus})'
+                                : 'Online Payment Incomplete (${_order.paymentStatus})',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Colors.amber.shade900),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: GBColors.primary,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                  ),
+                                  onPressed: _isProcessingPayment ? null : _retryOnlinePayment,
+                                  child: Text(
+                                    loc.isHindi ? 'UPI भुगतान करें' : 'Retry UPI',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: _isProcessingPayment ? null : _switchOrderToCod,
+                                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 8)),
+                                  child: Text(
+                                    loc.isHindi ? 'COD चुनें' : 'Switch to COD',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: _isProcessingPayment ? null : _refreshPaymentStatus,
+                              child: Text(
+                                loc.isHindi ? 'भुगतान स्थिति रीफ़्रेश करें' : 'Refresh Payment Status',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (_order.status == 'CANCELLED') ...[
                     const SizedBox(height: 8),
                     Container(

@@ -1,5 +1,14 @@
+from decimal import Decimal, ROUND_HALF_UP
 from app.core.config import settings
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
+
+VENDOR_ONLINE_DEDUCTION_POLICY = "razorpay_vendor_2pct_gst18_v1"
+LEGACY_EXEMPT_POLICY = "legacy_exempt"
+VENDOR_PROCESSING_FEE_PCT = Decimal("0.02")
+VENDOR_PROCESSING_GST_PCT = Decimal("0.18")
+
+def _round_inr(amount: Decimal) -> float:
+    return float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 # 5-tier delivery pricing matrix (up to 9.0 km) with exact 80% Runner / 20% Platform split
 # Rates in INR Rupees and deterministic Integer-Paise
@@ -177,5 +186,124 @@ def compute_item_pricing(vendor_price: float, mrp: Any = None) -> Dict[str, Any]
         "vendor_price": v_price,
         "customer_price": customer_price,
         "item_margin": item_margin
+    }
+
+
+def compute_vendor_online_deduction_breakdown(gross_vendor_price: float) -> Dict[str, float]:
+    """
+    Computes Razorpay online processing deduction strictly on Vendor's original product price:
+    - 2% processing deduction on gross_vendor_price
+    - 18% GST on that 2% processing deduction
+    Example: 100.00 -> deduction 2.00, gst 0.36, total_deduction 2.36, net_vendor_earning 97.64.
+    """
+    gross = Decimal(str(max(0.0, float(gross_vendor_price))))
+    deduction = Decimal(str(_round_inr(gross * VENDOR_PROCESSING_FEE_PCT)))
+    gst = Decimal(str(_round_inr(deduction * VENDOR_PROCESSING_GST_PCT)))
+    total_deduction = Decimal(str(_round_inr(deduction + gst)))
+    net = max(Decimal("0.00"), Decimal(str(_round_inr(gross - total_deduction))))
+    return {
+        "gross_vendor_price": _round_inr(gross),
+        "processing_deduction": _round_inr(deduction),
+        "processing_gst": _round_inr(gst),
+        "total_deduction": _round_inr(total_deduction),
+        "net_vendor_earning": _round_inr(net),
+    }
+
+
+def get_order_vendor_gross(order: Any) -> float:
+    """Returns gross vendor item price sum (excluding product markup, delivery fee, and platform fee)."""
+    items = getattr(order, "items", None)
+    if items:
+        v_sum = sum(
+            (getattr(i, "vendor_price", None) or getattr(i, "unit_price", 0.0) or 0.0)
+            * (getattr(i, "quantity", 0) or 0)
+            for i in items
+        )
+        return round(float(v_sum), 2)
+    return round(float(getattr(order, "subtotal", 0.0) or 0.0), 2)
+
+
+def apply_vendor_online_deduction(
+    order: Any,
+    razorpay_fee_paise: Optional[int] = None,
+    razorpay_tax_paise: Optional[int] = None,
+) -> Dict[str, float]:
+    """
+    Stamps the 2% + 18% GST vendor deduction onto a newly paid Razorpay ONLINE order.
+    Never modifies legacy_exempt historical orders or COD orders.
+    Also records Razorpay's actual gateway fee & tax separately if supplied by Razorpay API/webhook.
+    """
+    gross = get_order_vendor_gross(order)
+    p_method = (getattr(order, "payment_method", None) or "COD").upper()
+    p_status = (getattr(order, "payment_status", None) or "PENDING").upper()
+
+    if p_method != "ONLINE" or p_status != "PAID":
+        return {
+            "gross_vendor_price": gross,
+            "processing_deduction": 0.0,
+            "processing_gst": 0.0,
+            "total_deduction": 0.0,
+            "net_vendor_earning": gross,
+        }
+
+    if getattr(order, "deduction_policy_version", None) == LEGACY_EXEMPT_POLICY:
+        existing_ded = round(float(getattr(order, "vendor_processing_deduction", 0.0) or 0.0), 2)
+        existing_gst = round(float(getattr(order, "vendor_processing_gst", 0.0) or 0.0), 2)
+        total_ded = round(existing_ded + existing_gst, 2)
+        return {
+            "gross_vendor_price": gross,
+            "processing_deduction": existing_ded,
+            "processing_gst": existing_gst,
+            "total_deduction": total_ded,
+            "net_vendor_earning": max(0.0, round(gross - total_ded, 2)),
+        }
+
+    breakdown = compute_vendor_online_deduction_breakdown(gross)
+    order.vendor_processing_deduction = breakdown["processing_deduction"]
+    order.vendor_processing_gst = breakdown["processing_gst"]
+    order.deduction_policy_version = VENDOR_ONLINE_DEDUCTION_POLICY
+    order.online_gateway_fee = 0.0
+
+    if razorpay_fee_paise is not None:
+        order.razorpay_gateway_fee_actual = round(float(razorpay_fee_paise) / 100.0, 2)
+    if razorpay_tax_paise is not None:
+        order.razorpay_gateway_tax_actual = round(float(razorpay_tax_paise) / 100.0, 2)
+    return breakdown
+
+
+def calculate_vendor_order_earnings(order: Any) -> Dict[str, float]:
+    """
+    Single authoritative helper for Vendor earnings & deductions across Vendor & Admin endpoints.
+    - COD orders: 0 deduction, net == gross.
+    - Historical / legacy_exempt orders: 0 deduction (already settled/historical orders remain untouched).
+    - Successful Razorpay ONLINE orders under active policy: 2% of vendor original product price + 18% GST on that 2%.
+    """
+    gross = get_order_vendor_gross(order)
+    p_method = (getattr(order, "payment_method", None) or "COD").upper()
+    p_status = (getattr(order, "payment_status", None) or "PENDING").upper()
+    policy = getattr(order, "deduction_policy_version", None)
+
+    if p_method == "ONLINE" and p_status == "PAID" and policy == VENDOR_ONLINE_DEDUCTION_POLICY:
+        stored_ded = getattr(order, "vendor_processing_deduction", None)
+        stored_gst = getattr(order, "vendor_processing_gst", None)
+        if stored_ded is not None and stored_gst is not None:
+            ded = round(float(stored_ded), 2)
+            gst = round(float(stored_gst), 2)
+            total_ded = round(ded + gst, 2)
+            return {
+                "gross_vendor_price": gross,
+                "processing_deduction": ded,
+                "processing_gst": gst,
+                "total_deduction": total_ded,
+                "net_vendor_earning": max(0.0, round(gross - total_ded, 2)),
+            }
+        return compute_vendor_online_deduction_breakdown(gross)
+
+    return {
+        "gross_vendor_price": gross,
+        "processing_deduction": 0.0,
+        "processing_gst": 0.0,
+        "total_deduction": 0.0,
+        "net_vendor_earning": gross,
     }
 

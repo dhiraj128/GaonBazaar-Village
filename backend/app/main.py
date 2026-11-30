@@ -77,6 +77,10 @@ async def init_db_and_seed():
         f"{add_ticket_prefix}updated_at TIMESTAMP WITH TIME ZONE;",
         f"{add_order_prefix}distance_km FLOAT DEFAULT 0.8;",
         f"{add_order_prefix}runner_payout FLOAT DEFAULT 10.0;",
+        f"{add_order_prefix}vendor_processing_deduction FLOAT;",
+        f"{add_order_prefix}vendor_processing_gst FLOAT;",
+        f"{add_order_prefix}razorpay_gateway_fee_actual FLOAT;",
+        f"{add_order_prefix}razorpay_gateway_tax_actual FLOAT;",
         f"{add_store_prefix}rejection_reason TEXT;",
         f"{add_runner_prefix}rejection_reason TEXT;",
                 """CREATE TABLE IF NOT EXISTS monthly_ration_lists (
@@ -147,6 +151,35 @@ async def init_db_and_seed():
                 await conn.execute(text(stmt))
         except Exception as exc:
             logger.debug("Schema migration notice: %s", exc)
+
+    # 3a. Preserve already settled / historical orders when introducing vendor deduction policy column
+    try:
+        added_policy_column = False
+        async with async_engine.begin() as conn:
+            if is_pg:
+                col_chk = await conn.execute(
+                    text(
+                        "SELECT 1 FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = 'orders' "
+                        "AND column_name = 'deduction_policy_version';"
+                    )
+                )
+                if not col_chk.first():
+                    await conn.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS deduction_policy_version VARCHAR(40);"))
+                    added_policy_column = True
+            else:
+                await conn.execute(text("ALTER TABLE orders ADD COLUMN deduction_policy_version VARCHAR(40);"))
+                added_policy_column = True
+            if added_policy_column:
+                await conn.execute(
+                    text(
+                        "UPDATE orders SET deduction_policy_version = 'legacy_exempt', "
+                        "vendor_processing_deduction = 0.0, vendor_processing_gst = 0.0 "
+                        "WHERE deduction_policy_version IS NULL AND (payment_status IN ('PAID', 'REFUNDED') OR status = 'DELIVERED');"
+                    )
+                )
+    except Exception as exc:
+        logger.debug("Schema migration notice (orders.deduction_policy_version): %s", exc)
 
     try:
         async with async_engine.begin() as conn:

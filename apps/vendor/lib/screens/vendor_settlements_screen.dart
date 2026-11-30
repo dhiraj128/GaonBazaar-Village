@@ -34,6 +34,12 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
     final isHi = state.isHindi;
     final finances = state.finances;
 
+    final grossSales = (finances?['gross_sales'] as num?)?.toDouble() ??
+        (finances?['total_eligible_earnings'] as num?)?.toDouble() ??
+        (finances?['total_sales'] as num?)?.toDouble() ??
+        0.0;
+    final onlineDeduction = (finances?['online_processing_deduction'] as num?)?.toDouble() ?? 0.0;
+    final onlineGst = (finances?['online_processing_gst'] as num?)?.toDouble() ?? 0.0;
     final totalEligible = (finances?['total_eligible_earnings'] as num?)?.toDouble() ??
         (finances?['total_sales'] as num?)?.toDouble() ??
         0.0;
@@ -110,8 +116,8 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                           ),
                           child: Text(
                             isHi
-                                ? '0% कमीशन गारंटी'
-                                : '0% Commission (100% Pass-Through)',
+                                ? '0% प्लेटफॉर्म कमीशन'
+                                : '0% Platform Commission',
                             style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800),
                           ),
                         ),
@@ -192,6 +198,66 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
               ),
               const SizedBox(height: 16),
 
+              // Razorpay Online Processing Breakdown Card (2% + 18% GST on Online Orders Only; ₹0 on COD)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardColor,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.grey.shade200),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          isHi ? 'बिक्री और ऑनलाइन शुल्क विवरण' : 'Earnings & Online Processing Breakdown',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: GBColors.primary.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            isHi ? 'COD पर ₹0 शुल्क' : '₹0 Fee on COD',
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: GBColors.primary),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _breakdownRow(
+                      isHi ? 'सकल वस्तु बिक्री (मूल विक्रेता मूल्य)' : 'Gross Item Sales (Original Vendor Price)',
+                      '₹${grossSales.toStringAsFixed(2)}',
+                    ),
+                    const SizedBox(height: 4),
+                    _breakdownRow(
+                      isHi ? 'ऑनलाइन प्रोसेसिंग कटौती (2% - केवल Razorpay)' : 'Online Processing Deduction (2% - Online Only)',
+                      onlineDeduction > 0 ? '- ₹${onlineDeduction.toStringAsFixed(2)}' : '₹0.00',
+                      valueColor: onlineDeduction > 0 ? Colors.orange.shade800 : null,
+                    ),
+                    const SizedBox(height: 4),
+                    _breakdownRow(
+                      isHi ? 'कटौती पर GST (18% GST on 2%)' : 'GST on Processing Fee (18% on 2%)',
+                      onlineGst > 0 ? '- ₹${onlineGst.toStringAsFixed(2)}' : '₹0.00',
+                      valueColor: onlineGst > 0 ? Colors.orange.shade800 : null,
+                    ),
+                    const Divider(height: 14),
+                    _breakdownRow(
+                      isHi ? 'शुद्ध देय कमाई (Net Eligible)' : 'Net Eligible Earnings',
+                      '₹${totalEligible.toStringAsFixed(2)}',
+                      bold: true,
+                      valueColor: GBColors.primary,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+
               // Account & Payout Process Info Card
               Container(
                 padding: const EdgeInsets.all(16),
@@ -229,8 +295,8 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                     const SizedBox(height: 10),
                     Text(
                       isHi
-                          ? 'गाँवबाज़ार कोई ऑटो-स्प्लिट या 2% कटौती नहीं करता। एडमिन द्वारा आपके बैंक / यूपीआई पर सीधे भुगतान भेजा जाता है और बहीखाते में दर्ज होता है।'
-                          : 'GaonBazaar guarantees zero automated split and 0% deduction. Disbursements are processed manually by Admin directly to your registered bank / UPI account.',
+                          ? 'गाँवबाज़ार 0% प्लेटफॉर्म कमीशन लेता है और एडमिन द्वारा आपके बैंक / यूपीआई पर मैनुअल भुगतान भेजा जाता है। COD ऑर्डर पर ₹0 ऑनलाइन कटौती है; केवल सफल Razorpay ऑनलाइन ऑर्डर पर मूल कीमत का 2% + 18% GST प्रोसेसिंग शुल्क लागू होता है।'
+                          : 'GaonBazaar charges 0% platform commission and disburses payouts manually to your bank / UPI. COD orders carry ₹0 online deduction; successful Razorpay online orders incur only 2% processing + 18% GST on your original product price.',
                       style: TextStyle(fontSize: 11, color: Colors.grey.shade600, height: 1.4),
                     ),
                   ],
@@ -430,7 +496,17 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                                         ),
                                       ],
                                     ),
-                                    Text(amt, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        Text(amt, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                                        if ((s['total_deduction'] as num? ?? 0) > 0)
+                                          Text(
+                                            '-${s['deduction_amount']} + ${s['gst_amount']} GST',
+                                            style: TextStyle(fontSize: 10, color: Colors.orange.shade800, fontWeight: FontWeight.w600),
+                                          ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               );
@@ -443,6 +519,32 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
           ),
         ),
       ),
+    );
+  }
+
+  Widget _breakdownRow(String label, String value, {bool bold = false, Color? valueColor}) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+              color: Colors.grey.shade700,
+            ),
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: bold ? 14 : 12,
+            fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
+            color: valueColor,
+          ),
+        ),
+      ],
     );
   }
 

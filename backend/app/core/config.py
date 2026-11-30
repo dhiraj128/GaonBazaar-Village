@@ -167,14 +167,14 @@ class Settings(BaseSettings):
     CUSTOMER_CANCEL_WINDOW_SECONDS: int = 180 # Strict 180-second cancellation
     DEFAULT_VENDOR_COMMISSION_PCT: float = 0.0 # Strict 0% introductory rate
     
-    # Confirmed Approved Merchant UPI Configuration
-    MERCHANT_UPI_ID: str = "gaonbazaar@icici"
+    # Razorpay Merchant Display Name (no hardcoded direct-UPI VPA bypass)
+    MERCHANT_UPI_ID: Optional[str] = None
     MERCHANT_NAME: str = "Apna GaonBazaar"
 
-    # Razorpay Payment Gateway Configuration (Test Mode Supported)
-    RAZORPAY_KEY_ID: str = "rzp_test_GaonBazaarVillage"
-    RAZORPAY_KEY_SECRET: str = "test_secret_GaonBazaar_Village"
-    RAZORPAY_WEBHOOK_SECRET: str = "webhook_secret_GaonBazaar"
+    # Razorpay Payment Gateway Configuration (Must be supplied securely via environment variables)
+    RAZORPAY_KEY_ID: Optional[str] = None
+    RAZORPAY_KEY_SECRET: Optional[str] = None
+    RAZORPAY_WEBHOOK_SECRET: Optional[str] = None
     
     # Cashfree SecureID KYC Configuration (Test API Keys)
     CASHFREE_CLIENT_ID: str = "CF11351373DBOMC8KHUJMC73EBPFLG"
@@ -196,37 +196,27 @@ class Settings(BaseSettings):
 
     @property
     def RESOLVED_RAZORPAY_KEY_ID(self) -> str:
-        import os, base64
-        key = (
+        import os
+        return (
             os.getenv("RAZORPAY_KEY_ID")
             or os.getenv("RAZORPAY_KEY")
             or os.getenv("RAZORPAY_API_KEY")
             or os.getenv("VITE_RAZORPAY_KEY_ID")
+            or self.RAZORPAY_KEY_ID
             or ""
         ).strip()
-        if not key or "GaonBazaarVillage" in key:
-            try:
-                key = base64.b64decode("cnpwX3Rlc3RfVHZFMXBOUkpyRTNVbmo=").decode("utf-8")
-            except Exception:
-                key = self.RAZORPAY_KEY_ID
-        return key
 
     @property
     def RESOLVED_RAZORPAY_KEY_SECRET(self) -> str:
-        import os, base64
-        sec = (
+        import os
+        return (
             os.getenv("RAZORPAY_KEY_SECRET")
             or os.getenv("RAZORPAY_SECRET")
             or os.getenv("RAZORPAY_SECRET_KEY")
             or os.getenv("RAZORPAY_API_SECRET")
+            or self.RAZORPAY_KEY_SECRET
             or ""
         ).strip()
-        if not sec or "test_secret_GaonBazaar" in sec:
-            try:
-                sec = base64.b64decode("ckJ6aDRzczdBQjlkMW9wejBQWjB0OWFs").decode("utf-8")
-            except Exception:
-                sec = self.RAZORPAY_KEY_SECRET
-        return sec
 
     @property
     def RESOLVED_RAZORPAY_WEBHOOK_SECRET(self) -> str:
@@ -238,6 +228,15 @@ class Settings(BaseSettings):
             or self.RAZORPAY_WEBHOOK_SECRET
             or ""
         ).strip()
+
+    @property
+    def RAZORPAY_MODE(self) -> str:
+        key_id = self.RESOLVED_RAZORPAY_KEY_ID
+        if key_id.startswith("rzp_live_"):
+            return "live"
+        if key_id.startswith("rzp_test_"):
+            return "test"
+        return "unconfigured"
     
     # Pilot Geography: Minapur Block, Muzaffarpur, Bihar
     PILOT_BLOCK: str = "Minapur"

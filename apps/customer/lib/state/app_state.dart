@@ -361,7 +361,16 @@ class CustomerAppState extends ChangeNotifier {
   }
 
   void addOrder(GBOrder order) {
-    myOrders.insert(0, order);
+    upsertOrder(order);
+  }
+
+  void upsertOrder(GBOrder order) {
+    final idx = myOrders.indexWhere((o) => o.id == order.id);
+    if (idx >= 0) {
+      myOrders[idx] = order;
+    } else {
+      myOrders.insert(0, order);
+    }
     notifyListeners();
   }
 

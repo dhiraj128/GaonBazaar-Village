@@ -242,6 +242,9 @@ export interface SettlementLedger {
     store_name: string;
     gross_sales?: number;
     platform_commission?: number;
+    online_processing_deduction?: number;
+    online_processing_gst?: number;
+    total_deductions?: number;
     total_eligible_earnings?: number;
     total_paid?: number;
     unpaid_balance?: number;
@@ -277,9 +280,18 @@ export interface SettlementLedger {
   }[];
   vendor_payouts_due: number;
   runner_payouts_due: number;
+  total_online_gateway_fee?: number;
+  vendor_processing_deduction_total?: number;
+  vendor_processing_gst_total?: number;
+  total_vendor_deductions?: number;
+  razorpay_actual_gateway_fee_total?: number;
+  razorpay_actual_gateway_tax_total?: number;
+  razorpay_fee_uncovered_platform_cost?: number;
+  gateway_fee_disclosure?: string;
   platform_fee_collected: number;
   total_delivered_orders: number;
   total_customer_collected?: number;
+  vendor_gross_payable?: number;
   total_vendor_payable?: number;
   total_vendor_paid?: number;
   total_vendor_unpaid?: number;
@@ -289,6 +301,7 @@ export interface SettlementLedger {
   item_margins_total?: number;
   platform_delivery_share_total?: number;
   platform_checkout_fee_total?: number;
+  gross_platform_revenue?: number;
   net_platform_profit?: number;
 }
 

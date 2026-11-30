@@ -33,6 +33,7 @@ from app.models.base import (
     CodCashDeposit,
 )
 from app.core.config import settings
+from app.services.pricing_service import calculate_vendor_order_earnings
 from app.core.security import (
     get_current_admin,
     require_super_admin,
@@ -1885,6 +1886,10 @@ async def get_settlements_ledger(
     item_margins_total = 0.0
     platform_delivery_share_total = 0.0
     platform_checkout_fee_total = 0.0
+    vendor_processing_deduction_total = 0.0
+    vendor_processing_gst_total = 0.0
+    razorpay_actual_gateway_fee_total = 0.0
+    razorpay_actual_gateway_tax_total = 0.0
 
     for o in delivered_orders:
         if o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
@@ -1894,19 +1899,25 @@ async def get_settlements_ledger(
         p_fee = o.platform_fee if o.platform_fee is not None else settings.PLATFORM_FEE
         platform_checkout_fee_total += p_fee
 
-        # Compute order items vendor payout and platform item margin
-        order_vendor_payout = 0.0
+        # Compute order items vendor payout (gross & post-deduction net) and platform item margin
+        v_breakdown = calculate_vendor_order_earnings(o)
+        order_vendor_gross = v_breakdown["gross_vendor_price"]
+        order_vendor_net = v_breakdown["net_vendor_earning"]
+        order_deduction = v_breakdown["processing_deduction"]
+        order_gst = v_breakdown["processing_gst"]
+
+        vendor_processing_deduction_total += order_deduction
+        vendor_processing_gst_total += order_gst
+        if (o.payment_method or "COD").upper() != "COD" and o.payment_status == "PAID":
+            razorpay_actual_gateway_fee_total += float(getattr(o, "razorpay_gateway_fee_actual", None) or 0.0)
+            razorpay_actual_gateway_tax_total += float(getattr(o, "razorpay_gateway_tax_actual", None) or 0.0)
+
         if o.items:
             for itm in o.items:
                 v_unit = itm.vendor_price if itm.vendor_price is not None else itm.unit_price
                 c_unit = itm.customer_price if itm.customer_price is not None else itm.unit_price
                 m_unit = itm.item_margin if itm.item_margin is not None else max(0.0, round(c_unit - v_unit, 2))
-                order_vendor_payout += (v_unit * itm.quantity)
                 item_margins_total += (m_unit * itm.quantity)
-        else:
-            order_vendor_payout = o.subtotal
-
-        order_vendor_payout = round(order_vendor_payout, 2)
 
         if o.store_id:
             s_name = o.store.shop_name if o.store else "Store"
@@ -1941,6 +1952,9 @@ async def get_settlements_ledger(
                     "store_name": s_name,
                     "gross_sales": 0.0,
                     "platform_commission": 0.0,
+                    "online_processing_deduction": 0.0,
+                    "online_processing_gst": 0.0,
+                    "total_deductions": 0.0,
                     "total_eligible_earnings": 0.0,
                     "total_paid": 0.0,
                     "unpaid_balance": 0.0,
@@ -1955,8 +1969,11 @@ async def get_settlements_ledger(
                     "payout_history": []
                 }
 
-            vendor_totals[o.store_id]["gross_sales"] += order_vendor_payout
-            vendor_totals[o.store_id]["total_eligible_earnings"] += order_vendor_payout
+            vendor_totals[o.store_id]["gross_sales"] += order_vendor_gross
+            vendor_totals[o.store_id]["online_processing_deduction"] += order_deduction
+            vendor_totals[o.store_id]["online_processing_gst"] += order_gst
+            vendor_totals[o.store_id]["total_deductions"] += (order_deduction + order_gst)
+            vendor_totals[o.store_id]["total_eligible_earnings"] += order_vendor_net
             vendor_totals[o.store_id]["order_count"] += 1
             if o.payment_method == "COD":
                 vendor_totals[o.store_id]["cod_orders_count"] += 1
@@ -2025,8 +2042,11 @@ async def get_settlements_ledger(
 
     # Compute paid, unpaid, and status for each vendor
     for sid, v in vendor_totals.items():
+        v["gross_sales"] = round(v["gross_sales"], 2)
+        v["online_processing_deduction"] = round(v["online_processing_deduction"], 2)
+        v["online_processing_gst"] = round(v["online_processing_gst"], 2)
+        v["total_deductions"] = round(v["total_deductions"], 2)
         v["total_eligible_earnings"] = round(v["total_eligible_earnings"], 2)
-        v["gross_sales"] = v["total_eligible_earnings"]
         v["total_paid"] = round(vendor_paid_map.get(sid, 0.0), 2)
         v["unpaid_balance"] = max(0.0, round(v["total_eligible_earnings"] - v["total_paid"], 2))
         v["total_payout"] = v["unpaid_balance"] # For backwards compatibility with older admin components
@@ -2053,6 +2073,7 @@ async def get_settlements_ledger(
             r["payout_status"] = "UNPAID"
         r["payout_history"] = runner_payout_history.get(rid, [])
 
+    total_vendor_gross = round(sum(v["gross_sales"] for v in vendor_totals.values()), 2)
     total_vendor_eligible = round(sum(v["total_eligible_earnings"] for v in vendor_totals.values()), 2)
     total_vendor_paid = round(sum(v["total_paid"] for v in vendor_totals.values()), 2)
     total_vendor_unpaid = round(sum(v["unpaid_balance"] for v in vendor_totals.values()), 2)
@@ -2064,18 +2085,36 @@ async def get_settlements_ledger(
     item_margins_total = round(item_margins_total, 2)
     platform_delivery_share_total = round(platform_delivery_share_total, 2)
     platform_checkout_fee_total = round(platform_checkout_fee_total, 2)
-    net_platform_profit = round(item_margins_total + platform_delivery_share_total + platform_checkout_fee_total, 2)
+    vendor_processing_deduction_total = round(vendor_processing_deduction_total, 2)
+    vendor_processing_gst_total = round(vendor_processing_gst_total, 2)
+    total_vendor_deductions = round(vendor_processing_deduction_total + vendor_processing_gst_total, 2)
+    razorpay_actual_gateway_fee_total = round(razorpay_actual_gateway_fee_total, 2)
+    razorpay_actual_gateway_tax_total = round(razorpay_actual_gateway_tax_total, 2)
+    razorpay_fee_uncovered_platform_cost = max(0.0, round(razorpay_actual_gateway_fee_total - total_vendor_deductions, 2))
+    gross_platform_revenue = round(item_margins_total + platform_delivery_share_total + platform_checkout_fee_total, 2)
+    net_platform_profit = round(gross_platform_revenue + total_vendor_deductions - razorpay_actual_gateway_fee_total, 2)
 
     return {
         "vendor_settlements": list(vendor_totals.values()),
         "runner_settlements": list(runner_totals.values()),
         "vendor_payouts_due": total_vendor_unpaid,
         "runner_payouts_due": total_runner_unpaid,
-        "total_online_gateway_fee": 0.0,
+        "total_online_gateway_fee": total_vendor_deductions,
+        "vendor_processing_deduction_total": vendor_processing_deduction_total,
+        "vendor_processing_gst_total": vendor_processing_gst_total,
+        "total_vendor_deductions": total_vendor_deductions,
+        "razorpay_actual_gateway_fee_total": razorpay_actual_gateway_fee_total,
+        "razorpay_actual_gateway_tax_total": razorpay_actual_gateway_tax_total,
+        "razorpay_fee_uncovered_platform_cost": razorpay_fee_uncovered_platform_cost,
+        "gateway_fee_disclosure": (
+            "Vendor processing deduction (2% + 18% GST on vendor product price only) applies strictly to paid Razorpay online orders (₹0 on COD) "
+            "and is tracked separately from actual Razorpay gateway charges on full customer order totals."
+        ),
         "platform_fee_collected": platform_checkout_fee_total,
         "total_delivered_orders": len(delivered_orders),
         # Platform financial aggregates
         "total_customer_collected": round(total_customer_collected, 2),
+        "vendor_gross_payable": total_vendor_gross,
         "total_vendor_payable": total_vendor_eligible,
         "total_vendor_paid": total_vendor_paid,
         "total_vendor_unpaid": total_vendor_unpaid,
@@ -2085,6 +2124,7 @@ async def get_settlements_ledger(
         "item_margins_total": item_margins_total,
         "platform_delivery_share_total": platform_delivery_share_total,
         "platform_checkout_fee_total": platform_checkout_fee_total,
+        "gross_platform_revenue": gross_platform_revenue,
         "net_platform_profit": net_platform_profit
     }
 
@@ -2161,11 +2201,7 @@ async def record_manual_payout(
         for o in o_res.scalars().all():
             if o.refund_status == "PROCESSED":
                 continue
-            if o.items:
-                v_sum = sum((getattr(i, "vendor_price", None) or i.unit_price) * i.quantity for i in o.items)
-                eligible_earnings += v_sum
-            else:
-                eligible_earnings += o.subtotal
+            eligible_earnings += calculate_vendor_order_earnings(o)["net_vendor_earning"]
 
     elif p_type == "runner":
         r_res = await db.execute(select(Runner).where(Runner.id == req.partner_id))
@@ -2361,14 +2397,9 @@ async def process_weekly_batch_payout(
                     "eligible_earnings": 0.0,
                     "orders_count": 0
                 }
-            # Compute order items vendor payout (100% of vendor item price)
-            order_vendor_payout = 0.0
-            if o.items:
-                for itm in o.items:
-                    v_unit = itm.vendor_price if itm.vendor_price is not None else itm.unit_price
-                    order_vendor_payout += (v_unit * itm.quantity)
-            else:
-                order_vendor_payout = o.subtotal or 0.0
+            # Compute order vendor payout net of eligible Razorpay 2% + 18% GST deductions
+            v_breakdown = calculate_vendor_order_earnings(o)
+            order_vendor_payout = v_breakdown["net_vendor_earning"]
 
             vendor_raw[o.store_id]["eligible_earnings"] = round(vendor_raw[o.store_id]["eligible_earnings"] + order_vendor_payout, 2)
             vendor_raw[o.store_id]["orders_count"] += 1
@@ -2693,10 +2724,7 @@ async def export_vendor_payouts_csv(
                     "ifsc": b_ifsc,
                     "eligible": 0.0
                 }
-            if o.items:
-                v_net = round(sum((getattr(i, "vendor_price", None) or i.unit_price) * i.quantity for i in o.items), 2)
-            else:
-                v_net = round(o.subtotal, 2)
+            v_net = calculate_vendor_order_earnings(o)["net_vendor_earning"]
             vendor_totals[o.store_id]["eligible"] += v_net
 
     output = io.StringIO()

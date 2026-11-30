@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:shared_models/shared_models.dart';
+import '../services/razorpay_checkout_helper.dart';
 import '../state/app_state.dart';
 import 'order_tracking_screen.dart';
 
@@ -16,286 +17,311 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   // Payment Options: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'COD'
   String _selectedPaymentOption = 'UPI_GPAY';
   bool _isSubmitting = false;
+  bool _isCheckingStatus = false;
+  bool _isSwitchingToCod = false;
   String? _errorMessage;
+  GBOrder? _pendingOnlineOrder;
+  String? _pendingStatusNote;
+  final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
 
   bool get _isOnlinePayment => _selectedPaymentOption.startsWith('UPI_');
 
-  Future<void> _handlePlaceOrder() async {
-    if (_isSubmitting) return;
+  @override
+  void dispose() {
+    _razorpayHelper.dispose();
+    super.dispose();
+  }
 
-    setState(() {
-      _isSubmitting = true;
-      _errorMessage = null;
-    });
-
-    final state = AppStateProvider.of(context);
-    final loc = GBLocalizations.of(context);
-
-    final itemsPayload = state.cartItems
-        .map((i) => {'product_id': i.product.id, 'quantity': i.quantity})
-        .toList();
-
-    final backendMethod = _isOnlinePayment ? 'ONLINE' : 'COD';
-
-    final response = await state.apiClient.createOrder(
-      storeId: state.currentCartStoreId ?? 'str_01',
-      deliveryAddressId: state.selectedAddress.id,
-      paymentMethod: backendMethod,
-      items: itemsPayload,
-      customerNotes: 'Apna GaonBazaar Delivery Order',
-    );
-
-    if (response.isSuccess && response.data != null && mounted) {
-      final order = response.data!;
-
-      if (_isOnlinePayment) {
-        final paid = await _processUpiPayment(context, order);
-        if (!paid) {
-          setState(() {
-            _isSubmitting = false;
-          });
-          return;
-        }
-      }
-
-      setState(() => _isSubmitting = false);
-      state.addOrder(order);
-      state.clearCart();
-
-      if (!mounted) return;
-      _showOrderSuccessSheet(order);
-    } else if (mounted) {
-      setState(() {
-        _isSubmitting = false;
-        _errorMessage = response.errorMessage ?? loc.tr('order_failed');
-      });
+  String _selectedAppDisplayName(bool isHi) {
+    switch (_selectedPaymentOption) {
+      case 'UPI_GPAY':
+        return 'Google Pay';
+      case 'UPI_PHONEPE':
+        return 'PhonePe';
+      case 'UPI_PAYTM':
+        return 'Paytm';
+      default:
+        return isHi ? 'UPI ऐप' : 'UPI App';
     }
   }
 
-  Future<bool> _processUpiPayment(BuildContext context, dynamic order) async {
-    final state = AppStateProvider.of(context);
+  Future<bool> _ensureSelectedUpiAppOrAlternative(BuildContext context) async {
+    if (_selectedPaymentOption == 'UPI_OTHER' || !_isOnlinePayment) {
+      return true;
+    }
+    final isInstalled = await UpiAppAvailability.isSelectedAppInstalled(_selectedPaymentOption);
+    if (isInstalled || !mounted) {
+      return true;
+    }
+
     final loc = GBLocalizations.of(context);
     final isHi = loc.isHindi;
+    final appName = _selectedAppDisplayName(isHi);
 
-    // 1. Fetch Razorpay order / transaction details from backend
-    await state.apiClient.createRazorpayOrder(order.id);
-    final orderIdShort = order.id.length >= 8 ? order.id.substring(0, 8) : order.id;
-
-    // Confirmed Approved Merchant UPI Configuration
-    const merchantUpi = 'gaonbazaar@icici';
-    const merchantName = 'Apna GaonBazaar';
-    final amountStr = order.totalAmount.toStringAsFixed(2);
-    final txnNote = 'GB Order $orderIdShort';
-
-    final upiQuery =
-        'pa=$merchantUpi&pn=${Uri.encodeComponent(merchantName)}&tr=${order.id}&am=$amountStr&cu=INR&tn=${Uri.encodeComponent(txnNote)}';
-
-    Uri targetUri;
-    final fallbackUri = Uri.parse('upi://pay?$upiQuery');
-    String selectedApp = 'upi';
-
-    switch (_selectedPaymentOption) {
-      case 'UPI_GPAY':
-        targetUri = Uri.parse('tez://upi/pay?$upiQuery');
-        selectedApp = 'gpay';
-        break;
-      case 'UPI_PHONEPE':
-        targetUri = Uri.parse('phonepe://pay?$upiQuery');
-        selectedApp = 'phonepe';
-        break;
-      case 'UPI_PAYTM':
-        targetUri = Uri.parse('paytmmp://pay?$upiQuery');
-        selectedApp = 'paytm';
-        break;
-      case 'UPI_OTHER':
-      default:
-        targetUri = fallbackUri;
-        selectedApp = 'upi';
-        break;
-    }
-
-    // 2. Launch targeted application with fallback to generic UPI intent
-    bool launched = false;
-    try {
-      if (await canLaunchUrl(targetUri)) {
-        launched = await launchUrl(targetUri, mode: LaunchMode.externalNonBrowserApplication);
-      } else if (targetUri != fallbackUri && await canLaunchUrl(fallbackUri)) {
-        launched = await launchUrl(fallbackUri, mode: LaunchMode.externalNonBrowserApplication);
-      }
-    } catch (_) {
-      try {
-        if (targetUri != fallbackUri && await canLaunchUrl(fallbackUri)) {
-          launched = await launchUrl(fallbackUri, mode: LaunchMode.externalNonBrowserApplication);
-        }
-      } catch (_) {
-        launched = false;
-      }
-    }
-
-    // Inform backend of UPI intent initiation
-    try {
-      await state.apiClient.verifyUpiPayment(
-        orderId: order.id,
-        upiApp: selectedApp,
-        amount: order.totalAmount,
-      );
-    } catch (_) {}
-
-    if (!launched && mounted) {
-      // If direct intent failed, show dialog offering switch to COD
-      final choice = await showDialog<String>(
-        context: context,
-        barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: [
-              const Icon(Icons.info_outline, color: GBColors.primary, size: 22),
-              const SizedBox(width: 8),
-              Text(
-                isHi ? 'UPI ऐप नहीं खुला' : 'UPI App Unavailable',
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-              ),
-            ],
-          ),
-          content: Text(
-            isHi
-                ? 'चयनित UPI ऐप शुरू नहीं हो सका। क्या आप कैश ऑन डिलीवरी (COD) चुनना चाहते हैं?'
-                : 'Selected UPI application could not be launched. Would you like to switch to Cash on Delivery (COD)?',
-            style: const TextStyle(fontSize: 13),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop('CANCEL'),
-              child: Text(isHi ? 'रद्द करें' : 'Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: GBColors.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              onPressed: () => Navigator.of(ctx).pop('SWITCH_COD'),
-              child: Text(isHi ? 'COD में बदलें' : 'Switch to COD'),
-            ),
-          ],
-        ),
-      );
-
-      if (choice == 'SWITCH_COD' && mounted) {
-        final switchRes = await state.apiClient.switchToCod(order.id);
-        if (switchRes.isSuccess) {
-          order.paymentMethod = 'COD';
-          order.paymentStatus = 'PENDING';
-          return true;
-        }
-      }
-      return false;
-    }
-
-    // 3. User returned from UPI App — Verification Gate
-    if (!mounted) return false;
-
-    final utrController = TextEditingController();
-    final verifyChoice = await showDialog<String>(
+    final choice = await showDialog<String>(
       context: context,
-      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            const Icon(Icons.security, color: GBColors.primary, size: 22),
+            const Icon(Icons.info_outline, color: GBColors.primary, size: 22),
             const SizedBox(width: 8),
-            Text(
-              isHi ? 'भुगतान स्थिति सत्यापन' : 'Verify Payment Status',
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+            Expanded(
+              child: Text(
+                isHi ? '$appName उपलब्ध नहीं है' : '$appName Not Installed',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              ),
             ),
           ],
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                isHi
-                    ? 'क्या आपने अपने UPI ऐप में ₹${order.totalAmount.toStringAsFixed(0)} का भुगतान पूरा कर लिया है?'
-                    : 'Did you complete the ₹${order.totalAmount.toStringAsFixed(0)} payment in your UPI app?',
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: utrController,
-                keyboardType: TextInputType.text,
-                decoration: InputDecoration(
-                  labelText: isHi ? '12-अंकीय UTR / बैंक संदर्भ (वैकल्पिक)' : '12-digit UTR / Bank Reference (Optional)',
-                  hintText: isHi ? 'उदा. 431829103842' : 'e.g. 431829103842',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.amber.shade200),
-                ),
-                child: Text(
-                  isHi
-                    ? 'सुरक्षा नोट: UTR दर्ज करने पर स्थिति बैंक सत्यापन प्रक्रियाधीन रहेगी।'
-                    : 'Security Notice: Submitting UTR records payment pending merchant bank settlement.',
-                  style: TextStyle(fontSize: 11, color: Colors.amber.shade900),
-                ),
-              ),
-            ],
-          ),
+        content: Text(
+          isHi
+              ? 'आपके फ़ोन में $appName ऐप इंस्टॉल नहीं है। आप Razorpay के माध्यम से अन्य UPI ऐप से भुगतान कर सकते हैं या कैश ऑन डिलीवरी (COD) चुन सकते हैं।'
+              : '$appName is not installed on this device. You can pay using another installed UPI app via Razorpay or switch to Cash on Delivery (COD).',
+          style: const TextStyle(fontSize: 13),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop('SWITCH_COD'),
-            child: Text(
-              isHi ? 'COD में बदलें' : 'Switch to COD',
-              style: const TextStyle(color: Colors.grey),
-            ),
+            onPressed: () => Navigator.of(ctx).pop('CANCEL'),
+            child: Text(isHi ? 'रद्द करें' : 'Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop('USE_COD'),
+            child: Text(isHi ? 'COD चुनें' : 'Use COD'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: GBColors.primary,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
-            onPressed: () => Navigator.of(ctx).pop('CONFIRM_ONLINE'),
-            child: Text(isHi ? 'आगे बढ़ें' : 'Confirm & Proceed'),
+            onPressed: () => Navigator.of(ctx).pop('USE_OTHER_UPI'),
+            child: Text(isHi ? 'अन्य UPI ऐप' : 'Other UPI Apps'),
           ),
         ],
       ),
     );
 
-    if (verifyChoice == 'SWITCH_COD' && mounted) {
-      final switchRes = await state.apiClient.switchToCod(order.id);
-      if (switchRes.isSuccess) {
-        order.paymentMethod = 'COD';
-        order.paymentStatus = 'PENDING';
-        return true;
-      }
-    } else if (verifyChoice == 'CONFIRM_ONLINE' && mounted) {
-      final utrEntered = utrController.text.trim();
-      if (utrEntered.isNotEmpty) {
-        await state.apiClient.verifyUpiPayment(
-          orderId: order.id,
-          utrNumber: utrEntered,
-          upiApp: selectedApp,
-          amount: order.totalAmount,
-        );
-      }
-      order.paymentMethod = 'UPI';
-      order.paymentStatus = 'PENDING_VERIFICATION';
+    if (choice == 'USE_OTHER_UPI') {
+      setState(() => _selectedPaymentOption = 'UPI_OTHER');
       return true;
     }
-
+    if (choice == 'USE_COD') {
+      setState(() => _selectedPaymentOption = 'COD');
+      if (_pendingOnlineOrder != null) {
+        await _switchPendingOrderToCod();
+      }
+      return false;
+    }
     return false;
+  }
+
+  Future<void> _handlePlaceOrder() async {
+    if (_isSubmitting) return;
+
+    final loc = GBLocalizations.of(context);
+    final isHi = loc.isHindi;
+    final state = AppStateProvider.of(context);
+
+    // Prevent ordering again cleanly if an online order is already pending retry and user chose COD
+    if (_pendingOnlineOrder != null && !_isOnlinePayment) {
+      await _switchPendingOrderToCod();
+      return;
+    }
+
+    if (_isOnlinePayment) {
+      final proceed = await _ensureSelectedUpiAppOrAlternative(context);
+      if (!proceed || !mounted) return;
+      if (!_isOnlinePayment) return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+      _pendingStatusNote = null;
+    });
+
+    GBOrder? targetOrder = _pendingOnlineOrder;
+
+    if (targetOrder == null) {
+      final itemsPayload = state.cartItems
+          .map((i) => {'product_id': i.product.id, 'quantity': i.quantity})
+          .toList();
+      final backendMethod = _isOnlinePayment ? 'ONLINE' : 'COD';
+
+      final response = await state.apiClient.createOrder(
+        storeId: state.currentCartStoreId ?? 'str_01',
+        deliveryAddressId: state.selectedAddress.id,
+        paymentMethod: backendMethod,
+        items: itemsPayload,
+        customerNotes: 'Apna GaonBazaar Delivery Order',
+      );
+
+      if (!response.isSuccess || response.data == null) {
+        if (mounted) {
+          setState(() {
+            _isSubmitting = false;
+            _errorMessage = response.errorMessage ?? loc.tr('order_failed');
+          });
+        }
+        return;
+      }
+      targetOrder = response.data!;
+      state.upsertOrder(targetOrder);
+    }
+
+    if (!_isOnlinePayment) {
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _pendingOnlineOrder = null;
+      });
+      state.clearCart();
+      _showOrderSuccessSheet(targetOrder);
+      return;
+    }
+
+    // Online payment path via official Razorpay UPI integration
+    setState(() => _pendingOnlineOrder = targetOrder);
+
+    final outcome = await _razorpayHelper.payForOrder(
+      apiClient: state.apiClient,
+      order: targetOrder,
+      customerName: state.currentUser?.name ?? state.selectedAddress.recipientName,
+      customerPhone: state.currentUser?.phone ?? state.selectedAddress.phone,
+    );
+
+    if (!mounted) return;
+
+    if (outcome.paid) {
+      final finalOrder = outcome.updatedOrder ??
+          targetOrder.copyWith(
+            paymentMethod: 'ONLINE',
+            paymentStatus: 'PAID',
+            status: targetOrder.status == 'PLACED' ? 'CONFIRMED' : targetOrder.status,
+            transactionId: outcome.paymentId,
+          );
+      state.upsertOrder(finalOrder);
+      state.clearCart();
+      setState(() {
+        _isSubmitting = false;
+        _pendingOnlineOrder = null;
+        _pendingStatusNote = null;
+      });
+      _showOrderSuccessSheet(finalOrder);
+    } else {
+      // Preserve unpaid order safely in backend & state so customer can retry or switch to COD without double-ordering
+      final refreshed = await state.apiClient.getOrderDetails(targetOrder.id);
+      if (refreshed.isSuccess && refreshed.data != null) {
+        targetOrder = refreshed.data!;
+        state.upsertOrder(targetOrder);
+      }
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _pendingOnlineOrder = targetOrder;
+        _pendingStatusNote = outcome.message ??
+            (isHi
+                ? 'भुगतान अभी पूरा नहीं हुआ है। आपका ऑर्डर सुरक्षित है — आप पुनः भुगतान कर सकते हैं या COD चुन सकते हैं।'
+                : 'Payment not completed yet. Your order is saved safely — retry UPI payment or switch to Cash on Delivery.');
+      });
+    }
+  }
+
+  Future<void> _refreshPendingPaymentStatus() async {
+    final pending = _pendingOnlineOrder;
+    if (pending == null || _isCheckingStatus) return;
+
+    setState(() => _isCheckingStatus = true);
+    final state = AppStateProvider.of(context);
+    final loc = GBLocalizations.of(context);
+    final isHi = loc.isHindi;
+
+    final pollRes = await state.apiClient.getUpiStatus(pending.id);
+    final detailsRes = await state.apiClient.getOrderDetails(pending.id);
+    if (!mounted) return;
+
+    setState(() => _isCheckingStatus = false);
+
+    final status = (pollRes.data?['payment_status'] as String?) ?? detailsRes.data?.paymentStatus ?? pending.paymentStatus;
+    if (status == 'PAID') {
+      final paidOrder = detailsRes.data ??
+          pending.copyWith(
+            paymentStatus: 'PAID',
+            paymentMethod: 'ONLINE',
+            status: pending.status == 'PLACED' ? 'CONFIRMED' : pending.status,
+          );
+      state.upsertOrder(paidOrder);
+      state.clearCart();
+      setState(() {
+        _pendingOnlineOrder = null;
+        _pendingStatusNote = null;
+      });
+      _showOrderSuccessSheet(paidOrder);
+    } else {
+      if (detailsRes.isSuccess && detailsRes.data != null) {
+        _pendingOnlineOrder = detailsRes.data!;
+        state.upsertOrder(detailsRes.data!);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isHi
+                ? 'वर्तमान भुगतान स्थिति: $status — कृपया भुगतान पूरा करें या COD चुनें।'
+                : 'Current payment status: $status — retry UPI or switch to COD.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _switchPendingOrderToCod() async {
+    final pending = _pendingOnlineOrder;
+    if (pending == null || _isSwitchingToCod) return;
+
+    setState(() {
+      _isSwitchingToCod = true;
+      _errorMessage = null;
+    });
+
+    final state = AppStateProvider.of(context);
+    final res = await state.apiClient.switchToCod(pending.id);
+    if (!mounted) return;
+
+    if (res.isSuccess) {
+      final refreshed = await state.apiClient.getOrderDetails(pending.id);
+      final codOrder = refreshed.isSuccess && refreshed.data != null
+          ? refreshed.data!
+          : pending.copyWith(paymentMethod: 'COD', paymentStatus: 'PENDING');
+      state.upsertOrder(codOrder);
+      state.clearCart();
+      setState(() {
+        _isSwitchingToCod = false;
+        _pendingOnlineOrder = null;
+        _pendingStatusNote = null;
+      });
+      _showOrderSuccessSheet(codOrder);
+      return;
+    }
+
+    // If 409 because payment already captured concurrently, refresh and confirm PAID
+    final refreshed = await state.apiClient.getOrderDetails(pending.id);
+    if (!mounted) return;
+    setState(() => _isSwitchingToCod = false);
+
+    if (refreshed.isSuccess && refreshed.data != null && refreshed.data!.paymentStatus == 'PAID') {
+      state.upsertOrder(refreshed.data!);
+      state.clearCart();
+      setState(() {
+        _pendingOnlineOrder = null;
+        _pendingStatusNote = null;
+      });
+      _showOrderSuccessSheet(refreshed.data!);
+      return;
+    }
+
+    setState(() {
+      _errorMessage = res.errorMessage ?? 'Unable to switch order to COD';
+    });
   }
 
   void _showOrderSuccessSheet(dynamic order) {
@@ -737,6 +763,77 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
             ),
 
+            if (_pendingOnlineOrder != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.amber.shade300),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.pending_actions, color: Colors.amber.shade900, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isHi
+                                ? 'ऑर्डर सुरक्षित है • भुगतान स्थिति: ${_pendingOnlineOrder!.paymentStatus}'
+                                : 'Order Preserved • Payment Status: ${_pendingOnlineOrder!.paymentStatus}',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Colors.amber.shade900),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_pendingStatusNote != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        _pendingStatusNote!,
+                        style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _isCheckingStatus ? null : _refreshPendingPaymentStatus,
+                            child: Text(
+                              _isCheckingStatus
+                                  ? (isHi ? 'जांच...' : 'Checking...')
+                                  : (isHi ? 'स्थिति जांचें' : 'Verify Status'),
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: GBColors.primary,
+                              side: const BorderSide(color: GBColors.primary),
+                            ),
+                            onPressed: _isSwitchingToCod ? null : _switchPendingOrderToCod,
+                            child: Text(
+                              _isSwitchingToCod
+                                  ? (isHi ? 'बदल रहा...' : 'Switching...')
+                                  : (isHi ? 'COD में बदलें' : 'Switch to COD'),
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             if (_errorMessage != null) ...[
               const SizedBox(height: 12),
               Text(
@@ -749,7 +846,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
             GBPrimaryButton(
               label: _isOnlinePayment
-                  ? (isHi ? 'अभी भुगतान करें (₹${state.cartTotal.toStringAsFixed(0)})' : 'Pay Now (₹${state.cartTotal.toStringAsFixed(0)})')
+                  ? (_pendingOnlineOrder != null
+                      ? (isHi
+                          ? 'UPI भुगतान पुनः प्रयास करें (₹${state.cartTotal.toStringAsFixed(0)})'
+                          : 'Retry UPI Payment (₹${state.cartTotal.toStringAsFixed(0)})')
+                      : (isHi
+                          ? 'अभी भुगतान करें (₹${state.cartTotal.toStringAsFixed(0)})'
+                          : 'Pay Now (₹${state.cartTotal.toStringAsFixed(0)})'))
                   : (isHi ? 'ऑर्डर दर्ज करें (COD)' : 'Place Order (COD)'),
               isLoading: _isSubmitting,
               onPressed: _handlePlaceOrder,

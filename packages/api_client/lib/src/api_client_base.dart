@@ -1088,6 +1088,22 @@ class GBApiClient {
     }
   }
 
+  Future<ApiResponse<Map<String, dynamic>>> getUpiStatus(String orderId) async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.upiStatus(orderId)}'), headers: _headers())
+          .timeout(const Duration(seconds: 8));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   // --- Switch Online Order to Cash on Delivery (COD) ---
   Future<ApiResponse<Map<String, dynamic>>> switchToCod(String orderId) async {
     try {

@@ -1,4 +1,6 @@
 import time
+import hmac
+import hashlib
 import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
@@ -144,15 +146,29 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         online_order_id = online_order_data["id"]
         online_otp = online_order_data["delivery_otp"]
 
-        # Customer simulates native UPI Intent checkout and submits UTR
+        # Customer creates Razorpay order & verifies payment signature via FastAPI
+        rzp_create_res = await client.post(
+            "/api/v1/payments/razorpay/order",
+            headers=customer_headers,
+            json={"order_id": online_order_id}
+        )
+        assert rzp_create_res.status_code == 200
+        rzp_oid = rzp_create_res.json()["razorpay_order_id"]
+        rzp_pid = f"pay_rzp_{suffix}"
+        rzp_sig = hmac.new(
+            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
+            f"{rzp_oid}|{rzp_pid}".encode("utf-8"),
+            hashlib.sha256
+        ).hexdigest()
+
         pay_verify_res = await client.post(
-            "/api/v1/payments/verify-upi",
+            "/api/v1/payments/razorpay/verify",
             headers=customer_headers,
             json={
                 "order_id": online_order_id,
-                "utr_number": f"UPI{suffix}123456",
-                "upi_app": "google_pay",
-                "amount": online_order_data["total_amount"]
+                "razorpay_order_id": rzp_oid,
+                "razorpay_payment_id": rzp_pid,
+                "razorpay_signature": rzp_sig
             }
         )
         assert pay_verify_res.status_code == 200
@@ -183,13 +199,18 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         assert deliv_res_a.status_code == 200
 
         # Check vendor finances:
-        # Vendor price = ₹48 * 2 = ₹96.00 eligible earnings
+        # Gross vendor price = ₹48 * 2 = ₹96.00
+        # Paid Razorpay online order deducts 2% (₹1.92) + 18% GST on 2% (₹0.35) = ₹2.27
+        # Net eligible earnings = ₹96.00 - ₹2.27 = ₹93.73
         v_fin_a = await client.get("/api/v1/vendor/finances", headers=vendor_headers)
         assert v_fin_a.status_code == 200
         v_data_a = v_fin_a.json()
-        assert v_data_a["total_eligible_earnings"] == 96.0
+        assert v_data_a["gross_sales"] == 96.0
+        assert v_data_a["online_processing_deduction"] == 1.92
+        assert v_data_a["online_processing_gst"] == 0.35
+        assert v_data_a["total_eligible_earnings"] == 93.73
         assert v_data_a["total_paid"] == 0.0
-        assert v_data_a["unpaid_balance"] == 96.0
+        assert v_data_a["unpaid_balance"] == 93.73
         assert v_data_a["payout_status"] == "UNPAID" # NOT automatically marked settled!
 
         # Check runner finances:
@@ -253,11 +274,14 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         assert r_data_b["cash_collected_to_remit"] > 0
         cod_held = r_data_b["cash_collected_to_remit"]
 
-        # Vendor earnings must increase by 1 * ₹48 = ₹48 (Total = ₹96 + ₹48 = ₹144)
+        # Vendor earnings must increase by full 1 * ₹48 = ₹48 with ₹0 deduction on COD (Total = ₹93.73 + ₹48 = ₹141.73)
         v_fin_b = await client.get("/api/v1/vendor/finances", headers=vendor_headers)
         assert v_fin_b.status_code == 200
-        assert v_fin_b.json()["total_eligible_earnings"] == 144.0
-        assert v_fin_b.json()["unpaid_balance"] == 144.0
+        assert v_fin_b.json()["gross_sales"] == 144.0
+        assert v_fin_b.json()["online_processing_deduction"] == 1.92
+        assert v_fin_b.json()["online_processing_gst"] == 0.35
+        assert v_fin_b.json()["total_eligible_earnings"] == 141.73
+        assert v_fin_b.json()["unpaid_balance"] == 141.73
 
         # Super Admin COD Reconciliation view
         cod_admin_res = await client.get("/api/v1/admin/settlements/cod", headers=admin_headers)
@@ -268,7 +292,7 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         # =====================================================================
         # SCENARIO C: Manual Vendor Payout (Partial Disbursement & Ledger Record)
         # =====================================================================
-        # Vendor unpaid balance is ₹144.00. Admin pays partial ₹100.00 via Bank Transfer (NEFT)
+        # Vendor unpaid balance is ₹141.73. Admin pays partial ₹100.00 via Bank Transfer (NEFT)
         utr_v1 = f"NEFT_V_{suffix}_001"
         payout_v1_res = await client.post(
             "/api/v1/admin/settlements/record-payout",
@@ -287,16 +311,16 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         assert pv1_data["success"] is True
         assert pv1_data["amount_paid"] == 100.0
         assert pv1_data["total_paid_to_date"] == 100.0
-        assert pv1_data["remaining_unpaid_balance"] == 44.0
+        assert pv1_data["remaining_unpaid_balance"] == 41.73
         assert pv1_data["payout_status"] == "PARTIALLY_PAID"
 
         # Check vendor finances view:
         v_fin_c = await client.get("/api/v1/vendor/finances", headers=vendor_headers)
         assert v_fin_c.status_code == 200
         v_data_c = v_fin_c.json()
-        assert v_data_c["total_eligible_earnings"] == 144.0
+        assert v_data_c["total_eligible_earnings"] == 141.73
         assert v_data_c["total_paid"] == 100.0
-        assert v_data_c["unpaid_balance"] == 44.0
+        assert v_data_c["unpaid_balance"] == 41.73
         assert v_data_c["payout_status"] == "PARTIALLY_PAID"
         assert len(v_data_c["payout_history"]) == 1
         assert v_data_c["payout_history"][0]["transaction_reference"] == utr_v1
@@ -351,7 +375,7 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         # =====================================================================
         # SCENARIO E: Multiple Disbursements & Partials (Chronological Ledger)
         # =====================================================================
-        # Pay the remaining ₹44.00 to vendor
+        # Pay the remaining ₹41.73 to vendor
         utr_v2 = f"UPI_V_{suffix}_002"
         payout_v2_res = await client.post(
             "/api/v1/admin/settlements/record-payout",
@@ -359,7 +383,7 @@ async def test_complete_manual_payment_and_settlement_scenarios():
             json={
                 "partner_type": "vendor",
                 "partner_id": store_id,
-                "amount": 44.0,
+                "amount": 41.73,
                 "payment_method": "UPI",
                 "transaction_reference": utr_v2,
                 "notes": "Final settlement clearing remaining balance"
@@ -367,7 +391,7 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         )
         assert payout_v2_res.status_code == 200
         pv2_data = payout_v2_res.json()
-        assert pv2_data["total_paid_to_date"] == 144.0
+        assert pv2_data["total_paid_to_date"] == 141.73
         assert pv2_data["remaining_unpaid_balance"] == 0.0
         assert pv2_data["payout_status"] == "FULLY_PAID"
 
@@ -392,8 +416,11 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         admin_sett = admin_sett_res.json()
 
         admin_vendor = next(v for v in admin_sett["vendor_settlements"] if v["store_id"] == store_id)
-        assert admin_vendor["total_eligible_earnings"] == 144.0
-        assert admin_vendor["total_paid"] == 144.0
+        assert admin_vendor["gross_sales"] == 144.0
+        assert admin_vendor["online_processing_deduction"] == 1.92
+        assert admin_vendor["online_processing_gst"] == 0.35
+        assert admin_vendor["total_eligible_earnings"] == 141.73
+        assert admin_vendor["total_paid"] == 141.73
         assert admin_vendor["unpaid_balance"] == 0.0
         assert admin_vendor["payout_status"] == "FULLY_PAID"
 
@@ -472,10 +499,15 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         )
         assert non_existent_res.status_code == 404
 
-        # 5. Verify Zero automatic split & Zero 2% deduction
-        assert admin_sett["total_online_gateway_fee"] == 0.0
-        # Vendor received exactly 100% of vendor_price (₹48 * 3 = ₹144.00)
-        assert admin_vendor["total_eligible_earnings"] == 144.0
+        # 5. Verify Zero automatic split & 2% + 18% GST online vendor deduction (COD remains ₹0 deduction)
+        assert admin_sett["total_online_gateway_fee"] >= 2.27
+        assert admin_sett["vendor_processing_deduction_total"] >= 1.92
+        assert admin_sett["vendor_processing_gst_total"] >= 0.35
+        assert admin_vendor["online_processing_deduction"] == 1.92
+        assert admin_vendor["online_processing_gst"] == 0.35
+        assert admin_vendor["total_deductions"] == 2.27
+        # Vendor received net earnings after 2% + 18% GST on online order (₹93.73) + 100% on COD order (₹48.00) = ₹141.73
+        assert admin_vendor["total_eligible_earnings"] == 141.73
         assert admin_vendor["platform_commission"] == 0.0
 
         # 6. Fallback: Switch unconfirmed Online order to COD

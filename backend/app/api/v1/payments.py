@@ -25,6 +25,7 @@ from app.services.pricing_service import (
     calculate_runner_payout,
     calculate_platform_delivery_share,
     is_distance_deliverable,
+    apply_vendor_online_deduction,
 )
 from datetime import datetime, timezone
 
@@ -91,14 +92,36 @@ class ConfirmUpiPaymentRequest(BaseModel):
 
 def is_razorpay_configured() -> bool:
     """
-    Checks if active, genuine Razorpay merchant credentials are configured.
-    Returns False for default placeholder/dummy values.
+    Checks if active, genuine Razorpay merchant credentials are configured via environment variables.
+    Returns False for empty or template/placeholder values.
     """
     key_id = (settings.RESOLVED_RAZORPAY_KEY_ID or "").strip()
     key_secret = (settings.RESOLVED_RAZORPAY_KEY_SECRET or "").strip()
     if not key_id or not key_secret:
         return False
-    if "GaonBazaarVillage" in key_id or "placeholder" in key_id.lower() or "test_secret_GaonBazaar" in key_secret:
+    if not (key_id.startswith("rzp_live_") or key_id.startswith("rzp_test_")):
+        return False
+    lower_id = key_id.lower()
+    lower_sec = key_secret.lower()
+    if (
+        "gaonbazaarvillage" in lower_id
+        or "your_key" in lower_id
+        or "placeholder" in lower_id
+        or "test_secret_gaonbazaar" in lower_sec
+        or "your_razorpay" in lower_sec
+        or "placeholder" in lower_sec
+    ):
+        return False
+    return True
+
+
+def is_razorpay_webhook_configured() -> bool:
+    """Checks if a genuine Razorpay webhook secret is configured."""
+    sec = (settings.RESOLVED_RAZORPAY_WEBHOOK_SECRET or "").strip()
+    if not sec:
+        return False
+    lower_sec = sec.lower()
+    if "webhook_secret_gaonbazaar" in lower_sec or "your_razorpay" in lower_sec or "placeholder" in lower_sec:
         return False
     return True
 
@@ -106,17 +129,22 @@ def is_razorpay_configured() -> bool:
 async def get_payment_gateway_status():
     """
     Status endpoint for frontend payment gateway availability check.
+    Exposes gateway availability and public Key ID only (never secrets or hardcoded VPA bypasses).
     """
     configured = is_razorpay_configured()
+    mode = settings.RAZORPAY_MODE
     return {
         "online_enabled": configured,
         "cod_enabled": True,
         "default_method": "COD",
+        "mode": mode,
+        "is_live_mode": mode == "live",
+        "webhook_configured": is_razorpay_webhook_configured(),
         "key_id": settings.RESOLVED_RAZORPAY_KEY_ID if configured else None,
-        "merchant_upi_id": settings.MERCHANT_UPI_ID,
+        "merchant_upi_id": None,
         "merchant_name": settings.MERCHANT_NAME,
         "message": (
-            "Online payment gateway active"
+            f"Online payment gateway active ({mode} mode)"
             if configured
             else "Online payments unconfigured. Cash on Delivery (COD) is 100% operational."
         )
@@ -124,11 +152,14 @@ async def get_payment_gateway_status():
 
 @router.get("/merchant-config")
 async def get_merchant_config():
-    """Returns confirmed approved merchant UPI configuration for native app intents."""
+    """Returns confirmed merchant display configuration (direct unverified UPI VPAs removed)."""
+    configured = is_razorpay_configured()
     return {
-        "merchant_upi_id": settings.MERCHANT_UPI_ID,
+        "merchant_upi_id": None,
         "merchant_name": settings.MERCHANT_NAME,
-        "online_enabled": is_razorpay_configured(),
+        "online_enabled": configured,
+        "mode": settings.RAZORPAY_MODE,
+        "webhook_configured": is_razorpay_webhook_configured(),
         "cod_enabled": True
     }
 
@@ -159,16 +190,27 @@ async def get_payment_gateway_diagnostic(
     key_secret = settings.RESOLVED_RAZORPAY_KEY_SECRET
     has_key_id = bool(key_id)
     has_key_secret = bool(key_secret)
-    is_placeholder = "GaonBazaarVillage" in key_id or "placeholder" in key_id.lower() or "test_secret_GaonBazaar" in key_secret
-    
-    prefix = key_id[:8] if len(key_id) >= 8 else "too_short"
+    configured = is_razorpay_configured()
+    is_placeholder = (has_key_id or has_key_secret) and not configured
+
+    prefix = key_id[:8] if len(key_id) >= 8 else ("unconfigured" if not key_id else "too_short")
     gateway_handshake = "untested"
-    if has_key_id and has_key_secret and not is_placeholder:
+    settlements_api_status = "untested"
+    if configured:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get("https://api.razorpay.com/v1/orders", auth=(key_id, key_secret), params={"count": 1})
                 if res.status_code == 200:
                     gateway_handshake = "authenticated_200"
+                    try:
+                        s_res = await client.get("https://api.razorpay.com/v1/settlements", auth=(key_id, key_secret), params={"count": 1})
+                        if s_res.status_code == 200:
+                            s_items = s_res.json().get("items") or []
+                            settlements_api_status = f"accessible_count_{len(s_items)}"
+                        else:
+                            settlements_api_status = f"status_{s_res.status_code}"
+                    except Exception as se:
+                        settlements_api_status = f"error_{type(se).__name__}"
                 elif res.status_code == 401:
                     gateway_handshake = "auth_failed_401"
                 else:
@@ -180,12 +222,14 @@ async def get_payment_gateway_diagnostic(
         "has_key_id": has_key_id,
         "key_prefix": prefix,
         "key_id_length": len(key_id),
+        "mode": settings.RAZORPAY_MODE,
         "has_key_secret": has_key_secret,
         "key_secret_length": len(key_secret),
-        "has_webhook_secret": bool(settings.RESOLVED_RAZORPAY_WEBHOOK_SECRET),
+        "has_webhook_secret": is_razorpay_webhook_configured(),
         "is_placeholder": is_placeholder,
-        "configured": is_razorpay_configured(),
-        "gateway_handshake": gateway_handshake
+        "configured": configured,
+        "gateway_handshake": gateway_handshake,
+        "settlements_api_status": settlements_api_status,
     }
 
 @router.post("/create-order", response_model=RazorpayOrderResponse)
@@ -222,6 +266,9 @@ async def create_razorpay_order(
     if order.payment_status == "PAID":
         raise HTTPException(status_code=400, detail="Order is already paid")
 
+    if order.status in ["CANCELLED", "DELIVERED"]:
+        raise HTTPException(status_code=400, detail=f"Cannot create payment for {order.status.lower()} order")
+
     # Geofence check & Order Total Recalculation (Part 1 & Part 3)
     store_lat = order.store.latitude if order.store else None
     store_lon = order.store.longitude if order.store else None
@@ -248,33 +295,66 @@ async def create_razorpay_order(
         order.platform_delivery_share = calculate_platform_delivery_share(dist_km)
 
     amount_paise = int(round(order.total_amount * 100))
+    if amount_paise <= 0:
+        raise HTTPException(status_code=400, detail="Invalid order amount for online payment")
+
+    # Prevent duplicate charge if a prior pending payment order already captured via Razorpay
+    if order.payment_order_id and razorpay:
+        try:
+            client = get_razorpay_client()
+            existing_payments = client.order.payments(order.payment_order_id) or {}
+            items_list = existing_payments.get("items") if isinstance(existing_payments, dict) else []
+            for p_ent in (items_list or []):
+                if p_ent.get("status") == "captured" and int(p_ent.get("amount") or 0) == amount_paise and (p_ent.get("currency") or "INR") == "INR":
+                    now = datetime.now(timezone.utc)
+                    order.payment_status = "PAID"
+                    order.payment_method = "ONLINE"
+                    order.collection_mode = "RAZORPAY"
+                    order.transaction_id = p_ent.get("id")
+                    if order.status == "PLACED":
+                        order.status = "CONFIRMED"
+                    apply_vendor_online_deduction(order, razorpay_fee_paise=p_ent.get("fee"), razorpay_tax_paise=p_ent.get("tax"))
+                    db.add(OrderTimeline(
+                        order_id=order.id,
+                        status=order.status,
+                        title="ऑनलाइन भुगतान पुष्ट (Payment Reconciled from Razorpay)",
+                        description=f"Existing captured Razorpay Payment ID: {p_ent.get('id')}",
+                        timestamp=now,
+                    ))
+                    await db.commit()
+                    raise HTTPException(status_code=400, detail="Order is already paid")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
     rzp_order_id = None
+    order_payload = {
+        "amount": amount_paise,
+        "currency": "INR",
+        "receipt": f"rcpt_{order.id[:8]}",
+        "payment_capture": 1,
+        "notes": {"order_id": order.id},
+    }
 
     if razorpay:
         try:
             client = get_razorpay_client()
-            rzp_order = client.order.create({
-                "amount": amount_paise,
-                "currency": "INR",
-                "receipt": f"rcpt_{order.id[:8]}",
-                "notes": {"order_id": order.id}
-            })
+            rzp_order = client.order.create(order_payload)
             rzp_order_id = rzp_order.get("id")
         except Exception as e:
-            logger.warning(f"Razorpay SDK order create fallback to direct HTTP: {e}")
-
-    if not rzp_order_id:
+            logger.warning(f"Razorpay SDK order create error: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Payment gateway communication failed. Please choose Cash on Delivery (COD)."
+            )
+    else:
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.post(
                     "https://api.razorpay.com/v1/orders",
                     auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                    json={
-                        "amount": amount_paise,
-                        "currency": "INR",
-                        "receipt": f"rcpt_{order.id[:8]}",
-                        "notes": {"order_id": order.id}
-                    }
+                    json=order_payload,
                 )
                 if resp.status_code != 200:
                     raise HTTPException(
@@ -291,6 +371,10 @@ async def create_razorpay_order(
 
     order.payment_order_id = rzp_order_id
     order.payment_method = "ONLINE"
+    order.collection_mode = "RAZORPAY"
+    if order.payment_status == "FAILED":
+        order.payment_status = "PENDING"
+    order.transaction_id = None
     await db.commit()
 
     return RazorpayOrderResponse(
@@ -300,9 +384,109 @@ async def create_razorpay_order(
         amount=amount_paise,
         currency="INR",
         key_id=settings.RESOLVED_RAZORPAY_KEY_ID,
-        name="GaonBazaar Village",
+        name="Apna GaonBazaar",
         description=f"Order #{order.id[:8]} payment"
     )
+
+async def _fetch_and_validate_razorpay_payment(
+    razorpay_payment_id: str,
+    expected_order_id: str,
+    expected_amount_paise: int,
+) -> dict:
+    """
+    Server-side verification against Razorpay Payments API.
+    Ensures the payment exists, belongs to expected_order_id, is INR, matches expected_amount_paise,
+    captures if currently 'authorized', and rejects non-captured payments.
+    Returns fee/tax paise tuple dict from Razorpay entity.
+    """
+    if not is_razorpay_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Razorpay credentials are not configured cleanly for server-side verification."
+        )
+
+    fetched = None
+    if razorpay:
+        try:
+            client = get_razorpay_client()
+            fetched = client.payment.fetch(razorpay_payment_id)
+            if isinstance(fetched, dict) and fetched.get("status") == "authorized":
+                fetched = client.payment.capture(
+                    razorpay_payment_id,
+                    expected_amount_paise,
+                    {"currency": "INR"}
+                )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Razorpay SDK server-side payment fetch failed: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unable to verify payment status with Razorpay gateway."
+            )
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(
+                    f"https://api.razorpay.com/v1/payments/{razorpay_payment_id}",
+                    auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                )
+                if resp.status_code != 200:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Unable to verify payment status with Razorpay gateway."
+                    )
+                fetched = resp.json()
+                if fetched.get("status") == "authorized":
+                    cap_res = await client.post(
+                        f"https://api.razorpay.com/v1/payments/{razorpay_payment_id}/capture",
+                        auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                        json={"amount": expected_amount_paise, "currency": "INR"},
+                    )
+                    if cap_res.status_code not in (200, 201):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Authorized payment could not be captured on Razorpay."
+                        )
+                    fetched = cap_res.json()
+        except HTTPException:
+            raise
+        except httpx.RequestError:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Razorpay server verification timed out."
+            )
+
+    if not isinstance(fetched, dict):
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Invalid gateway response")
+
+    rzp_ord = fetched.get("order_id")
+    if rzp_ord and rzp_ord != expected_order_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gateway order_id mismatch")
+
+    currency = fetched.get("currency") or "INR"
+    if currency != "INR":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid payment currency: {currency}")
+
+    paid_paise = fetched.get("amount")
+    if paid_paise is not None and int(paid_paise) != expected_amount_paise:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Payment amount mismatch: expected {expected_amount_paise} paise, got {paid_paise} paise"
+        )
+
+    p_status = (fetched.get("status") or "").lower()
+    if p_status != "captured":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Payment not captured on Razorpay (status: {p_status or 'unknown'})"
+        )
+
+    return {
+        "fee_paise": fetched.get("fee"),
+        "tax_paise": fetched.get("tax"),
+    }
+
 
 @router.post("/verify", response_model=RazorpayVerifyResponse)
 @router.post("/razorpay/verify", response_model=RazorpayVerifyResponse)
@@ -312,12 +496,15 @@ async def verify_razorpay_payment(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Verifies the Razorpay payment signature via strict HMAC-SHA256.
-    Transitions order payment status to PAID and status to CONFIRMED.
-    Mock signatures and bypasses (test_sig) are strictly forbidden.
-    Enforces user authorization (IDOR prevention), order state checks, and idempotency.
+    Verifies Razorpay payment signature (HMAC-SHA256) AND validates capture status,
+    currency, and amount directly via Razorpay server-side Payments API.
+    Applies the 2% + 18% GST vendor processing deduction on newly settled online orders.
     """
-    res = await db.execute(select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id)))
+    res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where((Order.id == data.order_id) | (Order.order_id == data.order_id))
+    )
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -354,15 +541,21 @@ async def verify_razorpay_payment(
             payment_id=order.transaction_id or data.razorpay_payment_id
         )
 
-    # 4. Consistency: If order was bound to a specific razorpay order id, verify match
+    # 5. Consistency: If order was bound to a specific razorpay order id, verify match
     if order.payment_order_id and order.payment_order_id != data.razorpay_order_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mismatched Razorpay order ID"
         )
 
-    # Strict HMAC-SHA256 signature verification
+    # 6. Strict HMAC-SHA256 signature verification
     sig_verified = False
+    secret = settings.RESOLVED_RAZORPAY_KEY_SECRET
+    if not secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Razorpay API secret not configured"
+        )
     if razorpay:
         try:
             client = get_razorpay_client()
@@ -378,17 +571,12 @@ async def verify_razorpay_payment(
     if not sig_verified:
         msg = f"{data.razorpay_order_id}|{data.razorpay_payment_id}"
         expected_sig = hmac.new(
-            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
-            msg.encode("utf-8"),
-            hashlib.sha256
-        ).hexdigest()
-        expected_sig_alt = hmac.new(
-            settings.RAZORPAY_KEY_SECRET.encode("utf-8"),
+            secret.encode("utf-8"),
             msg.encode("utf-8"),
             hashlib.sha256
         ).hexdigest()
 
-        if hmac.compare_digest(expected_sig, data.razorpay_signature) or hmac.compare_digest(expected_sig_alt, data.razorpay_signature):
+        if hmac.compare_digest(expected_sig, data.razorpay_signature):
             sig_verified = True
 
     if not sig_verified:
@@ -397,12 +585,27 @@ async def verify_razorpay_payment(
             detail="Invalid Razorpay payment signature"
         )
 
+    # 7. Server-side gateway capture/amount/currency validation + extract actual Razorpay fee & tax
+    expected_paise = int(round(order.total_amount * 100))
+    gateway_meta = await _fetch_and_validate_razorpay_payment(
+        razorpay_payment_id=data.razorpay_payment_id,
+        expected_order_id=data.razorpay_order_id,
+        expected_amount_paise=expected_paise,
+    )
+
     now = datetime.now(timezone.utc)
     order.payment_status = "PAID"
-    order.status = "CONFIRMED"
+    if order.status == "PLACED":
+        order.status = "CONFIRMED"
     order.payment_method = "ONLINE"
+    order.collection_mode = "RAZORPAY"
     order.payment_order_id = data.razorpay_order_id
     order.transaction_id = data.razorpay_payment_id
+    apply_vendor_online_deduction(
+        order,
+        razorpay_fee_paise=gateway_meta.get("fee_paise"),
+        razorpay_tax_paise=gateway_meta.get("tax_paise"),
+    )
 
     timeline_entry = OrderTimeline(
         order_id=order.id,
@@ -427,11 +630,9 @@ async def verify_upi_payment(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Direct Native UPI Intent & Dynamic QR Verification Endpoint.
-    Requires genuine authentication & authorization.
-    Validates UTR / Bank Reference.
-    Never marks an order PAID based only on customer-submitted UTR;
-    marks PENDING_VERIFICATION while awaiting merchant bank/admin settlement.
+    Deprecated direct-VPA / UTR submission endpoint.
+    Direct UPI / UTR flows bypassing Razorpay verification are disabled.
+    Online payments must be verified via Razorpay Checkout signatures & webhooks.
     """
     user_id = payload.get("sub")
     role = payload.get("role")
@@ -443,101 +644,22 @@ async def verify_upi_payment(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    # Authorization: Customer must own the order, or must be an admin/hub manager
     if order.customer_id != user_id and role not in ["admin", "super_admin", "hub_manager"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to submit payment for this order"
+            detail="Not authorized to access payment for this order"
         )
 
-    if order.status == "CANCELLED":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot pay for a cancelled order"
-        )
-
-    # Duplicate collection prevention: Block online verification if switched to COD
     if order.payment_method == "COD":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Order has been switched to Cash on Delivery (COD). Online payment verification is void."
         )
 
-    # Idempotent response if already verified & confirmed by admin/bank
-    if order.payment_status == "PAID":
-        return UpiVerifyResponse(
-            status="SUCCESS",
-            order_id=order.id,
-            utr_number=order.transaction_id,
-            payment_status="PAID",
-            message="Payment already verified and confirmed against merchant account"
-        )
-
-    now = datetime.now(timezone.utc)
-    utr_clean = (data.utr_number or "").strip().upper()
-
-    if utr_clean:
-        # Standard Indian Bank UTR / Ref Number: 8-30 alphanumeric characters
-        clean_code = re.sub(r"[^A-Z0-9]", "", utr_clean)
-        if len(clean_code) < 8 or len(clean_code) > 30:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid UTR / Transaction reference format. Standard UPI UTR is 12 digits/alphanumeric."
-            )
-
-        # Validate amount match if provided
-        if data.amount is not None and abs(data.amount - order.total_amount) > 1.0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Amount mismatch: Order total is ₹{order.total_amount:.2f}, submitted ₹{data.amount:.2f}"
-            )
-
-        # Record UTR reference. Strictly set PENDING_VERIFICATION (Never mark PAID without merchant confirmation)
-        order.payment_status = "PENDING_VERIFICATION"
-        order.payment_method = "UPI"
-        order.transaction_id = clean_code
-        order.collection_mode = "DIRECT_UPI"
-
-        timeline_entry = OrderTimeline(
-            order_id=order.id,
-            status=order.status,
-            title="UPI संदर्भ दर्ज किया गया (UPI Reference Submitted)",
-            description=f"App: {data.upi_app or 'UPI'}, UTR / Ref: {clean_code}, Amount: ₹{order.total_amount:.2f} — बैंक सत्यापन प्रक्रियाधीन (Pending Bank Settlement)",
-            timestamp=now
-        )
-        db.add(timeline_entry)
-        await db.commit()
-
-        return UpiVerifyResponse(
-            status="PENDING_VERIFICATION",
-            order_id=order.id,
-            utr_number=clean_code,
-            payment_status="PENDING_VERIFICATION",
-            message="UPI reference recorded. Payment status is pending bank settlement verification."
-        )
-    else:
-        # Intent triggered without UTR yet: mark as PENDING_VERIFICATION
-        order.payment_status = "PENDING_VERIFICATION"
-        order.payment_method = "UPI"
-        order.collection_mode = "DIRECT_UPI"
-
-        timeline_entry = OrderTimeline(
-            order_id=order.id,
-            status=order.status,
-            title="UPI भुगतान प्रक्रियाधीन (UPI Intent Initiated)",
-            description=f"App: {data.upi_app or 'UPI'}, Awaiting customer completion & bank confirmation",
-            timestamp=now
-        )
-        db.add(timeline_entry)
-        await db.commit()
-
-        return UpiVerifyResponse(
-            status="PENDING_VERIFICATION",
-            order_id=order.id,
-            utr_number=None,
-            payment_status="PENDING_VERIFICATION",
-            message="UPI intent triggered. Status is pending bank confirmation or manual UTR entry."
-        )
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Direct VPA/UTR payment flow bypassing Razorpay is disabled. Complete online payment through Razorpay UPI Checkout."
+    )
 
 @router.post("/confirm-upi", response_model=UpiVerifyResponse)
 async def confirm_upi_payment_admin(
@@ -669,7 +791,7 @@ async def razorpay_webhook(
         event = payload_data.get("event")
         now = datetime.now(timezone.utc)
 
-        if event in ("payment.captured", "order.paid"):
+        if event in ("payment.authorized", "payment.captured", "order.paid"):
             payment_entity = payload_data.get("payload", {}).get("payment", {}).get("entity", {})
             rzp_order_id = payment_entity.get("order_id")
             rzp_payment_id = payment_entity.get("id")
@@ -681,21 +803,85 @@ async def razorpay_webhook(
 
             order = None
             if rzp_order_id:
-                res = await db.execute(select(Order).where(Order.payment_order_id == rzp_order_id))
+                res = await db.execute(
+                    select(Order).options(selectinload(Order.items)).where(Order.payment_order_id == rzp_order_id)
+                )
                 order = res.scalars().first()
             if not order and payment_entity.get("notes", {}).get("order_id"):
-                res = await db.execute(select(Order).where(Order.id == payment_entity["notes"]["order_id"]))
+                res = await db.execute(
+                    select(Order).options(selectinload(Order.items)).where(Order.id == payment_entity["notes"]["order_id"])
+                )
                 order = res.scalars().first()
 
             if order:
                 expected_paise = int(round(order.total_amount * 100))
-                if amount and amount != expected_paise:
+                if amount is not None and int(amount) != expected_paise:
                     logger.warning(f"Webhook amount discrepancy: received {amount} paise, expected {expected_paise} paise")
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Webhook amount mismatch: expected {expected_paise} paise, received {amount} paise"
+                    )
+
+                # If order was already switched to COD, do not overwrite COD collection mode blindly
+                if order.payment_method == "COD" and order.payment_order_id != rzp_order_id:
+                    db.add(OrderTimeline(
+                        order_id=order.id,
+                        status=order.status,
+                        title="विलंबित ऑनलाइन भुगतान चेतावनी (Superseded Online Payment Notice)",
+                        description=f"Webhook received {rzp_payment_id} for superseded Razorpay order {rzp_order_id} after COD switch; review for refund if debited.",
+                        timestamp=now
+                    ))
+                    await db.commit()
+                    return {"status": "ignored_cod_switched"}
+
+                # Capture payment.authorized before marking PAID
+                fee_paise = payment_entity.get("fee")
+                tax_paise = payment_entity.get("tax")
+                if event == "payment.authorized":
+                    cap_meta = await _fetch_and_validate_razorpay_payment(
+                        razorpay_payment_id=rzp_payment_id,
+                        expected_order_id=rzp_order_id or order.payment_order_id or "",
+                        expected_amount_paise=expected_paise,
+                    )
+                    if cap_meta.get("fee_paise") is not None:
+                        fee_paise = cap_meta.get("fee_paise")
+                    if cap_meta.get("tax_paise") is not None:
+                        tax_paise = cap_meta.get("tax_paise")
+
+                # Idempotency & duplicate payment guard
+                if order.payment_status == "PAID":
+                    if order.transaction_id == rzp_payment_id:
+                        if fee_paise is not None and order.razorpay_gateway_fee_actual is None:
+                            order.razorpay_gateway_fee_actual = round(float(fee_paise) / 100.0, 2)
+                        if tax_paise is not None and order.razorpay_gateway_tax_actual is None:
+                            order.razorpay_gateway_tax_actual = round(float(tax_paise) / 100.0, 2)
+                            await db.commit()
+                        elif fee_paise is not None:
+                            await db.commit()
+                    elif rzp_payment_id and order.transaction_id != rzp_payment_id:
+                        db.add(OrderTimeline(
+                            order_id=order.id,
+                            status=order.status,
+                            title="डुप्लीकेट भुगतान चेतावनी (Duplicate Payment Alert)",
+                            description=f"Ignored duplicate Razorpay capture {rzp_payment_id}; order already paid via {order.transaction_id}.",
+                            timestamp=now
+                        ))
+                        await db.commit()
+                    return {"status": "ok"}
 
                 order.payment_status = "PAID"
-                order.status = "CONFIRMED"
+                if order.status == "PLACED":
+                    order.status = "CONFIRMED"
                 order.transaction_id = rzp_payment_id
+                if rzp_order_id:
+                    order.payment_order_id = rzp_order_id
                 order.payment_method = "ONLINE"
+                order.collection_mode = "RAZORPAY"
+                apply_vendor_online_deduction(
+                    order,
+                    razorpay_fee_paise=fee_paise,
+                    razorpay_tax_paise=tax_paise,
+                )
                 db.add(OrderTimeline(
                     order_id=order.id,
                     status=order.status,
@@ -717,7 +903,7 @@ async def razorpay_webhook(
                 res = await db.execute(select(Order).where(Order.id == payment_entity["notes"]["order_id"]))
                 order = res.scalars().first()
 
-            if order:
+            if order and order.payment_status != "PAID" and order.payment_method != "COD":
                 order.payment_status = "FAILED"
                 err_desc = payment_entity.get("error_description", "Payment transaction failed")
                 db.add(OrderTimeline(
