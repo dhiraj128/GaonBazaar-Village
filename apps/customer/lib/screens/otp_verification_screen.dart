@@ -171,13 +171,14 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                         border: Border.all(color: GBColors.primary.withOpacity(0.3)),
                       ),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
                           const Icon(Icons.science_outlined, size: 16, color: GBColors.primary),
                           const SizedBox(width: 8),
-                          Text(
-                            loc.isHindi ? 'स्टेजिंग टेस्ट ओटीपी: 123456 (टैप करें)' : 'Staging Test OTP: 123456 (Tap to fill)',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
+                          Expanded(
+                            child: Text(
+                              loc.isHindi ? 'स्टेजिंग टेस्ट ओटीपी: 123456 (टैप करें)' : 'Staging Test OTP: 123456 (Tap to fill)',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
+                            ),
                           ),
                         ],
                       ),
@@ -195,12 +196,15 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      _secondsRemaining > 0
-                          ? '${loc.tr('resend_in')} ${_secondsRemaining} ${loc.tr('seconds')}'
-                          : (loc.isHindi ? 'ओटीपी नहीं मिला?' : 'Didn\'t receive OTP?'),
-                      style: GBTypography.bodySmall(context),
+                    Expanded(
+                      child: Text(
+                        _secondsRemaining > 0
+                            ? '${loc.tr('resend_in')} ${_secondsRemaining} ${loc.tr('seconds')}'
+                            : (loc.isHindi ? 'ओटीपी नहीं मिला?' : 'Didn\'t receive OTP?'),
+                        style: GBTypography.bodySmall(context),
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     TextButton(
                       onPressed: _secondsRemaining == 0
                           ? () {

@@ -21,9 +21,10 @@ class GBPrimaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return ElevatedButton(
       onPressed: isLoading ? null : onPressed,
-      style: backgroundColor != null
-          ? ElevatedButton.styleFrom(backgroundColor: backgroundColor)
-          : null,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: backgroundColor,
+        minimumSize: const Size.fromHeight(48),
+      ),
       child: isLoading
           ? const SizedBox(
               height: 20,
@@ -38,9 +39,13 @@ class GBPrimaryButton extends StatelessWidget {
                   Icon(icon, size: 20),
                   const SizedBox(width: 8),
                 ],
-                Text(
-                  label,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ],
             ),
@@ -82,7 +87,14 @@ class GBOutlinedButton extends StatelessWidget {
             Icon(icon, size: 20),
             const SizedBox(width: 8),
           ],
-          Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            ),
+          ),
         ],
       ),
     );
@@ -147,18 +159,18 @@ class GBAddToCartButton extends StatelessWidget {
             onTap: onDecrement,
             borderRadius: const BorderRadius.horizontal(left: Radius.circular(8)),
             child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Icon(Icons.remove, size: 16, color: Colors.white),
+              padding: EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+              child: Icon(Icons.remove, size: 15, color: Colors.white),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 5),
             child: Text(
               '$quantity',
               style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w800,
-                fontSize: 14,
+                fontSize: 13,
               ),
             ),
           ),
@@ -166,8 +178,8 @@ class GBAddToCartButton extends StatelessWidget {
             onTap: onIncrement,
             borderRadius: const BorderRadius.horizontal(right: Radius.circular(8)),
             child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Icon(Icons.add, size: 16, color: Colors.white),
+              padding: EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+              child: Icon(Icons.add, size: 15, color: Colors.white),
             ),
           ),
         ],

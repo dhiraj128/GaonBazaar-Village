@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
@@ -37,6 +38,8 @@ class CustomerAppState extends ChangeNotifier {
   final Map<String, GBCartItem> _cartItems = {}; // productId -> GBCartItem
   String? currentCartStoreId;
   String? currentCartStoreName;
+  double? _cartStoreLat;
+  double? _cartStoreLng;
 
   // Orders
   List<GBOrder> myOrders = [];
@@ -55,14 +58,37 @@ class CustomerAppState extends ChangeNotifier {
 
   double get cartSubtotal =>
       _cartItems.values.fold(0.0, (sum, i) => sum + i.totalPrice);
+
+  double _haversineKm(double lat1, double lon1, double lat2, double lon2) {
+    const r = 6371.0;
+    final dLat = (lat2 - lat1) * math.pi / 180.0;
+    final dLon = (lon2 - lon1) * math.pi / 180.0;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1 * math.pi / 180.0) *
+            math.cos(lat2 * math.pi / 180.0) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
+
+  double get cartDistanceKm {
+    if (_cartStoreLat == null || _cartStoreLng == null) return 0.8;
+    return _haversineKm(
+      _cartStoreLat!,
+      _cartStoreLng!,
+      selectedAddress.latitude,
+      selectedAddress.longitude,
+    );
+  }
+
   double get cartDeliveryFee {
     if (_cartItems.isEmpty) return 0.0;
-    // Default pilot distance 0.8 km (Tier 1: 0-2 km is ₹15.0)
-    const dist = 0.8;
+    final dist = cartDistanceKm;
     if (dist <= 2.0) return 15.0;
     if (dist <= 4.0) return 20.0;
-    if (dist <= 5.0) return 25.0;
-    return 35.0;
+    if (dist <= 6.0) return 25.0;
+    if (dist <= 8.0) return 35.0;
+    return 40.0;
   }
   double get cartPlatformFee => _cartItems.isEmpty ? 0.0 : 3.0; // Strict ₹3 fee
   double get cartTotal =>
@@ -316,15 +342,28 @@ class CustomerAppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  void addToCart(GBProduct product, String storeName) {
+  void addToCart(
+    GBProduct product,
+    String storeName, {
+    double? storeLatitude,
+    double? storeLongitude,
+  }) {
+    if (!product.inStock || product.stockQuantity <= 0) return;
+
     if (currentCartStoreId != null && currentCartStoreId != product.storeId) {
       _cartItems.clear();
     }
     currentCartStoreId = product.storeId;
     currentCartStoreName = storeName;
+    if (storeLatitude != null && storeLongitude != null) {
+      _cartStoreLat = storeLatitude;
+      _cartStoreLng = storeLongitude;
+    }
 
     if (_cartItems.containsKey(product.id)) {
-      _cartItems[product.id]!.quantity += 1;
+      final item = _cartItems[product.id]!;
+      if (item.quantity >= product.stockQuantity) return;
+      item.quantity += 1;
     } else {
       _cartItems[product.id] = GBCartItem(product: product, quantity: 1);
     }
@@ -333,7 +372,11 @@ class CustomerAppState extends ChangeNotifier {
 
   void incrementItem(String productId) {
     if (_cartItems.containsKey(productId)) {
-      _cartItems[productId]!.quantity += 1;
+      final item = _cartItems[productId]!;
+      if (!item.product.inStock || item.quantity >= item.product.stockQuantity) {
+        return;
+      }
+      item.quantity += 1;
       notifyListeners();
     }
   }

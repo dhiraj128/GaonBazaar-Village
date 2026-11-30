@@ -138,14 +138,15 @@ class AccountTab extends StatelessWidget {
             const SizedBox(height: 18),
 
             // EXACTLY 7 PRIMARY ENTRIES LINKED TO DEDICATED FULL SCREENS
-            Container(
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.cardDark : Colors.white,
+            Material(
+              color: isDark ? GBColors.cardDark : Colors.white,
+              shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
+                side: BorderSide(
                   color: isDark ? GBColors.borderDark : GBColors.borderLight,
                 ),
               ),
+              clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
                   // 1. My Profile

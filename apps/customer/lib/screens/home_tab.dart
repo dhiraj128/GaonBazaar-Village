@@ -43,7 +43,9 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void initState() {
     super.initState();
-    _loadHomeData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadHomeData();
+    });
   }
 
   Future<void> _loadHomeData() async {
@@ -61,13 +63,15 @@ class _HomeTabState extends State<HomeTab> {
 
     if (storesRes.isSuccess && storesRes.data != null && storesRes.data!.isNotEmpty) {
       _stores = storesRes.data!;
-      // 2. Fetch products from store
-      final prodsRes = await state.apiClient.getStoreProducts(_stores[0].id);
-      if (prodsRes.isSuccess && prodsRes.data != null && prodsRes.data!.isNotEmpty) {
-        _products = prodsRes.data!;
-      } else {
-        _products = _getFallbackProducts();
+      // Fetch products across nearby featured stores (up to 2 stores)
+      final List<GBProduct> merged = [];
+      for (final st in _stores.take(2)) {
+        final prodsRes = await state.apiClient.getStoreProducts(st.id);
+        if (prodsRes.isSuccess && prodsRes.data != null && prodsRes.data!.isNotEmpty) {
+          merged.addAll(prodsRes.data!);
+        }
       }
+      _products = merged.isNotEmpty ? merged : _getFallbackProducts();
     } else {
       // Verified baseline stores in Minapur pilot block
       _stores = [
@@ -853,10 +857,15 @@ class _HomeTabState extends State<HomeTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            loc.tr('featured_stores'),
-                            style: GBTypography.titleMedium(context),
+                          Expanded(
+                            child: Text(
+                              loc.tr('featured_stores'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GBTypography.titleMedium(context),
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 2),
@@ -980,9 +989,13 @@ class _HomeTabState extends State<HomeTab> {
                       (context, index) {
                         final product = filteredProducts[index];
                         final qty = state.getItemQuantity(product.id);
-                        final storeName = _stores.isNotEmpty
-                            ? _stores[0].shopName
-                            : 'GaonBazaar Store';
+                        final store = _stores.isNotEmpty
+                            ? _stores.firstWhere(
+                                (s) => s.id == product.storeId,
+                                orElse: () => _stores[0],
+                              )
+                            : null;
+                        final storeName = store?.shopName ?? 'GaonBazaar Store';
 
                         return GBProductCard(
                           name: product.getLocalizedName(loc.isHindi),
@@ -1001,7 +1014,12 @@ class _HomeTabState extends State<HomeTab> {
                               ),
                             );
                           },
-                          onAdd: () => state.addToCart(product, storeName),
+                          onAdd: () => state.addToCart(
+                            product,
+                            storeName,
+                            storeLatitude: store?.latitude,
+                            storeLongitude: store?.longitude,
+                          ),
                           onIncrement: () => state.incrementItem(product.id),
                           onDecrement: () => state.decrementItem(product.id),
                         );

@@ -227,8 +227,6 @@ class RunnerAppState extends ChangeNotifier {
     isLoadingJobs = false;
     if (res.isSuccess && res.data != null) {
       activeJobs = res.data!;
-    } else {
-      activeJobs = [];
     }
     notifyListeners();
   }

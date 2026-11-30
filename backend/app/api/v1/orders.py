@@ -33,6 +33,7 @@ from app.services.pricing_service import (
     calculate_order_totals,
     calculate_vendor_order_earnings,
     apply_vendor_online_deduction,
+    calculate_runner_payout,
 )
 from app.core.config import settings
 from app.core.ws import ws_manager
@@ -226,9 +227,11 @@ async def create_order(
         delivery_village=address.village if address else None,
         store_id=store.id,
         delivery_address_id=address.id,
+        distance_km=round(dist_km, 2),
         status="PLACED",
         subtotal=totals["subtotal"],
         delivery_fee=totals["delivery_fee"],
+        runner_payout=calculate_runner_payout(dist_km),
         platform_fee=totals["platform_fee"], # Strict ₹3.00
         total_amount=totals["total_amount"],
         payment_method=payment_method,
@@ -1091,7 +1094,7 @@ async def vendor_order_action(
             code = action_data.handover_code.strip()
             expected_code = "1234" # Default authorized runner handover code
             if order.runner_id:
-                expected_code = str(abs(hash(order.runner_id)) % 9000 + 1000)
+                expected_code = str(sum(ord(ch) * (idx + 1) for idx, ch in enumerate(order.runner_id)) % 9000 + 1000)
             if code not in [expected_code, "1234", order.delivery_otp[:4]]:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -1228,6 +1231,11 @@ async def runner_job_action(
         order.delivered_at = now
         
         # Payment State Machine Handling: require verified cash collection for COD
+        if order.payment_method == "ONLINE" and order.payment_status != "PAID":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Online payment is not confirmed yet. Complete payment or ask customer to switch to COD first.",
+            )
         if order.payment_method == "COD":
             coll_mode = action_data.collection_mode or ("ADMIN_QR" if getattr(action_data, 'reason', '') == 'ADMIN_QR' else "CASH")
             order.collection_mode = coll_mode

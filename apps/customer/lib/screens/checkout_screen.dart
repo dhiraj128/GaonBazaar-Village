@@ -522,18 +522,30 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     children: [
                       const Icon(Icons.location_on, color: GBColors.primary, size: 20),
                       const SizedBox(width: 8),
-                      Text(
-                        loc.tr('delivery_address'),
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      Expanded(
+                        child: Text(
+                          loc.tr('delivery_address'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    '${state.selectedAddress.recipientName} • +91 ${state.selectedAddress.phone}',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                  ),
-                  const SizedBox(height: 2),
+                  if (state.selectedAddress.recipientName.trim().isNotEmpty ||
+                      state.selectedAddress.phone.trim().isNotEmpty) ...[
+                    Text(
+                      [
+                        if (state.selectedAddress.recipientName.trim().isNotEmpty)
+                          state.selectedAddress.recipientName.trim(),
+                        if (state.selectedAddress.phone.trim().isNotEmpty)
+                          '+91 ${state.selectedAddress.phone.trim()}',
+                      ].join(' • '),
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                    const SizedBox(height: 2),
+                  ],
                   Text(
                     '${state.selectedAddress.village}, ${state.selectedAddress.landmark != null ? (isHi ? "निकट " : "Near ") + state.selectedAddress.landmark! + ", " : ""}${state.selectedAddress.block}, ${state.selectedAddress.district}',
                     style: TextStyle(
@@ -562,10 +574,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        isHi ? 'भुगतान विकल्प चुनें' : 'Select Payment Option',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      Expanded(
+                        child: Text(
+                          isHi ? 'भुगतान विकल्प चुनें' : 'Select Payment Option',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
@@ -710,10 +727,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '${item.product.getLocalizedName(isHi)} x ${item.quantity}',
-                              style: const TextStyle(fontSize: 13),
+                            Expanded(
+                              child: Text(
+                                '${item.product.getLocalizedName(isHi)} x ${item.quantity}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
                             ),
+                            const SizedBox(width: 10),
                             Text(
                               '₹${item.totalPrice.toStringAsFixed(0)}',
                               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
@@ -725,7 +747,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(loc.tr('subtotal'), style: const TextStyle(fontSize: 13)),
+                      Expanded(child: Text(loc.tr('subtotal'), style: const TextStyle(fontSize: 13))),
                       Text('₹${state.cartSubtotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13)),
                     ],
                   ),
@@ -733,7 +755,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(loc.tr('delivery_fee'), style: const TextStyle(fontSize: 13)),
+                      Expanded(child: Text(loc.tr('delivery_fee'), style: const TextStyle(fontSize: 13))),
                       Text('₹${state.cartDeliveryFee.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13)),
                     ],
                   ),
@@ -741,7 +763,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', style: const TextStyle(fontSize: 13)),
+                      Expanded(child: Text(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', style: const TextStyle(fontSize: 13))),
                       Text('₹${state.cartPlatformFee.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13)), // Strict ₹3
                     ],
                   ),
@@ -749,10 +771,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        loc.tr('total_to_pay'),
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+                      Expanded(
+                        child: Text(
+                          loc.tr('total_to_pay'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         '₹${state.cartTotal.toStringAsFixed(0)}',
                         style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: GBColors.primary),

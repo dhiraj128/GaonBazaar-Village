@@ -30,11 +30,15 @@ declare global {
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string) || "https://vxewgvrjhjpntfvsmuez.supabase.co";
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string) || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ4ZXdndnJqaGpwbnRmdnNtdWV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM1NDkwMzcsImV4cCI6MjEwOTEyNTAzN30.3jUR0U9RGcgc2q-zeWX7OeWaFqugSHOFdDieYoGFIwQ";
 
-const getApiBase = (): string => {
+export const getApiRoot = (): string => {
   if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    return 'http://127.0.0.1:8000/api/v1/admin';
+    return 'http://127.0.0.1:8000/api/v1';
   }
-  return ((import.meta.env.VITE_API_BASE_URL || 'https://gaonbazaar-village.onrender.com/api/v1') + '/admin');
+  return (import.meta.env.VITE_API_BASE_URL as string) || 'https://gaonbazaar-village.onrender.com/api/v1';
+};
+
+const getApiBase = (): string => {
+  return `${getApiRoot()}/admin`;
 };
 
 const API_BASE = getApiBase();

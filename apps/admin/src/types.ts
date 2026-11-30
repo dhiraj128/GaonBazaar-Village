@@ -166,7 +166,7 @@ export interface OrderItemRecord {
   runner_id?: string;
   runner_name?: string;
   runner_phone?: string;
-  status: 'PLACED' | 'ACCEPTED' | 'PACKED' | 'RUNNER_ASSIGNED' | 'PICKED_UP' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
+  status: 'PLACED' | 'CONFIRMED' | 'ACCEPTED' | 'PACKED' | 'RUNNER_ASSIGNED' | 'PICKED_UP' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
   subtotal: number;
   delivery_fee: number;
   platform_fee: number;

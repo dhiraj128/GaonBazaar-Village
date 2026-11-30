@@ -193,7 +193,9 @@ class _ProductLibraryScreenState extends State<ProductLibraryScreen> {
   @override
   void initState() {
     super.initState();
-    _loadCatalog();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadCatalog();
+    });
   }
 
   void _loadCatalog() async {

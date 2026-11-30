@@ -62,4 +62,4 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://gaonbazaar-village-api.onrender.com/api/v1
+        value: https://gaonbazaar-village.onrender.com/api/v1

@@ -10,6 +10,8 @@ import {
   ExternalLink,
   Languages,
   ShieldCheck,
+  Menu,
+  LogOut,
 } from 'lucide-react';
 import type { NavTab } from './Sidebar';
 import type { ExceptionAlert, AdminUser } from '../types';
@@ -26,6 +28,7 @@ interface HeaderProps {
   onResolveAlert: (alertId: string) => void;
   onSearchSelect?: (result: any) => void;
   isSidebarCollapsed: boolean;
+  onOpenMobileMenu?: () => void;
   lang: Language;
   onToggleLang: () => void;
 }
@@ -39,6 +42,7 @@ export const Header: React.FC<HeaderProps> = ({
   alerts,
   onResolveAlert,
   isSidebarCollapsed,
+  onOpenMobileMenu,
   lang,
   onToggleLang,
 }) => {
@@ -101,12 +105,21 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header
-      className={`h-16 bg-white border-b border-slate-200 fixed top-0 right-0 z-20 px-6 flex items-center justify-between shadow-xs transition-all duration-300 ${
-        isSidebarCollapsed ? 'left-20' : 'left-64'
+      className={`h-16 bg-white border-b border-slate-200 fixed top-0 right-0 z-20 px-3 sm:px-6 flex items-center justify-between gap-2 shadow-xs transition-all duration-300 left-0 ${
+        isSidebarCollapsed ? 'lg:left-20' : 'lg:left-64'
       }`}
     >
-      {/* Left: Tab Title & Global Search */}
-      <div className="flex items-center space-x-6 flex-1 max-w-2xl">
+      {/* Left: Mobile Drawer Button + Tab Title & Global Search */}
+      <div className="flex items-center gap-2 sm:gap-4 flex-1 min-w-0 max-w-2xl">
+        {onOpenMobileMenu && (
+          <button
+            onClick={onOpenMobileMenu}
+            className="lg:hidden p-2 rounded-lg text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 shrink-0"
+            aria-label="Open navigation menu"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+        )}
         <div className="hidden xl:block min-w-max">
           <h1 className="text-sm font-bold text-slate-800">{getTabTitle(currentTab)}</h1>
           <span className="text-[11px] text-slate-500 flex items-center gap-1.5 font-medium">
@@ -116,18 +129,18 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Global Search Bar (Order ID, Phone, Name) */}
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+        <div className="relative flex-1 min-w-[90px]">
+          <Search className="w-4 h-4 text-slate-400 absolute left-2.5 sm:left-3 top-2.5 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={
               lang === 'hi'
-                ? 'ऑर्डर आईडी, फ़ोन (+91), या नाम से खोजें...'
-                : 'Global search by Order ID, Phone (+91), or Partner name...'
+                ? 'खोजें (ID / फ़ोन)...'
+                : 'Search Order ID, Phone...'
             }
-            className="w-full bg-slate-100 hover:bg-slate-50 focus:bg-white text-xs pl-9 pr-8 py-2 rounded-lg border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none text-slate-800 placeholder-slate-400 transition"
+            className="w-full min-w-0 bg-slate-100 hover:bg-slate-50 focus:bg-white text-xs pl-8 sm:pl-9 pr-7 sm:pr-8 py-2 rounded-lg border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none text-slate-800 placeholder-slate-400 transition"
           />
           {searchQuery && (
             <button
@@ -141,22 +154,22 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Right: Actions, Alert Center, Language Switcher, Super Admin Profile */}
-      <div className="flex items-center space-x-3">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
         {/* Language Switcher Pill */}
         <button
           onClick={onToggleLang}
-          className="flex items-center space-x-1 px-2.5 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition border border-emerald-300"
+          className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition border border-emerald-300 shrink-0"
           title="Switch Language / भाषा बदलें"
         >
-          <Languages className="w-3.5 h-3.5 text-emerald-700" />
-          <span>{lang === 'en' ? 'हिंदी' : 'English'}</span>
+          <Languages className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+          <span>{lang === 'en' ? 'हिंदी' : 'EN'}</span>
         </button>
 
         {/* Sync Button */}
         <button
           onClick={onRefresh}
           disabled={isLoading}
-          className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition border border-slate-200"
+          className="flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition border border-slate-200 shrink-0"
           title={lang === 'hi' ? 'रीयल-टाइम डेटा सिंक करें' : 'Sync Real-Time Data'}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-emerald-600' : ''}`} />
@@ -188,7 +201,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Alert Center Dropdown Drawer */}
           {showAlertCenter && (
-            <div className="absolute right-0 mt-2 w-96 bg-white rounded-xl shadow-2xl border border-slate-200 z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
+            <div className="absolute right-0 mt-2 w-[90vw] sm:w-96 bg-white rounded-xl shadow-2xl border border-slate-200 z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
               <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-white">
                 <div className="flex items-center space-x-2">
                   <Radio className="w-4 h-4 text-rose-500 animate-pulse" />
@@ -322,22 +335,24 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Dedicated Super Admin Role Badge (No Hub Manager Toggle) */}
-        <div className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-xs">
+        <div className="hidden md:flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-xs">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
           <span>{t.superAdmin}</span>
         </div>
 
         {/* User Avatar & Logout */}
-        <div className="flex items-center space-x-2 pl-2 border-l border-slate-200">
-          <div className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+        <div className="flex items-center gap-1.5 sm:gap-2 sm:pl-2 sm:border-l border-slate-200 shrink-0">
+          <div className="hidden sm:flex w-8 h-8 rounded-full bg-slate-900 text-white items-center justify-center font-bold text-xs shadow-xs">
             SA
           </div>
           <button
             onClick={onLogout}
-            className="px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md border border-rose-200 transition"
+            className="flex items-center gap-1 p-2 sm:px-2.5 sm:py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md border border-rose-200 transition shrink-0"
             title={t.logout}
+            aria-label={t.logout}
           >
-            {t.logout}
+            <LogOut className="w-3.5 h-3.5 sm:hidden" />
+            <span className="hidden sm:inline">{t.logout}</span>
           </button>
         </div>
       </div>

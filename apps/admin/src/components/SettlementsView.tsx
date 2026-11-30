@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CircleDollarSign, Store, Bike, CheckCircle, Download, Send, AlertTriangle, ShieldCheck, RotateCcw, X } from 'lucide-react';
 import type { SettlementLedger } from '../types';
+import { getAdminToken, getApiRoot } from '../api';
 
 interface SettlementsViewProps {
   ledger: SettlementLedger | null;
@@ -38,9 +39,9 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
     setBatchError(null);
     setBatchResult(null);
 
-    const token = localStorage.getItem('token') || localStorage.getItem('access_token');
+    const token = getAdminToken();
     try {
-      const res = await fetch('/api/v1/admin/settlements/process-weekly-batch', {
+      const res = await fetch(`${getApiRoot()}/admin/settlements/process-weekly-batch`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -68,9 +69,9 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
     setIsRefunding(true);
     setRefundErrorMsg(null);
     setRefundSuccessMsg(null);
-    const token = localStorage.getItem('token') || localStorage.getItem('access_token');
+    const token = getAdminToken();
     try {
-      const res = await fetch('/api/v1/payments/refund', {
+      const res = await fetch(`${getApiRoot()}/payments/refund`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -98,12 +99,36 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
     }
   };
 
+  const downloadAuthenticatedCsv = async (path: string, filename: string) => {
+    const token = getAdminToken();
+    try {
+      const res = await fetch(`${getApiRoot()}${path}`, {
+        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        setBatchError('Failed to download CSV export');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setBatchError('Network error while downloading CSV');
+    }
+  };
+
   const downloadVendorCsv = () => {
-    window.open('/api/v1/admin/settlements/payouts/vendor-csv', '_blank');
+    void downloadAuthenticatedCsv('/admin/settlements/payouts/vendor-csv', 'vendor-payouts.csv');
   };
 
   const downloadRunnerCsv = () => {
-    window.open('/api/v1/admin/settlements/payouts/runner-csv', '_blank');
+    void downloadAuthenticatedCsv('/admin/settlements/payouts/runner-csv', 'runner-payouts.csv');
   };
 
   return (

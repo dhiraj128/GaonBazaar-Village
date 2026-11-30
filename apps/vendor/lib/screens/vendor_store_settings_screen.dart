@@ -23,9 +23,13 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
   late String _category;
   bool _isSaving = false;
 
+  bool _initialized = false;
+
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = VendorStateProvider.of(context);
     final store = state.myStore;
     _shopNameCtrl = TextEditingController(text: store?.shopName ?? '');

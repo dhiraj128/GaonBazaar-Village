@@ -292,7 +292,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   }
 
   Future<void> _callStore() async {
-    final uri = Uri.parse('tel:9800000001');
+    final phone = (_order.storePhone != null && _order.storePhone!.trim().isNotEmpty)
+        ? _order.storePhone!.trim()
+        : '9800000001';
+    final uri = Uri.parse('tel:$phone');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
     } else {
@@ -486,21 +489,27 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                           icon: const Icon(Icons.share, size: 20, color: GBColors.primary),
                           tooltip: 'Share Receipt',
                           onPressed: () {
+                            final summary =
+                                'Apna GaonBazaar Receipt\nOrder: #${_order.id}\nStore: ${_order.storeName}\nTotal: ₹${_order.totalAmount.toStringAsFixed(2)} (${_order.paymentMethod} • ${_order.paymentStatus})';
+                            Clipboard.setData(ClipboardData(text: summary));
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text(loc.isHindi ? 'रसीद विवरण कॉपी किया गया!' : 'Receipt details copied for sharing!'),
+                                content: Text(loc.isHindi ? 'रसीद विवरण क्लिपबोर्ड पर कॉपी किया गया!' : 'Receipt summary copied to clipboard!'),
                                 backgroundColor: GBColors.success,
                               ),
                             );
                           },
                         ),
                         IconButton(
-                          icon: const Icon(Icons.download, size: 20, color: GBColors.primary),
-                          tooltip: 'Download Receipt PDF',
+                          icon: const Icon(Icons.copy_all_outlined, size: 20, color: GBColors.primary),
+                          tooltip: 'Copy Receipt Details',
                           onPressed: () {
+                            final summary =
+                                'Apna GaonBazaar Invoice\nOrder ID: #${_order.id}\nStore: ${_order.storeName}\nSubtotal: ₹${_order.subtotal.toStringAsFixed(2)}\nDelivery: ₹${_order.deliveryFee.toStringAsFixed(2)}\nPlatform Fee: ₹${_order.platformFee.toStringAsFixed(2)}\nTotal: ₹${_order.totalAmount.toStringAsFixed(2)} (${_order.paymentMethod} • ${_order.paymentStatus})';
+                            Clipboard.setData(ClipboardData(text: summary));
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text(loc.isHindi ? 'रसीद PDF डाउनलोड प्रारंभ!' : 'Receipt PDF download initiated!'),
+                                content: Text(loc.isHindi ? 'पूर्ण बिल विवरण कॉपी हो गया!' : 'Full invoice copied to clipboard!'),
                                 backgroundColor: GBColors.primary,
                               ),
                             );
@@ -733,6 +742,11 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
 
     final stages = [
       {'status': 'PLACED', 'label': loc.tr('order_status_placed')},
+      if (_order.status == 'CONFIRMED' || _order.paymentMethod != 'COD')
+        {
+          'status': 'CONFIRMED',
+          'label': loc.isHindi ? 'भुगतान की पुष्टि हुई' : 'Payment Confirmed',
+        },
       {'status': 'ACCEPTED', 'label': loc.tr('order_status_accepted')},
       {'status': 'PACKED', 'label': loc.tr('order_status_packed')},
       {'status': 'RUNNER_ASSIGNED', 'label': loc.tr('order_status_assigned')},
@@ -748,7 +762,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         break;
       }
     }
-    if (_order.status == 'DELIVERED') currentStageIndex = 6;
+    if (_order.status == 'DELIVERED') currentStageIndex = stages.length - 1;
 
     final isOutForDelivery = _order.status == 'OUT_FOR_DELIVERY' ||
         _order.status == 'RUNNER_ASSIGNED' ||
@@ -783,10 +797,15 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        '${loc.tr('order_id')}${_order.id.length > 8 ? _order.id.substring(0, 8) : _order.id}',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                      Expanded(
+                        child: Text(
+                          '${loc.tr('order_id')}${_order.id.length > 8 ? _order.id.substring(0, 8) : _order.id}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
@@ -872,9 +891,18 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     children: [
                       const Icon(Icons.chat_bubble_outline, color: GBColors.primary, size: 20),
                       const SizedBox(width: 8),
-                      Text(
-                        loc.isHindi ? 'डिलीवरी साथी से संपर्क एवं लाइव लोकेशन' : 'Contact Runner & Share Live Location',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      Expanded(
+                        child: Text(
+                          loc.isHindi ? 'डिलीवरी साथी से संपर्क एवं लाइव लोकेशन' : 'Contact Runner & Share Live Location',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.share_location, size: 20, color: GBColors.primary),
+                        tooltip: loc.isHindi ? 'लोकेशन लिंक साझा करें' : 'Share Map Link',
+                        onPressed: _shareDeliveryLocation,
                       ),
                     ],
                   ),
@@ -959,12 +987,18 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            loc.isHindi ? 'डिलीवरी साथी: संतोष कुमार' : 'Delivery Partner: Santosh Kumar',
+                            _order.runnerName != null && _order.runnerName!.trim().isNotEmpty
+                                ? (loc.isHindi ? 'डिलीवरी साथी: ${_order.runnerName}' : 'Delivery Partner: ${_order.runnerName}')
+                                : (loc.isHindi ? 'डिलीवरी साथी असाइन किया गया' : 'Delivery Partner Assigned'),
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            loc.isHindi ? 'हीरो स्प्लेंडर (BR-06-AB-1234) • ⭐ 4.9' : 'Hero Splendor (BR-06-AB-1234) • ⭐ 4.9',
+                            _order.runnerPhone != null && _order.runnerPhone!.trim().isNotEmpty
+                                ? (loc.isHindi
+                                    ? 'मोबाइल: ${_order.runnerPhone} • ⭐ 4.9 सत्यापित साथी'
+                                    : 'Phone: ${_order.runnerPhone} • ⭐ 4.9 Verified Partner')
+                                : (loc.isHindi ? 'सत्यापित गाँव मित्र डिलीवरी साथी • ⭐ 4.9' : 'Verified Gaon Mitra Partner • ⭐ 4.9'),
                             style: const TextStyle(fontSize: 12, color: Colors.grey),
                           ),
                           const SizedBox(height: 4),
@@ -1035,16 +1069,18 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                           ],
                         ),
                         const SizedBox(width: 14),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            label,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w500,
-                              color: isCompleted
-                                  ? (isDark ? Colors.white : Colors.black87)
-                                  : Colors.grey,
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w500,
+                                color: isCompleted
+                                    ? (isDark ? Colors.white : Colors.black87)
+                                    : Colors.grey,
+                              ),
                             ),
                           ),
                         ),
@@ -1073,10 +1109,15 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        loc.isHindi ? 'ऑर्डर सामग्री एवं बिल विवरण' : 'Order Items & Bill Details',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      Expanded(
+                        child: Text(
+                          loc.isHindi ? 'ऑर्डर सामग्री एवं बिल विवरण' : 'Order Items & Bill Details',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
@@ -1208,9 +1249,11 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         color: Colors.grey,
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        '${loc.isHindi ? "भुगतान विधि" : "Payment"}: ${_order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी (COD)" : "Cash on Delivery (COD)") : "Razorpay Online UPI"}',
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      Expanded(
+                        child: Text(
+                          '${loc.isHindi ? "भुगतान विधि" : "Payment"}: ${_order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी (COD)" : "Cash on Delivery (COD)") : "Razorpay Online UPI"}',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
                       ),
                     ],
                   ),

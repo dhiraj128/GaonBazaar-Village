@@ -369,9 +369,15 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
                     isHi ? 'चरण ${_currentPage + 1} / 3' : 'Step ${_currentPage + 1} of 3',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey),
                   ),
-                  Text(
-                    stepTitles[_currentPage],
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      stepTitles[_currentPage],
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.primary),
+                    ),
                   ),
                 ],
               ),
@@ -434,27 +440,21 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'डिलीवरी साथी व्यक्तिगत विवरण' : 'Personal Details',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi
-                        ? 'कृपया अपना पूरा नाम, पिता का नाम एवं वाहन प्रकार दर्ज करें।'
-                        : 'Enter your full name, father\'s name, and delivery vehicle.',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ],
-              ),
+            Text(
+              isHi ? 'डिलीवरी साथी व्यक्तिगत विवरण' : 'Personal Details',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
+            const SizedBox(height: 4),
+            Text(
+              isHi
+                  ? 'कृपया अपना पूरा नाम, पिता का नाम एवं वाहन प्रकार दर्ज करें।'
+                  : 'Enter your full name, father\'s name, and delivery vehicle.',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
             ActionChip(
               avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
               label: Text(
@@ -525,12 +525,22 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
           children: [
             Expanded(
               child: ChoiceChip(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                labelPadding: EdgeInsets.zero,
+                showCheckmark: false,
                 label: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.two_wheeler, size: 18),
-                    const SizedBox(width: 6),
-                    Text(isHi ? 'मोटरसाइकिल' : 'Motorcycle'),
+                    const Icon(Icons.two_wheeler, size: 16),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        isHi ? 'मोटरसाइकिल' : 'Motorcycle',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
                   ],
                 ),
                 selected: _vehicleType == 'Motorcycle',
@@ -545,12 +555,22 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
             const SizedBox(width: 12),
             Expanded(
               child: ChoiceChip(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                labelPadding: EdgeInsets.zero,
+                showCheckmark: false,
                 label: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.pedal_bike, size: 18),
-                    const SizedBox(width: 6),
-                    Text(isHi ? 'साइकिल' : 'Bicycle'),
+                    const Icon(Icons.pedal_bike, size: 16),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        isHi ? 'साइकिल' : 'Bicycle',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
                   ],
                 ),
                 selected: _vehicleType == 'Bicycle',
@@ -576,27 +596,21 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'पहचान सत्यापन (केवाईसी)' : 'Strict Identity KYC',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi
-                        ? 'आधार कार्ड के दोनों भाग और लाइव सेल्फ़ी अपलोड करें।'
-                        : 'Upload Aadhaar front/back and complete a live selfie.',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ],
-              ),
+            Text(
+              isHi ? 'पहचान सत्यापन (केवाईसी)' : 'Strict Identity KYC',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
+            const SizedBox(height: 4),
+            Text(
+              isHi
+                  ? 'आधार कार्ड के दोनों भाग और लाइव सेल्फ़ी अपलोड करें।'
+                  : 'Upload Aadhaar front/back and complete a live selfie.',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
             ActionChip(
               avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
               label: Text(
@@ -704,27 +718,21 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'बैंक खाता एवं पेआउट विवरण' : 'Bank & Payout Setup',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi
-                        ? 'दैनिक डिलीवरी भुगतान सीधे आपके बैंक खाते में जमा किया जाएगा।'
-                        : 'Daily delivery payouts will be directly credited to your account.',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ],
-              ),
+            Text(
+              isHi ? 'बैंक खाता एवं पेआउट विवरण' : 'Bank & Payout Setup',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
+            const SizedBox(height: 4),
+            Text(
+              isHi
+                  ? 'दैनिक डिलीवरी भुगतान सीधे आपके बैंक खाते में जमा किया जाएगा।'
+                  : 'Daily delivery payouts will be directly credited to your account.',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
             ActionChip(
               avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
               label: Text(

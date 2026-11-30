@@ -444,7 +444,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
       </div>
 
       {/* Tabs Navigation Bar */}
-      <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-2xl w-fit text-xs font-bold">
+      <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-2xl w-full sm:w-fit max-w-full overflow-x-auto whitespace-nowrap text-xs font-bold">
         <button
           onClick={() => setActiveTab('vendors')}
           className={`px-4 py-2 rounded-xl transition flex items-center space-x-1.5 ${

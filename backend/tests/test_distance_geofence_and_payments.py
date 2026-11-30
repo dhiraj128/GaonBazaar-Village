@@ -286,3 +286,64 @@ async def test_razorpay_webhook_events_and_refund_exclusion():
         # Verify ledger runs cleanly and calculates non-refunded orders
         assert "vendor_settlements" in ledger
         assert "runner_settlements" in ledger
+
+
+async def _get_role_headers(client: AsyncClient, phone: str, role: str) -> dict:
+    login_res = await client.post("/api/v1/auth/otp/send", json={"phone": phone, "role": role})
+    assert login_res.status_code == 200
+    sess_id = login_res.json()["session_id"]
+    v_res = await client.post("/api/v1/auth/otp/verify", json={"phone": phone, "otp": "123456", "session_id": sess_id})
+    assert v_res.status_code == 200
+    return {"Authorization": f"Bearer {v_res.json()['access_token']}"}
+
+
+@pytest.mark.asyncio
+async def test_order_persists_real_distance_and_runner_payout_and_blocks_unpaid_online_delivery():
+    """Verify distance_km & 5-tier 80% runner_payout persist at order creation and unpaid ONLINE cannot be DELIVERED."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        c_headers = await _get_role_headers(client, "9800000000", "customer")
+        v_headers = await _get_role_headers(client, "9800000001", "vendor")
+        r_headers = await _get_role_headers(client, "9800000003", "runner")
+
+        # ~2.4-3.2 km North of str_01 -> Tier 2 (2-4km): delivery ₹20, runner payout ₹16
+        addr_res = await client.post("/api/v1/addresses", headers=c_headers, json={
+            "recipient_name": "Tier2 Customer",
+            "phone": "9800000000",
+            "village": "Farther Hamlet",
+            "landmark": "North Canal",
+            "latitude": 26.2518,
+            "longitude": 85.3520,
+            "is_default": True
+        })
+        assert addr_res.status_code == 201
+        addr_id = addr_res.json()["id"]
+        prods = (await client.get("/api/v1/stores/str_01/products")).json()
+
+        order_res = await client.post("/api/v1/orders", headers=c_headers, json={
+            "store_id": "str_01",
+            "delivery_address_id": addr_id,
+            "payment_method": "ONLINE",
+            "items": [{"product_id": prods[0]["id"], "quantity": 1}]
+        })
+        assert order_res.status_code == 201
+        order = order_res.json()
+        assert 2.0 < order["distance_km"] <= 4.0
+        assert order["delivery_fee"] == 20.0
+        assert order["runner_payout"] == 16.0
+
+        order_id = order["id"]
+        otp = order["delivery_otp"]
+        assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v_headers, json={"action": "ACCEPT"})).status_code == 200
+        assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v_headers, json={"action": "PACK"})).status_code == 200
+        assert (await client.post(f"/api/v1/runner/jobs/{order_id}/action", headers=r_headers, json={"action": "ACCEPT"})).status_code == 200
+        assert (await client.post(f"/api/v1/runner/jobs/{order_id}/action", headers=r_headers, json={"action": "PICKUP"})).status_code == 200
+        assert (await client.post(f"/api/v1/runner/jobs/{order_id}/action", headers=r_headers, json={"action": "OUT_FOR_DELIVERY"})).status_code == 200
+
+        # Unpaid ONLINE order cannot be completed as DELIVERED
+        blocked_deliv = await client.post(
+            f"/api/v1/runner/jobs/{order_id}/action",
+            headers=r_headers,
+            json={"action": "DELIVER", "delivery_otp": otp, "cash_collected": False},
+        )
+        assert blocked_deliv.status_code == 400
+        assert "not confirmed" in blocked_deliv.json()["detail"].lower()

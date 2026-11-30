@@ -153,13 +153,14 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                       border: Border.all(color: GBColors.primary.withOpacity(0.3)),
                     ),
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(Icons.science_outlined, size: 16, color: GBColors.primary),
                         const SizedBox(width: 8),
-                        Text(
-                          loc.isHindi ? 'स्टेजिंग डेमो फोन: 9800000000 (टैप करें)' : 'Staging Test Phone: 9800000000 (Tap to fill)',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
+                        Expanded(
+                          child: Text(
+                            loc.isHindi ? 'स्टेजिंग डेमो फोन: 9800000000 (टैप करें)' : 'Staging Test Phone: 9800000000 (Tap to fill)',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
+                          ),
                         ),
                       ],
                     ),

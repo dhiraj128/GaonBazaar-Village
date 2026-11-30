@@ -175,7 +175,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   }
 
   void _showBankUpdateModal(VendorAppState state, bool isHi) {
-    final otpCtrl = TextEditingController(text: '123456');
+    final otpCtrl = TextEditingController();
     final holderCtrl = TextEditingController(text: state.currentUser?.name ?? state.myStore?.ownerName ?? '');
     final acctCtrl = TextEditingController();
     final ifscCtrl = TextEditingController();
@@ -523,7 +523,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
             NavigationDestination(
               icon: const Icon(Icons.person_outline),
               selectedIcon: const Icon(Icons.person),
-              label: isHi ? 'प्रोफ़ाइल और सेटिंग्स' : 'Profile & Settings',
+              label: isHi ? 'प्रोफ़ाइल' : 'Profile',
             ),
           ],
         ),
@@ -537,7 +537,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   // Flow: Accept order -> Check items -> Mark as Ready -> Enter Runner 4-digit code to Handover
   // =========================================================================
   Widget _buildTab1Orders(VendorAppState state, bool isHi, bool isDark) {
-    final newOrders = state.storeOrders.where((o) => o.status == 'PLACED').toList();
+    final newOrders = state.storeOrders
+        .where((o) => o.status == 'PLACED' || o.status == 'CONFIRMED')
+        .toList();
     final preparingOrders = state.storeOrders.where((o) => o.status == 'ACCEPTED' || o.status == 'PREPARING').toList();
     final readyOrders = state.storeOrders.where((o) => o.status == 'PACKED' || o.status == 'RUNNER_ASSIGNED').toList();
 
@@ -641,7 +643,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('• ${item.nameHi.isNotEmpty ? (isHi ? item.nameHi : item.nameEn) : item.nameEn} x${item.quantity}', style: const TextStyle(fontSize: 13)),
+                          Expanded(
+                            child: Text(
+                              '• ${item.nameHi.isNotEmpty ? (isHi ? item.nameHi : item.nameEn) : item.nameEn} x${item.quantity}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           Text('₹${item.totalPrice.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                         ],
                       ),
@@ -656,7 +666,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                       Expanded(
                         child: OutlinedButton(
                           onPressed: _isActing ? null : () => _handleAction(state, order.id, 'REJECT'),
-                          child: Text(isHi ? 'अस्वीकार करें' : 'Reject'),
+                          child: Text(
+                            isHi ? 'अस्वीकार' : 'Reject',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -664,7 +678,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
                           onPressed: _isActing ? null : () => _handleAction(state, order.id, 'ACCEPT'),
-                          child: Text(isHi ? 'ऑर्डर स्वीकार करें' : 'Accept Order'),
+                          child: Text(
+                            isHi ? 'स्वीकार करें' : 'Accept',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                     ],
@@ -889,25 +907,30 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.verified_outlined, color: Colors.green, size: 20),
-                  const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isHi ? 'प्लेटफ़ॉर्म कमीशन कटौती (0%)' : 'Platform Commission Deductions (0%)',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.verified_outlined, color: Colors.green, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isHi ? 'प्लेटफ़ॉर्म कमीशन कटौती (0%)' : 'Platform Commission Deductions (0%)',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          Text(
+                            isHi ? 'गाँव बाज़ार शून्य-कमीशन ग्रामीण नीति' : 'GaonBazaar 0% Rural Introductory Policy',
+                            style: const TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                        ],
                       ),
-                      Text(
-                        isHi ? 'गाँव बाज़ार शून्य-कमीशन ग्रामीण नीति' : 'GaonBazaar 0% Rural Introductory Policy',
-                        style: const TextStyle(fontSize: 11, color: Colors.grey),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '₹${commissionDeductions.toStringAsFixed(0)}',
                 style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontSize: 15),
@@ -938,7 +961,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(isHi ? 'सकल वस्तु बिक्री (मूल कीमत):' : 'Gross Item Sales:', style: const TextStyle(fontSize: 12)),
+                  Expanded(child: Text(isHi ? 'सकल वस्तु बिक्री (मूल कीमत):' : 'Gross Item Sales:', style: const TextStyle(fontSize: 12))),
                   Text('₹${grossSales.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                 ],
               ),
@@ -946,7 +969,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(isHi ? 'प्रोसेसिंग शुल्क (2%):' : 'Processing Deduction (2%):', style: const TextStyle(fontSize: 12)),
+                  Expanded(child: Text(isHi ? 'प्रोसेसिंग शुल्क (2%):' : 'Processing Deduction (2%):', style: const TextStyle(fontSize: 12))),
                   Text('- ₹${onlineDeduction.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.orange.shade800)),
                 ],
               ),
@@ -954,7 +977,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(isHi ? 'प्रोसेसिंग GST (18% on 2%):' : 'GST on Deduction (18%):', style: const TextStyle(fontSize: 12)),
+                  Expanded(child: Text(isHi ? 'प्रोसेसिंग GST (18% on 2%):' : 'GST on Deduction (18%):', style: const TextStyle(fontSize: 12))),
                   Text('- ₹${onlineGst.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.orange.shade800)),
                 ],
               ),
@@ -973,20 +996,23 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'बैंक में बकाया शुद्ध पेआउट:' : 'Net Unpaid Bank Balance:',
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '₹${netPayout.toStringAsFixed(2)}',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 24),
-                  ),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isHi ? 'बैंक में बकाया शुद्ध पेआउट:' : 'Net Unpaid Bank Balance:',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '₹${netPayout.toStringAsFixed(2)}',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 24),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: GBColors.primary),
                 onPressed: () => _showBankUpdateModal(state, isHi),

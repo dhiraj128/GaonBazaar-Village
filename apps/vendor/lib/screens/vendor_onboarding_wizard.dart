@@ -537,9 +537,15 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                     isHi ? 'चरण ${_currentPage + 1} / 5' : 'Step ${_currentPage + 1} of 5',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey),
                   ),
-                  Text(
-                    stepTitles[_currentPage],
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      stepTitles[_currentPage],
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.primary),
+                    ),
                   ),
                 ],
               ),
@@ -622,25 +628,19 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'दुकान व मालिक का विवरण' : 'Basic Store Profile',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi ? 'अपनी स्थानीय ग्रामीण दुकान की बुनियादी जानकारी भरें।' : 'Enter your store name and category.',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ],
-              ),
+            Text(
+              isHi ? 'दुकान व मालिक का विवरण' : 'Basic Store Profile',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
+            const SizedBox(height: 4),
+            Text(
+              isHi ? 'अपनी स्थानीय ग्रामीण दुकान की बुनियादी जानकारी भरें।' : 'Enter your store name and category.',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
             ActionChip(
               avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
               label: Text(
@@ -687,6 +687,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
 
         DropdownButtonFormField<String>(
           initialValue: _category,
+          isExpanded: true,
           decoration: InputDecoration(
             labelText: isHi ? 'दुकान की श्रेणी *' : 'Store Category *',
             prefixIcon: const Icon(Icons.category_outlined),
@@ -717,27 +718,21 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'दुकान का स्थान एवं जीपीएस पिनिंग' : 'Location & Pinning',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi
-                        ? 'सटीक 8 किमी डिलीवरी क्षेत्र सुनिश्चित करने के लिए जीपीएस प्राप्त करें।'
-                        : 'Detect actual GPS coordinates for 8km local delivery radius.',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ],
-              ),
+            Text(
+              isHi ? 'दुकान का स्थान एवं जीपीएस पिनिंग' : 'Location & Pinning',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
+            const SizedBox(height: 4),
+            Text(
+              isHi
+                  ? 'सटीक 8 किमी डिलीवरी क्षेत्र सुनिश्चित करने के लिए जीपीएस प्राप्त करें।'
+                  : 'Detect actual GPS coordinates for 8km local delivery radius.',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
             ActionChip(
               avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
               label: Text(
@@ -859,27 +854,21 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'दुकानदार पहचान प्रमाण' : 'Basic Identity Proof',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi
-                        ? 'आधार कार्ड (आगे-पीछे) और दुकानदार का लाइव सेल्फ़ी फोटो अपलोड करें।'
-                        : 'Upload Aadhaar Card (Front/Back) and capture live selfie photo.',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ],
-              ),
+            Text(
+              isHi ? 'दुकानदार पहचान प्रमाण' : 'Basic Identity Proof',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
+            const SizedBox(height: 4),
+            Text(
+              isHi
+                  ? 'आधार कार्ड (आगे-पीछे) और दुकानदार का लाइव सेल्फ़ी फोटो अपलोड करें।'
+                  : 'Upload Aadhaar Card (Front/Back) and capture live selfie photo.',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
             ActionChip(
               avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
               label: Text(
@@ -986,27 +975,21 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'बैंक खाता एवं पेआउट विवरण' : 'Bank & Payout Setup',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi
-                        ? 'ग्राहकों द्वारा किए गए भुगतानों का सीधा निपटान (T+1 Payout) प्राप्त करें।'
-                        : 'Receive your daily customer settlements directly into your account.',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ],
-              ),
+            Text(
+              isHi ? 'बैंक खाता एवं पेआउट विवरण' : 'Bank & Payout Setup',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
+            const SizedBox(height: 4),
+            Text(
+              isHi
+                  ? 'ग्राहकों द्वारा किए गए भुगतानों का सीधा निपटान (T+1 Payout) प्राप्त करें।'
+                  : 'Receive your daily customer settlements directly into your account.',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
             ActionChip(
               avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
               label: Text(
@@ -1203,27 +1186,21 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'व्यापारिक लाइसेंस (वैकल्पिक)' : 'Optional Business Licenses',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi
-                        ? 'यदि आपके पास FSSAI या GST प्रमाणपत्र है तो जोड़ें। यह पूर्णतः वैकल्पिक है।'
-                        : 'Upload FSSAI or GST documents if available. Marked strictly as optional.',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ],
-              ),
+            Text(
+              isHi ? 'व्यापारिक लाइसेंस (वैकल्पिक)' : 'Optional Business Licenses',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
+            const SizedBox(height: 4),
+            Text(
+              isHi
+                  ? 'यदि आपके पास FSSAI या GST प्रमाणपत्र है तो जोड़ें। यह पूर्णतः वैकल्पिक है।'
+                  : 'Upload FSSAI or GST documents if available. Marked strictly as optional.',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
             ActionChip(
               avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
               label: Text(

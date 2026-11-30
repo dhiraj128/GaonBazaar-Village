@@ -41,7 +41,7 @@ class GBTheme {
         style: ElevatedButton.styleFrom(
           backgroundColor: GBColors.primary,
           foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(48),
+          minimumSize: const Size(64, 48),
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
@@ -107,7 +107,7 @@ class GBTheme {
         style: ElevatedButton.styleFrom(
           backgroundColor: GBColors.primaryLight,
           foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(48),
+          minimumSize: const Size(64, 48),
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),

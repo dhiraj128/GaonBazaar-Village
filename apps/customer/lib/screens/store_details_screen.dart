@@ -151,7 +151,12 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                               ),
                             );
                           },
-                          onAdd: () => state.addToCart(product, widget.store.shopName),
+                          onAdd: () => state.addToCart(
+                            product,
+                            widget.store.shopName,
+                            storeLatitude: widget.store.latitude,
+                            storeLongitude: widget.store.longitude,
+                          ),
                           onIncrement: () => state.incrementItem(product.id),
                           onDecrement: () => state.decrementItem(product.id),
                         );

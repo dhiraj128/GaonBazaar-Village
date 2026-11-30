@@ -16,10 +16,13 @@ class _RunnerPersonalProfileScreenState extends State<RunnerPersonalProfileScree
   final _nameCtrl = TextEditingController();
   final _emergencyPhoneCtrl = TextEditingController();
   bool _isSaving = false;
+  bool _initialized = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = RunnerStateProvider.of(context);
     _nameCtrl.text = state.runnerProfile?['full_name'] ?? state.currentUser?.name ?? '';
   }
@@ -109,10 +112,13 @@ class _RunnerVehicleDetailsScreenState extends State<RunnerVehicleDetailsScreen>
   final _vehNoCtrl = TextEditingController();
   final _dlCtrl = TextEditingController();
   bool _isSaving = false;
+  bool _initialized = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = RunnerStateProvider.of(context);
     _vehicleType = state.runnerProfile?['vehicle_type'] ?? 'Motorcycle';
     _vehNoCtrl.text = state.runnerProfile?['vehicle_number'] ?? '';
@@ -274,8 +280,18 @@ class RunnerIdentityDocumentsScreen extends StatelessWidget {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
             leading: const Icon(Icons.badge_outlined, color: GBColors.primary),
             title: Text(isHi ? 'आधार पहचान संख्या' : 'Aadhaar Identification'),
-            subtitle: const Text('XXXX-XXXX-5678'),
-            trailing: const Chip(label: Text('Verified', style: TextStyle(fontSize: 11, color: Colors.green)), backgroundColor: Color(0xFFE8F5E9)),
+            subtitle: Text(
+              isApproved
+                  ? (isHi ? 'प्रशासन द्वारा सत्यापित केवाईसी' : 'Admin Verified KYC Document')
+                  : (isHi ? 'सत्यापन लंबित' : 'Verification Pending'),
+            ),
+            trailing: Chip(
+              label: Text(
+                isApproved ? (isHi ? 'सत्यापित' : 'Verified') : (isHi ? 'लंबित' : 'Pending'),
+                style: TextStyle(fontSize: 11, color: isApproved ? Colors.green : Colors.orange.shade800),
+              ),
+              backgroundColor: isApproved ? const Color(0xFFE8F5E9) : Colors.orange.shade50,
+            ),
           ),
           const SizedBox(height: 12),
           ListTile(
@@ -306,10 +322,13 @@ class RunnerDeliveryAreaScreen extends StatefulWidget {
 
 class _RunnerDeliveryAreaScreenState extends State<RunnerDeliveryAreaScreen> {
   final _areaCtrl = TextEditingController();
+  bool _initialized = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = RunnerStateProvider.of(context);
     _areaCtrl.text = state.runnerProfile?['village'] ?? '';
   }
@@ -357,7 +376,9 @@ class _RunnerDeliveryAreaScreenState extends State<RunnerDeliveryAreaScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  isHi ? '0 - 1.0 किमी: ₹10 • 1.0 - 2.0 किमी: ₹14 • 2.0 - 4.0 किमी: ₹18 • 4.0 - 6.0 किमी: ₹22 • 6.0 - 8.0 किमी: ₹28' : '0-1km: ₹10 • 1-2km: ₹14 • 2-4km: ₹18 • 4-6km: ₹22 • 6-8km: ₹28',
+                  isHi
+                      ? '0-2 किमी: ₹12 • 2-4 किमी: ₹16 • 4-6 किमी: ₹20 • 6-8 किमी: ₹28 • 8-9 किमी: ₹32'
+                      : '0-2km: ₹12 • 2-4km: ₹16 • 4-6km: ₹20 • 6-8km: ₹28 • 8-9km: ₹32',
                   style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
               ],
@@ -397,10 +418,13 @@ class RunnerBankPayoutScreen extends StatefulWidget {
 class _RunnerBankPayoutScreenState extends State<RunnerBankPayoutScreen> {
   final _upiCtrl = TextEditingController();
   bool _isSaving = false;
+  bool _initialized = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = RunnerStateProvider.of(context);
     _upiCtrl.text = state.linkedUpiId;
   }
