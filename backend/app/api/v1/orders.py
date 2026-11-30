@@ -1,7 +1,9 @@
+import json
 import random
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -9,7 +11,8 @@ from app.db.session import get_db
 from pydantic import BaseModel
 from app.models.base import (
     Replacement,
-    Order, OrderItem, OrderTimeline, Store, StoreProduct, Address, User, Runner, SupportTicket, OrderMessage
+    Order, OrderItem, OrderTimeline, Store, StoreProduct, Address, User, Runner, SupportTicket, OrderMessage,
+    PartnerPayout, CodCashDeposit, PayoutAccount
 )
 
 class CreateTicketRequest(BaseModel):
@@ -552,7 +555,21 @@ async def get_vendor_finances(
             return round(v_sum, 2)
         return round(o.subtotal, 2)
 
-    total_sales = round(sum(_vendor_payout(o) for o in delivered_orders), 2)
+    total_sales = round(sum(_vendor_payout(o) for o in delivered_orders if o.payment_status != "REFUNDED" and o.refund_status != "PROCESSED"), 2)
+
+    # Fetch recorded manual payouts for this vendor store
+    payouts_res = await db.execute(
+        select(PartnerPayout).where(
+            and_(
+                PartnerPayout.partner_type == "vendor",
+                PartnerPayout.partner_id == store.id
+            )
+        ).order_by(PartnerPayout.payment_date.desc())
+    )
+    recorded_payouts = payouts_res.scalars().all()
+    total_paid = round(sum(p.amount for p in recorded_payouts), 2)
+    unpaid_balance = max(0.0, round(total_sales - total_paid, 2))
+    payout_status = "FULLY_PAID" if unpaid_balance == 0.0 and total_paid > 0.0 else ("PARTIALLY_PAID" if total_paid > 0.0 else "UNPAID")
 
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -564,40 +581,56 @@ async def get_vendor_finances(
         aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
         return aware >= threshold
 
-    today_sales = round(sum(_vendor_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start)), 2)
-    weekly_sales = round(sum(_vendor_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start)), 2)
-    today_orders_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start))
+    today_sales = round(sum(_vendor_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED"), 2)
+    weekly_sales = round(sum(_vendor_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start) and o.payment_status != "REFUNDED"), 2)
+    today_orders_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED")
     
     recent_settlements = [
         {
             "order_id": o.id,
-            "date": o.delivered_at.strftime("%d %b %Y, %I:%M %p") if o.delivered_at else o.placed_at.strftime("%d %b %Y"),
+            "date": o.delivered_at.strftime("%d %b %Y, %I:%M %p") if o.delivered_at else (o.placed_at.strftime("%d %b %Y") if o.placed_at else "-"),
             "amount": f"₹{_vendor_payout(o):.2f}",
-            "status": "Settled (UPI)" if o.payment_status == "PAID" else "Processing (Tonight)",
-            "payment_method": o.payment_method
+            "payment_method": o.payment_method,
+            "customer_payment_status": "Paid (Online UPI)" if o.payment_status == "PAID" else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Payment Pending"),
+            "status": "Awaiting Admin Payout" if unpaid_balance > 0 else "Settled by Admin"
         }
-        for o in delivered_orders[:15]
+        for o in delivered_orders[:25]
+    ]
+
+    payout_history = [
+        {
+            "id": p.id,
+            "amount": p.amount,
+            "payment_method": p.payment_method,
+            "transaction_reference": p.transaction_reference,
+            "payment_date": p.payment_date.isoformat() if p.payment_date else None,
+            "admin_name": p.admin_name or "Super Admin",
+            "notes": p.notes
+        }
+        for p in recorded_payouts
     ]
     
-    # 2% electronic processing fee deduction is completely invisible in frontend UI ledgers (0% on COD)
-    online_gw_total = 0.0
     commission_rate = 0.0 # Strict 0% platform commission
     commission_deducted = 0.0
-    net_payout_due = total_sales
 
     return {
         "store_id": store.id,
         "total_sales": total_sales,
+        "total_eligible_earnings": total_sales,
+        "total_paid": total_paid,
+        "unpaid_balance": unpaid_balance,
+        "net_payout_due": unpaid_balance, # Backward compatibility
+        "payout_status": payout_status,
         "today_sales": today_sales,
         "weekly_sales": weekly_sales,
         "today_orders_count": today_orders_count,
         "commission_rate": commission_rate,
         "commission_deducted": commission_deducted,
-        "online_gateway_fee": online_gw_total,
+        "online_gateway_fee": 0.0,
         "fee_label": "Online Bank Settlement Fee",
-        "net_payout_due": net_payout_due,
         "total_delivered_orders": len(delivered_orders),
         "upi_id": store.upi_id or "Not configured",
+        "payout_history": payout_history,
         "recent_settlements": recent_settlements
     }
 
@@ -668,8 +701,8 @@ async def get_runner_finances(
     week_start = today_start - timedelta(days=now.weekday())
 
     def _get_payout(o):
-        # 100% of calculated distance-based delivery fee share, 0% extra deduction
-        r_base = getattr(o, 'runner_payout', None) or max(0.0, (o.delivery_fee or 0.0) - 3.0)
+        # 100% of calculated distance-based delivery fee share (80%), 0% platform penalty
+        r_base = getattr(o, 'runner_payout', None) or round((o.delivery_fee or 0.0) * 0.80, 2)
         return round(r_base, 2)
 
     def _is_after(dt, threshold):
@@ -678,11 +711,34 @@ async def get_runner_finances(
         aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
         return aware >= threshold
 
-    total_delivery_fees = round(sum(_get_payout(o) for o in delivered_orders), 2)
-    today_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start)), 2)
-    weekly_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start)), 2)
-    today_deliveries_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start))
-    cash_collected = sum(o.total_amount for o in delivered_orders if o.payment_method == "COD")
+    total_delivery_fees = round(sum(_get_payout(o) for o in delivered_orders if o.payment_status != "REFUNDED" and o.refund_status != "PROCESSED"), 2)
+    today_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED"), 2)
+    weekly_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start) and o.payment_status != "REFUNDED"), 2)
+    today_deliveries_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED")
+
+    # Fetch recorded payouts from Admin
+    payouts_res = await db.execute(
+        select(PartnerPayout).where(
+            and_(
+                PartnerPayout.partner_type == "runner",
+                PartnerPayout.partner_id == runner.id
+            )
+        ).order_by(PartnerPayout.payment_date.desc())
+    )
+    recorded_payouts = payouts_res.scalars().all()
+    total_paid = round(sum(p.amount for p in recorded_payouts), 2)
+    unpaid_balance = max(0.0, round(total_delivery_fees - total_paid, 2))
+    payout_status = "FULLY_PAID" if unpaid_balance == 0.0 and total_paid > 0.0 else ("PARTIALLY_PAID" if total_paid > 0.0 else "UNPAID")
+
+    # Separate COD Cash Tracking: Collected vs Remitted
+    cod_collected_total = round(sum(o.total_amount for o in delivered_orders if o.payment_method == "COD" and o.payment_status != "REFUNDED"), 2)
+
+    deposits_res = await db.execute(
+        select(CodCashDeposit).where(CodCashDeposit.runner_id == runner.id).order_by(CodCashDeposit.deposited_at.desc())
+    )
+    recorded_deposits = deposits_res.scalars().all()
+    cod_remitted_total = round(sum(d.amount for d in recorded_deposits), 2)
+    remaining_cash_to_remit = max(0.0, round(cod_collected_total - cod_remitted_total, 2))
 
     recent_trips = [
         {
@@ -694,26 +750,58 @@ async def get_runner_finances(
             "runner_payout": _get_payout(o),
             "payment_method": o.payment_method,
             "cod_amount": o.total_amount if o.payment_method == "COD" else 0.0,
+            "customer_payment_status": "Paid Online" if o.payment_status == "PAID" else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Pending")
         }
         for o in delivered_orders[:30]
     ]
-    
-    # 2% electronic processing fee deduction is completely invisible in frontend UI ledgers (0% on COD)
-    runner_online_gw_total = 0.0
-    net_runner_earnings = total_delivery_fees
+
+    payout_history = [
+        {
+            "id": p.id,
+            "amount": p.amount,
+            "payment_method": p.payment_method,
+            "transaction_reference": p.transaction_reference,
+            "payment_date": p.payment_date.isoformat() if p.payment_date else None,
+            "admin_name": p.admin_name or "Super Admin",
+            "notes": p.notes
+        }
+        for p in recorded_payouts
+    ]
+
+    deposit_history = [
+        {
+            "id": d.id,
+            "amount": d.amount,
+            "receipt_reference": d.receipt_reference,
+            "deposited_at": d.deposited_at.isoformat() if d.deposited_at else None,
+            "admin_name": d.admin_name or "Hub Manager",
+            "notes": d.notes
+        }
+        for d in recorded_deposits
+    ]
 
     return {
         "runner_id": runner.id,
-        "total_delivery_earnings": net_runner_earnings,
+        "total_delivery_earnings": total_delivery_fees,
         "gross_delivery_fees": total_delivery_fees,
-        "online_gateway_fee": runner_online_gw_total,
+        "total_paid": total_paid,
+        "unpaid_balance": unpaid_balance,
+        "net_payout_due": unpaid_balance, # Backward compatibility
+        "payout_status": payout_status,
+        "online_gateway_fee": 0.0,
         "fee_label": "Online Bank Settlement Fee",
         "today_earnings": today_earnings,
         "weekly_earnings": weekly_earnings,
         "total_deliveries_count": len(delivered_orders),
         "today_deliveries_count": today_deliveries_count,
-        "cash_collected_to_remit": cash_collected,
+        # Accurate separate COD cash ledger
+        "cod_collected_total": cod_collected_total,
+        "cod_remitted_total": cod_remitted_total,
+        "cash_collected_to_remit": remaining_cash_to_remit,
+        "cash_in_hand": remaining_cash_to_remit,
         "upi_id": runner.upi_id or "Not configured",
+        "payout_history": payout_history,
+        "deposit_history": deposit_history,
         "trips": recent_trips
     }
 
@@ -749,8 +837,16 @@ async def onboard_runner(
     runner = r_res.scalars().first()
     
     clean_upi = None
-    if data.upi_id and data.upi_id.strip() not in ["", "runner@upi", "NOT_CONFIGURED"]:
+    if data.upi_id and data.upi_id.strip() not in ["", "runner@upi", "NOT_CONFIGURED"] and not data.upi_id.startswith("A/C:"):
         clean_upi = data.upi_id.strip()
+
+    bank_info_str = None
+    if data.account_number and data.account_number.strip():
+        bank_info_str = json.dumps({
+            "account_holder_name": data.account_holder_name or data.full_name,
+            "account_number": data.account_number.strip(),
+            "ifsc_code": (data.ifsc_code or "").strip().upper()
+        })
 
     if runner:
         runner.full_name = data.full_name
@@ -759,6 +855,8 @@ async def onboard_runner(
         runner.driving_licence_no = data.driving_licence_no
         if clean_upi is not None or data.upi_id is not None:
             runner.upi_id = clean_upi
+        if bank_info_str:
+            runner.bank_account_info = bank_info_str
         if data.latitude is not None:
             runner.current_latitude = data.latitude
         if data.longitude is not None:
@@ -772,12 +870,49 @@ async def onboard_runner(
             vehicle_number=data.vehicle_number,
             driving_licence_no=data.driving_licence_no,
             upi_id=clean_upi,
+            bank_account_info=bank_info_str,
             is_approved=False,
             is_online=False,
             current_latitude=data.latitude,
             current_longitude=data.longitude
         )
         db.add(runner)
+
+    now_utc = datetime.now(timezone.utc)
+    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == user_id))
+    pa = pa_res.scalars().first()
+    if data.account_number and data.account_number.strip():
+        if not pa:
+            pa = PayoutAccount(
+                user_id=user_id,
+                role="runner",
+                is_active=True,
+                created_at=now_utc
+            )
+            db.add(pa)
+        pa.role = "runner"
+        pa.account_holder_name = data.account_holder_name or data.full_name
+        pa.payout_method = "bank"
+        pa.account_number = data.account_number.strip()
+        pa.ifsc_code = (data.ifsc_code or "").strip().upper()
+        pa.upi_id = clean_upi
+        pa.verification_status = "PENDING_VERIFICATION"
+        pa.updated_at = now_utc
+    elif clean_upi:
+        if not pa:
+            pa = PayoutAccount(
+                user_id=user_id,
+                role="runner",
+                is_active=True,
+                created_at=now_utc
+            )
+            db.add(pa)
+        pa.role = "runner"
+        pa.account_holder_name = data.full_name
+        pa.payout_method = "upi"
+        pa.upi_id = clean_upi
+        pa.verification_status = "PENDING_VERIFICATION"
+        pa.updated_at = now_utc
 
     await db.commit()
     await db.refresh(runner)
@@ -1444,3 +1579,52 @@ async def update_runner_vehicle(
         runner.driving_licence_no = req.driving_licence_no
     await db.commit()
     return {"success": True, "message": "Vehicle details updated successfully", "vehicle_type": runner.vehicle_type}
+
+
+@router.post("/orders/{order_id}/switch-to-cod")
+async def switch_order_to_cod(
+    order_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Safely switches an unpaid online order to Cash on Delivery (COD).
+    Ensures order is not paid, not cancelled, and not already delivered.
+    """
+    user_id = payload.get("sub")
+    role = payload.get("role")
+    res = await db.execute(select(Order).where((Order.id == order_id) | (Order.order_id == order_id)))
+    order = res.scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order.customer_id != user_id and role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to modify this order")
+
+    if order.payment_status == "PAID":
+        raise HTTPException(status_code=400, detail="Cannot switch paid order to COD")
+
+    if order.status in ["CANCELLED", "DELIVERED"]:
+        raise HTTPException(status_code=400, detail="Cannot modify closed order")
+
+    order.payment_method = "COD"
+    order.payment_status = "PENDING"
+    order.collection_mode = "CASH"
+
+    timeline_entry = OrderTimeline(
+        order_id=order.id,
+        status=order.status,
+        title="भुगतान माध्यम बदलकर COD किया गया (Switched to COD)",
+        description="Customer selected Cash on Delivery for fulfillment handover",
+        timestamp=datetime.now(timezone.utc)
+    )
+    db.add(timeline_entry)
+    await db.commit()
+
+    return {
+        "success": True,
+        "order_id": order.id,
+        "payment_method": "COD",
+        "payment_status": "PENDING",
+        "message": "Order successfully switched to Cash on Delivery"
+    }

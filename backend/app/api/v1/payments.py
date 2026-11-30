@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from app.db.session import get_db
-from app.models.base import Order, OrderTimeline, Refund, Store, Address, User, Runner
+from app.models.base import Order, OrderTimeline, Refund, Store, Address, User, Runner, PayoutAccount
 from app.core.security import get_current_user_payload
 from app.core.config import settings
 from app.services.geo_service import calculate_haversine_distance
@@ -448,6 +448,7 @@ async def verify_upi_payment(
                 detail=f"Amount mismatch: Order total is ₹{order.total_amount:.2f}, submitted ₹{data.amount:.2f}"
             )
 
+        # User entered a valid UTR reference: Mark customer payment PAID and record UTR
         order.payment_status = "PAID"
         order.payment_method = "UPI"
         order.transaction_id = clean_code
@@ -480,7 +481,7 @@ async def verify_upi_payment(
             order_id=order.id,
             status=order.status,
             title="UPI भुगतान प्रक्रियाधीन (UPI Intent Initiated)",
-            description=f"App: {data.upi_app or 'UPI'}, Awaiting settlement or 12-digit UTR confirmation",
+            description=f"App: {data.upi_app or 'UPI'}, Awaiting gateway confirmation",
             timestamp=now
         )
         db.add(timeline_entry)
@@ -1056,7 +1057,56 @@ async def setup_payout(
             detail="Payout method must be 'upi' or 'bank'"
         )
 
-    # 1. Update Supabase public.payout_accounts & users table
+    # 1. Persist directly to local database PayoutAccount table & models
+    now_utc = datetime.now(timezone.utc)
+    pa_check = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == user_id))
+    existing_pa = pa_check.scalars().first()
+    if existing_pa:
+        existing_pa.role = role
+        existing_pa.shop_name = shop_name
+        existing_pa.account_holder_name = holder_name
+        existing_pa.payout_method = method
+        existing_pa.account_number = acc if method == "bank" else None
+        existing_pa.ifsc_code = ifsc if method == "bank" else None
+        existing_pa.bank_name = bank_name if method == "bank" else None
+        existing_pa.branch_name = branch_name if method == "bank" else None
+        existing_pa.upi_id = vpa if method == "upi" else None
+        existing_pa.updated_at = now_utc
+    else:
+        new_pa = PayoutAccount(
+            user_id=user_id,
+            role=role,
+            shop_name=shop_name,
+            account_holder_name=holder_name,
+            payout_method=method,
+            account_number=acc if method == "bank" else None,
+            ifsc_code=ifsc if method == "bank" else None,
+            bank_name=bank_name if method == "bank" else None,
+            branch_name=branch_name if method == "bank" else None,
+            upi_id=vpa if method == "upi" else None,
+            verification_status="PENDING_VERIFICATION",
+            is_active=True,
+            created_at=now_utc,
+            updated_at=now_utc
+        )
+        db.add(new_pa)
+
+    if role == "vendor":
+        s_res = await db.execute(select(Store).where((Store.owner_id == user_id) | (Store.id == user_id)))
+        st = s_res.scalars().first()
+        if st:
+            st.upi_id = vpa if method == "upi" else None
+            st.bank_account_info = json.dumps(payout_info) if method == "bank" else None
+    elif role == "runner":
+        r_res = await db.execute(select(Runner).where((Runner.user_id == user_id) | (Runner.id == user_id)))
+        rn = r_res.scalars().first()
+        if rn:
+            rn.upi_id = vpa if method == "upi" else None
+            rn.bank_account_info = json.dumps(payout_info) if method == "bank" else None
+
+    await db.commit()
+
+    # 2. Update Supabase public.payout_accounts & users table (cloud mirror)
     supabase_headers = {
         "apikey": settings.SUPABASE_ANON_KEY,
         "Authorization": f"Bearer {settings.SUPABASE_ANON_KEY}",
@@ -1080,28 +1130,23 @@ async def setup_payout(
         "verified_beneficiary_name": None,
         "verification_status": "PENDING_VERIFICATION",
         "is_active": True,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat()
+        "created_at": now_utc.isoformat(),
+        "updated_at": now_utc.isoformat()
     }
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            # Save into payout_accounts table
+        async with httpx.AsyncClient(timeout=8.0) as client:
             await client.post(
                 f"{settings.SUPABASE_URL}/rest/v1/payout_accounts",
                 json=payout_db_payload,
                 headers=supabase_headers
             )
-
-            # Update user status
             await client.patch(
                 f"{settings.SUPABASE_URL}/rest/v1/users",
                 params={"or": f"(id.eq.{user_id},firebase_uid.eq.{user_id})"},
-                json={"status": "pending_admin_approval", "payout_account_verified": False, "updated_at": datetime.now(timezone.utc).isoformat()},
+                json={"status": "pending_admin_approval", "payout_account_verified": False, "updated_at": now_utc.isoformat()},
                 headers=supabase_headers
             )
-
-            # Update store or runner table
             if role == "vendor":
                 store_payload = {
                     "status": "pending_admin_approval",
@@ -1129,7 +1174,7 @@ async def setup_payout(
                     headers=supabase_headers
                 )
     except Exception as exc:
-        logger.warning("Supabase payout update notice: %s", exc)
+        logger.debug("Supabase payout cloud mirror notice: %s", exc)
 
     return PayoutSetupResponse(
         status="pending_admin_approval",

@@ -72,10 +72,14 @@ class Endpoints {
   // AI Assistant
   static const String aiQuery = '/ai/query';
 
-  // Payments
+  // Payments & Settlements
   static const String paymentStatus = '/payments/status';
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
+  static String switchToCod(String id) => '/orders/$id/switch-to-cod';
+  static const String recordManualPayout = '/admin/settlements/record-payout';
+  static const String payoutHistory = '/admin/settlements/payout-history';
+  static const String codDeposit = '/admin/settlements/cod-deposit';
 
   // Notifications
   static const String notifications = '/notifications';

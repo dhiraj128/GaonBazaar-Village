@@ -476,6 +476,7 @@ export function AdminApp() {
                 onRecordCodDeposit={handleRecordCodDeposit}
                 onDownloadVendorCsv={handleDownloadVendorCsv}
                 onDownloadRunnerCsv={handleDownloadRunnerCsv}
+                onRefresh={fetchAllData}
                 lang={lang}
               />
             )}

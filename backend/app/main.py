@@ -13,7 +13,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.ws import ws_manager
 from app.db.session import async_engine, AsyncSessionLocal
-from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem
+from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit
 from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc
 
 logger = logging.getLogger("gaonbazaar")

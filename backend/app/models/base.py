@@ -465,3 +465,35 @@ class PayoutAccount(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class PartnerPayout(Base):
+    __tablename__ = "partner_payouts"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    partner_type = Column(String(20), nullable=False, index=True) # "vendor" or "runner"
+    partner_id = Column(String(36), nullable=False, index=True) # store_id for vendor, runner_id for runner
+    recipient_user_id = Column(String(36), nullable=True)
+    recipient_name = Column(String(150), nullable=False)
+    amount = Column(Float, nullable=False)
+    payment_method = Column(String(30), nullable=False) # "UPI", "BANK_TRANSFER", "CASH"
+    transaction_reference = Column(String(100), unique=True, index=True, nullable=False) # UTR, Bank Ref, or Receipt No
+    payment_date = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    admin_id = Column(String(36), nullable=True)
+    admin_name = Column(String(100), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class CodCashDeposit(Base):
+    __tablename__ = "cod_cash_deposits"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    runner_id = Column(String(36), ForeignKey("runners.id"), nullable=False, index=True)
+    runner_name = Column(String(100), nullable=True)
+    amount = Column(Float, nullable=False)
+    receipt_reference = Column(String(100), unique=True, index=True, nullable=False)
+    admin_id = Column(String(36), nullable=True)
+    admin_name = Column(String(100), nullable=True)
+    notes = Column(Text, nullable=True)
+    deposited_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))

@@ -322,6 +322,28 @@ export const adminApi = {
     });
   },
 
+  async recordManualPayout(payload: {
+    partner_type: 'vendor' | 'runner';
+    partner_id: string;
+    amount: number;
+    payment_method: string;
+    transaction_reference: string;
+    payment_date?: string;
+    notes?: string;
+  }): Promise<any> {
+    return apiRequest('/settlements/record-payout', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getPayoutHistory(partnerType?: string, partnerId?: string): Promise<any[]> {
+    const params = new URLSearchParams();
+    if (partnerType) params.append('partner_type', partnerType);
+    if (partnerId) params.append('partner_id', partnerId);
+    return apiRequest<any[]>(`/settlements/payout-history?${params.toString()}`);
+  },
+
   getVendorPayoutsCsvUrl(): string {
     const token = getAdminToken() || '';
     return `${API_BASE}/settlements/payouts/vendor-csv`;

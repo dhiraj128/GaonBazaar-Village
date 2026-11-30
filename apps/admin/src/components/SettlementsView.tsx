@@ -449,15 +449,15 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
                     ₹{v.total_payout.toFixed(2)}
                   </td>
                   <td className="py-3 px-4">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                       <CheckCircle className="w-3 h-3 text-emerald-600" />
-                      Penny Drop Verified
+                      Account Provided
                     </span>
                   </td>
                   <td className="py-3 px-4">
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                       <CheckCircle className="w-3 h-3" />
-                      Ready for Weekly Batch
+                      Manual Payout Ready
                     </span>
                   </td>
                 </tr>
@@ -506,15 +506,15 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
                     ₹{r.total_payout.toFixed(2)}
                   </td>
                   <td className="py-3 px-4">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      <CheckCircle className="w-3 h-3 text-emerald-600" />
-                      Penny Drop Verified
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                      <CheckCircle className="w-3 h-3 text-blue-600" />
+                      Account Provided
                     </span>
                   </td>
                   <td className="py-3 px-4">
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                       <CheckCircle className="w-3 h-3" />
-                      Ready for Friday Batch
+                      Manual Payout Ready
                     </span>
                   </td>
                 </tr>

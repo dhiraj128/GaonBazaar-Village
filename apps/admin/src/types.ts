@@ -222,26 +222,58 @@ export interface CodReconciliationItem {
   status: string;
 }
 
+export interface PartnerPayoutItem {
+  id: string;
+  partner_type: 'vendor' | 'runner';
+  partner_id: string;
+  recipient_name: string;
+  amount: number;
+  payment_method: string;
+  transaction_reference: string;
+  payment_date: string;
+  admin_name: string;
+  notes?: string;
+  created_at?: string;
+}
+
 export interface SettlementLedger {
   vendor_settlements: {
     store_id: string;
     store_name: string;
     gross_sales?: number;
     platform_commission?: number;
+    total_eligible_earnings?: number;
+    total_paid?: number;
+    unpaid_balance?: number;
+    payout_status?: 'UNPAID' | 'PARTIALLY_PAID' | 'FULLY_PAID' | string;
     total_payout: number;
     order_count: number;
+    cod_orders_count?: number;
+    upi_orders_count?: number;
     bank_account?: string;
     ifsc?: string;
+    account_holder_name?: string;
+    upi_id?: string;
+    payout_history?: PartnerPayoutItem[];
   }[];
   runner_settlements: {
     runner_id: string;
     runner_name?: string;
     delivery_fees?: number;
     bonuses?: number;
+    total_eligible_earnings?: number;
+    total_paid?: number;
+    unpaid_balance?: number;
+    payout_status?: 'UNPAID' | 'PARTIALLY_PAID' | 'FULLY_PAID' | string;
     total_payout: number;
     order_count: number;
+    cod_deliveries_count?: number;
+    upi_deliveries_count?: number;
     bank_account?: string;
     ifsc?: string;
+    account_holder_name?: string;
+    upi_id?: string;
+    payout_history?: PartnerPayoutItem[];
   }[];
   vendor_payouts_due: number;
   runner_payouts_due: number;
@@ -249,7 +281,11 @@ export interface SettlementLedger {
   total_delivered_orders: number;
   total_customer_collected?: number;
   total_vendor_payable?: number;
+  total_vendor_paid?: number;
+  total_vendor_unpaid?: number;
   total_runner_payable?: number;
+  total_runner_paid?: number;
+  total_runner_unpaid?: number;
   item_margins_total?: number;
   platform_delivery_share_total?: number;
   platform_checkout_fee_total?: number;

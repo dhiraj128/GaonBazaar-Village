@@ -455,9 +455,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
 
     setState(() => _isSubmitting = true);
 
-    final cleanUpi = _isUpiMode
-        ? _upiCtrl.text.trim()
-        : 'A/C:${_accountNumberCtrl.text.trim().length > 4 ? _accountNumberCtrl.text.trim().substring(_accountNumberCtrl.text.trim().length - 4) : "0000"}:${_ifscCtrl.text.trim()}';
+    final cleanUpi = _isUpiMode ? _upiCtrl.text.trim() : null;
 
     final payload = {
       'shop_name': _shopNameCtrl.text.trim(),
@@ -470,6 +468,9 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       'landmark': _landmarkCtrl.text.trim(),
       'block': 'Minapur',
       'upi_id': cleanUpi,
+      'account_holder_name': !_isUpiMode ? _accountHolderCtrl.text.trim() : null,
+      'account_number': !_isUpiMode ? _accountNumberCtrl.text.trim() : null,
+      'ifsc_code': !_isUpiMode ? _ifscCtrl.text.trim().toUpperCase() : null,
       'aadhaar_front_url': _aadhaarFrontName ?? 'test_aadhaar_front.jpg',
       'aadhaar_back_url': _aadhaarBackName ?? 'test_aadhaar_back.jpg',
       'selfie_url': _selfieName ?? 'test_owner_selfie.jpg',

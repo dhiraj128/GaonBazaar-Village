@@ -309,8 +309,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
       'ifsc_code': _ifscCtrl.text.trim().toUpperCase(),
       'aadhaar_front_url': _aadhaarFrontName ?? 'test_aadhaar_front.jpg',
       'aadhaar_back_url': _aadhaarBackName ?? 'test_aadhaar_back.jpg',
-      'selfie_url': _selfieName ?? 'test_runner_selfie.jpg',
-      'upi_id': 'A/C:${_accountNumberCtrl.text.trim().length > 4 ? _accountNumberCtrl.text.trim().substring(_accountNumberCtrl.text.trim().length - 4) : "0000"}:${_ifscCtrl.text.trim()}',
+      'upi_id': null,
     };
 
     final success = await state.onboardRunner(payload);

@@ -1148,158 +1148,490 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
 
   // =========================================================================
   // TAB 3: LEDGER — Bottom 3 per PDF Page 4
-  // Earning breakdown per delivery, Total COD collected, "Deposit Cash" button/instructions to settle accounts at local hub
+  // Earning breakdown per delivery (80% split), Total Paid vs Unpaid Balance,
+  // Authoritative Admin Disbursements, and Separate COD Cash In Hand tracking
   // =========================================================================
   Widget _buildTab3Ledger(RunnerAppState state, bool isHi) {
     final finances = state.finances;
-    final todayEarnings = (finances?['today_earnings'] as num?)?.toDouble() ?? 0.0;
-    final totalCodCollected = (finances?['cod_collected'] as num?)?.toDouble() ?? (finances?['cash_in_hand'] as num?)?.toDouble() ?? 0.0;
+    final totalEligible = (finances?['total_eligible_earnings'] as num?)?.toDouble() ??
+        (finances?['total_delivery_earnings'] as num?)?.toDouble() ??
+        (finances?['today_earnings'] as num?)?.toDouble() ??
+        0.0;
+    final totalPaid = (finances?['total_paid'] as num?)?.toDouble() ?? 0.0;
+    final unpaidBalance = (finances?['unpaid_balance'] as num?)?.toDouble() ??
+        (totalEligible - totalPaid > 0 ? totalEligible - totalPaid : 0.0);
+    final payoutStatus = (finances?['payout_status'] as String?) ??
+        (unpaidBalance == 0.0 && totalPaid > 0.0
+            ? 'FULLY_PAID'
+            : totalPaid > 0.0
+                ? 'PARTIALLY_PAID'
+                : 'UNPAID');
+
+    final codCollectedTotal = (finances?['cod_collected_total'] as num?)?.toDouble() ?? 0.0;
+    final codRemittedTotal = (finances?['cod_remitted_total'] as num?)?.toDouble() ?? 0.0;
+    final cashInHand = (finances?['cash_collected_to_remit'] as num?)?.toDouble() ??
+        (finances?['cash_in_hand'] as num?)?.toDouble() ??
+        (finances?['cod_collected'] as num?)?.toDouble() ??
+        0.0;
+
+    final payoutHistory = (finances?['payout_history'] as List<dynamic>?) ?? [];
     final trips = state.trips;
-    final hubName = (state.runnerProfile?['village'] != null && state.runnerProfile!['village'].toString().isNotEmpty) ? '${state.runnerProfile!['village']} Hub' : (isHi ? 'गाँव बाज़ार स्थानीय हब' : 'Local Hub');
+    final hubName = (state.runnerProfile?['village'] != null && state.runnerProfile!['village'].toString().isNotEmpty)
+        ? '${state.runnerProfile!['village']} Hub'
+        : (isHi ? 'गाँव बाज़ार स्थानीय हब' : 'Local Operations Hub');
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Text(
-          isHi ? 'डिलीवरी साथी बहीखाता' : 'Delivery Partner Ledger',
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          isHi ? 'प्रति-डिलीवरी आय विवरण, नकद संग्रह और हब जमा रिकॉर्ड।' : 'Per-delivery earnings, COD collected, and local hub settlements.',
-          style: const TextStyle(fontSize: 12, color: Colors.grey),
-        ),
-        const SizedBox(height: 16),
-
-        // Net Earnings Summary
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.green.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.green.withValues(alpha: 0.3)),
+    return RefreshIndicator(
+      onRefresh: () => state.fetchFinances(),
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(
+            isHi ? 'डिलीवरी साथी बहीखाता' : 'Delivery Partner Ledger',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
           ),
-          child: Row(
+          const SizedBox(height: 4),
+          Text(
+            isHi
+                ? '80% डिलीवरी शुल्क शेयर, एडमिन भुगतान स्थिति एवं हब नकद जमा।'
+                : '80% delivery fee share, admin disbursements, and hub COD remittance.',
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          const SizedBox(height: 14),
+
+          // 1. Delivery Fee Earnings & Admin Payout Hero Card
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF1E3A8A), Color(0xFF1D4ED8)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.blue.withOpacity(0.3),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      isHi ? 'कुल अर्जित डिलीवरी शुल्क (80%)' : 'Eligible Delivery Earnings (80%)',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        isHi ? '0% प्लेटफॉर्म कटौती' : '0% Platform Deduction',
+                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '₹${totalEligible.toStringAsFixed(2)}',
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 30, color: Colors.white),
+                ),
+                const SizedBox(height: 12),
+                const Divider(color: Colors.white24, height: 1),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isHi ? 'एडमिन द्वारा भुगतान' : 'Paid to Date',
+                            style: const TextStyle(color: Colors.white70, fontSize: 11),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '₹${totalPaid.toStringAsFixed(2)}',
+                            style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(width: 1, height: 30, color: Colors.white24),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isHi ? 'बकाया देय राशि' : 'Unpaid Balance',
+                            style: const TextStyle(color: Colors.white70, fontSize: 11),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '₹${unpaidBalance.toStringAsFixed(2)}',
+                            style: TextStyle(
+                              color: unpaidBalance > 0 ? Colors.amberAccent : Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      isHi
+                          ? 'कुल पूर्ण डिलीवरी: ${trips.length}'
+                          : 'Completed Trips: ${trips.length}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Text(
+                        payoutStatus,
+                        style: TextStyle(
+                          color: payoutStatus == 'FULLY_PAID'
+                              ? GBColors.success
+                              : payoutStatus == 'PARTIALLY_PAID'
+                                  ? Colors.amber.shade900
+                                  : const Color(0xFF9F1239),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 2. COD Cash in Hand & Hub Remittance Card (Separated from Delivery Earnings)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: cashInHand > 0 ? Colors.amber.shade300 : Colors.grey.shade200,
+                width: cashInHand > 0 ? 1.5 : 1.0,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.03),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.wallet,
+                          color: cashInHand > 0 ? Colors.amber.shade800 : GBColors.success,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          isHi ? 'सीओडी नकद समाधान' : 'COD Cash Reconciliation',
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: cashInHand > 0 ? Colors.amber.shade100 : Colors.green.shade100,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        cashInHand > 0 ? (isHi ? 'नकद धारित' : 'HOLDING CASH') : (isHi ? 'निपटान पूर्ण' : 'CLEAR'),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: cashInHand > 0 ? Colors.amber.shade900 : Colors.green.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isHi ? 'ग्राहक से प्राप्त कुल नकद' : 'Total Cash Collected',
+                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '₹${codCollectedTotal.toStringAsFixed(2)}',
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isHi ? 'हब में जमा नकद' : 'Remitted to Hub',
+                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '₹${codRemittedTotal.toStringAsFixed(2)}',
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: GBColors.success),
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          isHi ? 'हाथ में शेष नकद' : 'Cash in Hand (Due)',
+                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '₹${cashInHand.toStringAsFixed(2)}',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            color: cashInHand > 0 ? Colors.red.shade700 : GBColors.success,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  isHi
+                      ? 'स्थान: $hubName (शाम 7:00 बजे से पहले कैशियर को जमा करवाएं)'
+                      : 'Settlement Hub: $hubName (Remit cash daily before 7:00 PM)',
+                  style: const TextStyle(fontSize: 11, color: Colors.black87),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: cashInHand > 0 ? Colors.red.shade700 : Colors.grey.shade700,
+                    ),
+                    icon: const Icon(Icons.account_balance_wallet, color: Colors.white, size: 18),
+                    label: Text(
+                      isHi ? 'हब में नकद जमा निर्देश' : 'Deposit Cash at Local Hub',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    onPressed: () {
+                      showDialog(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          title: Row(
+                            children: [
+                              const Icon(Icons.hub_outlined, color: GBColors.primary),
+                              const SizedBox(width: 8),
+                              Text(isHi ? 'हब नकद जमा निर्देश' : 'Local Hub Cash Remittance'),
+                            ],
+                          ),
+                          content: Text(
+                            isHi
+                                ? 'कृपया ₹${cashInHand.toStringAsFixed(2)} नकद राशि $hubName पर हब मैनेजर को जमा करवाएं। हब मैनेजर द्वारा रिकॉर्ड करते ही आपकी नकद देयता स्वतः शून्य हो जाएगी।'
+                                : 'Please remit ₹${cashInHand.toStringAsFixed(2)} at $hubName to the hub coordinator. Once recorded in the admin clearinghouse, your cash liability clears automatically.',
+                            style: const TextStyle(fontSize: 13, height: 1.4),
+                          ),
+                          actions: [
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              child: Text(isHi ? 'समझ गया' : 'Understood'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // 3. Authoritative Admin Payout History
+          Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                isHi ? 'आज की कुल कमाई:' : 'Today\'s Earnings (Net Payout):',
+                isHi ? 'एडमिन भुगतान इतिहास' : 'Admin Disbursements History',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+              ),
+              Text(
+                '${payoutHistory.length} ${isHi ? "भुगतान" : "records"}',
                 style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold),
               ),
-              Text(
-                '₹${todayEarnings.toStringAsFixed(0)}',
-                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Colors.green),
-              ),
             ],
           ),
-        ),
-        const SizedBox(height: 12),
+          const SizedBox(height: 8),
+          if (payoutHistory.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Theme.of(context).cardColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Center(
+                child: Text(
+                  isHi
+                      ? 'एडमिन द्वारा अभी तक कोई भुगतान दर्ज नहीं हुआ है। आपका बकाया ऊपर सुरक्षित ट्रैक हो रहा है।'
+                      : 'No payouts recorded by Admin yet. Your unpaid balance is tracked above.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ),
+            )
+          else
+            ...payoutHistory.map((item) {
+              final p = item as Map<String, dynamic>;
+              final amt = (p['amount'] as num?)?.toDouble() ?? 0.0;
+              final date = (p['payment_date'] as String?)?.split('T').first ?? 'Recent';
+              final method = (p['payment_method'] as String?) ?? 'UPI';
+              final ref = (p['transaction_reference'] as String?) ?? 'UTR';
+              final notes = (p['notes'] as String?) ?? '';
 
-        // Total COD Collected & Deposit Cash Action (PDF Page 4)
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.red.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    isHi ? 'एकत्रित नकद देयता:' : 'Total COD Collected Liability:',
-                    style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold),
-                  ),
-                  Text(
-                    '₹${totalCodCollected.toStringAsFixed(0)}',
-                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Colors.red),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                isHi
-                    ? 'स्थान: $hubName (शाम 7:00 बजे से पहले कैश काउंटर पर जमा करें)'
-                    : 'Settlement Hub: $hubName (Remit cash daily before 7:00 PM)',
-                style: const TextStyle(fontSize: 12, color: Colors.black87),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700),
-                  icon: const Icon(Icons.account_balance_wallet, color: Colors.white),
-                  label: Text(
-                    isHi ? 'हब में नकद जमा करें' : 'Deposit Cash at Local Hub',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                  ),
-                  onPressed: () {
-                    showDialog(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: Text(isHi ? 'हब नकद जमा निर्देश' : 'Local Hub Cash Deposit'),
-                        content: Text(
-                          isHi
-                              ? 'कृपया ₹${totalCodCollected.toStringAsFixed(0)} नकद राशि $hubName पर अधिकृत कैशियर को जमा करवाएं और रसीद प्राप्त करें।'
-                              : 'Please remit ₹${totalCodCollected.toStringAsFixed(0)} at $hubName to the authorized cash coordinator.',
-                        ),
-                        actions: [
-                          ElevatedButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'समझ गया' : 'Understood')),
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardColor,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey.shade200),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: GBColors.success.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.check_circle_outline, color: GBColors.success, size: 18),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                '₹${amt.toStringAsFixed(2)}',
+                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: GBColors.success),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey.shade100,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  method,
+                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 10, color: Colors.grey.shade800),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Ref: $ref • $date',
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.black87),
+                          ),
+                          if (notes.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(notes, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                          ],
                         ],
                       ),
-                    );
-                  },
+                    ),
+                  ],
                 ),
-              ),
-            ],
+              );
+            }),
+          const SizedBox(height: 20),
+
+          // 4. Completed Trips & Earning Breakdown (PDF Page 4)
+          Text(
+            isHi ? 'प्रति-डिलीवरी आय विवरण' : 'Earning Breakdown per Delivery',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
           ),
-        ),
-        const SizedBox(height: 16),
+          const SizedBox(height: 8),
 
-        // Earning Breakdown per Delivery (PDF Page 4)
-        Text(
-          isHi ? 'प्रति-डिलीवरी आय विवरण' : 'Earning Breakdown per Delivery',
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-        ),
-        const SizedBox(height: 8),
-
-        if (trips.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(color: Theme.of(context).cardColor, borderRadius: BorderRadius.circular(12)),
-            child: Center(
-              child: Text(isHi ? 'अभी तक कोई पूर्ण ट्रिप दर्ज नहीं हुई है' : 'No completed deliveries yet'),
-            ),
-          )
-        else
-          ...trips.map((trip) {
-            final orderId = (trip['order_id'] as String?) ?? '';
-            final displayId = orderId.length > 8 ? orderId.substring(0, 8) : orderId;
-            final payout = (trip['payout'] as num?)?.toDouble() ?? 14.0;
-            final storeName = (trip['store_name'] as String?) ?? 'Store';
-            final isCod = trip['payment_method'] == 'COD';
-
-            return Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              child: ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0xFFE8F5E9),
-                  child: Icon(Icons.check, color: GBColors.primary, size: 20),
-                ),
-                title: Text('#$displayId • $storeName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                subtitle: Text('${isHi ? "दूरी" : "Distance"}: 1.4 km • ${isCod ? "COD" : "PREPAID"}'),
-                trailing: Text(
-                  '+₹${payout.toStringAsFixed(0)}',
-                  style: const TextStyle(fontWeight: FontWeight.w900, color: GBColors.primary, fontSize: 15),
-                ),
+          if (trips.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(color: Theme.of(context).cardColor, borderRadius: BorderRadius.circular(12)),
+              child: Center(
+                child: Text(isHi ? 'अभी तक कोई पूर्ण ट्रिप दर्ज नहीं हुई है' : 'No completed deliveries yet'),
               ),
-            );
-          }),
-      ],
+            )
+          else
+            ...trips.map((trip) {
+              final orderId = (trip['order_id'] as String?) ?? '';
+              final displayId = orderId.length > 8 ? orderId.substring(0, 8) : orderId;
+              final payout = (trip['payout'] as num?)?.toDouble() ?? 14.0;
+              final storeName = (trip['store_name'] as String?) ?? 'Store';
+              final isCod = trip['payment_method'] == 'COD';
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                child: ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFE8F5E9),
+                    child: Icon(Icons.check, color: GBColors.primary, size: 20),
+                  ),
+                  title: Text('#$displayId • $storeName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  subtitle: Text('${isHi ? "दूरी" : "Distance"}: 1.4 km • ${isCod ? "COD" : "PREPAID ONLINE"}'),
+                  trailing: Text(
+                    '+₹${payout.toStringAsFixed(0)}',
+                    style: const TextStyle(fontWeight: FontWeight.w900, color: GBColors.primary, fontSize: 15),
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
     );
   }
 

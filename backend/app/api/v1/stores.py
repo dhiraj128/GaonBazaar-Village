@@ -5,7 +5,9 @@ from sqlalchemy import or_
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from app.db.session import get_db
-from app.models.base import Store, StoreProduct, GlobalCatalogItem, User
+from datetime import datetime, timezone
+import json
+from app.models.base import Store, StoreProduct, GlobalCatalogItem, User, PayoutAccount
 from app.schemas.store import (
     StoreResponse, StoreProductResponse, GlobalCatalogResponse, AddProductToStoreRequest, StoreRegistrationRequest,
     StoreStatusUpdate, ProductStockUpdate
@@ -25,12 +27,22 @@ async def onboard_store(
     owner_id = payload.get("sub")
     
     clean_upi = None
-    if req.upi_id and req.upi_id.strip() not in ['', 'vendor@upi', 'NOT_CONFIGURED']:
+    if req.upi_id and req.upi_id.strip() not in ['', 'vendor@upi', 'NOT_CONFIGURED'] and not req.upi_id.startswith('A/C:'):
         clean_upi = req.upi_id.strip()
+
+    bank_info_str = None
+    if req.account_number and req.account_number.strip():
+        bank_info_str = json.dumps({
+            "account_holder_name": req.account_holder_name or req.owner_name,
+            "account_number": req.account_number.strip(),
+            "ifsc_code": (req.ifsc_code or "").strip().upper()
+        })
 
     # Check if store already exists for user
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
     existing = res.scalars().first()
+    store_obj = existing
+
     if existing:
         existing.shop_name = req.shop_name
         existing.owner_name = req.owner_name
@@ -45,67 +57,94 @@ async def onboard_store(
             existing.banner_url = req.banner_url
         if clean_upi is not None or req.upi_id is not None:
             existing.upi_id = clean_upi
+        if bank_info_str:
+            existing.bank_account_info = bank_info_str
         await db.commit()
         await db.refresh(existing)
-        return StoreResponse(
-            id=existing.id,
-            owner_id=existing.owner_id,
-            shop_name=existing.shop_name,
-            owner_name=existing.owner_name,
-            category=existing.category,
-            latitude=existing.latitude,
-            longitude=existing.longitude,
-            village=existing.village,
-            landmark=existing.landmark,
-            block=existing.block,
-            district=existing.district,
-            is_online=existing.is_online,
-            is_approved=existing.is_approved,
-            is_featured=existing.is_featured,
-            rating=existing.rating,
-            banner_url=existing.banner_url
+    else:
+        new_store = Store(
+            owner_id=owner_id,
+            shop_name=req.shop_name,
+            owner_name=req.owner_name,
+            category=req.category,
+            latitude=req.latitude,
+            longitude=req.longitude,
+            village=req.village,
+            landmark=req.landmark,
+            block=req.block,
+            district=req.district,
+            is_online=True,
+            is_approved=False, # Requires Admin approval
+            is_featured=False,
+            rating=5.0,
+            banner_url=req.banner_url or "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500",
+            commission_rate=0.0,
+            upi_id=clean_upi,
+            bank_account_info=bank_info_str
         )
-        
-    new_store = Store(
-        owner_id=owner_id,
-        shop_name=req.shop_name,
-        owner_name=req.owner_name,
-        category=req.category,
-        latitude=req.latitude,
-        longitude=req.longitude,
-        village=req.village,
-        landmark=req.landmark,
-        block=req.block,
-        district=req.district,
-        is_online=True,
-        is_approved=False, # Requires Admin approval
-        is_featured=False,
-        rating=5.0,
-        banner_url=req.banner_url or "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500",
-        commission_rate=0.0,
-        upi_id=clean_upi
-    )
-    db.add(new_store)
-    await db.commit()
-    await db.refresh(new_store)
-    
+        db.add(new_store)
+        await db.commit()
+        await db.refresh(new_store)
+        store_obj = new_store
+
+    # Persist clean PayoutAccount record
+    now_utc = datetime.now(timezone.utc)
+    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == owner_id))
+    pa = pa_res.scalars().first()
+    if req.account_number and req.account_number.strip():
+        if not pa:
+            pa = PayoutAccount(
+                user_id=owner_id,
+                role="vendor",
+                is_active=True,
+                created_at=now_utc
+            )
+            db.add(pa)
+        pa.role = "vendor"
+        pa.shop_name = req.shop_name
+        pa.account_holder_name = req.account_holder_name or req.owner_name
+        pa.payout_method = "bank"
+        pa.account_number = req.account_number.strip()
+        pa.ifsc_code = (req.ifsc_code or "").strip().upper()
+        pa.upi_id = clean_upi
+        pa.verification_status = "PENDING_VERIFICATION"
+        pa.updated_at = now_utc
+        await db.commit()
+    elif clean_upi:
+        if not pa:
+            pa = PayoutAccount(
+                user_id=owner_id,
+                role="vendor",
+                is_active=True,
+                created_at=now_utc
+            )
+            db.add(pa)
+        pa.role = "vendor"
+        pa.shop_name = req.shop_name
+        pa.account_holder_name = req.owner_name
+        pa.payout_method = "upi"
+        pa.upi_id = clean_upi
+        pa.verification_status = "PENDING_VERIFICATION"
+        pa.updated_at = now_utc
+        await db.commit()
+
     return StoreResponse(
-        id=new_store.id,
-        owner_id=new_store.owner_id,
-        shop_name=new_store.shop_name,
-        owner_name=new_store.owner_name,
-        category=new_store.category,
-        latitude=new_store.latitude,
-        longitude=new_store.longitude,
-        village=new_store.village,
-        landmark=new_store.landmark,
-        block=new_store.block,
-        district=new_store.district,
-        is_online=new_store.is_online,
-        is_approved=new_store.is_approved,
-        is_featured=new_store.is_featured,
-        rating=new_store.rating,
-        banner_url=new_store.banner_url
+        id=store_obj.id,
+        owner_id=store_obj.owner_id,
+        shop_name=store_obj.shop_name,
+        owner_name=store_obj.owner_name,
+        category=store_obj.category,
+        latitude=store_obj.latitude,
+        longitude=store_obj.longitude,
+        village=store_obj.village,
+        landmark=store_obj.landmark,
+        block=store_obj.block,
+        district=store_obj.district,
+        is_online=store_obj.is_online,
+        is_approved=store_obj.is_approved,
+        is_featured=store_obj.is_featured,
+        rating=store_obj.rating,
+        banner_url=store_obj.banner_url
     )
 
 
