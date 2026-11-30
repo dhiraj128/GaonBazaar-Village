@@ -1112,6 +1112,58 @@ class GBApiClient {
     }
   }
 
+  // --- Confirmed Merchant UPI Configuration ---
+  Future<ApiResponse<Map<String, dynamic>>> getMerchantConfig() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.merchantConfig}'), headers: _headers())
+          .timeout(const Duration(seconds: 8));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Native UPI Verification (Pending Settlement Verification) ---
+  Future<ApiResponse<Map<String, dynamic>>> verifyUpiPayment({
+    required String orderId,
+    String? utrNumber,
+    String? upiApp,
+    double? amount,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.verifyUpi}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'order_id': orderId,
+              if (utrNumber != null) 'utr_number': utrNumber,
+              'upi_app': upiApp ?? 'upi',
+              if (amount != null) 'amount': amount,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   // --- Order-Scoped Chat & Live Location Messages ---
   Future<ApiResponse<List<GBOrderMessage>>> getOrderMessages(String orderId) async {
     try {

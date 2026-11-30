@@ -212,8 +212,8 @@ async def create_order(
     
     # Genuine payment methods: COD or ONLINE
     payment_method = data.payment_method.upper() if data.payment_method in ["COD", "ONLINE"] else "COD"
-    # Strict 3% online gateway fee deduction on ONLINE orders, 0% on COD
-    online_gw_fee = round(totals["subtotal"] * 0.03, 2) if payment_method == "ONLINE" else 0.0
+    # Zero online gateway fee deduction - 100% partner payouts preserved
+    online_gw_fee = 0.0
 
     order = Order(
         customer_id=customer_id,
@@ -1607,15 +1607,19 @@ async def switch_order_to_cod(
     if order.status in ["CANCELLED", "DELIVERED"]:
         raise HTTPException(status_code=400, detail="Cannot modify closed order")
 
+    # Invalidate any superseded online payment attempts to prevent duplicate collection
+    previous_payment_method = order.payment_method
     order.payment_method = "COD"
     order.payment_status = "PENDING"
     order.collection_mode = "CASH"
+    order.payment_order_id = None
+    order.transaction_id = None
 
     timeline_entry = OrderTimeline(
         order_id=order.id,
         status=order.status,
         title="भुगतान माध्यम बदलकर COD किया गया (Switched to COD)",
-        description="Customer selected Cash on Delivery for fulfillment handover",
+        description=f"Customer selected Cash on Delivery for fulfillment handover. Previous payment method ({previous_payment_method}) invalidated to prevent duplicate collection.",
         timestamp=datetime.now(timezone.utc)
     )
     db.add(timeline_entry)

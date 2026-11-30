@@ -81,22 +81,68 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     await state.apiClient.createRazorpayOrder(order.id);
     final orderIdShort = order.id.length >= 8 ? order.id.substring(0, 8) : order.id;
 
-    // 2. Build standard NPCI UPI Intent URI for merchant settlement
-    final upiUriString =
-        'upi://pay?pa=apnagaonbazaar@icici&pn=Apna%20GaonBazaar&tr=${order.id}&am=${order.totalAmount.toStringAsFixed(2)}&cu=INR&tn=GB%20Order%20$orderIdShort';
-    final upiUri = Uri.parse(upiUriString);
+    // Confirmed Approved Merchant UPI Configuration
+    const merchantUpi = 'gaonbazaar@icici';
+    const merchantName = 'Apna GaonBazaar';
+    final amountStr = order.totalAmount.toStringAsFixed(2);
+    final txnNote = 'GB Order $orderIdShort';
 
-    bool launched = false;
-    try {
-      if (await canLaunchUrl(upiUri)) {
-        launched = await launchUrl(upiUri, mode: LaunchMode.externalNonBrowserApplication);
-      }
-    } catch (_) {
-      launched = false;
+    final upiQuery =
+        'pa=$merchantUpi&pn=${Uri.encodeComponent(merchantName)}&tr=${order.id}&am=$amountStr&cu=INR&tn=${Uri.encodeComponent(txnNote)}';
+
+    Uri targetUri;
+    final fallbackUri = Uri.parse('upi://pay?$upiQuery');
+    String selectedApp = 'upi';
+
+    switch (_selectedPaymentOption) {
+      case 'UPI_GPAY':
+        targetUri = Uri.parse('tez://upi/pay?$upiQuery');
+        selectedApp = 'gpay';
+        break;
+      case 'UPI_PHONEPE':
+        targetUri = Uri.parse('phonepe://pay?$upiQuery');
+        selectedApp = 'phonepe';
+        break;
+      case 'UPI_PAYTM':
+        targetUri = Uri.parse('paytmmp://pay?$upiQuery');
+        selectedApp = 'paytm';
+        break;
+      case 'UPI_OTHER':
+      default:
+        targetUri = fallbackUri;
+        selectedApp = 'upi';
+        break;
     }
 
+    // 2. Launch targeted application with fallback to generic UPI intent
+    bool launched = false;
+    try {
+      if (await canLaunchUrl(targetUri)) {
+        launched = await launchUrl(targetUri, mode: LaunchMode.externalNonBrowserApplication);
+      } else if (targetUri != fallbackUri && await canLaunchUrl(fallbackUri)) {
+        launched = await launchUrl(fallbackUri, mode: LaunchMode.externalNonBrowserApplication);
+      }
+    } catch (_) {
+      try {
+        if (targetUri != fallbackUri && await canLaunchUrl(fallbackUri)) {
+          launched = await launchUrl(fallbackUri, mode: LaunchMode.externalNonBrowserApplication);
+        }
+      } catch (_) {
+        launched = false;
+      }
+    }
+
+    // Inform backend of UPI intent initiation
+    try {
+      await state.apiClient.verifyUpiPayment(
+        orderId: order.id,
+        upiApp: selectedApp,
+        amount: order.totalAmount,
+      );
+    } catch (_) {}
+
     if (!launched && mounted) {
-      // If direct intent failed, show dialog offering browser checkout or switch to COD
+      // If direct intent failed, show dialog offering switch to COD
       final choice = await showDialog<String>(
         context: context,
         barrierDismissible: false,
@@ -148,9 +194,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
 
     // 3. User returned from UPI App — Verification Gate
-    // Strictly verify actual gateway confirmation. Never mark PAID without genuine confirmation.
     if (!mounted) return false;
 
+    final utrController = TextEditingController();
     final verifyChoice = await showDialog<String>(
       context: context,
       barrierDismissible: false,
@@ -166,32 +212,45 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isHi
-                  ? 'क्या आपने अपने UPI ऐप में ₹${order.totalAmount.toStringAsFixed(0)} का भुगतान पूरा कर लिया है?'
-                  : 'Did you complete the ₹${order.totalAmount.toStringAsFixed(0)} payment in your UPI app?',
-              style: const TextStyle(fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.amber.shade50,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.amber.shade200),
-              ),
-              child: Text(
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
                 isHi
-                  ? 'सुरक्षा नोट: ऑर्डर केवल बैंक या मर्चेंट गेटवे द्वारा पुष्टि होने पर ही स्वीकृत होगा।'
-                  : 'Security Notice: Order is confirmed only after verified merchant settlement response.',
-                style: TextStyle(fontSize: 11, color: Colors.amber.shade900),
+                    ? 'क्या आपने अपने UPI ऐप में ₹${order.totalAmount.toStringAsFixed(0)} का भुगतान पूरा कर लिया है?'
+                    : 'Did you complete the ₹${order.totalAmount.toStringAsFixed(0)} payment in your UPI app?',
+                style: const TextStyle(fontSize: 13),
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: utrController,
+                keyboardType: TextInputType.text,
+                decoration: InputDecoration(
+                  labelText: isHi ? '12-अंकीय UTR / बैंक संदर्भ (वैकल्पिक)' : '12-digit UTR / Bank Reference (Optional)',
+                  hintText: isHi ? 'उदा. 431829103842' : 'e.g. 431829103842',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.amber.shade200),
+                ),
+                child: Text(
+                  isHi
+                    ? 'सुरक्षा नोट: UTR दर्ज करने पर स्थिति बैंक सत्यापन प्रक्रियाधीन रहेगी।'
+                    : 'Security Notice: Submitting UTR records payment pending merchant bank settlement.',
+                  style: TextStyle(fontSize: 11, color: Colors.amber.shade900),
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -207,8 +266,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
-            onPressed: () => Navigator.of(ctx).pop('CHECK_STATUS'),
-            child: Text(isHi ? 'भुगतान सत्यापित करें' : 'Confirm Payment'),
+            onPressed: () => Navigator.of(ctx).pop('CONFIRM_ONLINE'),
+            child: Text(isHi ? 'आगे बढ़ें' : 'Confirm & Proceed'),
           ),
         ],
       ),
@@ -221,57 +280,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         order.paymentStatus = 'PENDING';
         return true;
       }
-    } else if (verifyChoice == 'CHECK_STATUS' && mounted) {
-      // Check authenticated backend status
-      final checkRes = await state.apiClient.getOrderDetails(order.id);
-      if (checkRes.isSuccess && checkRes.data != null) {
-        if (checkRes.data!.paymentStatus == 'PAID') {
-          return true;
-        }
+    } else if (verifyChoice == 'CONFIRM_ONLINE' && mounted) {
+      final utrEntered = utrController.text.trim();
+      if (utrEntered.isNotEmpty) {
+        await state.apiClient.verifyUpiPayment(
+          orderId: order.id,
+          utrNumber: utrEntered,
+          upiApp: selectedApp,
+          amount: order.totalAmount,
+        );
       }
-
-      // If online confirmation is pending or unconfigured, gracefully offer COD fallback
-      if (!mounted) return false;
-      final retryChoice = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(
-            isHi ? 'भुगतान प्रक्रियाधीन' : 'Payment Awaiting Confirmation',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-          ),
-          content: Text(
-            isHi
-                ? 'बैंक से ऑनलाइन पुष्टि अभी प्राप्त नहीं हुई है। क्या आप सामान मिलने पर नकद (COD) देना चाहते हैं?'
-                : 'Online payment confirmation has not been received from the bank yet. Would you like to switch to Cash on Delivery (COD) to keep your items reserved?',
-            style: const TextStyle(fontSize: 13),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop('WAIT'),
-              child: Text(isHi ? 'प्रतीक्षा करें' : 'Keep Online'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: GBColors.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              onPressed: () => Navigator.of(ctx).pop('SWITCH_COD'),
-              child: Text(isHi ? 'हाँ, COD चुनें' : 'Yes, Switch to COD'),
-            ),
-          ],
-        ),
-      );
-
-      if (retryChoice == 'SWITCH_COD' && mounted) {
-        final switchRes = await state.apiClient.switchToCod(order.id);
-        if (switchRes.isSuccess) {
-          order.paymentMethod = 'COD';
-          order.paymentStatus = 'PENDING';
-          return true;
-        }
-      }
+      order.paymentMethod = 'UPI';
+      order.paymentStatus = 'PENDING_VERIFICATION';
+      return true;
     }
 
     return false;

@@ -2317,45 +2317,107 @@ async def process_weekly_batch_payout(
     admin: dict = Depends(require_super_admin)
 ):
     """
-    Weekly batch payout reconciliation endpoint.
-    Computes eligible vendor and runner balances for verified accounts.
+    Weekly batch payout reconciliation report endpoint.
+    Computes genuine outstanding vendor and runner balances by subtracting
+    actual historical manual payouts recorded in PartnerPayout.
+    Generates an administrative batch reconciliation report without executing bank transfers.
     """
     now = datetime.now(timezone.utc)
     batch_id = f"BATCH-PAY-{int(now.timestamp())}"
 
     res = await db.execute(
-        select(Order).options(selectinload(Order.store), selectinload(Order.runner))
+        select(Order)
+        .options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.items))
         .where(Order.status == "DELIVERED")
     )
     orders = res.scalars().all()
 
-    vendor_payouts: Dict[str, Dict[str, Any]] = {}
-    runner_payouts: Dict[str, Dict[str, Any]] = {}
+    # Load all recorded partner payouts to compute actual paid balances
+    payout_res = await db.execute(select(PartnerPayout))
+    all_payouts = payout_res.scalars().all()
+
+    vendor_paid_map: Dict[str, float] = {}
+    runner_paid_map: Dict[str, float] = {}
+
+    for p in all_payouts:
+        if p.partner_type == "vendor":
+            vendor_paid_map[p.partner_id] = round(vendor_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+        elif p.partner_type == "runner":
+            runner_paid_map[p.partner_id] = round(runner_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+
+    # Accumulate eligible earnings per vendor and runner
+    vendor_raw: Dict[str, Dict[str, Any]] = {}
+    runner_raw: Dict[str, Dict[str, Any]] = {}
 
     for o in orders:
-        if o.payment_status in ["REFUNDED", "CANCELLED"]:
+        if o.payment_status in ["REFUNDED", "CANCELLED"] or o.refund_status == "PROCESSED":
             continue
+
         if o.store_id and o.store:
-            if o.store_id not in vendor_payouts:
-                vendor_payouts[o.store_id] = {
+            if o.store_id not in vendor_raw:
+                vendor_raw[o.store_id] = {
                     "store_id": o.store_id,
                     "shop_name": o.store.shop_name,
-                    "amount": 0.0,
+                    "eligible_earnings": 0.0,
                     "orders_count": 0
                 }
-            vendor_payouts[o.store_id]["amount"] = round(vendor_payouts[o.store_id]["amount"] + (o.subtotal or 0.0), 2)
-            vendor_payouts[o.store_id]["orders_count"] += 1
+            # Compute order items vendor payout (100% of vendor item price)
+            order_vendor_payout = 0.0
+            if o.items:
+                for itm in o.items:
+                    v_unit = itm.vendor_price if itm.vendor_price is not None else itm.unit_price
+                    order_vendor_payout += (v_unit * itm.quantity)
+            else:
+                order_vendor_payout = o.subtotal or 0.0
+
+            vendor_raw[o.store_id]["eligible_earnings"] = round(vendor_raw[o.store_id]["eligible_earnings"] + order_vendor_payout, 2)
+            vendor_raw[o.store_id]["orders_count"] += 1
 
         if o.runner_id and o.runner:
-            if o.runner_id not in runner_payouts:
-                runner_payouts[o.runner_id] = {
+            if o.runner_id not in runner_raw:
+                runner_raw[o.runner_id] = {
                     "runner_id": o.runner_id,
                     "runner_name": o.runner.full_name,
-                    "amount": 0.0,
+                    "eligible_earnings": 0.0,
                     "deliveries_count": 0
                 }
-            runner_payouts[o.runner_id]["amount"] = round(runner_payouts[o.runner_id]["amount"] + (o.delivery_fee or 0.0), 2)
-            runner_payouts[o.runner_id]["deliveries_count"] += 1
+            # Runner gets 80% delivery fee share (0% gateway fee deduction)
+            r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
+            runner_raw[o.runner_id]["eligible_earnings"] = round(runner_raw[o.runner_id]["eligible_earnings"] + r_base, 2)
+            runner_raw[o.runner_id]["deliveries_count"] += 1
+
+    # Filter for partners with actual net outstanding unpaid balance > 0
+    vendor_payouts: Dict[str, Dict[str, Any]] = {}
+    for sid, v in vendor_raw.items():
+        total_eligible = v["eligible_earnings"]
+        total_paid = vendor_paid_map.get(sid, 0.0)
+        unpaid_balance = max(0.0, round(total_eligible - total_paid, 2))
+        if unpaid_balance > 0.0:
+            vendor_payouts[sid] = {
+                "store_id": sid,
+                "shop_name": v["shop_name"],
+                "total_eligible_earnings": total_eligible,
+                "total_paid": total_paid,
+                "amount": unpaid_balance,
+                "unpaid_balance": unpaid_balance,
+                "orders_count": v["orders_count"]
+            }
+
+    runner_payouts: Dict[str, Dict[str, Any]] = {}
+    for rid, r in runner_raw.items():
+        total_eligible = r["eligible_earnings"]
+        total_paid = runner_paid_map.get(rid, 0.0)
+        unpaid_balance = max(0.0, round(total_eligible - total_paid, 2))
+        if unpaid_balance > 0.0:
+            runner_payouts[rid] = {
+                "runner_id": rid,
+                "runner_name": r["runner_name"],
+                "total_eligible_earnings": total_eligible,
+                "total_paid": total_paid,
+                "amount": unpaid_balance,
+                "unpaid_balance": unpaid_balance,
+                "deliveries_count": r["deliveries_count"]
+            }
 
     total_vendor_amt = round(sum(v["amount"] for v in vendor_payouts.values()), 2)
     total_runner_amt = round(sum(r["amount"] for r in runner_payouts.values()), 2)
@@ -2364,16 +2426,18 @@ async def process_weekly_batch_payout(
     audit = AuditLog(
         actor_id=admin.get("sub", "super_admin"),
         actor_role="super_admin",
-        action="PROCESS_WEEKLY_BATCH_PAYOUT",
+        action="GENERATE_WEEKLY_BATCH_REPORT",
         target_type="SettlementsLedger",
         target_id=batch_id,
         details=json.dumps({
             "batch_id": batch_id,
-            "settled_vendors": len(vendor_payouts),
-            "settled_runners": len(runner_payouts),
-            "vendor_payout_total": total_vendor_amt,
-            "runner_payout_total": total_runner_amt,
+            "action_type": "REPORT_GENERATION",
+            "eligible_vendors": len(vendor_payouts),
+            "eligible_runners": len(runner_payouts),
+            "vendor_outstanding_total": total_vendor_amt,
+            "runner_outstanding_total": total_runner_amt,
             "grand_total": grand_total,
+            "notice": "Reconciliation batch report generated. No automated bank transfers were executed.",
             "timestamp": now.isoformat()
         })
     )
@@ -2383,7 +2447,8 @@ async def process_weekly_batch_payout(
     return {
         "success": True,
         "batch_id": batch_id,
-        "message": f"Weekly batch payout processed successfully for {len(vendor_payouts)} vendors and {len(runner_payouts)} runners.",
+        "report_type": "WEEKLY_BATCH_RECONCILIATION",
+        "message": f"Weekly batch reconciliation report generated for {len(vendor_payouts)} vendors and {len(runner_payouts)} runners with ₹{grand_total:.2f} total outstanding. No automated bank transfers were executed.",
         "settled_vendors": len(vendor_payouts),
         "settled_runners": len(runner_payouts),
         "total_settled_amount": grand_total,

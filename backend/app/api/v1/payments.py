@@ -83,6 +83,12 @@ class UpiStatusResponse(BaseModel):
     transaction_id: Optional[str] = None
     message: str
 
+class ConfirmUpiPaymentRequest(BaseModel):
+    order_id: str
+    verified_amount: Optional[float] = None
+    bank_reference: Optional[str] = None
+    notes: Optional[str] = "Verified via merchant bank credit"
+
 def is_razorpay_configured() -> bool:
     """
     Checks if active, genuine Razorpay merchant credentials are configured.
@@ -107,11 +113,23 @@ async def get_payment_gateway_status():
         "cod_enabled": True,
         "default_method": "COD",
         "key_id": settings.RESOLVED_RAZORPAY_KEY_ID if configured else None,
+        "merchant_upi_id": settings.MERCHANT_UPI_ID,
+        "merchant_name": settings.MERCHANT_NAME,
         "message": (
             "Online payment gateway active"
             if configured
             else "Online payments unconfigured. Cash on Delivery (COD) is 100% operational."
         )
+    }
+
+@router.get("/merchant-config")
+async def get_merchant_config():
+    """Returns confirmed approved merchant UPI configuration for native app intents."""
+    return {
+        "merchant_upi_id": settings.MERCHANT_UPI_ID,
+        "merchant_name": settings.MERCHANT_NAME,
+        "online_enabled": is_razorpay_configured(),
+        "cod_enabled": True
     }
 
 @router.get("/diagnostic")
@@ -321,7 +339,14 @@ async def verify_razorpay_payment(
             detail="Cannot pay for a cancelled order"
         )
 
-    # 3. Idempotency: If already marked PAID, return existing transaction status
+    # 3. Duplicate collection prevention: Cannot verify online payment if switched to COD
+    if order.payment_method == "COD":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order has been switched to Cash on Delivery (COD). Online payment verification is void."
+        )
+
+    # 4. Idempotency: If already marked PAID, return existing transaction status
     if order.payment_status == "PAID":
         return RazorpayVerifyResponse(
             status="SUCCESS",
@@ -398,14 +423,19 @@ async def verify_razorpay_payment(
 @router.post("/verify-upi", response_model=UpiVerifyResponse)
 async def verify_upi_payment(
     data: UpiVerifyRequest,
+    payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     """
     Direct Native UPI Intent & Dynamic QR Verification Endpoint.
-    Validates UTR / Bank Reference without third-party redirection.
-    Transitions order payment status to PAID when valid 12-digit UTR is supplied,
-    or keeps PENDING_VERIFICATION while awaiting bank settlement.
+    Requires genuine authentication & authorization.
+    Validates UTR / Bank Reference.
+    Never marks an order PAID based only on customer-submitted UTR;
+    marks PENDING_VERIFICATION while awaiting merchant bank/admin settlement.
     """
+    user_id = payload.get("sub")
+    role = payload.get("role")
+
     res = await db.execute(
         select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id))
     )
@@ -413,20 +443,34 @@ async def verify_upi_payment(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
+    # Authorization: Customer must own the order, or must be an admin/hub manager
+    if order.customer_id != user_id and role not in ["admin", "super_admin", "hub_manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to submit payment for this order"
+        )
+
     if order.status == "CANCELLED":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot pay for a cancelled order"
         )
 
-    # Idempotent response if already verified
+    # Duplicate collection prevention: Block online verification if switched to COD
+    if order.payment_method == "COD":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order has been switched to Cash on Delivery (COD). Online payment verification is void."
+        )
+
+    # Idempotent response if already verified & confirmed by admin/bank
     if order.payment_status == "PAID":
         return UpiVerifyResponse(
             status="SUCCESS",
             order_id=order.id,
             utr_number=order.transaction_id,
             payment_status="PAID",
-            message="Payment already verified successfully"
+            message="Payment already verified and confirmed against merchant account"
         )
 
     now = datetime.now(timezone.utc)
@@ -448,8 +492,8 @@ async def verify_upi_payment(
                 detail=f"Amount mismatch: Order total is ₹{order.total_amount:.2f}, submitted ₹{data.amount:.2f}"
             )
 
-        # User entered a valid UTR reference: Mark customer payment PAID and record UTR
-        order.payment_status = "PAID"
+        # Record UTR reference. Strictly set PENDING_VERIFICATION (Never mark PAID without merchant confirmation)
+        order.payment_status = "PENDING_VERIFICATION"
         order.payment_method = "UPI"
         order.transaction_id = clean_code
         order.collection_mode = "DIRECT_UPI"
@@ -457,19 +501,19 @@ async def verify_upi_payment(
         timeline_entry = OrderTimeline(
             order_id=order.id,
             status=order.status,
-            title="UPI भुगतान सत्यापित (UPI Payment Verified)",
-            description=f"App: {data.upi_app or 'UPI'}, UTR / Ref: {clean_code}, Amount: ₹{order.total_amount:.2f}",
+            title="UPI संदर्भ दर्ज किया गया (UPI Reference Submitted)",
+            description=f"App: {data.upi_app or 'UPI'}, UTR / Ref: {clean_code}, Amount: ₹{order.total_amount:.2f} — बैंक सत्यापन प्रक्रियाधीन (Pending Bank Settlement)",
             timestamp=now
         )
         db.add(timeline_entry)
         await db.commit()
 
         return UpiVerifyResponse(
-            status="SUCCESS",
+            status="PENDING_VERIFICATION",
             order_id=order.id,
             utr_number=clean_code,
-            payment_status="PAID",
-            message="UPI Payment successfully verified against bank reference"
+            payment_status="PENDING_VERIFICATION",
+            message="UPI reference recorded. Payment status is pending bank settlement verification."
         )
     else:
         # Intent triggered without UTR yet: mark as PENDING_VERIFICATION
@@ -481,7 +525,7 @@ async def verify_upi_payment(
             order_id=order.id,
             status=order.status,
             title="UPI भुगतान प्रक्रियाधीन (UPI Intent Initiated)",
-            description=f"App: {data.upi_app or 'UPI'}, Awaiting gateway confirmation",
+            description=f"App: {data.upi_app or 'UPI'}, Awaiting customer completion & bank confirmation",
             timestamp=now
         )
         db.add(timeline_entry)
@@ -494,6 +538,62 @@ async def verify_upi_payment(
             payment_status="PENDING_VERIFICATION",
             message="UPI intent triggered. Status is pending bank confirmation or manual UTR entry."
         )
+
+@router.post("/confirm-upi", response_model=UpiVerifyResponse)
+async def confirm_upi_payment_admin(
+    data: ConfirmUpiPaymentRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Authorized Admin Confirmation Endpoint.
+    Transitions order to PAID only after super admin / hub manager verifies
+    the credit in the merchant bank account.
+    """
+    role = payload.get("role")
+    if role not in ["admin", "super_admin", "hub_manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin authorization required to confirm UPI payments"
+        )
+
+    res = await db.execute(
+        select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id))
+    )
+    order = res.scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order.status == "CANCELLED":
+        raise HTTPException(status_code=400, detail="Cannot confirm payment for cancelled order")
+
+    if order.payment_method == "COD":
+        raise HTTPException(status_code=400, detail="Order has been switched to Cash on Delivery (COD)")
+
+    now = datetime.now(timezone.utc)
+    order.payment_status = "PAID"
+    order.payment_method = "UPI"
+    order.status = "CONFIRMED"
+    if data.bank_reference:
+        order.transaction_id = data.bank_reference.strip().upper()
+
+    timeline_entry = OrderTimeline(
+        order_id=order.id,
+        status=order.status,
+        title="UPI भुगतान बैंक द्वारा पुष्ट (UPI Payment Confirmed by Admin/Bank)",
+        description=f"Verified credit: ₹{order.total_amount:.2f}. Notes: {data.notes or 'Bank statement verified'}",
+        timestamp=now
+    )
+    db.add(timeline_entry)
+    await db.commit()
+
+    return UpiVerifyResponse(
+        status="SUCCESS",
+        order_id=order.id,
+        utr_number=order.transaction_id,
+        payment_status="PAID",
+        message="UPI payment confirmed and marked PAID against verified merchant bank credit"
+    )
 
 @router.get("/upi-status/{order_id}", response_model=UpiStatusResponse)
 async def get_upi_status(
