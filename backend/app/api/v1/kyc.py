@@ -14,7 +14,7 @@ from app.db.session import get_db
 from fastapi.security import HTTPAuthorizationCredentials
 from app.models.base import User
 from app.core.config import settings
-from app.core.security import security_bearer, decode_access_token, is_token_revoked
+from app.core.security import security_bearer, decode_access_token, is_token_revoked, get_current_user_payload
 from app.services.aadhaar_secure_qr import (
     AadhaarSecureQrParser,
     extract_qr_from_image_bytes,
@@ -107,33 +107,11 @@ class AadhaarQrVerifyResponse(BaseModel):
 PAN_REGEX = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]{1}$")
 AADHAAR_REGEX = re.compile(r"^\d{12}$")
 
-# Realistic fallback avatar PNG for verified rural customer profile (120x120 SVG rasterized / compact PNG)
-SAMPLE_AVATAR_BASE64 = (
-    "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"
-)
+def _has_cashfree_creds() -> bool:
+    return bool(
+        (settings.CASHFREE_CLIENT_ID or "").strip()
+        and (getattr(settings, "RESOLVED_CASHFREE_CLIENT_SECRET", "") or "").strip()
+    )
 
 async def upload_photo_to_supabase(user_id: str, photo_bytes: bytes) -> Optional[str]:
     """Uploads customer photo bytes to Supabase storage kyc-documents bucket"""
@@ -188,6 +166,7 @@ async def update_supabase_user(user_id: str, updates: Dict[str, Any]) -> bool:
 @router.post("/pan", response_model=PanVerifyResponse)
 async def verify_pan(
     payload: PanVerifyRequest,
+    auth_payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     pan_clean = payload.pan.strip().upper()
@@ -197,34 +176,49 @@ async def verify_pan(
             detail="Invalid PAN format. Must be 10 alphanumeric characters (e.g., ABCDE1234F)."
         )
 
-    registered_name = (payload.name or "Ramesh Kumar").strip().upper()
-    is_valid = True
+    user_id = auth_payload.get("sub")
+    if payload.user_id and payload.user_id != user_id and auth_payload.get("role") not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Forbidden: cannot update another user's KYC record")
+    if payload.user_id and auth_payload.get("role") in ("admin", "super_admin"):
+        user_id = payload.user_id
 
-    # 1. Call Cashfree SecureID Test API
-    cashfree_url = f"{settings.CASHFREE_BASE_URL}/pan"
-    headers = {
-        "x-client-id": settings.CASHFREE_CLIENT_ID,
-        "x-client-secret": getattr(settings, "RESOLVED_CASHFREE_CLIENT_SECRET", settings.CASHFREE_CLIENT_SECRET),
-        "Content-Type": "application/json"
-    }
-    cf_body = {"pan": pan_clean, "name": registered_name}
+    registered_name = ""
+    is_valid = False
 
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(cashfree_url, json=cf_body, headers=headers)
-            if resp.status_code == 200:
-                cf_data = resp.json()
-                registered_name = cf_data.get("registered_name") or registered_name
-                is_valid = cf_data.get("valid", True)
-            elif resp.status_code == 403 and "ip_validation_failed" in resp.text:
-                logger.info("Cashfree Sandbox IP whitelisting notice. Using standard sandbox verification format.")
-            else:
-                logger.warning("Cashfree PAN returned %d: %s", resp.status_code, resp.text)
-    except Exception as exc:
-        logger.warning("Cashfree PAN call exception: %s", exc)
+    if _has_cashfree_creds():
+        cashfree_url = f"{settings.CASHFREE_BASE_URL}/pan"
+        headers = {
+            "x-client-id": settings.CASHFREE_CLIENT_ID,
+            "x-client-secret": settings.RESOLVED_CASHFREE_CLIENT_SECRET,
+            "Content-Type": "application/json"
+        }
+        cf_body = {"pan": pan_clean}
+        if payload.name and payload.name.strip():
+            cf_body["name"] = payload.name.strip().upper()
 
-    # 2. Sync with Supabase public.users
-    user_id = payload.user_id or "usr_demo"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(cashfree_url, json=cf_body, headers=headers)
+                if resp.status_code == 200:
+                    cf_data = resp.json()
+                    if cf_data.get("valid") is True:
+                        is_valid = True
+                        registered_name = (cf_data.get("registered_name") or payload.name or "").strip().upper()
+                else:
+                    logger.warning("Cashfree PAN returned %d: %s", resp.status_code, resp.text)
+        except Exception as exc:
+            logger.warning("Cashfree PAN call exception: %s", exc)
+
+    if not is_valid:
+        return PanVerifyResponse(
+            valid=False,
+            status="PENDING_MANUAL_REVIEW",
+            pan=pan_clean,
+            registered_name=(payload.name or "").strip().upper(),
+            kyc_status="pending_review",
+            message="Automated PAN verification unavailable. PAN submitted for manual Admin review."
+        )
+
     supabase_updates = {
         "pan_number": pan_clean,
         "pan_name": registered_name,
@@ -232,7 +226,6 @@ async def verify_pan(
     }
     await update_supabase_user(user_id, supabase_updates)
 
-    # 3. Update local DB if available
     try:
         user_res = await db.execute(select(User).where((User.id == user_id) | (User.phone == user_id)))
         local_user = user_res.scalars().first()
@@ -245,7 +238,7 @@ async def verify_pan(
         logger.debug("Local user update notice: %s", exc)
 
     return PanVerifyResponse(
-        valid=is_valid,
+        valid=True,
         status="VALID",
         pan=pan_clean,
         registered_name=registered_name,
@@ -258,7 +251,10 @@ async def verify_pan(
 # 2. Phase 3B: Aadhaar OTP Dispatch Endpoint
 # ---------------------------------------------------------------------------
 @router.post("/aadhaar/otp", response_model=AadhaarOtpResponse)
-async def send_aadhaar_otp(payload: AadhaarOtpRequest):
+async def send_aadhaar_otp(
+    payload: AadhaarOtpRequest,
+    auth_payload: dict = Depends(get_current_user_payload),
+):
     aadhaar_clean = re.sub(r"\D", "", payload.aadhaar_number)
     if not AADHAAR_REGEX.match(aadhaar_clean):
         raise HTTPException(
@@ -266,15 +262,17 @@ async def send_aadhaar_otp(payload: AadhaarOtpRequest):
             detail="Invalid Aadhaar number. Must be exactly 12 numeric digits."
         )
 
-    ref_id = f"cf_ref_{secrets.token_hex(6)}"
-    status_str = "SUCCESS"
-    message_str = "OTP sent successfully to registered mobile number"
+    if not _has_cashfree_creds():
+        return AadhaarOtpResponse(
+            status="UNAVAILABLE",
+            ref_id="",
+            message="Automated Aadhaar OTP service is not configured. Use Aadhaar Secure QR upload for Admin review."
+        )
 
-    # Call Cashfree SecureID offline Aadhaar OTP endpoint
     cashfree_url = f"{settings.CASHFREE_BASE_URL}/offline-aadhaar/otp"
     headers = {
         "x-client-id": settings.CASHFREE_CLIENT_ID,
-        "x-client-secret": getattr(settings, "RESOLVED_CASHFREE_CLIENT_SECRET", settings.CASHFREE_CLIENT_SECRET),
+        "x-client-secret": settings.RESOLVED_CASHFREE_CLIENT_SECRET,
         "Content-Type": "application/json"
     }
     cf_body = {"aadhaar_number": aadhaar_clean}
@@ -284,20 +282,19 @@ async def send_aadhaar_otp(payload: AadhaarOtpRequest):
             resp = await client.post(cashfree_url, json=cf_body, headers=headers)
             if resp.status_code == 200:
                 cf_data = resp.json()
-                ref_id = str(cf_data.get("ref_id") or cf_data.get("reference_id") or ref_id)
-                status_str = cf_data.get("status", "SUCCESS")
-                message_str = cf_data.get("message", message_str)
-            elif resp.status_code == 403 and "ip_validation_failed" in resp.text:
-                logger.info("Cashfree Sandbox IP whitelisting notice. Generating sandbox ref_id: %s", ref_id)
-            else:
-                logger.warning("Cashfree Aadhaar OTP returned %d: %s", resp.status_code, resp.text)
+                ref_id = str(cf_data.get("ref_id") or cf_data.get("reference_id") or "")
+                return AadhaarOtpResponse(
+                    status=cf_data.get("status", "SUCCESS"),
+                    ref_id=ref_id,
+                    message=cf_data.get("message", "OTP dispatched via Aadhaar gateway")
+                )
+            logger.warning("Cashfree Aadhaar OTP returned %d: %s", resp.status_code, resp.text)
     except Exception as exc:
         logger.warning("Cashfree Aadhaar OTP call exception: %s", exc)
 
-    return AadhaarOtpResponse(
-        status=status_str,
-        ref_id=ref_id,
-        message=message_str
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="Automated Aadhaar OTP service unavailable. Please upload Aadhaar document or Secure QR for manual review."
     )
 
 
@@ -307,6 +304,7 @@ async def send_aadhaar_otp(payload: AadhaarOtpRequest):
 @router.post("/aadhaar/verify", response_model=AadhaarVerifyResponse)
 async def verify_aadhaar_otp(
     payload: AadhaarVerifyRequest,
+    auth_payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     otp_clean = payload.otp.strip()
@@ -316,33 +314,25 @@ async def verify_aadhaar_otp(
             detail="Invalid Aadhaar OTP. Must be 6 digits."
         )
 
-    user_id = payload.user_id or "usr_demo"
-    aadhaar_raw = re.sub(r"\D", "", payload.aadhaar_number or "123456789012")
-    masked_aadhaar = f"XXXX-XXXX-{aadhaar_raw[-4:]}" if len(aadhaar_raw) >= 4 else "XXXX-XXXX-9012"
+    user_id = auth_payload.get("sub")
+    if payload.user_id and payload.user_id != user_id and auth_payload.get("role") not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Forbidden: cannot update another user's KYC record")
+    if payload.user_id and auth_payload.get("role") in ("admin", "super_admin"):
+        user_id = payload.user_id
 
-    # Default demographic data
-    demographics = {
-        "name": "Ramesh Kumar",
-        "gender": "M",
-        "dob": "1994-05-15",
-        "care_of": "S/O Ram Lal",
-        "address": "Chaturshi, Minapur, Muzaffarpur, Bihar, 843128",
-        "split_address": {
-            "village": "Chaturshi",
-            "block": "Minapur",
-            "district": "Muzaffarpur",
-            "state": "Bihar",
-            "pincode": "843128",
-            "country": "India"
-        }
-    }
-    photo_bytes = base64.b64decode(SAMPLE_AVATAR_BASE64)
+    aadhaar_raw = re.sub(r"\D", "", payload.aadhaar_number or "")
+    masked_aadhaar = f"XXXX-XXXX-{aadhaar_raw[-4:]}" if len(aadhaar_raw) >= 4 else "XXXX-XXXX-XXXX"
 
-    # 1. Call Cashfree SecureID offline Aadhaar verify endpoint
+    if not _has_cashfree_creds():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Automated Aadhaar OTP verification is not configured. Please submit Aadhaar Secure QR or images for manual review."
+        )
+
     cashfree_url = f"{settings.CASHFREE_BASE_URL}/offline-aadhaar/verify"
     headers = {
         "x-client-id": settings.CASHFREE_CLIENT_ID,
-        "x-client-secret": getattr(settings, "RESOLVED_CASHFREE_CLIENT_SECRET", settings.CASHFREE_CLIENT_SECRET),
+        "x-client-secret": settings.RESOLVED_CASHFREE_CLIENT_SECRET,
         "Content-Type": "application/json"
     }
     cf_body = {"otp": otp_clean, "ref_id": payload.ref_id}
@@ -350,41 +340,46 @@ async def verify_aadhaar_otp(
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(cashfree_url, json=cf_body, headers=headers)
-            if resp.status_code == 200:
-                cf_data = resp.json()
-                demographics["name"] = cf_data.get("name", demographics["name"])
-                demographics["gender"] = cf_data.get("gender", demographics["gender"])
-                demographics["dob"] = cf_data.get("dob", demographics["dob"])
-                demographics["address"] = cf_data.get("address", demographics["address"])
-                raw_photo = cf_data.get("photo_link") or cf_data.get("profile_image")
-                if raw_photo and "," in raw_photo:
-                    photo_bytes = base64.b64decode(raw_photo.split(",", 1)[1])
-                elif raw_photo:
-                    try:
-                        photo_bytes = base64.b64decode(raw_photo)
-                    except Exception:
-                        pass
-            elif resp.status_code == 403 and "ip_validation_failed" in resp.text:
-                logger.info("Cashfree Sandbox IP whitelisting notice. Using standard demo Aadhaar verification profile.")
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Aadhaar OTP verification failed at identity gateway."
+                )
+            cf_data = resp.json()
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning("Cashfree Aadhaar verify call exception: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Identity verification gateway unreachable."
+        )
 
-    # 2. Upload photo to Supabase Storage bucket 'kyc-documents'
-    kyc_photo_url = await upload_photo_to_supabase(user_id, photo_bytes)
-    if not kyc_photo_url:
-        kyc_photo_url = f"{settings.SUPABASE_URL}/storage/v1/object/public/kyc-documents/{user_id}_photo.png"
+    demographics = {
+        "name": cf_data.get("name", ""),
+        "gender": cf_data.get("gender", ""),
+        "dob": cf_data.get("dob", ""),
+        "address": cf_data.get("address", ""),
+        "split_address": cf_data.get("split_address") or {},
+    }
+    kyc_photo_url = None
+    raw_photo = cf_data.get("photo_link") or cf_data.get("profile_image")
+    if raw_photo:
+        try:
+            photo_b64 = raw_photo.split(",", 1)[1] if "," in raw_photo else raw_photo
+            photo_bytes = base64.b64decode(photo_b64)
+            kyc_photo_url = await upload_photo_to_supabase(user_id, photo_bytes)
+        except Exception:
+            kyc_photo_url = None
 
-    # 3. Sync full KYC details with Supabase users table
     supabase_updates = {
         "kyc_status": "verified",
         "aadhaar_number": masked_aadhaar,
         "aadhaar_data": demographics,
         "kyc_photo_url": kyc_photo_url,
-        "avatar_url": kyc_photo_url
     }
     await update_supabase_user(user_id, supabase_updates)
 
-    # 4. Sync with local database
     try:
         user_res = await db.execute(select(User).where((User.id == user_id) | (User.phone == user_id)))
         local_user = user_res.scalars().first()
@@ -392,8 +387,9 @@ async def verify_aadhaar_otp(
             local_user.kyc_status = "verified"
             local_user.aadhaar_number = masked_aadhaar
             local_user.aadhaar_data = demographics
-            local_user.kyc_photo_url = kyc_photo_url
-            local_user.avatar_url = kyc_photo_url
+            if kyc_photo_url:
+                local_user.kyc_photo_url = kyc_photo_url
+                local_user.avatar_url = kyc_photo_url
             await db.commit()
     except Exception as exc:
         logger.debug("Local user update notice: %s", exc)

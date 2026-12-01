@@ -11,10 +11,9 @@ interface PayoutSetupProps {
 
 export const PayoutSetup: React.FC<PayoutSetupProps> = ({
   role = 'vendor',
-  userId = 'usr_partner_demo',
+  userId = '',
   userName = 'Partner',
   onSuccess,
-  onAdminApproved
 }) => {
   const [payoutMode, setPayoutMode] = useState<'upi' | 'bank'>('upi');
   
@@ -219,20 +218,6 @@ export const PayoutSetup: React.FC<PayoutSetupProps> = ({
             <span>Access to the live order dashboard is locked until the Super Admin approves your application.</span>
           </div>
         </div>
-
-        {/* Developer / Reviewer Demo Approval simulation */}
-        <div className="pt-6">
-          <button
-            type="button"
-            onClick={() => {
-              if (onAdminApproved) onAdminApproved();
-            }}
-            className="w-full py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition flex items-center justify-center space-x-1.5"
-          >
-            <span>Simulate Admin Approval (Reviewer Mode)</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
       </div>
     );
   }
@@ -248,7 +233,7 @@ export const PayoutSetup: React.FC<PayoutSetupProps> = ({
         </div>
         <h2 className="text-2xl font-black text-slate-900 tracking-tight">Bank / UPI Settlement</h2>
         <p className="text-xs text-slate-500 mt-1">
-          Direct earnings credited to your registered account with 0% platform deductions.
+          Manual payouts are transferred by the platform owner after actual delivered earnings are recorded (0% vendor commission; 2% + 18% GST processing fee on online Razorpay orders only).
         </p>
       </div>
 

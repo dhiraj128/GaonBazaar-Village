@@ -58,9 +58,8 @@ def verify_otp_hash(otp: str, hashed: str, salt: str = OTP_SALT) -> bool:
 def is_whitelisted_test_phone(phone: str) -> bool:
     """Returns True if the phone is an authorized test persona."""
     if getattr(settings, "ENVIRONMENT", "").lower() == "production":
-        # In production, ONLY the 3 dedicated reviewer sandbox personas are permitted for app review.
-        # Real user phone numbers and Admin accounts can NEVER bypass SMS OTP.
-        is_review_enabled = getattr(settings, "PLAY_STORE_REVIEW_ENABLED", True)
+        # Disabled by default in production so every real user uses genuine SMS OTP.
+        is_review_enabled = bool(getattr(settings, "PLAY_STORE_REVIEW_ENABLED", False))
         return is_review_enabled and phone in PLAY_STORE_REVIEWER_PERSONAS
     is_testing = getattr(settings, "TESTING", False)
     is_dev_staging = getattr(settings, "ENVIRONMENT", "").lower() in ("staging", "development", "test")

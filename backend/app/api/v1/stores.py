@@ -471,20 +471,51 @@ async def update_store_bank(
     store = res.scalars().first()
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
-        
-    if req.otp not in ["123456", "1234"]:
-        raise HTTPException(status_code=400, detail="Invalid security OTP")
-        
+
+    from app.core.config import settings
+    from app.models.base import OtpChallenge
+    from app.api.v1.auth import verify_otp_hash
+    from datetime import datetime, timezone, timedelta
+
+    otp_clean = req.otp.strip()
+    is_test_non_prod = bool(settings.TESTING and getattr(settings, "ENVIRONMENT", "").lower() != "production")
+    user_res = await db.execute(select(User).where(User.id == owner_id))
+    owner_user = user_res.scalars().first()
+    if not owner_user:
+        raise HTTPException(status_code=404, detail="Owner user not found")
+
+    now_utc = datetime.now(timezone.utc)
+    ch_res = await db.execute(
+        select(OtpChallenge)
+        .where(OtpChallenge.phone == owner_user.phone, OtpChallenge.is_used == False)
+        .order_by(OtpChallenge.created_at.desc())
+        .limit(1)
+    )
+    challenge = ch_res.scalars().first()
+    otp_valid = False
+    if challenge:
+        exp = challenge.expires_at
+        if exp and exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp and exp >= now_utc and verify_otp_hash(otp_clean, challenge.otp_hash):
+            challenge.is_used = True
+            challenge.used = True
+            challenge.verified = True
+            otp_valid = True
+    elif is_test_non_prod and otp_clean == "123456":
+        otp_valid = True
+
+    if not otp_valid:
+        raise HTTPException(status_code=400, detail="Invalid or expired security OTP. Request a fresh OTP first.")
+
     acct = req.account_number.strip()
     ifsc = req.ifsc_code.strip().upper()
     if len(acct) < 9 or len(acct) > 18 or not acct.isdigit():
         raise HTTPException(status_code=400, detail="Invalid bank account number")
     if len(ifsc) != 11 or not ifsc[:4].isalpha():
         raise HTTPException(status_code=400, detail="Invalid IFSC code")
-        
-    import json
-    from datetime import datetime, timezone, timedelta
-    cooldown_until = datetime.now(timezone.utc) + timedelta(hours=48)
+
+    cooldown_until = now_utc + timedelta(hours=48)
     store.bank_account_info = json.dumps({
         "account_holder_name": req.account_holder_name.strip(),
         "account_number": acct,

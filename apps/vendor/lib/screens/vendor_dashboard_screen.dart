@@ -223,17 +223,44 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
 
                 if (modalStep == 1) ...[
                   Text(
-                    isHi ? 'सुरक्षा हेतु पंजीकृत मोबाइल पर भेजा गया 4/6-अंकीय ओटीपी दर्ज करें:' : 'Enter OTP sent to your registered mobile:',
+                    isHi ? 'सुरक्षा हेतु पंजीकृत मोबाइल पर भेजे गए 6-अंकीय ओटीपी को दर्ज करें:' : 'Send and enter the 6-digit OTP on your registered mobile:',
                     style: const TextStyle(fontSize: 13, color: Colors.grey),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.sms_outlined, size: 18),
+                      label: Text(isHi ? 'एसएमएस ओटीपी भेजें' : 'Send Security OTP'),
+                      onPressed: isLoading || (state.currentUser?.phone ?? '').trim().isEmpty
+                          ? null
+                          : () async {
+                              setModalState(() {
+                                isLoading = true;
+                                errorMsg = null;
+                              });
+                              final res = await state.apiClient.sendOtp(
+                                phone: state.currentUser!.phone.trim(),
+                                role: 'vendor',
+                              );
+                              if (!mounted) return;
+                              setModalState(() {
+                                isLoading = false;
+                                if (!res.isSuccess) {
+                                  errorMsg = res.errorMessage ?? (isHi ? 'ओटीपी भेजने में विफल' : 'Failed to send OTP');
+                                }
+                              });
+                            },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   TextField(
                     controller: otpCtrl,
                     keyboardType: TextInputType.number,
                     maxLength: 6,
                     decoration: InputDecoration(
                       labelText: isHi ? 'सुरक्षा ओटीपी' : 'Security OTP',
-                      hintText: '123456',
+                      hintText: '------',
                       prefixIcon: const Icon(Icons.lock_clock_outlined),
                       border: const OutlineInputBorder(),
                     ),
@@ -311,21 +338,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                                 errorMsg = null;
                               });
 
-                              // ₹1 Penny drop verification first
-                              final pennyRes = await state.verifyPennyDrop(
-                                accountHolderName: holderCtrl.text.trim(),
-                                accountNumber: acct,
-                                ifscCode: ifsc,
-                              );
-                              if (pennyRes['success'] != true) {
-                                setModalState(() {
-                                  isLoading = false;
-                                  errorMsg = pennyRes['error'] as String? ?? (isHi ? 'पेनी ड्रॉप विफल' : 'Penny drop failed');
-                                });
-                                return;
-                              }
-
-                              // Update bank details with 48h cooldown
+                              // Update bank details (pending Admin verification + 48h cooldown)
                               final updateRes = await state.updateBankDetails(
                                 accountHolderName: holderCtrl.text.trim(),
                                 accountNumber: acct,
@@ -1238,16 +1251,16 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         ),
         const SizedBox(height: 8),
 
-        // Support & Logout: Contact Admin/Support, and Logout button (PDF Page 2)
+        // Support & Logout: Email Support & Logout button
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           child: ListTile(
             leading: const Icon(Icons.headset_mic_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'एडमिन / सहायता हेल्पलाइन' : 'Contact Admin / Support', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: const Text('+91 98000 00000'),
-            trailing: const Icon(Icons.phone, color: GBColors.primary),
+            title: Text(isHi ? 'एडमिन / सहायता ईमेल' : 'Contact Admin / Support', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            subtitle: const Text('support@apnagaonbazaar.in'),
+            trailing: const Icon(Icons.mail_outline, color: GBColors.primary),
             onTap: () async {
-              final uri = Uri.parse('tel:+919800000000');
+              final uri = Uri.parse('mailto:support@apnagaonbazaar.in?subject=GaonDukaan%20Vendor%20Support');
               if (await canLaunchUrl(uri)) await launchUrl(uri);
             },
           ),

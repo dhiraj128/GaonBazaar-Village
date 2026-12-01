@@ -58,8 +58,8 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
     final otp = _otpController.text.trim();
     final isHi = state.isHindi;
 
-    if (otp.length < 4) {
-      setState(() => _errorMessage = isHi ? 'कृपया 4-अंकीय ओटीपी दर्ज करें' : 'Please enter 4-digit OTP');
+    if (otp.length < 4 || !RegExp(r'^\d{4,6}$').hasMatch(otp)) {
+      setState(() => _errorMessage = isHi ? 'कृपया मान्य ओटीपी दर्ज करें' : 'Please enter a valid OTP');
       return;
     }
 
@@ -88,10 +88,10 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
       if (!mounted) return;
 
       final upi = state.runnerProfile?['upi_id']?.toString().trim();
+      final hasBank = state.runnerProfile?['bank_account_configured'] == true ||
+          state.runnerProfile?['has_payout_account'] == true;
       final hasCompletedOnboarding = state.runnerProfile != null &&
-          upi != null &&
-          upi.isNotEmpty &&
-          upi != 'NOT_CONFIGURED';
+          (hasBank || (upi != null && upi.isNotEmpty && upi != 'NOT_CONFIGURED'));
 
       if (!hasCompletedOnboarding) {
         Navigator.of(context).pushReplacement(
@@ -198,37 +198,6 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ActionChip(
-                        avatar: const Icon(Icons.person_add_alt_1_outlined, size: 16, color: GBColors.primary),
-                        label: Text(
-                          isHi ? 'नया आवेदक: 9800000031' : 'New Applicant: 9800000031',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
-                        ),
-                        backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-                        onPressed: () => setState(() {
-                          _phoneController.text = '9800000031';
-                          _errorMessage = null;
-                        }),
-                      ),
-                      ActionChip(
-                        avatar: const Icon(Icons.two_wheeler_outlined, size: 16, color: GBColors.primary),
-                        label: Text(
-                          isHi ? 'स्वीकृत साथी: 9800000003' : 'Approved Partner: 9800000003',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
-                        ),
-                        backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-                        onPressed: () => setState(() {
-                          _phoneController.text = '9800000003';
-                          _errorMessage = null;
-                        }),
-                      ),
-                    ],
-                  ),
                   const SizedBox(height: 24),
                   GBPrimaryButton(
                     label: isHi ? 'ओटीपी प्राप्त करें' : 'Send OTP',
@@ -253,24 +222,11 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: 10),
                       decoration: const InputDecoration(
-                        hintText: '••••',
+                        hintText: '------',
                         border: InputBorder.none,
                         counterText: '',
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  ActionChip(
-                    avatar: const Icon(Icons.key_outlined, size: 16, color: GBColors.primary),
-                    label: Text(
-                      isHi ? 'परीक्षण ओटीपी: 1234 (टैप करें)' : 'Test OTP: 1234 (Tap to fill)',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
-                    ),
-                    backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-                    onPressed: () => setState(() {
-                      _otpController.text = '1234';
-                      _errorMessage = null;
-                    }),
                   ),
                   const SizedBox(height: 24),
                   GBPrimaryButton(

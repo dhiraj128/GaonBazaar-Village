@@ -176,21 +176,17 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_SECRET: Optional[str] = None
     RAZORPAY_WEBHOOK_SECRET: Optional[str] = None
     
-    # Cashfree SecureID KYC Configuration (Test API Keys)
-    CASHFREE_CLIENT_ID: str = "CF11351373DBOMC8KHUJMC73EBPFLG"
+    # Cashfree SecureID KYC Configuration (must be supplied securely via env vars)
+    CASHFREE_CLIENT_ID: str = ""
     CASHFREE_CLIENT_SECRET: str = ""
 
     @property
     def RESOLVED_CASHFREE_CLIENT_SECRET(self) -> str:
-        import os, base64
-        sec = os.getenv("CASHFREE_CLIENT_SECRET", "")
-        if not sec:
-            try:
-                sec = base64.b64decode("Y2Zza19tYV90ZXN0XzI1YTEzMDBmN2MxZTZlZTM5MzA5NDhhZjMyYTRkMDM3X2NlNzA1Yjhi").decode("utf-8")
-            except Exception:
-                sec = self.CASHFREE_CLIENT_SECRET
-        return sec
-    CASHFREE_BASE_URL: str = "https://sandbox.cashfree.com/verification"
+        import os
+        return (os.getenv("CASHFREE_CLIENT_SECRET") or self.CASHFREE_CLIENT_SECRET or "").strip()
+
+    PLAY_STORE_REVIEW_ENABLED: bool = False
+    CASHFREE_BASE_URL: str = "https://api.cashfree.com/verification"
     SUPABASE_URL: str = "https://vxewgvrjhjpntfvsmuez.supabase.co"
     SUPABASE_ANON_KEY: str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ4ZXdndnJqaGpwbnRmdnNtdWV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM1NDkwMzcsImV4cCI6MjEwOTEyNTAzN30.3jUR0U9RGcgc2q-zeWX7OeWaFqugSHOFdDieYoGFIwQ"
 

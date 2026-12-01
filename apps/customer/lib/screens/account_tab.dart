@@ -26,9 +26,7 @@ class AccountTab extends StatelessWidget {
         ? currentName.trim()
         : (loc.isHindi ? 'गाँव बाज़ार ग्राहक' : 'GaonBazaar Customer');
 
-    final userPhone = (state.currentUser?.phone != null && state.currentUser!.phone.isNotEmpty)
-        ? state.currentUser!.phone
-        : '9800000000';
+    final userPhone = state.currentUser?.phone.trim() ?? '';
 
     final userEmail = state.currentUser?.email;
 
@@ -88,7 +86,9 @@ class AccountTab extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '+91 $userPhone',
+                          userPhone.isNotEmpty
+                              ? '+91 $userPhone'
+                              : (loc.isHindi ? 'मोबाइल नंबर उपलब्ध नहीं' : 'Mobile number not linked'),
                           style: TextStyle(
                             fontSize: 13,
                             color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,

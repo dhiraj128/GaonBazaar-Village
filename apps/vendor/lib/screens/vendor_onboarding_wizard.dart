@@ -57,31 +57,28 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
   String? _aadhaarFrontName;
   String? _aadhaarBackName;
   String? _selfieName;
-  bool _identityConsent = true;
+  bool _identityConsent = false;
 
   // ---------------------------------------------------------------------------
-  // PDF Page 6: Bank / Payout Setup
+  // Bank / Payout Setup
   // Account Holder Name, Bank Account Number, IFSC Code OR Business UPI ID.
-  // ₹1 Penny Drop verification.
+  // Pending Manual Review by Super Admin.
   // ---------------------------------------------------------------------------
   bool _isUpiMode = false;
   final _accountHolderCtrl = TextEditingController();
   final _accountNumberCtrl = TextEditingController();
   final _ifscCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
-  bool _isPennyDropVerifying = false;
-  bool _pennyDropVerified = false;
-  String? _pennyDropMessage;
 
   // ---------------------------------------------------------------------------
-  // PDF Page 7: Optional Business Licenses
-  // FSSAI License, GST Certificate (Marked strictly as "Optional").
+  // Optional Business Licenses
+  // FSSAI License, GST Certificate (Optional).
   // ---------------------------------------------------------------------------
   final _fssaiCtrl = TextEditingController();
   final _gstCtrl = TextEditingController();
   String? _fssaiDocName;
   String? _gstDocName;
-  bool _authenticityConsent = true;
+  bool _authenticityConsent = false;
 
   @override
   void initState() {
@@ -137,7 +134,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       _accountNumberCtrl.text = prefs.getString('gb_v_pdf_acct') ?? '';
       _ifscCtrl.text = prefs.getString('gb_v_pdf_ifsc') ?? '';
       _upiCtrl.text = prefs.getString('gb_v_pdf_upi') ?? '';
-      _pennyDropVerified = prefs.getBool('gb_v_pdf_penny') ?? false;
 
       _fssaiCtrl.text = prefs.getString('gb_v_pdf_fssai') ?? '';
       _gstCtrl.text = prefs.getString('gb_v_pdf_gst') ?? '';
@@ -176,7 +172,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     await prefs.setString('gb_v_pdf_acct', _accountNumberCtrl.text.trim());
     await prefs.setString('gb_v_pdf_ifsc', _ifscCtrl.text.trim());
     await prefs.setString('gb_v_pdf_upi', _upiCtrl.text.trim());
-    await prefs.setBool('gb_v_pdf_penny', _pennyDropVerified);
     if (_fssaiCtrl.text.trim().isNotEmpty) await prefs.setString('gb_v_pdf_fssai', _fssaiCtrl.text.trim());
     if (_gstCtrl.text.trim().isNotEmpty) await prefs.setString('gb_v_pdf_gst', _gstCtrl.text.trim());
     if (_fssaiDocName != null) await prefs.setString('gb_v_pdf_fssai_doc', _fssaiDocName!);
@@ -190,7 +185,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       'gb_v_pdf_district', 'gb_v_pdf_village', 'gb_v_pdf_landmark', 'gb_v_pdf_lat', 'gb_v_pdf_lng',
       'gb_v_pdf_gps', 'gb_v_pdf_adh_front', 'gb_v_pdf_adh_back', 'gb_v_pdf_selfie',
       'gb_v_pdf_is_upi', 'gb_v_pdf_holder', 'gb_v_pdf_acct', 'gb_v_pdf_ifsc',
-      'gb_v_pdf_upi', 'gb_v_pdf_penny', 'gb_v_pdf_fssai', 'gb_v_pdf_gst', 'gb_v_pdf_fssai_doc', 'gb_v_pdf_gst_doc'
+      'gb_v_pdf_upi', 'gb_v_pdf_fssai', 'gb_v_pdf_gst', 'gb_v_pdf_fssai_doc', 'gb_v_pdf_gst_doc'
     ];
     for (final k in keys) {
       await prefs.remove(k);
@@ -262,11 +257,11 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       }
     }
 
-    // Validate Page 3 (PDF Page 6: Bank / Payout Setup)
+    // Validate Page 3 (Bank / Payout Setup)
     if (_currentPage == 3) {
       if (_isUpiMode) {
         final upi = _upiCtrl.text.trim();
-        if (upi.isEmpty || !upi.contains('@') || upi == 'vendor@upi') {
+        if (upi.isEmpty || !upi.contains('@') || upi.toLowerCase() == 'vendor@upi') {
           _showError(isHi ? 'कृपया वैध व्यावसायिक यूपीआई आईडी दर्ज करें' : 'Please enter a valid Business UPI ID');
           return;
         }
@@ -275,18 +270,16 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
           _showError(isHi ? 'कृपया खाताधारक का नाम दर्ज करें' : 'Please enter Account Holder Name');
           return;
         }
-        if (_accountNumberCtrl.text.trim().length < 9) {
+        final acct = _accountNumberCtrl.text.trim();
+        if (acct.length < 9 || acct.length > 18 || !RegExp(r'^\d+$').hasMatch(acct)) {
           _showError(isHi ? 'कृपया वैध बैंक खाता संख्या दर्ज करें' : 'Please enter valid Bank Account Number');
           return;
         }
-        if (_ifscCtrl.text.trim().length != 11) {
+        final ifsc = _ifscCtrl.text.trim().toUpperCase();
+        if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) {
           _showError(isHi ? 'कृपया 11 अक्षरों का वैध आईएफएससी कोड दर्ज करें' : 'Please enter valid 11-character IFSC Code');
           return;
         }
-      }
-      if (!_pennyDropVerified) {
-        _showError(isHi ? 'कृपया आगे बढ़ने से पहले ₹1 पेनी ड्रॉप सत्यापन पूरा करें' : 'Please complete ₹1 Penny Drop verification before continuing');
-        return;
       }
     }
 
@@ -400,58 +393,25 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
         });
         _persistDraft();
       }
-    } catch (_) {
-      setState(() {
-        final simulatedName = '${docType}_${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}.jpg';
-        if (docType == 'aadhaar_front') _aadhaarFrontName = simulatedName;
-        if (docType == 'aadhaar_back') _aadhaarBackName = simulatedName;
-        if (docType == 'selfie') _selfieName = simulatedName;
-        if (docType == 'fssai') _fssaiDocName = simulatedName;
-        if (docType == 'gst') _gstDocName = simulatedName;
-      });
-      _persistDraft();
-    }
-  }
-
-  Future<void> _runPennyDrop() async {
-    final state = VendorStateProvider.of(context);
-    final isHi = state.isHindi;
-
-    setState(() {
-      _isPennyDropVerifying = true;
-      _pennyDropMessage = null;
-    });
-
-    final holder = _accountHolderCtrl.text.trim().isNotEmpty ? _accountHolderCtrl.text.trim() : _ownerNameCtrl.text.trim();
-    final res = await state.verifyPennyDrop(
-      accountHolderName: holder,
-      accountNumber: _isUpiMode ? null : _accountNumberCtrl.text.trim(),
-      ifscCode: _isUpiMode ? null : _ifscCtrl.text.trim().toUpperCase(),
-    );
-
-    if (!mounted) return;
-    setState(() => _isPennyDropVerifying = false);
-
-    if (res['success'] == true) {
-      setState(() {
-        _pennyDropVerified = true;
-        _pennyDropMessage = isHi ? '₹1 पेनी ड्रॉप सत्यापन सफल' : '₹1 Penny Drop Verified Successfully';
-      });
-      _persistDraft();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_pennyDropMessage!),
-          backgroundColor: GBColors.success,
-        ),
-      );
-    } else {
-      _showError(res['error'] as String? ?? (isHi ? 'सत्यापन विफल हुआ' : 'Verification failed'));
+    } catch (e) {
+      if (!mounted) return;
+      final isHi = VendorStateProvider.of(context).isHindi;
+      _showError(isHi ? 'दस्तावेज चुनने में असमर्थ। कृपया पुनः प्रयास करें।' : 'Unable to capture/select image: $e');
     }
   }
 
   Future<void> _submitApplication() async {
     final state = VendorStateProvider.of(context);
     final isHi = state.isHindi;
+
+    if (!_gpsDetected || _latitude == null || _longitude == null) {
+      _showError(isHi ? 'कृपया जीपीएस स्थान प्राप्त करें' : 'Please detect your store GPS coordinates');
+      return;
+    }
+    if (_aadhaarFrontName == null || _aadhaarBackName == null || _selfieName == null) {
+      _showError(isHi ? 'कृपया सभी आवश्यक पहचान दस्तावेज़ अपलोड करें' : 'Please upload all required identity documents');
+      return;
+    }
 
     setState(() => _isSubmitting = true);
 
@@ -461,8 +421,8 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       'shop_name': _shopNameCtrl.text.trim(),
       'owner_name': _ownerNameCtrl.text.trim(),
       'category': _category,
-      'latitude': _latitude ?? 26.2230,
-      'longitude': _longitude ?? 85.3520,
+      'latitude': _latitude!,
+      'longitude': _longitude!,
       'district': _districtCtrl.text.trim(),
       'village': _villageCtrl.text.trim(),
       'landmark': _landmarkCtrl.text.trim(),
@@ -471,9 +431,9 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       'account_holder_name': !_isUpiMode ? _accountHolderCtrl.text.trim() : null,
       'account_number': !_isUpiMode ? _accountNumberCtrl.text.trim() : null,
       'ifsc_code': !_isUpiMode ? _ifscCtrl.text.trim().toUpperCase() : null,
-      'aadhaar_front_url': _aadhaarFrontName ?? 'test_aadhaar_front.jpg',
-      'aadhaar_back_url': _aadhaarBackName ?? 'test_aadhaar_back.jpg',
-      'selfie_url': _selfieName ?? 'test_owner_selfie.jpg',
+      'aadhaar_front_url': _aadhaarFrontName,
+      'aadhaar_back_url': _aadhaarBackName,
+      'selfie_url': _selfieName,
       'fssai_license': _fssaiCtrl.text.trim().isNotEmpty ? _fssaiCtrl.text.trim() : null,
       'gst_certificate': _gstCtrl.text.trim().isNotEmpty ? _gstCtrl.text.trim() : null,
     };
@@ -640,23 +600,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
               isHi ? 'अपनी स्थानीय ग्रामीण दुकान की बुनियादी जानकारी भरें।' : 'Enter your store name and category.',
               style: const TextStyle(fontSize: 13, color: Colors.grey),
             ),
-            const SizedBox(height: 10),
-            ActionChip(
-              avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
-              label: Text(
-                isHi ? 'परीक्षण विवरण भरें' : 'Use Test Details',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
-              ),
-              backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-              onPressed: () {
-                setState(() {
-                  _shopNameCtrl.text = 'Kisan Kirana Store';
-                  _ownerNameCtrl.text = 'Raju Prasad';
-                  _category = 'Kirana';
-                });
-                _persistDraft();
-              },
-            ),
           ],
         ),
         const SizedBox(height: 20),
@@ -731,26 +674,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                   ? 'सटीक 8 किमी डिलीवरी क्षेत्र सुनिश्चित करने के लिए जीपीएस प्राप्त करें।'
                   : 'Detect actual GPS coordinates for 8km local delivery radius.',
               style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-            const SizedBox(height: 10),
-            ActionChip(
-              avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
-              label: Text(
-                isHi ? 'परीक्षण स्थान भरें' : 'Use Test Location',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
-              ),
-              backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-              onPressed: () {
-                setState(() {
-                  _districtCtrl.text = 'Muzaffarpur';
-                  _villageCtrl.text = 'Chaturshi';
-                  _landmarkCtrl.text = 'Opposite Panchayat Bhawan, Main Road';
-                  _latitude = 26.2230;
-                  _longitude = 85.3520;
-                  _gpsDetected = true;
-                });
-                _persistDraft();
-              },
             ),
           ],
         ),
@@ -868,24 +791,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                   : 'Upload Aadhaar Card (Front/Back) and capture live selfie photo.',
               style: const TextStyle(fontSize: 13, color: Colors.grey),
             ),
-            const SizedBox(height: 10),
-            ActionChip(
-              avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
-              label: Text(
-                isHi ? 'परीक्षण दस्तावेज भरें' : 'Use Test Docs',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
-              ),
-              backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-              onPressed: () {
-                setState(() {
-                  _aadhaarFrontName = 'test_aadhaar_front.jpg';
-                  _aadhaarBackName = 'test_aadhaar_back.jpg';
-                  _selfieName = 'test_owner_selfie.jpg';
-                  _identityConsent = true;
-                });
-                _persistDraft();
-              },
-            ),
           ],
         ),
         const SizedBox(height: 20),
@@ -935,9 +840,9 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  (_aadhaarFrontName != null && _selfieName != null)
-                      ? (isHi ? 'दस्तावेज स्थिति: TEST / PENDING VERIFICATION' : 'Status: TEST / PENDING VERIFICATION')
-                      : (isHi ? 'दस्तावेज सत्यापन लंबित' : 'Documents Pending Verification'),
+                  (_aadhaarFrontName != null && _aadhaarBackName != null && _selfieName != null)
+                      ? (isHi ? 'दस्तावेज संलग्न — एडमिन समीक्षा लंबित' : 'Documents Attached — Pending Admin Review')
+                      : (isHi ? 'दस्तावेज अपलोड व सत्यापन लंबित' : 'Documents Pending Upload & Review'),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -985,29 +890,9 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
             const SizedBox(height: 4),
             Text(
               isHi
-                  ? 'ग्राहकों द्वारा किए गए भुगतानों का सीधा निपटान (T+1 Payout) प्राप्त करें।'
-                  : 'Receive your daily customer settlements directly into your account.',
+                  ? 'वितरित ऑर्डर की वास्तविक कमाई दर्ज होने के बाद प्लेटफ़ॉर्म एडमिन द्वारा मैन्युअल पेआउट भेजा जाता है।'
+                  : 'Vendors receive manual payouts from the platform owner after actual delivered earnings are recorded.',
               style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-            const SizedBox(height: 10),
-            ActionChip(
-              avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
-              label: Text(
-                isHi ? 'परीक्षण बैंक भरें' : 'Use Test Bank',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
-              ),
-              backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-              onPressed: () {
-                setState(() {
-                  _accountHolderCtrl.text = _ownerNameCtrl.text.isNotEmpty ? _ownerNameCtrl.text : 'Raju Prasad';
-                  _accountNumberCtrl.text = '123456789012';
-                  _ifscCtrl.text = 'SBIN0001234';
-                  _isUpiMode = false;
-                  _pennyDropVerified = true;
-                  _pennyDropMessage = isHi ? '₹1 पेनी ड्रॉप: TEST / PENDING VERIFICATION' : '₹1 Penny Drop: TEST / PENDING VERIFICATION';
-                });
-                _persistDraft();
-              },
             ),
           ],
         ),
@@ -1024,7 +909,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                   if (val) {
                     setState(() {
                       _isUpiMode = false;
-                      _pennyDropVerified = false;
                     });
                     _persistDraft();
                   }
@@ -1040,7 +924,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                   if (val) {
                     setState(() {
                       _isUpiMode = true;
-                      _pennyDropVerified = false;
                     });
                     _persistDraft();
                   }
@@ -1059,10 +942,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
               prefixIcon: const Icon(Icons.person_outline),
               border: const OutlineInputBorder(),
             ),
-            onChanged: (_) {
-              setState(() => _pennyDropVerified = false);
-              _persistDraft();
-            },
+            onChanged: (_) => _persistDraft(),
           ),
           const SizedBox(height: 14),
 
@@ -1074,10 +954,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
               prefixIcon: const Icon(Icons.account_balance_outlined),
               border: const OutlineInputBorder(),
             ),
-            onChanged: (_) {
-              setState(() => _pennyDropVerified = false);
-              _persistDraft();
-            },
+            onChanged: (_) => _persistDraft(),
           ),
           const SizedBox(height: 14),
 
@@ -1092,56 +969,42 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
               border: const OutlineInputBorder(),
               counterText: '',
             ),
-            onChanged: (_) {
-              setState(() => _pennyDropVerified = false);
-              _persistDraft();
-            },
+            onChanged: (_) => _persistDraft(),
           ),
         ] else ...[
           TextField(
             controller: _upiCtrl,
             decoration: InputDecoration(
               labelText: isHi ? 'व्यावसायिक UPI ID *' : 'Business UPI ID *',
-              hintText: 'shop@upi',
+              hintText: 'name@bank',
               prefixIcon: const Icon(Icons.payment_outlined),
               border: const OutlineInputBorder(),
             ),
-            onChanged: (_) {
-              setState(() => _pennyDropVerified = false);
-              _persistDraft();
-            },
+            onChanged: (_) => _persistDraft(),
           ),
         ],
 
         const SizedBox(height: 20),
 
-        // Penny Drop Verification Box
+        // Honest Manual Bank Verification Notice
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: _pennyDropVerified ? Colors.green.shade50 : Colors.amber.shade50,
+            color: Colors.amber.shade50,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _pennyDropVerified ? Colors.green : Colors.amber.shade400),
+            border: Border.all(color: Colors.amber.shade400),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(
-                    _pennyDropVerified ? Icons.check_circle : Icons.verified_user_outlined,
-                    color: _pennyDropVerified ? Colors.green : Colors.amber.shade800,
-                  ),
+                  Icon(Icons.hourglass_top_rounded, color: Colors.amber.shade800),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _pennyDropVerified
-                          ? (_pennyDropMessage ?? (isHi ? '₹1 पेनी ड्रॉप सत्यापन सफल' : '₹1 Penny Drop Verified'))
-                          : (isHi ? '₹1 पेनी ड्रॉप सत्यापन आवश्यक' : '₹1 Penny Drop Verification Required'),
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: _pennyDropVerified ? Colors.green.shade900 : Colors.amber.shade900,
-                      ),
+                      isHi ? 'मैन्युअल समीक्षा लंबित रहेगी' : 'Pending Manual Admin Review',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber.shade900),
                     ),
                   ),
                 ],
@@ -1149,27 +1012,9 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
               const SizedBox(height: 6),
               Text(
                 isHi
-                    ? 'सिस्टम आपके खाते की सत्यता जांचने के लिए ₹1 का सत्यापन प्रयास करेगा।'
-                    : 'System tests active bank account status via ₹1 credit verification.',
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _pennyDropVerified ? Colors.green : GBColors.primary,
-                  ),
-                  onPressed: (_isPennyDropVerifying || _pennyDropVerified) ? null : _runPennyDrop,
-                  child: _isPennyDropVerifying
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : Text(
-                          _pennyDropVerified
-                              ? (isHi ? 'खाता सत्यापित है' : 'Account Verified')
-                              : (isHi ? '₹1 पेनी ड्रॉप सत्यापन करें' : 'Verify via ₹1 Penny Drop'),
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                ),
+                    ? 'स्वचालित ₹1 बैंक सत्यापन उपलब्ध नहीं है। आपके खाता/UPI विवरण की मैन्युअल जांच सुपर एडमिन द्वारा भुगतान से पहले की जाएगी।'
+                    : 'Automated ₹1 bank verification is unavailable. Your bank/UPI details remain Pending Review and will be manually verified by the Super Admin before payouts.',
+                style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
               ),
             ],
           ),
@@ -1179,7 +1024,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
   }
 
   // ---------------------------------------------------------------------------
-  // PDF PAGE 7: OPTIONAL BUSINESS LICENSES
+  // OPTIONAL BUSINESS LICENSES
   // FSSAI Licence (Optional), GST Certificate (Optional)
   // ---------------------------------------------------------------------------
   Widget _buildPage5OptionalLicenses(bool isHi) {
@@ -1199,25 +1044,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                   ? 'यदि आपके पास FSSAI या GST प्रमाणपत्र है तो जोड़ें। यह पूर्णतः वैकल्पिक है।'
                   : 'Upload FSSAI or GST documents if available. Marked strictly as optional.',
               style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-            const SizedBox(height: 10),
-            ActionChip(
-              avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
-              label: Text(
-                isHi ? 'परीक्षण लाइसेंस भरें' : 'Use Test Licenses',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
-              ),
-              backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-              onPressed: () {
-                setState(() {
-                  _fssaiCtrl.text = 'FSSAI12345678';
-                  _gstCtrl.text = '10ABCDE1234F1Z5';
-                  _fssaiDocName = 'test_fssai_cert.pdf';
-                  _gstDocName = 'test_gst_cert.pdf';
-                  _authenticityConsent = true;
-                });
-                _persistDraft();
-              },
             ),
           ],
         ),

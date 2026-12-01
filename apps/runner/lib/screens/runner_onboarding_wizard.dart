@@ -36,19 +36,15 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
   String? _aadhaarFrontName;
   String? _aadhaarBackName;
   String? _selfieName;
-  bool _livenessVerified = false;
-  bool _kycConsent = true;
+  bool _kycConsent = false;
 
   // ---------------------------------------------------------------------------
-  // PDF Page 5: Bank / Payout Setup
-  // Account Holder Name, Bank Account Number, IFSC Code. (₹1 Penny Drop verification).
+  // Bank / Payout Setup
+  // Account Holder Name, Bank Account Number, IFSC Code (Pending Manual Review).
   // ---------------------------------------------------------------------------
   final _accountHolderCtrl = TextEditingController();
   final _accountNumberCtrl = TextEditingController();
   final _ifscCtrl = TextEditingController();
-  bool _isPennyDropVerifying = false;
-  bool _pennyDropVerified = false;
-  String? _pennyDropMessage;
 
   @override
   void initState() {
@@ -82,12 +78,10 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
       _aadhaarFrontName = prefs.getString('gb_r_pdf_adh_front');
       _aadhaarBackName = prefs.getString('gb_r_pdf_adh_back');
       _selfieName = prefs.getString('gb_r_pdf_selfie');
-      _livenessVerified = prefs.getBool('gb_r_pdf_liveness') ?? false;
 
       _accountHolderCtrl.text = prefs.getString('gb_r_pdf_holder') ?? _fullNameCtrl.text;
       _accountNumberCtrl.text = prefs.getString('gb_r_pdf_acct') ?? '';
       _ifscCtrl.text = prefs.getString('gb_r_pdf_ifsc') ?? '';
-      _pennyDropVerified = prefs.getBool('gb_r_pdf_penny') ?? false;
 
       final savedPage = prefs.getInt('gb_r_pdf_page');
       if (savedPage != null && savedPage >= 0 && savedPage < 3) {
@@ -111,11 +105,9 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
     if (_aadhaarFrontName != null) await prefs.setString('gb_r_pdf_adh_front', _aadhaarFrontName!);
     if (_aadhaarBackName != null) await prefs.setString('gb_r_pdf_adh_back', _aadhaarBackName!);
     if (_selfieName != null) await prefs.setString('gb_r_pdf_selfie', _selfieName!);
-    await prefs.setBool('gb_r_pdf_liveness', _livenessVerified);
     await prefs.setString('gb_r_pdf_holder', _accountHolderCtrl.text.trim());
     await prefs.setString('gb_r_pdf_acct', _accountNumberCtrl.text.trim());
     await prefs.setString('gb_r_pdf_ifsc', _ifscCtrl.text.trim());
-    await prefs.setBool('gb_r_pdf_penny', _pennyDropVerified);
   }
 
   Future<void> _clearDraft() async {
@@ -123,8 +115,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
     final keys = [
       'gb_r_pdf_page', 'gb_r_pdf_name', 'gb_r_pdf_father', 'gb_r_pdf_emergency',
       'gb_r_pdf_vehicle', 'gb_r_pdf_adh_front', 'gb_r_pdf_adh_back',
-      'gb_r_pdf_selfie', 'gb_r_pdf_liveness', 'gb_r_pdf_holder',
-      'gb_r_pdf_acct', 'gb_r_pdf_ifsc', 'gb_r_pdf_penny'
+      'gb_r_pdf_selfie', 'gb_r_pdf_holder',
+      'gb_r_pdf_acct', 'gb_r_pdf_ifsc'
     ];
     for (final k in keys) {
       await prefs.remove(k);
@@ -171,8 +163,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
         _showError(isHi ? 'कृपया आधार कार्ड का पिछला भाग अपलोड करें' : 'Please upload Aadhaar Back image');
         return;
       }
-      if (_selfieName == null || !_livenessVerified) {
-        _showError(isHi ? 'कृपया लाइव सेल्फ़ी और लाइवनेस जांच पूरी करें' : 'Please complete live selfie and liveness check');
+      if (_selfieName == null) {
+        _showError(isHi ? 'कृपया लाइव सेल्फ़ी फोटो कैप्चर करें' : 'Please capture live selfie photo');
         return;
       }
       if (!_kycConsent) {
@@ -181,22 +173,20 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
       }
     }
 
-    // Validate Page 2 (PDF Page 5: Bank / Payout Setup)
+    // Validate Page 2 (Bank / Payout Setup)
     if (_currentPage == 2) {
       if (_accountHolderCtrl.text.trim().isEmpty) {
         _showError(isHi ? 'कृपया खाताधारक का नाम दर्ज करें' : 'Please enter Account Holder Name');
         return;
       }
-      if (_accountNumberCtrl.text.trim().length < 9) {
+      final acct = _accountNumberCtrl.text.trim();
+      if (acct.length < 9 || acct.length > 18 || !RegExp(r'^\d+$').hasMatch(acct)) {
         _showError(isHi ? 'कृपया वैध बैंक खाता संख्या दर्ज करें' : 'Please enter valid Bank Account Number');
         return;
       }
-      if (_ifscCtrl.text.trim().length != 11) {
+      final ifsc = _ifscCtrl.text.trim().toUpperCase();
+      if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) {
         _showError(isHi ? 'कृपया 11 अक्षरों का वैध आईएफएससी कोड दर्ज करें' : 'Please enter valid 11-character IFSC Code');
-        return;
-      }
-      if (!_pennyDropVerified) {
-        _showError(isHi ? 'कृपया आगे बढ़ने से पहले ₹1 पेनी ड्रॉप सत्यापन पूरा करें' : 'Please complete ₹1 Penny Drop verification before submitting');
         return;
       }
       _submitApplication();
@@ -236,64 +226,25 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
             _aadhaarBackName = file.name;
           } else if (docType == 'selfie') {
             _selfieName = file.name;
-            _livenessVerified = true;
           }
         });
         _persistDraft();
       }
-    } catch (_) {
-      setState(() {
-        final simulated = '${docType}_${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}.jpg';
-        if (docType == 'aadhaar_front') _aadhaarFrontName = simulated;
-        if (docType == 'aadhaar_back') _aadhaarBackName = simulated;
-        if (docType == 'selfie') {
-          _selfieName = simulated;
-          _livenessVerified = true;
-        }
-      });
-      _persistDraft();
-    }
-  }
-
-  Future<void> _runPennyDrop() async {
-    final state = RunnerStateProvider.of(context);
-    final isHi = state.isHindi;
-
-    setState(() {
-      _isPennyDropVerifying = true;
-      _pennyDropMessage = null;
-    });
-
-    final holder = _accountHolderCtrl.text.trim().isNotEmpty ? _accountHolderCtrl.text.trim() : _fullNameCtrl.text.trim();
-    final res = await state.verifyPennyDrop(
-      accountHolderName: holder,
-      accountNumber: _accountNumberCtrl.text.trim(),
-      ifscCode: _ifscCtrl.text.trim().toUpperCase(),
-    );
-
-    if (!mounted) return;
-    setState(() => _isPennyDropVerifying = false);
-
-    if (res['success'] == true) {
-      setState(() {
-        _pennyDropVerified = true;
-        _pennyDropMessage = isHi ? '₹1 पेनी ड्रॉप सत्यापन सफल' : '₹1 Penny Drop Verified Successfully';
-      });
-      _persistDraft();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_pennyDropMessage!),
-          backgroundColor: GBColors.success,
-        ),
-      );
-    } else {
-      _showError(res['error'] as String? ?? (isHi ? 'सत्यापन विफल हुआ' : 'Verification failed'));
+    } catch (e) {
+      if (!mounted) return;
+      final isHi = RunnerStateProvider.of(context).isHindi;
+      _showError(isHi ? 'दस्तावेज चुनने में असमर्थ। कृपया पुनः प्रयास करें।' : 'Unable to capture/select image: $e');
     }
   }
 
   Future<void> _submitApplication() async {
     final state = RunnerStateProvider.of(context);
     final isHi = state.isHindi;
+
+    if (_aadhaarFrontName == null || _aadhaarBackName == null || _selfieName == null) {
+      _showError(isHi ? 'कृपया सभी आवश्यक केवाईसी दस्तावेज अपलोड करें' : 'Please upload all required KYC documents');
+      return;
+    }
 
     setState(() => _isSubmitting = true);
 
@@ -307,8 +258,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
       'account_holder_name': _accountHolderCtrl.text.trim(),
       'account_number': _accountNumberCtrl.text.trim(),
       'ifsc_code': _ifscCtrl.text.trim().toUpperCase(),
-      'aadhaar_front_url': _aadhaarFrontName ?? 'test_aadhaar_front.jpg',
-      'aadhaar_back_url': _aadhaarBackName ?? 'test_aadhaar_back.jpg',
+      'aadhaar_front_url': _aadhaarFrontName,
+      'aadhaar_back_url': _aadhaarBackName,
       'upi_id': null,
     };
 
@@ -454,24 +405,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
                   : 'Enter your full name, father\'s name, and delivery vehicle.',
               style: const TextStyle(fontSize: 13, color: Colors.grey),
             ),
-            const SizedBox(height: 10),
-            ActionChip(
-              avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
-              label: Text(
-                isHi ? 'परीक्षण विवरण भरें' : 'Use Test Details',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
-              ),
-              backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-              onPressed: () {
-                setState(() {
-                  _fullNameCtrl.text = 'Santosh Kumar';
-                  _fatherNameCtrl.text = 'Rameshwar Prasad';
-                  _emergencyContactCtrl.text = '9800000099';
-                  _vehicleType = 'Motorcycle';
-                });
-                _persistDraft();
-              },
-            ),
           ],
         ),
         const SizedBox(height: 20),
@@ -610,25 +543,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
                   : 'Upload Aadhaar front/back and complete a live selfie.',
               style: const TextStyle(fontSize: 13, color: Colors.grey),
             ),
-            const SizedBox(height: 10),
-            ActionChip(
-              avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
-              label: Text(
-                isHi ? 'परीक्षण केवाईसी भरें' : 'Use Test KYC',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
-              ),
-              backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-              onPressed: () {
-                setState(() {
-                  _aadhaarFrontName = 'test_aadhaar_front.jpg';
-                  _aadhaarBackName = 'test_aadhaar_back.jpg';
-                  _selfieName = 'test_runner_selfie.jpg';
-                  _livenessVerified = true;
-                  _kycConsent = true;
-                });
-                _persistDraft();
-              },
-            ),
           ],
         ),
         const SizedBox(height: 20),
@@ -660,31 +574,31 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
         ),
         const SizedBox(height: 14),
 
-        // Truthful Verification Status Badge per Owner Directive
+        // Truthful Verification Status Badge
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: _livenessVerified ? Colors.blue.shade50 : Colors.amber.shade50,
+            color: (_aadhaarFrontName != null && _aadhaarBackName != null && _selfieName != null) ? Colors.blue.shade50 : Colors.amber.shade50,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: _livenessVerified ? Colors.blue : Colors.amber.shade400),
+            border: Border.all(color: (_aadhaarFrontName != null && _aadhaarBackName != null && _selfieName != null) ? Colors.blue : Colors.amber.shade400),
           ),
           child: Row(
             children: [
               Icon(
-                _livenessVerified ? Icons.info_outline : Icons.pending_outlined,
-                color: _livenessVerified ? Colors.blue.shade700 : Colors.amber.shade800,
+                (_aadhaarFrontName != null && _aadhaarBackName != null && _selfieName != null) ? Icons.info_outline : Icons.pending_outlined,
+                color: (_aadhaarFrontName != null && _aadhaarBackName != null && _selfieName != null) ? Colors.blue.shade700 : Colors.amber.shade800,
                 size: 20,
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _livenessVerified
-                      ? (isHi ? 'सत्यापन स्थिति: TEST / PENDING VERIFICATION' : 'Status: TEST / PENDING VERIFICATION')
-                      : (isHi ? 'लाइवनेस सत्यापन लंबित' : 'Liveness Check Pending'),
+                  (_aadhaarFrontName != null && _aadhaarBackName != null && _selfieName != null)
+                      ? (isHi ? 'दस्तावेज संलग्न — एडमिन समीक्षा लंबित' : 'Documents Attached — Pending Admin Review')
+                      : (isHi ? 'दस्तावेज एवं लाइव सेल्फ़ी अपलोड लंबित' : 'Documents & Live Selfie Upload Pending'),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
-                    color: _livenessVerified ? Colors.blue.shade900 : Colors.amber.shade900,
+                    color: (_aadhaarFrontName != null && _aadhaarBackName != null && _selfieName != null) ? Colors.blue.shade900 : Colors.amber.shade900,
                   ),
                 ),
               ),
@@ -728,28 +642,9 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
             const SizedBox(height: 4),
             Text(
               isHi
-                  ? 'दैनिक डिलीवरी भुगतान सीधे आपके बैंक खाते में जमा किया जाएगा।'
-                  : 'Daily delivery payouts will be directly credited to your account.',
+                  ? 'वास्तविक डिलीवरी कमाई दर्ज होने के बाद प्लेटफ़ॉर्म मालिक द्वारा मैन्युअल पेआउट भेजा जाता है।'
+                  : 'Delivery partners receive manual payouts from the platform owner after actual delivery earnings are recorded.',
               style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-            const SizedBox(height: 10),
-            ActionChip(
-              avatar: const Icon(Icons.flash_on, size: 14, color: GBColors.primary),
-              label: Text(
-                isHi ? 'परीक्षण बैंक विवरण भरें' : 'Use Test Bank',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
-              ),
-              backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-              onPressed: () {
-                setState(() {
-                  _accountHolderCtrl.text = _fullNameCtrl.text.isNotEmpty ? _fullNameCtrl.text : 'Santosh Kumar';
-                  _accountNumberCtrl.text = '123456789012';
-                  _ifscCtrl.text = 'SBIN0001234';
-                  _pennyDropVerified = true;
-                  _pennyDropMessage = isHi ? '₹1 पेनी ड्रॉप: TEST / PENDING VERIFICATION' : '₹1 Penny Drop: TEST / PENDING VERIFICATION';
-                });
-                _persistDraft();
-              },
             ),
           ],
         ),
@@ -759,14 +654,11 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
           controller: _accountHolderCtrl,
           decoration: InputDecoration(
             labelText: isHi ? 'खाताधारक का नाम *' : 'Account Holder Name *',
-            hintText: isHi ? 'उदा: संतोष कुमार' : 'e.g. Santosh Kumar',
+            hintText: isHi ? 'बैंक पासबुक के अनुसार नाम' : 'Name as per bank passbook',
             prefixIcon: const Icon(Icons.person_outline),
             border: const OutlineInputBorder(),
           ),
-          onChanged: (_) {
-            setState(() => _pennyDropVerified = false);
-            _persistDraft();
-          },
+          onChanged: (_) => _persistDraft(),
         ),
         const SizedBox(height: 14),
 
@@ -775,14 +667,11 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
           keyboardType: TextInputType.number,
           decoration: InputDecoration(
             labelText: isHi ? 'बैंक खाता संख्या *' : 'Bank Account Number *',
-            hintText: 'e.g. 123456789012',
+            hintText: isHi ? '9 से 18 अंकों का खाता नंबर' : 'Enter 9-18 digit account number',
             prefixIcon: const Icon(Icons.account_balance_outlined),
             border: const OutlineInputBorder(),
           ),
-          onChanged: (_) {
-            setState(() => _pennyDropVerified = false);
-            _persistDraft();
-          },
+          onChanged: (_) => _persistDraft(),
         ),
         const SizedBox(height: 14),
 
@@ -797,40 +686,29 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
             border: const OutlineInputBorder(),
             counterText: '',
           ),
-          onChanged: (_) {
-            setState(() => _pennyDropVerified = false);
-            _persistDraft();
-          },
+          onChanged: (_) => _persistDraft(),
         ),
         const SizedBox(height: 20),
 
-        // Penny Drop Verification Box
+        // Honest Manual Bank Verification Box
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: _pennyDropVerified ? Colors.green.shade50 : Colors.amber.shade50,
+            color: Colors.amber.shade50,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _pennyDropVerified ? Colors.green : Colors.amber.shade400),
+            border: Border.all(color: Colors.amber.shade400),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(
-                    _pennyDropVerified ? Icons.check_circle : Icons.verified_user_outlined,
-                    color: _pennyDropVerified ? Colors.green : Colors.amber.shade800,
-                  ),
+                  Icon(Icons.hourglass_top_rounded, color: Colors.amber.shade800),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _pennyDropVerified
-                          ? (_pennyDropMessage ?? (isHi ? '₹1 पेनी ड्रॉप सत्यापन सफल' : '₹1 Penny Drop Verified'))
-                          : (isHi ? '₹1 पेनी ड्रॉप सत्यापन आवश्यक' : '₹1 Penny Drop Verification Required'),
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: _pennyDropVerified ? Colors.green.shade900 : Colors.amber.shade900,
-                      ),
+                      isHi ? 'मैन्युअल समीक्षा लंबित रहेगी' : 'Pending Manual Admin Review',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber.shade900),
                     ),
                   ),
                 ],
@@ -838,27 +716,9 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
               const SizedBox(height: 6),
               Text(
                 isHi
-                    ? 'सिस्टम आपके बैंक खाते की पुष्टि के लिए ₹1 जमा परीक्षण करेगा।'
-                    : 'System tests active bank account status via ₹1 credit verification.',
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _pennyDropVerified ? Colors.green : GBColors.primary,
-                  ),
-                  onPressed: (_isPennyDropVerifying || _pennyDropVerified) ? null : _runPennyDrop,
-                  child: _isPennyDropVerifying
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : Text(
-                          _pennyDropVerified
-                              ? (isHi ? 'खाता सत्यापित है' : 'Account Verified')
-                              : (isHi ? '₹1 पेनी ड्रॉप सत्यापन करें' : 'Verify via ₹1 Penny Drop'),
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                ),
+                    ? 'स्वचालित ₹1 बैंक सत्यापन उपलब्ध नहीं है। भुगतान से पहले आपके बैंक विवरण की मैन्युअल जांच सुपर एडमिन द्वारा की जाएगी।'
+                    : 'Automated ₹1 bank verification is unavailable. Your bank details remain Pending Review and will be manually verified by the Super Admin before payouts.',
+                style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
               ),
             ],
           ),

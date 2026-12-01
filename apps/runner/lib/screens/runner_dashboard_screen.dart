@@ -271,17 +271,44 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
 
                 if (modalStep == 1) ...[
                   Text(
-                    isHi ? 'सुरक्षा हेतु पंजीकृत मोबाइल पर भेजा गया 4/6-अंकीय ओटीपी दर्ज करें:' : 'Enter OTP sent to registered mobile for security:',
+                    isHi ? 'सुरक्षा हेतु पंजीकृत मोबाइल पर भेजा गया ओटीपी दर्ज करें:' : 'Send and enter the 6-digit OTP on your registered mobile:',
                     style: const TextStyle(fontSize: 13, color: Colors.grey),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.sms_outlined, size: 18),
+                      label: Text(isHi ? 'एसएमएस ओटीपी भेजें' : 'Send Security OTP'),
+                      onPressed: isLoading || (state.currentUser?.phone ?? '').trim().isEmpty
+                          ? null
+                          : () async {
+                              setModalState(() {
+                                isLoading = true;
+                                errorMsg = null;
+                              });
+                              final res = await state.apiClient.sendOtp(
+                                phone: state.currentUser!.phone.trim(),
+                                role: 'runner',
+                              );
+                              if (!mounted) return;
+                              setModalState(() {
+                                isLoading = false;
+                                if (!res.isSuccess) {
+                                  errorMsg = res.errorMessage ?? (isHi ? 'ओटीपी भेजने में विफल' : 'Failed to send OTP');
+                                }
+                              });
+                            },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   TextField(
                     controller: otpCtrl,
                     keyboardType: TextInputType.number,
                     maxLength: 6,
                     decoration: InputDecoration(
                       labelText: isHi ? 'सुरक्षा ओटीपी' : 'Security OTP',
-                      hintText: '123456',
+                      hintText: '------',
                       prefixIcon: const Icon(Icons.lock_clock_outlined),
                       border: const OutlineInputBorder(),
                     ),
@@ -359,21 +386,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                                 errorMsg = null;
                               });
 
-                              // ₹1 Penny Drop verification
-                              final pennyRes = await state.verifyPennyDrop(
-                                accountHolderName: holderCtrl.text.trim(),
-                                accountNumber: acct,
-                                ifscCode: ifsc,
-                              );
-                              if (pennyRes['success'] != true) {
-                                setModalState(() {
-                                  isLoading = false;
-                                  errorMsg = pennyRes['error'] as String? ?? 'Penny drop verification failed';
-                                });
-                                return;
-                              }
-
-                              // Update bank details with 24h cooldown (PDF Page 4)
+                              // Update bank details (pending Admin verification + 24h security cooldown)
                               final updateRes = await state.updateBankDetails(
                                 accountHolderName: holderCtrl.text.trim(),
                                 accountNumber: acct,
@@ -467,11 +480,11 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.phone_in_talk, color: GBColors.primary),
-              title: Text(isHi ? 'हेल्पलाइन कॉल करें (+91 98000 00000)' : 'Call Partner Helpline (+91 98000 00000)'),
+              leading: const Icon(Icons.mail_outline, color: GBColors.primary),
+              title: Text(isHi ? 'पार्टनर सहायता ईमेल (support@apnagaonbazaar.in)' : 'Email Partner Support (support@apnagaonbazaar.in)'),
               onTap: () async {
                 Navigator.of(ctx).pop();
-                final uri = Uri.parse('tel:9800000000');
+                final uri = Uri.parse('mailto:support@apnagaonbazaar.in?subject=GaonMitra%20Runner%20Help');
                 if (await canLaunchUrl(uri)) await launchUrl(uri);
               },
             ),

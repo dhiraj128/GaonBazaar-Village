@@ -119,16 +119,22 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
   }
 
   Future<void> _callPartner() async {
-    final phone = widget.partnerPhone ?? '9800000000';
+    final phone = (widget.partnerPhone ?? '').trim();
+    if (phone.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Customer contact number is unavailable')),
+        );
+      }
+      return;
+    }
     final uri = Uri.parse('tel:$phone');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Calling $phone...')),
-        );
-      }
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Calling $phone...')),
+      );
     }
   }
 

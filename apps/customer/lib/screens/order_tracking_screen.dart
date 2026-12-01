@@ -292,32 +292,42 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   }
 
   Future<void> _callStore() async {
-    final phone = (_order.storePhone != null && _order.storePhone!.trim().isNotEmpty)
-        ? _order.storePhone!.trim()
-        : '9800000001';
+    final phone = (_order.storePhone ?? '').trim();
+    if (phone.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Store contact number is unavailable')),
+        );
+      }
+      return;
+    }
     final uri = Uri.parse('tel:$phone');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Calling ${_order.storeName}...')),
-        );
-      }
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Calling ${_order.storeName}...')),
+      );
     }
   }
 
   Future<void> _callRunner() async {
-    final phone = _order.runnerPhone ?? '9800000003';
+    final phone = (_order.runnerPhone ?? '').trim();
+    if (phone.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Delivery partner phone number is not available yet')),
+        );
+      }
+      return;
+    }
     final uri = Uri.parse('tel:$phone');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Calling delivery partner ($phone)...')),
-        );
-      }
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Calling delivery partner ($phone)...')),
+      );
     }
   }
 
@@ -330,7 +340,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
           orderId: _order.id,
           currentRole: 'customer',
           partnerName: _order.runnerName ?? 'Delivery Partner',
-          partnerPhone: _order.runnerPhone ?? '9800000003',
+          partnerPhone: _order.runnerPhone,
         ),
       ),
     );

@@ -39,7 +39,6 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({
   const [selectedRider, setSelectedRider] = useState<RiderMapPin | null>(null);
   const [filterState, setFilterState] = useState<'ALL' | 'IDLE' | 'BUSY' | 'OFFLINE'>('ALL');
   const [isNotifying, setIsNotifying] = useState(false);
-  const [isSimulatingPing, setIsSimulatingPing] = useState(false);
 
   // Initialize Leaflet Map
   useEffect(() => {
@@ -191,24 +190,6 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({
     return true;
   });
 
-  const handleSimulatePing = async () => {
-    if (!riders.length) return;
-    setIsSimulatingPing(true);
-    try {
-      const target = riders[0];
-      const newLat = target.latitude + (Math.random() - 0.5) * 0.005;
-      const newLng = target.longitude + (Math.random() - 0.5) * 0.005;
-      if (onPingRider) {
-        await onPingRider(target.runner_id, newLat, newLng);
-      }
-      onRefresh();
-    } catch {
-      // Ignored
-    } finally {
-      setIsSimulatingPing(false);
-    }
-  };
-
   const handleNotifyRedZoneClick = async (zone: DemandHeatmapZone) => {
     setIsNotifying(true);
     try {
@@ -281,16 +262,6 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({
           >
             <span className="w-2 h-2 rounded-full bg-rose-500" />
             <span>Issue/Offline ({riders.filter((r) => r.state === 'OFFLINE' || r.state === 'ISSUE').length})</span>
-          </button>
-
-          <button
-            onClick={handleSimulatePing}
-            disabled={isSimulatingPing}
-            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-bold border border-slate-200 flex items-center gap-1 ml-2 transition"
-            title="Simulate 10s GPS Ping for testing"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSimulatingPing ? 'animate-spin' : ''}`} />
-            <span>Test Ping</span>
           </button>
         </div>
       </div>

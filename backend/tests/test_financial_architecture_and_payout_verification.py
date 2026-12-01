@@ -16,19 +16,62 @@ async def get_test_token(client: AsyncClient, phone: str, role: str, name: str =
     return {"Authorization": f"Bearer {token}"}
 
 @pytest.mark.asyncio
-async def test_dual_payout_verification_upi_and_bank():
+async def test_dual_payout_verification_upi_and_bank(monkeypatch):
     """
     Test dual payout verification:
-    - UPI VPA validation with name matching
-    - Bank Account Penny Drop validation with name matching
+    - Without authoritative Razorpay gateway confirmation, returns honest PENDING_MANUAL_REVIEW (never fakes verified=True)
+    - With mocked authoritative Razorpay response matching KYC legal name, verifies payout destination without auto-approving store
     - Name mismatch rejection
-    - Updates payout_account_verified to True upon match
     """
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # Create partner with known legal KYC name
         vendor_headers = await get_test_token(client, "9820000999", "vendor", "Raju Sharma")
 
-        # 1. Successful UPI verification where name matches
+        # 1. Without gateway confirmation, must return PENDING_MANUAL_REVIEW and verified=False
+        pending_res = await client.post(
+            "/api/v1/payments/verify-payout-destination",
+            headers=vendor_headers,
+            json={
+                "payout_method": "bank",
+                "account_number": "123456789012",
+                "ifsc_code": "SBIN0001234",
+                "account_holder_name": "Raju Sharma",
+                "role": "vendor"
+            }
+        )
+        assert pending_res.status_code == 200
+        p_data = pending_res.json()
+        assert p_data["verified"] is False
+        assert p_data["payout_account_verified"] is False
+        assert p_data["status"] == "PENDING_MANUAL_REVIEW"
+
+        # 2. Mocked authoritative Razorpay API response: matching name verifies payout_account_verified
+        import app.api.v1.payments as pay_mod
+
+        class _MockResp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+            def json(self):
+                return self._payload
+
+        class _MockHttpClient:
+            def __init__(self, *args, **kwargs):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                return False
+            async def post(self, url, **kwargs):
+                if "validate/account" in url:
+                    return _MockResp(200, {"customer_name": "Raju Sharma"})
+                val = kwargs.get("json", {}).get("fund_account", {}).get("bank_account", {}).get("account_number", "")
+                if val == "999988887777":
+                    return _MockResp(200, {"registered_name": "Amitabh Bachchan"})
+                return _MockResp(200, {"registered_name": "Raju Sharma"})
+
+        monkeypatch.setattr(pay_mod, "is_razorpay_configured", lambda: True)
+        monkeypatch.setattr(pay_mod.httpx, "AsyncClient", _MockHttpClient)
+
         vpa_res = await client.post(
             "/api/v1/payments/verify-payout-destination",
             headers=vendor_headers,
@@ -45,7 +88,6 @@ async def test_dual_payout_verification_upi_and_bank():
         assert data["payout_account_verified"] is True
         assert data["payout_method"] == "upi"
 
-        # 2. Bank Account (Penny Drop) verification where name matches
         bank_res = await client.post(
             "/api/v1/payments/verify-payout-destination",
             headers=vendor_headers,
@@ -64,7 +106,7 @@ async def test_dual_payout_verification_upi_and_bank():
         assert b_data["payout_account_verified"] is True
         assert b_data["payout_method"] == "bank"
 
-        # 3. Name mismatch rejection
+        # 3. Name mismatch rejection from gateway-returned name
         mismatch_res = await client.post(
             "/api/v1/payments/verify-payout-destination",
             headers=vendor_headers,

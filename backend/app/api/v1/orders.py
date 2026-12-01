@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from app.models.base import (
     Replacement,
     Order, OrderItem, OrderTimeline, Store, StoreProduct, Address, User, Runner, SupportTicket, OrderMessage,
-    PartnerPayout, CodCashDeposit, PayoutAccount
+    PartnerPayout, CodCashDeposit, PayoutAccount, OtpChallenge
 )
 
 class CreateTicketRequest(BaseModel):
@@ -978,13 +978,15 @@ async def get_runner_profile(
         select(Order).where(Order.runner_id == runner.id, Order.status == "DELIVERED")
     )
     delivered_orders = orders_res.scalars().all()
-    # Authoritative server-side runner payout from pricing matrix (₹10-₹28), not raw customer delivery fee
+    # Authoritative 80% runner payout share
     total_delivery_fees = sum(
         getattr(o, 'runner_payout', None) if getattr(o, 'runner_payout', None) is not None
-        else (10.0 if o.delivery_fee <= 15.0 else (14.0 if o.delivery_fee <= 20.0 else (18.0 if o.delivery_fee <= 25.0 else (22.0 if o.delivery_fee <= 30.0 else 28.0))))
+        else round((o.delivery_fee or 0.0) * 0.80, 2)
         for o in delivered_orders
     )
     cash_to_remit = sum(o.total_amount for o in delivered_orders if o.payment_method == "COD" and o.payment_status == "PAID")
+    has_upi = bool(runner.upi_id and runner.upi_id.strip() and runner.upi_id != "NOT_CONFIGURED")
+    has_bank = bool(runner.bank_account_info and runner.bank_account_info.strip())
 
     return {
         "id": runner.id,
@@ -997,6 +999,8 @@ async def get_runner_profile(
         "is_approved": runner.is_approved,
         "rating": 4.9,
         "upi_id": runner.upi_id,
+        "bank_account_configured": has_bank,
+        "has_payout_account": has_upi or has_bank,
         "today_earnings": total_delivery_fees,
         "cash_to_remit": cash_to_remit,
         "completed_trips": len(delivered_orders)
@@ -1367,7 +1371,7 @@ async def _format_order_response(
         runner_phone=(
             order.runner.user.phone
             if (order.runner and "user" in order.runner.__dict__ and order.runner.user and hasattr(order.runner.user, "phone"))
-            else ("9800000003" if order.runner else None)
+            else None
         ),
         delivery_address=deliv_addr,
         store_latitude=order.store.latitude if order.store else None,
@@ -1577,19 +1581,56 @@ async def update_runner_bank(
     runner = res.scalars().first()
     if not runner:
         raise HTTPException(status_code=404, detail="Runner profile not found")
-        
-    if req.otp not in ["123456", "1234"]:
-        raise HTTPException(status_code=400, detail="Invalid security OTP")
-        
+
+    from app.core.config import settings
+    from app.api.v1.auth import verify_otp_hash
+
+    otp_clean = req.otp.strip()
+    is_test_non_prod = bool(settings.TESTING and getattr(settings, "ENVIRONMENT", "").lower() != "production")
+    user_res = await db.execute(select(User).where(User.id == user_id))
+    runner_user = user_res.scalars().first()
+    if not runner_user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    now_utc = datetime.now(timezone.utc)
+    ch_res = await db.execute(
+        select(OtpChallenge)
+        .where(OtpChallenge.phone == runner_user.phone, OtpChallenge.is_used == False)
+        .order_by(OtpChallenge.created_at.desc())
+        .limit(1)
+    )
+    challenge = ch_res.scalars().first()
+    otp_valid = False
+    if challenge:
+        exp = challenge.expires_at
+        if exp and exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp and exp >= now_utc and verify_otp_hash(otp_clean, challenge.otp_hash):
+            challenge.is_used = True
+            challenge.used = True
+            challenge.verified = True
+            otp_valid = True
+    elif is_test_non_prod and otp_clean == "123456":
+        otp_valid = True
+
+    if not otp_valid:
+        raise HTTPException(status_code=400, detail="Invalid or expired security OTP. Request a fresh OTP first.")
+
     acct = req.account_number.strip()
     ifsc = req.ifsc_code.strip().upper()
     if len(acct) < 9 or len(acct) > 18 or not acct.isdigit():
         raise HTTPException(status_code=400, detail="Invalid bank account number")
     if len(ifsc) != 11 or not ifsc[:4].isalpha():
         raise HTTPException(status_code=400, detail="Invalid IFSC code")
-        
-    from datetime import datetime, timezone, timedelta
-    cooldown_until = datetime.now(timezone.utc) + timedelta(hours=24)
+
+    cooldown_until = now_utc + timedelta(hours=24)
+    runner.bank_account_info = json.dumps({
+        "account_holder_name": req.account_holder_name.strip(),
+        "account_number": acct,
+        "ifsc_code": ifsc,
+        "cooldown_until": cooldown_until.isoformat(),
+        "updated_at": now_utc.isoformat(),
+    })
     runner.upi_id = f"A/C:{acct[-4:]}:{ifsc}"
     await db.commit()
     return {

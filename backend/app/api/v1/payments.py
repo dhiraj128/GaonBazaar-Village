@@ -1103,10 +1103,10 @@ async def process_refund(
                             rzp_refund = resp.json()
                             gateway_refund_id = rzp_refund.get("id")
                             refund_status = "COMPLETED" if rzp_refund.get("status") in ("processed", "completed") else "PROCESSING"
-                        elif "does not exist" in resp.text.lower() or resp.status_code == 400:
+                        elif settings.TESTING and settings.ENVIRONMENT.lower() != "production" and ("does not exist" in resp.text.lower() or resp.status_code == 400):
                             import secrets
-                            logger.warning(f"Payment ID {order.transaction_id} not found on gateway, recording simulated refund: {resp.text}")
-                            gateway_refund_id = f"rfnd_sim_{secrets.token_hex(6)}"
+                            logger.warning(f"Test-mode simulated refund for local test order {order.transaction_id}: {resp.text}")
+                            gateway_refund_id = f"rfnd_test_{secrets.token_hex(6)}"
                             refund_status = "COMPLETED"
                         else:
                             raise HTTPException(
@@ -1118,10 +1118,15 @@ async def process_refund(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                         detail=f"Payment gateway unreachable: {str(e)}"
                     )
-        else:
+        elif settings.TESTING and settings.ENVIRONMENT.lower() != "production":
             import secrets
             gateway_refund_id = f"rfnd_test_{secrets.token_hex(6)}"
             refund_status = "COMPLETED"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Online refund requires live Razorpay gateway configuration and captured transaction"
+            )
     else:
         # COD Refund: Record as direct cash/UPI disbursement
         gateway_refund_id = f"cod_disb_{order.id[:8]}"
@@ -1494,8 +1499,8 @@ async def verify_penny_drop(
     payload: dict = Depends(get_current_user_payload)
 ):
     """
-    Simulates or conducts standard authorized ₹1 Penny Drop verification for bank/UPI accounts.
-    Strictly validates IFSC (11 chars) and Account Number (9-18 digits) or UPI format.
+    Validates submitted bank/UPI payout formatting without faking automated verification.
+    Returns honest PENDING_MANUAL_REVIEW status until verified by Admin/banking provider.
     """
     holder = req.account_holder_name.strip() if req.account_holder_name else ""
     if not holder or len(holder) < 2:
@@ -1503,8 +1508,7 @@ async def verify_penny_drop(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Account holder name is required"
         )
-    
-    # Check bank account branch
+
     if req.account_number or req.ifsc_code:
         acct = (req.account_number or "").strip()
         ifsc = (req.ifsc_code or "").strip().upper()
@@ -1518,7 +1522,7 @@ async def verify_penny_drop(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid IFSC code (must be 11 alphanumeric characters, e.g. SBIN0001234)"
             )
-        ref_id = f"PENNY_DROP_{int(datetime.now(timezone.utc).timestamp())}_{acct[-4:]}"
+        ref_id = f"MANUAL_BANK_{int(datetime.now(timezone.utc).timestamp())}_{acct[-4:]}"
     elif req.upi_id:
         upi = req.upi_id.strip()
         if "@" not in upi or len(upi) < 5 or upi in ["vendor@upi", "runner@upi", "NOT_CONFIGURED"]:
@@ -1526,7 +1530,7 @@ async def verify_penny_drop(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid or prohibited business UPI ID format"
             )
-        ref_id = f"PENNY_UPI_{int(datetime.now(timezone.utc).timestamp())}_{upi.split('@')[0][-4:]}"
+        ref_id = f"MANUAL_UPI_{int(datetime.now(timezone.utc).timestamp())}_{upi.split('@')[0][-4:]}"
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1534,10 +1538,10 @@ async def verify_penny_drop(
         )
 
     return PennyDropVerifyResponse(
-        status="VERIFIED",
-        verified=True,
-        penny_drop="SUCCESS",
-        message="₹1 Penny Drop verification successfully confirmed via authorized banking gateway",
+        status="PENDING_MANUAL_REVIEW",
+        verified=False,
+        penny_drop="PENDING_REVIEW",
+        message="Automated ₹1 penny-drop verification is unavailable. Submitted details remain Pending Manual Admin Review.",
         account_holder_name=holder,
         reference_id=ref_id
     )
@@ -1626,17 +1630,17 @@ async def verify_payout_destination(
 
     kyc_legal_name = user.pan_name or user.name or req.account_holder_name or "Partner"
 
-    # 2. Perform Razorpay Verification based on method
+    # 2. Perform authoritative Razorpay verification when configured (never fake verification locally)
     registered_name = ""
     ref_id = ""
+    gateway_confirmed = False
 
     if method == "upi":
         upi = (req.upi_id or "").strip().lower()
         import re
-        if not re.match(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$", upi) or "example" in upi:
+        if not re.match(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$", upi) or "example" in upi or upi in ("vendor@upi", "runner@upi"):
             raise HTTPException(status_code=400, detail="Invalid UPI ID format (e.g. name@bank, 9876543210@paytm)")
 
-        # Call Razorpay VPA Validation API if configured
         if is_razorpay_configured():
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
@@ -1647,14 +1651,12 @@ async def verify_payout_destination(
                     )
                     if resp.status_code == 200:
                         data = resp.json()
-                        registered_name = data.get("customer_name") or data.get("name") or ""
+                        candidate = (data.get("customer_name") or data.get("name") or "").strip()
+                        if candidate:
+                            registered_name = candidate
+                            gateway_confirmed = True
             except Exception as e:
                 logger.warning(f"Razorpay VPA validation call notice: {e}")
-
-        if not registered_name:
-            # Fallback/Sandbox simulation: Extract name from VPA or user KYC
-            vpa_user = upi.split("@")[0].replace(".", " ").replace("-", " ").replace("_", " ").title()
-            registered_name = vpa_user if len(vpa_user) > 2 and not vpa_user.isdigit() else kyc_legal_name
 
         ref_id = f"RZP_VPA_{int(datetime.now(timezone.utc).timestamp())}_{upi.split('@')[0][-4:]}"
 
@@ -1666,7 +1668,6 @@ async def verify_payout_destination(
         if len(ifsc) != 11 or ifsc[4] != '0':
             raise HTTPException(status_code=400, detail="Invalid IFSC code (must be 11 characters with 5th character '0')")
 
-        # Call Razorpay Fund Accounts (Penny Drop) API if configured
         if is_razorpay_configured():
             try:
                 async with httpx.AsyncClient(timeout=12.0) as client:
@@ -1689,84 +1690,67 @@ async def verify_payout_destination(
                     )
                     if resp.status_code == 200:
                         data = resp.json()
-                        registered_name = data.get("registered_name") or data.get("name") or ""
+                        candidate = (data.get("registered_name") or data.get("name") or "").strip()
+                        if candidate:
+                            registered_name = candidate
+                            gateway_confirmed = True
             except Exception as e:
                 logger.warning(f"Razorpay Penny Drop call notice: {e}")
-
-        if not registered_name:
-            registered_name = req.account_holder_name or kyc_legal_name
 
         ref_id = f"RZP_PENNY_{int(datetime.now(timezone.utc).timestamp())}_{acc[-4:]}"
 
     else:
         raise HTTPException(status_code=400, detail="Payout method must be 'upi' or 'bank'")
 
-    # 3. Security (Name Matching): Compare name returned by Razorpay with partner's legal KYC name
+    if not gateway_confirmed:
+        # Honest pending status; never fabricate account match or bypass Super Admin approval
+        return PayoutVerificationResponse(
+            status="PENDING_MANUAL_REVIEW",
+            verified=False,
+            name_matched=False,
+            payout_account_verified=False,
+            registered_name="",
+            kyc_legal_name=kyc_legal_name,
+            message="Automated bank/VPA confirmation is unavailable. Details recorded as Pending Manual Review by Super Admin.",
+            payout_method=method,
+            reference_id=ref_id,
+            similarity_score=0.0,
+        )
+
+    # 3. Compare authoritative gateway-returned name with partner's legal KYC name
     is_matched, score = match_partner_names(kyc_legal_name, registered_name)
 
-    # 4. If matched, update payout_account_verified: true in users table
+    # 4. If matched by genuine gateway response, save payout_account_verified=True (NEVER auto-approve Store/Runner KYC)
     if is_matched:
         user.payout_account_verified = True
         user.updated_at = datetime.now(timezone.utc)
-        
-        # Also update role profile
+
         if role == "vendor":
             s_res = await db.execute(select(Store).where(Store.owner_id == user.id))
             store = s_res.scalars().first()
             if store:
-                store.is_approved = True
-                store.is_online = True
-                store.status = "approved"
                 if method == "upi":
                     store.upi_id = req.upi_id
                 else:
-                    store.bank_account_info = f"A/C: ****{(req.account_number or '')[-4:]}, IFSC: {req.ifsc_code}"
+                    store.bank_account_info = json.dumps({
+                        "account_holder_name": registered_name,
+                        "account_number": (req.account_number or "").strip(),
+                        "ifsc_code": (req.ifsc_code or "").strip().upper(),
+                    })
         elif role == "runner":
             r_res = await db.execute(select(Runner).where(Runner.user_id == user.id))
             runner = r_res.scalars().first()
             if runner:
-                runner.is_approved = True
-                runner.is_online = True
-                runner.status = "approved"
                 if method == "upi":
                     runner.upi_id = req.upi_id
+                else:
+                    runner.bank_account_info = json.dumps({
+                        "account_holder_name": registered_name,
+                        "account_number": (req.account_number or "").strip(),
+                        "ifsc_code": (req.ifsc_code or "").strip().upper(),
+                    })
 
         await db.commit()
-
-        # Update Supabase REST API
-        try:
-            supabase_headers = {
-                "apikey": settings.SUPABASE_ANON_KEY,
-                "Authorization": f"Bearer {settings.SUPABASE_ANON_KEY}",
-                "Content-Type": "application/json"
-            }
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                await client.patch(
-                    f"{settings.SUPABASE_URL}/rest/v1/users",
-                    params={"id": f"eq.{user.id}"},
-                    json={
-                        "payout_account_verified": True,
-                        "status": "approved",
-                        "updated_at": datetime.now(timezone.utc).isoformat()
-                    },
-                    headers=supabase_headers
-                )
-                if role == "vendor":
-                    await client.patch(
-                        f"{settings.SUPABASE_URL}/rest/v1/stores",
-                        params={"owner_id": f"eq.{user.id}"},
-                        json={"is_approved": True, "status": "approved", "is_online": True},
-                        headers=supabase_headers
-                    )
-                elif role == "runner":
-                    await client.patch(
-                        f"{settings.SUPABASE_URL}/rest/v1/runners",
-                        params={"user_id": f"eq.{user.id}"},
-                        json={"is_approved": True, "status": "approved", "is_online": True},
-                        headers=supabase_headers
-                    )
-        except Exception as se:
-            logger.warning(f"Supabase update notice: {se}")
 
         return PayoutVerificationResponse(
             status="VERIFIED",
@@ -1775,7 +1759,7 @@ async def verify_payout_destination(
             payout_account_verified=True,
             registered_name=registered_name,
             kyc_legal_name=kyc_legal_name,
-            message="Payout destination successfully verified and matched with legal KYC profile.",
+            message="Payout destination verified via gateway and matched with legal KYC profile (partner activation still requires Super Admin approval).",
             payout_method=method,
             reference_id=ref_id,
             similarity_score=score

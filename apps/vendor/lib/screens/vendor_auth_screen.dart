@@ -58,8 +58,8 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
     final otp = _otpController.text.trim();
     final loc = GBLocalizations.of(context);
 
-    if (otp.length < 4) {
-      setState(() => _errorMessage = loc.isHindi ? 'कृपया 4-अंकीय ओटीपी दर्ज करें' : 'Please enter 4-digit OTP');
+    if (otp.length < 4 || !RegExp(r'^\d{4,6}$').hasMatch(otp)) {
+      setState(() => _errorMessage = loc.isHindi ? 'कृपया मान्य ओटीपी दर्ज करें' : 'Please enter a valid OTP');
       return;
     }
 
@@ -192,37 +192,6 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ActionChip(
-                        avatar: const Icon(Icons.person_add_alt_1_outlined, size: 16, color: GBColors.primary),
-                        label: Text(
-                          isHi ? 'नया आवेदक: 9800000021' : 'New Applicant: 9800000021',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
-                        ),
-                        backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-                        onPressed: () => setState(() {
-                          _phoneController.text = '9800000021';
-                          _errorMessage = null;
-                        }),
-                      ),
-                      ActionChip(
-                        avatar: const Icon(Icons.storefront_outlined, size: 16, color: GBColors.primary),
-                        label: Text(
-                          isHi ? 'स्वीकृत दुकान: 9800000001' : 'Approved Store: 9800000001',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
-                        ),
-                        backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-                        onPressed: () => setState(() {
-                          _phoneController.text = '9800000001';
-                          _errorMessage = null;
-                        }),
-                      ),
-                    ],
-                  ),
                   const SizedBox(height: 24),
                   GBPrimaryButton(
                     label: isHi ? 'ओटीपी प्राप्त करें' : 'Send OTP',
@@ -247,24 +216,11 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: 10),
                       decoration: const InputDecoration(
-                        hintText: '••••',
+                        hintText: '------',
                         border: InputBorder.none,
                         counterText: '',
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  ActionChip(
-                    avatar: const Icon(Icons.key_outlined, size: 16, color: GBColors.primary),
-                    label: Text(
-                      isHi ? 'परीक्षण ओटीपी: 1234 (टैप करें)' : 'Test OTP: 1234 (Tap to fill)',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
-                    ),
-                    backgroundColor: GBColors.primary.withValues(alpha: 0.08),
-                    onPressed: () => setState(() {
-                      _otpController.text = '1234';
-                      _errorMessage = null;
-                    }),
                   ),
                   const SizedBox(height: 24),
                   GBPrimaryButton(
