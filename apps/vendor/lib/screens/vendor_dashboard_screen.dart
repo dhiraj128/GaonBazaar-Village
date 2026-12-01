@@ -272,8 +272,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
                       onPressed: () {
-                        if (otpCtrl.text.trim().length < 4) {
-                          setModalState(() => errorMsg = isHi ? 'वैध ओटीपी दर्ज करें' : 'Enter valid OTP');
+                        final enteredOtp = otpCtrl.text.trim();
+                        if (enteredOtp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(enteredOtp)) {
+                          setModalState(() => errorMsg = isHi ? 'मान्य 6-अंकीय ओटीपी दर्ज करें' : 'Enter valid 6-digit OTP');
                           return;
                         }
                         setModalState(() {

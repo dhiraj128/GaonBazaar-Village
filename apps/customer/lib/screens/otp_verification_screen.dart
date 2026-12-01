@@ -22,7 +22,9 @@ class OtpVerificationScreen extends StatefulWidget {
 
 class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   final TextEditingController _otpController = TextEditingController();
+  late String? _sessionId = widget.sessionId;
   bool _isLoading = false;
+  bool _isResending = false;
   String? _errorMessage;
   int _secondsRemaining = 60;
   Timer? _timer;
@@ -55,7 +57,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   Future<void> _handleVerify() async {
     final loc = GBLocalizations.of(context);
     final otp = _otpController.text.trim();
-    if (otp.length < 4) {
+    if (otp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(otp)) {
       setState(() => _errorMessage = loc.tr('otp_invalid'));
       return;
     }
@@ -69,7 +71,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     final response = await state.apiClient.verifyOtp(
       phone: widget.phone,
       otp: otp,
-      sessionId: widget.sessionId,
+      sessionId: _sessionId,
       role: 'customer',
     );
 
@@ -176,20 +178,37 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                     ),
                     const SizedBox(width: 8),
                     TextButton(
-                      onPressed: _secondsRemaining == 0
-                          ? () {
-                              _startCountdown();
-                              AppStateProvider.of(context).apiClient.sendOtp(
+                      onPressed: (_secondsRemaining == 0 && !_isResending && !_isLoading)
+                          ? () async {
+                              setState(() {
+                                _isResending = true;
+                                _errorMessage = null;
+                              });
+                              final resendRes = await AppStateProvider.of(context).apiClient.sendOtp(
                                     phone: widget.phone,
                                     role: 'customer',
                                   );
+                              if (!mounted) return;
+                              setState(() => _isResending = false);
+                              if (resendRes.isSuccess) {
+                                final newSession = resendRes.data?['session_id'] as String?;
+                                if (newSession != null && newSession.isNotEmpty) {
+                                  _sessionId = newSession;
+                                }
+                                _otpController.clear();
+                                _startCountdown();
+                              } else {
+                                setState(() {
+                                  _errorMessage = resendRes.errorMessage ?? loc.tr('network_error');
+                                });
+                              }
                             }
                           : null,
                       child: Text(
-                        loc.tr('resend_otp'),
+                        _isResending ? '...' : loc.tr('resend_otp'),
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: _secondsRemaining == 0 ? GBColors.primary : Colors.grey,
+                          color: (_secondsRemaining == 0 && !_isResending) ? GBColors.primary : Colors.grey,
                         ),
                       ),
                     ),

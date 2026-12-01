@@ -187,8 +187,8 @@ class GBApiClient {
         body: jsonEncode({'phone': phone, 'role': role}),
       ).timeout(const Duration(seconds: 25));
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
       }
       return ApiResponse(
@@ -219,8 +219,8 @@ class GBApiClient {
         }),
       ).timeout(const Duration(seconds: 25));
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
         if (data.containsKey('access_token')) {
           setAuthToken(data['access_token'] as String);
         }
@@ -471,8 +471,8 @@ class GBApiClient {
         body: jsonEncode({'reason': reason}),
       ).timeout(const Duration(seconds: 25));
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
       }
       return ApiResponse(

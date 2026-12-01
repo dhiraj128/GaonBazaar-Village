@@ -4,10 +4,12 @@ import unittest
 sys.path.insert(0, 'backend')
 
 os.environ.setdefault("TESTING", "true")
+os.environ.setdefault("ENVIRONMENT", "test")
 from fastapi.testclient import TestClient
 from app.main import app
 from app.core.config import settings
 settings.TESTING = True
+settings.ENVIRONMENT = "test"
 
 
 class TestKYCFlow(unittest.TestCase):

@@ -58,8 +58,8 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
     final otp = _otpController.text.trim();
     final isHi = state.isHindi;
 
-    if (otp.length < 4 || !RegExp(r'^\d{4,6}$').hasMatch(otp)) {
-      setState(() => _errorMessage = isHi ? 'कृपया मान्य ओटीपी दर्ज करें' : 'Please enter a valid OTP');
+    if (otp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(otp)) {
+      setState(() => _errorMessage = isHi ? 'कृपया मान्य 6-अंकीय ओटीपी दर्ज करें' : 'Please enter a valid 6-digit OTP');
       return;
     }
 
@@ -149,7 +149,7 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
               children: [
                 Text(
                   _otpSent
-                      ? (isHi ? 'ओटीपी दर्ज करें' : 'Enter 4-Digit OTP')
+                      ? (isHi ? 'ओटीपी दर्ज करें' : 'Enter 6-Digit OTP')
                       : (isHi ? 'मोबाइल नंबर दर्ज करें' : 'Enter Mobile Number'),
                   style: GBTypography.displayLarge(context),
                 ),
@@ -157,8 +157,8 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
                 Text(
                   _otpSent
                       ? (isHi
-                          ? '+91 ${_phoneController.text} पर भेजा गया 4-अंकीय ओटीपी दर्ज करें'
-                          : 'Enter the 4-digit OTP sent to +91 ${_phoneController.text}')
+                          ? '+91 ${_phoneController.text} पर भेजा गया 6-अंकीय ओटीपी दर्ज करें'
+                          : 'Enter the 6-digit OTP sent to +91 ${_phoneController.text}')
                       : (isHi
                           ? 'गाँव बाज़ार से जुड़कर डिलीवरी करके दैनिक कमाई करने के लिए लॉगिन करें'
                           : 'Enter your registered mobile number to deliver orders and earn daily'),

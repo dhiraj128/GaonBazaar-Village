@@ -58,8 +58,8 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
     final otp = _otpController.text.trim();
     final loc = GBLocalizations.of(context);
 
-    if (otp.length < 4 || !RegExp(r'^\d{4,6}$').hasMatch(otp)) {
-      setState(() => _errorMessage = loc.isHindi ? 'कृपया मान्य ओटीपी दर्ज करें' : 'Please enter a valid OTP');
+    if (otp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(otp)) {
+      setState(() => _errorMessage = loc.isHindi ? 'कृपया मान्य 6-अंकीय ओटीपी दर्ज करें' : 'Please enter a valid 6-digit OTP');
       return;
     }
 
@@ -143,7 +143,7 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
               children: [
                 Text(
                   _otpSent
-                      ? (isHi ? 'ओटीपी दर्ज करें' : 'Enter 4-Digit OTP')
+                      ? (isHi ? 'ओटीपी दर्ज करें' : 'Enter 6-Digit OTP')
                       : (isHi ? 'मोबाइल नंबर दर्ज करें' : 'Enter Mobile Number'),
                   style: GBTypography.displayLarge(context),
                 ),
@@ -151,8 +151,8 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
                 Text(
                   _otpSent
                       ? (isHi
-                          ? '+91 ${_phoneController.text} पर भेजा गया 4-अंकीय ओटीपी दर्ज करें'
-                          : 'Enter the 4-digit OTP sent to +91 ${_phoneController.text}')
+                          ? '+91 ${_phoneController.text} पर भेजा गया 6-अंकीय ओटीपी दर्ज करें'
+                          : 'Enter the 6-digit OTP sent to +91 ${_phoneController.text}')
                       : (isHi
                           ? 'गाँव बाज़ार में अपनी दुकान से ऑनलाइन बिक्री शुरू करने के लिए नंबर डालें'
                           : 'Enter your registered mobile number to manage your village store'),

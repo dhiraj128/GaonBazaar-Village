@@ -1,230 +1,187 @@
 import hashlib
+import re
 import secrets
 import logging
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from typing import Optional, Tuple
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, Header, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.future import select
 
 logger = logging.getLogger("gaonbazaar.auth")
 
 from app.core.config import settings
+from app.core.security import (
+    create_access_token,
+    decode_access_token,
+    get_current_user_payload,
+    revoke_token,
+    revoke_user_sessions,
+    security_bearer,
+    HTTPAuthorizationCredentials,
+)
 from app.db.session import get_db
 from app.models.base import User, Store, Runner, OtpChallenge, Address, Order
 from app.schemas.auth import (
-    SendOTPRequest, SendOTPResponse, VerifyOTPRequest, TokenResponse, UserInfo, UpdateProfileRequest, UploadAvatarRequest
+    SendOTPRequest,
+    SendOTPResponse,
+    VerifyOTPRequest,
+    TokenResponse,
+    UserInfo,
+    UpdateProfileRequest,
+    UploadAvatarRequest,
 )
-from app.core.security import create_access_token, get_current_user_payload, revoke_token, revoke_user_sessions, security_bearer, HTTPAuthorizationCredentials
-from app.services.sms import send_sms_otp
+from app.services.sms import (
+    diagnose_twofactor_configuration,
+    is_isolated_test_harness,
+    mask_indian_phone,
+    normalize_indian_phone,
+    resolve_twofactor_credentials,
+    send_sms_otp,
+    verify_sms_otp,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-# Designated test phone personas whitelist for staging/development
+# Isolated pytest fixture phones (never active in staging, development, or production).
 TEST_PHONE_WHITELIST = {
-    "9800000000", # Customer A
-    "9800000010", # Customer B
-    "9800000011", # Customer C
-    "9800000001", # Vendor 1 (Pre-approved)
-    "9800000002", # Vendor 2
-    "9800000021", # Vendor New Applicant (Pending Review)
-    "9800000003", # Runner 1 (Pre-approved)
-    "9800000004", # Runner 2
-    "9800000031", # Runner New Applicant (Pending Review)
-    "9800000099", # Super Admin
-}
-
-# Dedicated Google Play Store Reviewer Demo Personas (Strictly sandboxed, synthetic demo data only)
-PLAY_STORE_REVIEWER_PERSONAS = {
-    "9800000000", # Customer Reviewer Sandbox
-    "9800000001", # Vendor Reviewer Sandbox (Pre-approved mock store)
-    "9800000003", # Runner Reviewer Sandbox (Pre-approved mock runner)
+    "9800000000",
+    "9800000010",
+    "9800000011",
+    "9800000001",
+    "9800000002",
+    "9800000021",
+    "9800000003",
+    "9800000004",
+    "9800000031",
+    "9800000099",
 }
 
 PRE_APPROVED_PERSONAS = {"9800000001", "9800000003"}
 
 OTP_SALT = "gaonbazaar_secure_otp_salt_2026"
 
+
 def hash_otp(otp: str, salt: str = OTP_SALT) -> str:
-    """Returns SHA-256 hash of salt + OTP for secure persistent challenge storage."""
+    """Returns SHA-256 hash of salt + OTP for isolated test-harness challenge storage."""
     return hashlib.sha256(f"{salt}:{otp}".encode("utf-8")).hexdigest()
+
 
 def verify_otp_hash(otp: str, hashed: str, salt: str = OTP_SALT) -> bool:
     """Constant-time verification of OTP against stored hash."""
     return secrets.compare_digest(hash_otp(otp, salt), hashed)
 
+
 def is_whitelisted_test_phone(phone: str) -> bool:
-    """Returns True if the phone is an authorized test persona."""
-    if getattr(settings, "ENVIRONMENT", "").lower() == "production":
-        # Disabled by default in production so every real user uses genuine SMS OTP.
-        is_review_enabled = bool(getattr(settings, "PLAY_STORE_REVIEW_ENABLED", False))
-        return is_review_enabled and phone in PLAY_STORE_REVIEWER_PERSONAS
-    is_testing = getattr(settings, "TESTING", False)
-    is_dev_staging = getattr(settings, "ENVIRONMENT", "").lower() in ("staging", "development", "test")
-    return (is_testing or is_dev_staging) and phone in TEST_PHONE_WHITELIST
+    """True only inside local automated test execution, never in staging or production."""
+    return is_isolated_test_harness() and phone in TEST_PHONE_WHITELIST
 
-from app.services.sms import send_sms_otp, normalize_indian_phone
 
-# In-memory OTP storage cache for fast session lookup and test harness compatibility
+# In-memory cache used for rate-limit hints and isolated pytest fixture compatibility
 OTP_STORAGE = {}
 
-@router.post("/otp/send", response_model=SendOTPResponse)
-@router.post("/send-otp", response_model=SendOTPResponse)
-async def send_otp(
-    payload: SendOTPRequest,
-    background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db)
-):
-    clean_phone = normalize_indian_phone(payload.phone)
-    now = datetime.now(timezone.utc)
-    now_ts = now.timestamp()
-    stored = OTP_STORAGE.get(clean_phone)
 
-    # 1. Rate limiting: 30-second cooldown between OTP requests per phone (bypassed in pytest if testing)
-    if not getattr(settings, "TESTING", False):
-        if stored and (now_ts - stored.get("last_sent_at", 0)) < 30:
-            wait_sec = max(1, int(30 - (now_ts - stored["last_sent_at"])))
+def _is_valid_session_id(val: Optional[str]) -> bool:
+    return bool(val and str(val).strip())
+
+
+async def _enforce_send_cooldown(clean_phone: str, now: datetime, now_ts: float, db: AsyncSession) -> None:
+    if getattr(settings, "TESTING", False):
+        return
+    stored = OTP_STORAGE.get(clean_phone)
+    if stored and (now_ts - stored.get("last_sent_at", 0)) < 30:
+        wait_sec = max(1, int(30 - (now_ts - stored["last_sent_at"])))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"कृपया पुनः प्रयास करने से पहले {wait_sec} सेकंड प्रतीक्षा करें (Please wait {wait_sec} seconds before requesting another OTP)",
+        )
+    stmt = (
+        select(OtpChallenge)
+        .where(OtpChallenge.phone == clean_phone)
+        .order_by(OtpChallenge.created_at.desc())
+        .limit(1)
+    )
+    last_challenge_res = await db.execute(stmt)
+    last_challenge = last_challenge_res.scalars().first()
+    if last_challenge and last_challenge.created_at:
+        last_created = last_challenge.created_at
+        if last_created.tzinfo is None:
+            last_created = last_created.replace(tzinfo=timezone.utc)
+        elapsed_sec = (now - last_created).total_seconds()
+        if elapsed_sec < 30:
+            wait_sec = max(1, int(30 - elapsed_sec))
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"कृपया पुनः प्रयास करने से पहले {wait_sec} सेकंड प्रतीक्षा करें (Please wait {wait_sec} seconds before requesting another OTP)"
+                detail=f"कृपया पुनः प्रयास करने से पहले {wait_sec} सेकंड प्रतीक्षा करें (Please wait {wait_sec} seconds before requesting another OTP)",
             )
-        # Durable database check for cross-worker instance cooldown
-        stmt = (
-            select(OtpChallenge)
-            .where(OtpChallenge.phone == clean_phone)
-            .order_by(OtpChallenge.created_at.desc())
-            .limit(1)
-        )
-        last_challenge_res = await db.execute(stmt)
-        last_challenge = last_challenge_res.scalars().first()
-        if last_challenge and last_challenge.created_at:
-            last_created = last_challenge.created_at
-            if last_created.tzinfo is None:
-                last_created = last_created.replace(tzinfo=timezone.utc)
-            elapsed_sec = (now - last_created).total_seconds()
-            if elapsed_sec < 30:
-                wait_sec = max(1, int(30 - elapsed_sec))
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=f"कृपया पुनः प्रयास करने से पहले {wait_sec} सेकंड प्रतीक्षा करें (Please wait {wait_sec} seconds before requesting another OTP)"
-                )
 
-    # 2. Challenge generation:
-    # Staging/development test persona handling (strictly disabled in production)
-    is_non_prod = getattr(settings, "ENVIRONMENT", "").lower() != "production"
-    if is_non_prod and getattr(settings, "TESTING", False) and clean_phone == "9999999999":
-        otp_code = "123456"
-        delivery_channel = "razorpay_compliance"
-    elif is_whitelisted_test_phone(clean_phone):
-        otp_code = "123456"
-        delivery_channel = "staging_sandbox"
-    else:
-        otp_code = f"{secrets.SystemRandom().randint(100000, 999999)}"
-        delivery_channel = "sms"
 
-    session_id = f"sess_{clean_phone}_{int(now_ts)}_{secrets.token_hex(4)}"
-    expires_at = now + timedelta(seconds=300)
-    otp_hashed = hash_otp(otp_code)
-
-    # 3. Store persistent challenge in database immediately
-    challenge = OtpChallenge(
-        phone=clean_phone,
-        session_id=session_id,
-        otp_hash=otp_hashed,
-        code=otp_code if is_non_prod else None,
-        role=payload.role,
-        attempts=0,
-        is_used=False,
-        used=False,
-        verified=False,
-        delivery_status="dispatched",
-        expires_at=expires_at,
-        created_at=now
+async def _consume_challenge_atomically(db: AsyncSession, challenge: OtpChallenge, clean_phone: str) -> None:
+    consume_res = await db.execute(
+        update(OtpChallenge)
+        .where(OtpChallenge.id == challenge.id, OtpChallenge.is_used == False)
+        .values(is_used=True, used=True, verified=True)
     )
-    db.add(challenge)
-    try:
-        await db.commit()
-    except Exception as exc:
-        logger.exception(f"[Send OTP] Failed to persist verification challenge for +91{clean_phone} to database: {exc}")
-        await db.rollback()
+    await db.commit()
+    if (consume_res.rowcount or 0) != 1:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to persist verification challenge in database: {str(exc)}"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ओटीपी सत्र पहले ही उपयोग हो चुका है। कृपया नया ओटीपी अनुरोध करें (OTP session already used. Please request a new OTP)",
+        )
+    OTP_STORAGE.pop(clean_phone, None)
+
+
+async def verify_active_phone_otp_challenge(
+    db: AsyncSession,
+    clean_phone: str,
+    otp: str,
+    session_id: Optional[str] = None,
+) -> Tuple[str, str]:
+    """
+    Verifies a 6-digit OTP against the persisted active OtpChallenge session.
+    Real provider sessions ('provider_accepted') MUST pass 2Factor.in SMS/VERIFY API.
+    Enforces 5-minute expiry, max 3 attempts, and atomic single-use consumption.
+    """
+    clean_otp = (otp or "").strip()
+    if not re.fullmatch(r"\d{6}", clean_otp):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="कृपया मान्य 6 अंकों का ओटीपी दर्ज करें (Please enter a valid 6-digit OTP)",
         )
 
-    # 4. Update in-memory OTP_STORAGE for test compatibility and low-latency cache
-    OTP_STORAGE[clean_phone] = {
-        "otp": otp_code,
-        "session_id": session_id,
-        "role": payload.role,
-        "expires_at": now_ts + 300,
-        "attempts": 0,
-        "last_sent_at": now_ts
-    }
-
-    # 5. Dispatch SMS asynchronously via FastAPI BackgroundTasks (< 200 ms instant API response)
-    async def _async_dispatch_sms_otp(phone_num: str, code: str, user_role: str):
-        try:
-            res = await send_sms_otp(phone_num, code, user_role)
-            logger.info(f"[SMS Background Task] 2Factor.in delivery status for +91{phone_num}: {res.get('status')}")
-        except Exception as exc:
-            logger.error(f"[SMS Background Task] Failed delivering 2Factor.in OTP to +91{phone_num}: {exc}")
-
-    if not (is_non_prod and getattr(settings, "TESTING", False) and clean_phone == "9999999999"):
-        background_tasks.add_task(_async_dispatch_sms_otp, clean_phone, otp_code, payload.role)
-
-    return SendOTPResponse(
-        status="sent",
-        message=f"OTP challenge issued to +91 {clean_phone}",
-        session_id=session_id,
-        expires_in=300,
-        delivery_status="delivered" if (is_non_prod and clean_phone == "9999999999") else "dispatched",
-        delivery_channel=delivery_channel,
-        mock_otp=None # Never expose OTP code in public API response
-    )
-
-@router.post("/otp/verify", response_model=TokenResponse)
-@router.post("/verify-otp", response_model=TokenResponse)
-async def verify_otp(
-    payload: VerifyOTPRequest,
-    db: AsyncSession = Depends(get_db)
-):
-    clean_phone = normalize_indian_phone(payload.phone)
     now = datetime.now(timezone.utc)
     now_ts = now.timestamp()
-    is_non_prod = getattr(settings, "ENVIRONMENT", "").lower() != "production"
+    is_non_prod = is_isolated_test_harness()
 
-    # 1. Lookup active persistent OTP challenge from database
     query = select(OtpChallenge).where(
         OtpChallenge.phone == clean_phone,
-        OtpChallenge.is_used == False
+        OtpChallenge.is_used == False,
     )
-    if payload.session_id:
-        query = query.where(OtpChallenge.session_id == payload.session_id)
-
+    if _is_valid_session_id(session_id):
+        query = query.where(OtpChallenge.session_id == session_id.strip())
     query = query.order_by(OtpChallenge.created_at.desc())
+
     result = await db.execute(query)
     challenge = result.scalars().first()
 
-    matched_role = "customer"
-
     if challenge:
-        # Check 5-minute expiry
-        # challenge.expires_at is retrieved as timezone-aware UTC datetime
-        if challenge.expires_at < now:
+        exp = challenge.expires_at
+        if exp and exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+
+        if not exp or exp < now:
             challenge.is_used = True
             challenge.used = True
             await db.commit()
             OTP_STORAGE.pop(clean_phone, None)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="ओटीपी की समय सीमा समाप्त हो गई है (OTP has expired. Please request a new OTP)"
+                detail="ओटीपी की समय सीमा समाप्त हो गई है (OTP has expired. Please request a new OTP)",
             )
 
-        # Rate-limit invalid attempts (max 3)
-        challenge.attempts += 1
+        challenge.attempts = (challenge.attempts or 0) + 1
         if challenge.attempts > 3:
             challenge.is_used = True
             challenge.used = True
@@ -232,89 +189,233 @@ async def verify_otp(
             OTP_STORAGE.pop(clean_phone, None)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="अधिकतम प्रयास सीमा समाप्त। कृपया नया ओटीपी अनुरोध करें (Maximum OTP verification attempts exceeded)"
+                detail="अधिकतम प्रयास सीमा समाप्त। कृपया नया ओटीपी अनुरोध करें (Maximum OTP verification attempts exceeded)",
             )
 
-        # Constant-time hash verification (strictly 6-digit OTP)
-        is_test_phone = is_whitelisted_test_phone(clean_phone)
-        is_valid = verify_otp_hash(payload.otp, challenge.otp_hash)
-        if not is_valid:
+        if challenge.delivery_status == "provider_accepted" or not is_non_prod:
+            try:
+                await verify_sms_otp(challenge.session_id, clean_otp)
+            except HTTPException as exc:
+                if exc.status_code in (502, 503, 504):
+                    await db.rollback()
+                    raise
+                if "expired" in str(exc.detail).lower():
+                    challenge.is_used = True
+                    challenge.used = True
+                    OTP_STORAGE.pop(clean_phone, None)
+                await db.commit()
+                raise
+        elif is_non_prod and challenge.delivery_status in ("test_harness", "dispatched"):
+            if not verify_otp_hash(clean_otp, challenge.otp_hash):
+                await db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP code)",
+                )
+        else:
             await db.commit()
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP code)"
+                detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP challenge state)",
             )
 
-        # Challenge verified successfully: mark as single-use
-        challenge.is_used = True
-        challenge.used = True
-        challenge.verified = True
-        await db.commit()
         matched_role = challenge.role if challenge.role in {"customer", "vendor", "runner"} else "customer"
-        OTP_STORAGE.pop(clean_phone, None)
+        await _consume_challenge_atomically(db, challenge, clean_phone)
+        return matched_role, challenge.session_id
 
+    # Isolated pytest memory-only fallback when DB challenge was never written in test fixture
+    mem_stored = OTP_STORAGE.get(clean_phone)
+    if (
+        not is_non_prod
+        or not mem_stored
+        or mem_stored.get("delivery_status") != "test_harness"
+        or (_is_valid_session_id(session_id) and mem_stored.get("session_id") != session_id.strip())
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="कोई सक्रिय ओटीपी सत्र नहीं मिला। कृपया नया ओटीपी अनुरोध करें (No active OTP challenge found. Please request an OTP first)",
+        )
+
+    if mem_stored.get("expires_at", 0) < now_ts:
+        OTP_STORAGE.pop(clean_phone, None)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ओटीपी की समय सीमा समाप्त हो गई है (OTP has expired. Please request a new OTP)",
+        )
+
+    mem_stored["attempts"] = mem_stored.get("attempts", 0) + 1
+    if mem_stored["attempts"] > 3:
+        OTP_STORAGE.pop(clean_phone, None)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="अधिकतम प्रयास सीमा समाप्त। कृपया नया ओटीपी अनुरोध करें (Maximum OTP verification attempts exceeded)",
+        )
+
+    if not secrets.compare_digest(str(mem_stored.get("otp")), clean_otp):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP code)",
+        )
+
+    stored_role = mem_stored.get("role")
+    matched_role = stored_role if stored_role in {"customer", "vendor", "runner"} else "customer"
+    OTP_STORAGE.pop(clean_phone, None)
+    return matched_role, str(mem_stored.get("session_id") or "")
+
+
+@router.get("/sms/diagnostic")
+async def get_sms_gateway_diagnostic(
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    authorization: Optional[str] = Header(None),
+):
+    """Admin-only diagnostic endpoint checking SMS gateway config without exposing secrets."""
+    is_authorized = False
+    safe_admin_key = (settings.ADMIN_API_KEY or "").strip()
+    if x_admin_key and safe_admin_key and secrets.compare_digest(x_admin_key.strip(), safe_admin_key):
+        is_authorized = True
+    elif authorization and authorization.startswith("Bearer "):
+        token = authorization.split("Bearer ", 1)[1]
+        try:
+            p = decode_access_token(token)
+            if p and p.get("role") in ["admin", "super_admin", "hub_manager"]:
+                is_authorized = True
+        except Exception:
+            pass
+
+    if not is_authorized:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access required")
+
+    return await diagnose_twofactor_configuration()
+
+
+@router.post("/otp/send", response_model=SendOTPResponse)
+@router.post("/send-otp", response_model=SendOTPResponse)
+async def send_otp(
+    payload: SendOTPRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    clean_phone = normalize_indian_phone(payload.phone)
+    masked_phone = mask_indian_phone(clean_phone)
+    now = datetime.now(timezone.utc)
+    now_ts = now.timestamp()
+
+    await _enforce_send_cooldown(clean_phone, now, now_ts, db)
+
+    api_key, _, _, _ = resolve_twofactor_credentials()
+    is_non_prod = is_isolated_test_harness()
+    use_provider = (not is_non_prod) or bool(api_key)
+
+    if use_provider:
+        # Must succeed synchronously with 2Factor.in BEFORE recording challenge or returning 200
+        sms_res = await send_sms_otp(clean_phone, role=payload.role)
+        session_id = str(sms_res.get("session_id") or "").strip()
+        if not session_id:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="SMS gateway did not return a valid OTP session ID. Please try again.",
+            )
+        delivery_status = "provider_accepted"
+        delivery_channel = "sms"
+        otp_hashed = hash_otp(f"__2FACTOR_AUTOGEN__:{session_id}")
+        stored_code = None
+        expires_at = now + timedelta(seconds=300)
     else:
-        # Fallback to in-memory OTP_STORAGE (for tests where DB might be mocked or pre-seeded)
-        mem_stored = OTP_STORAGE.get(clean_phone)
-        if not mem_stored or not getattr(settings, "TESTING", False) or not is_non_prod:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No active OTP challenge found. Please request an OTP first"
-            )
+        otp_code = "123456" if is_whitelisted_test_phone(clean_phone) else f"{secrets.SystemRandom().randint(100000, 999999)}"
+        session_id = f"sess_test_{clean_phone}_{int(now_ts)}_{secrets.token_hex(4)}"
+        delivery_status = "test_harness"
+        delivery_channel = "staging_sandbox" if is_whitelisted_test_phone(clean_phone) else "sms"
+        otp_hashed = hash_otp(otp_code)
+        stored_code = otp_code
+        expires_at = now + timedelta(seconds=300)
 
-        if mem_stored.get("expires_at", 0) < now_ts:
-            OTP_STORAGE.pop(clean_phone, None)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="ओटीपी की समय सीमा समाप्त हो गई है (OTP has expired. Please request a new OTP)"
-            )
+    # Supersede older unused challenges only after the new session is confirmed accepted
+    await db.execute(
+        update(OtpChallenge)
+        .where(OtpChallenge.phone == clean_phone, OtpChallenge.is_used == False)
+        .values(is_used=True, used=True)
+    )
 
-        mem_stored["attempts"] = mem_stored.get("attempts", 0) + 1
-        if mem_stored["attempts"] > 3:
-            OTP_STORAGE.pop(clean_phone, None)
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="अधिकतम प्रयास सीमा समाप्त। कृपया नया ओटीपी अनुरोध करें (Maximum OTP verification attempts exceeded)"
-            )
+    challenge = OtpChallenge(
+        phone=clean_phone,
+        session_id=session_id,
+        otp_hash=otp_hashed,
+        code=stored_code,
+        role=payload.role,
+        attempts=0,
+        is_used=False,
+        used=False,
+        verified=False,
+        delivery_status=delivery_status,
+        expires_at=expires_at,
+        created_at=now,
+    )
+    db.add(challenge)
+    try:
+        await db.commit()
+    except Exception as exc:
+        logger.exception("[Send OTP] Failed to persist verification challenge for %s: %s", masked_phone, type(exc).__name__)
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to persist verification challenge in database.",
+        )
 
-        is_test_phone = is_whitelisted_test_phone(clean_phone)
-        is_valid = secrets.compare_digest(str(mem_stored.get("otp")), str(payload.otp))
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP code)"
-            )
+    cache_entry = {
+        "session_id": session_id,
+        "role": payload.role,
+        "expires_at": now_ts + 300,
+        "attempts": 0,
+        "last_sent_at": now_ts,
+        "delivery_status": delivery_status,
+    }
+    if not use_provider:
+        cache_entry["otp"] = stored_code
+    OTP_STORAGE[clean_phone] = cache_entry
 
-        stored_role = mem_stored.get("role")
-        matched_role = stored_role if stored_role in {"customer", "vendor", "runner"} else "customer"
-        OTP_STORAGE.pop(clean_phone, None)
+    return SendOTPResponse(
+        status="sent",
+        message=f"OTP request accepted by SMS provider for {masked_phone}. Handset delivery is handled by carrier.",
+        session_id=session_id,
+        expires_in=300,
+        delivery_status=delivery_status,
+        delivery_channel=delivery_channel,
+        mock_otp=None,
+    )
 
-    # Only self-service roles can be created by public OTP verification.
+
+@router.post("/otp/verify", response_model=TokenResponse)
+@router.post("/verify-otp", response_model=TokenResponse)
+async def verify_otp(
+    payload: VerifyOTPRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    clean_phone = normalize_indian_phone(payload.phone)
+    is_non_prod = is_isolated_test_harness()
+
+    matched_role, _ = await verify_active_phone_otp_challenge(
+        db=db,
+        clean_phone=clean_phone,
+        otp=payload.otp,
+        session_id=payload.session_id,
+    )
+
     if matched_role not in {"customer", "vendor", "runner"}:
         raise HTTPException(status_code=403, detail="Privileged roles require administrator provisioning")
 
-    # 2. Query or create User entity in PostgreSQL / SQLite
     user_query = await db.execute(select(User).where(User.phone == clean_phone))
     user = user_query.scalars().first()
 
     if not user:
         user = User(
             phone=clean_phone,
-            name=payload.name or (
-                "Razorpay Compliance Reviewer" if clean_phone == "9999999999" else
-                "Minapur Pilot Customer" if clean_phone == "9800000000" else
-                "Chaturshi Kirana Store" if clean_phone == "9800000001" else
-                "Minapur Fast Runner" if clean_phone == "9800000003" else
-                f"User {clean_phone[-4:]}"
-            ),
+            name=payload.name or f"User {clean_phone[-4:]}",
             role=matched_role,
-            preferred_language="hi"
+            preferred_language="hi",
         )
         db.add(user)
         await db.commit()
         await db.refresh(user)
 
-        # Linked Store/Runner setup
         if matched_role == "vendor" and is_non_prod and clean_phone in PRE_APPROVED_PERSONAS:
             store = Store(
                 owner_id=user.id,
@@ -325,11 +426,10 @@ async def verify_otp(
                 longitude=85.3520,
                 village="Chaturshi",
                 is_approved=True,
-                is_online=True
+                is_online=True,
             )
             db.add(store)
             await db.commit()
-
         elif matched_role == "runner":
             is_approved = is_non_prod and clean_phone in PRE_APPROVED_PERSONAS
             runner = Runner(
@@ -339,12 +439,11 @@ async def verify_otp(
                 is_approved=is_approved,
                 is_online=is_approved,
                 current_latitude=26.2230,
-                current_longitude=85.3520
+                current_longitude=85.3520,
             )
             db.add(runner)
             await db.commit()
     else:
-        # User already exists: only pre-approved personas are ensured approved
         if is_non_prod and clean_phone in PRE_APPROVED_PERSONAS:
             if matched_role == "vendor":
                 store_q = await db.execute(select(Store).where(Store.owner_id == user.id))
@@ -360,11 +459,10 @@ async def verify_otp(
                     runner.is_online = True
                     await db.commit()
 
-    # 3. Generate JWT access token with sub, phone, role
     token_data = {
         "sub": user.id,
         "phone": user.phone,
-        "role": user.role
+        "role": user.role,
     }
     access_token = create_access_token(token_data)
 
@@ -381,8 +479,8 @@ async def verify_otp(
             avatar_url=getattr(user, "avatar_url", None),
             primary_village=getattr(user, "primary_village", None),
             primary_panchayat=getattr(user, "primary_panchayat", None),
-            is_active=user.is_active
-        )
+            is_active=user.is_active,
+        ),
     )
 
 @router.get("/me", response_model=UserInfo)

@@ -16,7 +16,15 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.7
       - key: ENVIRONMENT
-        value: staging
+        value: production
+      - key: TESTING
+        value: "false"
+      - key: SMS_PROVIDER
+        value: 2factor
+      - key: TWOFACTOR_OTP_TEMPLATE
+        value: OTP1
+      - key: TWOFACTOR_API_KEY
+        sync: false # Set securely in Render dashboard (or TWO_FACTOR_API_KEY / SMS_API_KEY)
       - key: PILOT_BLOCK
         value: Minapur
       - key: PILOT_DISTRICT

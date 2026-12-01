@@ -232,11 +232,11 @@ async def admin_login(req: AdminLoginRequest, db: AsyncSession = Depends(get_db)
             detail="Forbidden: The entered credentials are not authorized for administrative access"
         )
 
-    # Demo passcodes work only in explicitly enabled non-production tests.
-    is_env_prod = getattr(settings, "ENVIRONMENT", "").lower() == "production"
+    # Demo passcodes work only in isolated automated test harness, never in staging or production.
+    is_env_test = (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() in ("test", "testing")
     safe_admin_key = bool(settings.ADMIN_API_KEY and not settings.ADMIN_API_KEY.startswith("dev-insecure-"))
     is_key_match = bool(credential and safe_admin_key and secrets.compare_digest(credential, settings.ADMIN_API_KEY))
-    is_staging_passcode_match = bool(settings.TESTING and not is_env_prod and credential in {"123456", "888888"})
+    is_staging_passcode_match = bool(settings.TESTING and is_env_test and credential in {"123456", "888888"})
 
     if not (is_key_match or is_staging_passcode_match):
         raise HTTPException(

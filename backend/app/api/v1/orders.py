@@ -1582,39 +1582,17 @@ async def update_runner_bank(
     if not runner:
         raise HTTPException(status_code=404, detail="Runner profile not found")
 
-    from app.core.config import settings
-    from app.api.v1.auth import verify_otp_hash
+    from app.api.v1.auth import verify_active_phone_otp_challenge
+    from app.services.sms import normalize_indian_phone
 
-    otp_clean = req.otp.strip()
-    is_test_non_prod = bool(settings.TESTING and getattr(settings, "ENVIRONMENT", "").lower() != "production")
     user_res = await db.execute(select(User).where(User.id == user_id))
     runner_user = user_res.scalars().first()
     if not runner_user:
         raise HTTPException(status_code=404, detail="User not found")
 
     now_utc = datetime.now(timezone.utc)
-    ch_res = await db.execute(
-        select(OtpChallenge)
-        .where(OtpChallenge.phone == runner_user.phone, OtpChallenge.is_used == False)
-        .order_by(OtpChallenge.created_at.desc())
-        .limit(1)
-    )
-    challenge = ch_res.scalars().first()
-    otp_valid = False
-    if challenge:
-        exp = challenge.expires_at
-        if exp and exp.tzinfo is None:
-            exp = exp.replace(tzinfo=timezone.utc)
-        if exp and exp >= now_utc and verify_otp_hash(otp_clean, challenge.otp_hash):
-            challenge.is_used = True
-            challenge.used = True
-            challenge.verified = True
-            otp_valid = True
-    elif is_test_non_prod and otp_clean == "123456":
-        otp_valid = True
-
-    if not otp_valid:
-        raise HTTPException(status_code=400, detail="Invalid or expired security OTP. Request a fresh OTP first.")
+    clean_phone = normalize_indian_phone(runner_user.phone)
+    await verify_active_phone_otp_challenge(db=db, clean_phone=clean_phone, otp=req.otp.strip())
 
     acct = req.account_number.strip()
     ifsc = req.ifsc_code.strip().upper()

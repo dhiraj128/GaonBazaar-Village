@@ -124,15 +124,35 @@ class Settings(BaseSettings):
     SMS_SENDER_ID: str = "GAONBZ"
     SMS_TEMPLATE_ID: Optional[str] = "OTP1"
 
+    def _resolve_twofactor_key_with_source(self) -> tuple[str, str]:
+        import os
+        candidates = [
+            ("TWOFACTOR_API_KEY", os.getenv("TWOFACTOR_API_KEY")),
+            ("TWO_FACTOR_API_KEY", os.getenv("TWO_FACTOR_API_KEY")),
+            ("TWO_FACTOR_AUTH_API_KEY", os.getenv("TWO_FACTOR_AUTH_API_KEY")),
+            ("settings.TWOFACTOR_API_KEY", self.TWOFACTOR_API_KEY),
+        ]
+        sms_provider = (os.getenv("SMS_PROVIDER") or self.SMS_PROVIDER or "").strip().lower()
+        if sms_provider != "mock":
+            candidates.extend([
+                ("SMS_API_KEY", os.getenv("SMS_API_KEY")),
+                ("settings.SMS_API_KEY", self.SMS_API_KEY),
+            ])
+        for src_name, val in candidates:
+            cleaned = (val or "").strip()
+            if cleaned:
+                return cleaned, src_name
+        return "", "none"
+
     @property
     def RESOLVED_TWOFACTOR_API_KEY(self) -> str:
-        import os
-        return (
-            os.getenv("TWOFACTOR_API_KEY")
-            or os.getenv("TWO_FACTOR_API_KEY")
-            or self.TWOFACTOR_API_KEY
-            or ""
-        ).strip()
+        key, _ = self._resolve_twofactor_key_with_source()
+        return key
+
+    @property
+    def RESOLVED_TWOFACTOR_API_KEY_SOURCE(self) -> str:
+        _, src = self._resolve_twofactor_key_with_source()
+        return src
 
     @property
     def RESOLVED_TWOFACTOR_OTP_TEMPLATE(self) -> str:
@@ -140,11 +160,12 @@ class Settings(BaseSettings):
         import urllib.parse
         raw = (
             os.getenv("TWOFACTOR_OTP_TEMPLATE")
+            or os.getenv("SMS_TEMPLATE_ID")
             or self.TWOFACTOR_OTP_TEMPLATE
             or self.SMS_TEMPLATE_ID
             or "OTP1"
-        ).strip()
-        return urllib.parse.quote(raw)
+        ).strip() or "OTP1"
+        return urllib.parse.quote(raw, safe="")
     
     # Database (Default to SQLite file for robust local testing without external daemon)
     DATABASE_URL: str = "sqlite+aiosqlite:///./gaonbazaar.db"
