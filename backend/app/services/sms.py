@@ -55,19 +55,34 @@ def mask_indian_phone(ten_digit_phone: str) -> str:
 def resolve_twofactor_credentials() -> Tuple[str, str, str, str]:
     """
     Resolves (api_key, source_var_name, raw_template, encoded_template).
-    Prefers explicit TWOFACTOR_API_KEY / TWO_FACTOR_API_KEY and falls back to SMS_API_KEY
-    when SMS_PROVIDER is not explicitly set to 'mock'.
+    Uses explicit TWOFACTOR_API_KEY / TWO_FACTOR_API_KEY / TWO_FACTOR_AUTH_API_KEY only
+    (never falls back to legacy Fast2SMS SMS_API_KEY) and preserves configured OTP template.
     """
     api_key, key_source = settings._resolve_twofactor_key_with_source()
-    raw_template = (
-        os.getenv("TWOFACTOR_OTP_TEMPLATE")
-        or os.getenv("SMS_TEMPLATE_ID")
-        or getattr(settings, "TWOFACTOR_OTP_TEMPLATE", "")
-        or getattr(settings, "SMS_TEMPLATE_ID", "")
-        or "OTP1"
-    ).strip() or "OTP1"
+    raw_template, _ = settings._resolve_twofactor_template_with_source()
     encoded_template = urllib.parse.quote(raw_template, safe="")
     return api_key, key_source, raw_template, encoded_template
+
+
+def log_sanitized_sms_gateway_summary(context: str = "Startup") -> None:
+    """Log non-secret SMS provider/key-presence/template diagnostics (never secret values)."""
+    api_key, key_source, raw_template, _ = resolve_twofactor_credentials()
+    _, template_source = settings._resolve_twofactor_template_with_source()
+    legacy_sms_present = bool((os.getenv("SMS_API_KEY") or getattr(settings, "SMS_API_KEY", None) or "").strip())
+    provider = (os.getenv("SMS_PROVIDER") or getattr(settings, "SMS_PROVIDER", None) or "2factor").strip()
+    logger.info(
+        "[SMS Gateway %s] environment=%s testing=%s sms_provider=%s key_configured=%s "
+        "key_source=%s template_source=%s active_template=%s legacy_sms_api_key_ignored=%s",
+        context,
+        (getattr(settings, "ENVIRONMENT", "") or "").strip(),
+        bool(getattr(settings, "TESTING", False)),
+        provider,
+        bool(api_key),
+        key_source,
+        template_source,
+        raw_template,
+        legacy_sms_present,
+    )
 
 
 def get_sms_http_client() -> httpx.AsyncClient:
@@ -121,7 +136,7 @@ async def send_sms_otp(phone: str, otp: Optional[str] = None, role: str = "custo
             logger.error("[SMS Gateway] CRITICAL: 2Factor API key is missing in non-test runtime.")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="SMS OTP service is not configured. Missing TWOFACTOR_API_KEY / SMS_API_KEY.",
+                detail="SMS OTP service is not configured. Missing TWOFACTOR_API_KEY.",
             )
         logger.info("[SMS Gateway] Isolated test harness active without API key for %s.", masked_phone)
         return {
@@ -227,7 +242,7 @@ async def verify_sms_otp(session_id: str, otp: str) -> Dict[str, Any]:
         logger.error("[SMS Gateway] 2Factor API key is missing during OTP verification.")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="SMS gateway verification service is not configured: missing TWOFACTOR_API_KEY / SMS_API_KEY.",
+            detail="SMS gateway verification service is not configured: missing TWOFACTOR_API_KEY.",
         )
 
     encoded_key = urllib.parse.quote(api_key, safe="-_")
@@ -307,13 +322,16 @@ async def diagnose_twofactor_configuration() -> Dict[str, Any]:
     and performs a non-SMS-sending 2Factor BAL/SMS check when configured.
     """
     api_key, key_source, raw_template, _ = resolve_twofactor_credentials()
+    _, template_source = settings._resolve_twofactor_template_with_source()
+    legacy_sms_present = bool((os.getenv("SMS_API_KEY") or getattr(settings, "SMS_API_KEY", None) or "").strip())
     env_presence = {
         "TWOFACTOR_API_KEY": bool((os.getenv("TWOFACTOR_API_KEY") or "").strip()),
         "TWO_FACTOR_API_KEY": bool((os.getenv("TWO_FACTOR_API_KEY") or "").strip()),
         "TWO_FACTOR_AUTH_API_KEY": bool((os.getenv("TWO_FACTOR_AUTH_API_KEY") or "").strip()),
-        "SMS_API_KEY": bool((os.getenv("SMS_API_KEY") or "").strip()),
+        "SMS_API_KEY": legacy_sms_present,
         "SMS_PROVIDER": (os.getenv("SMS_PROVIDER") or getattr(settings, "SMS_PROVIDER", None) or "").strip() or None,
         "TWOFACTOR_OTP_TEMPLATE": (os.getenv("TWOFACTOR_OTP_TEMPLATE") or getattr(settings, "TWOFACTOR_OTP_TEMPLATE", None) or "").strip() or None,
+        "TWO_FACTOR_OTP_TEMPLATE": (os.getenv("TWO_FACTOR_OTP_TEMPLATE") or "").strip() or None,
         "SMS_TEMPLATE_ID": (os.getenv("SMS_TEMPLATE_ID") or getattr(settings, "SMS_TEMPLATE_ID", None) or "").strip() or None,
         "ENVIRONMENT": (getattr(settings, "ENVIRONMENT", "") or "").strip(),
         "TESTING": bool(getattr(settings, "TESTING", False)),
@@ -346,7 +364,9 @@ async def diagnose_twofactor_configuration() -> Dict[str, Any]:
         "key_configured": bool(api_key),
         "key_source": key_source,
         "key_length": len(api_key) if api_key else 0,
+        "legacy_sms_api_key_ignored": legacy_sms_present,
         "active_template": raw_template,
+        "template_source": template_source,
         "test_harness_active": is_isolated_test_harness(),
         "env": env_presence,
         "gateway_balance_check": balance_check,

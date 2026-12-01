@@ -327,6 +327,8 @@ async def run_resilient_init_db(app: FastAPI):
 async def lifespan(app: FastAPI):
     app.state.db_healthy = False
     app.state.db_error = None
+    from app.services.sms import log_sanitized_sms_gateway_summary
+    log_sanitized_sms_gateway_summary("Startup")
     
     if settings.TESTING:
         # In test environments, synchronously initialize schema and seed data

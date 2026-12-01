@@ -22,9 +22,9 @@ services:
       - key: SMS_PROVIDER
         value: 2factor
       - key: TWOFACTOR_OTP_TEMPLATE
-        value: OTP1
+        sync: false # Preserved in Render dashboard; backend falls back to OTP1 only when unset
       - key: TWOFACTOR_API_KEY
-        sync: false # Set securely in Render dashboard (or TWO_FACTOR_API_KEY / SMS_API_KEY)
+        sync: false # Set securely in Render dashboard (legacy Fast2SMS SMS_API_KEY is ignored for 2Factor.in)
       - key: PILOT_BLOCK
         value: Minapur
       - key: PILOT_DISTRICT

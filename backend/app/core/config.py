@@ -119,12 +119,13 @@ class Settings(BaseSettings):
     # SMS Gateway Configuration (2Factor.in Transactional OTP)
     SMS_PROVIDER: Optional[str] = "2factor" # Strictly 2Factor.in SMS OTP
     TWOFACTOR_API_KEY: Optional[str] = None
-    TWOFACTOR_OTP_TEMPLATE: Optional[str] = "OTP1"
-    SMS_API_KEY: Optional[str] = None
+    TWOFACTOR_OTP_TEMPLATE: Optional[str] = None
+    SMS_API_KEY: Optional[str] = None # Legacy Fast2SMS/MSG91 credential; never used for 2Factor.in
     SMS_SENDER_ID: str = "GAONBZ"
-    SMS_TEMPLATE_ID: Optional[str] = "OTP1"
+    SMS_TEMPLATE_ID: Optional[str] = None
 
     def _resolve_twofactor_key_with_source(self) -> tuple[str, str]:
+        """Resolve only explicit 2Factor.in API key variables (never legacy SMS_API_KEY)."""
         import os
         candidates = [
             ("TWOFACTOR_API_KEY", os.getenv("TWOFACTOR_API_KEY")),
@@ -132,17 +133,27 @@ class Settings(BaseSettings):
             ("TWO_FACTOR_AUTH_API_KEY", os.getenv("TWO_FACTOR_AUTH_API_KEY")),
             ("settings.TWOFACTOR_API_KEY", self.TWOFACTOR_API_KEY),
         ]
-        sms_provider = (os.getenv("SMS_PROVIDER") or self.SMS_PROVIDER or "").strip().lower()
-        if sms_provider != "mock":
-            candidates.extend([
-                ("SMS_API_KEY", os.getenv("SMS_API_KEY")),
-                ("settings.SMS_API_KEY", self.SMS_API_KEY),
-            ])
         for src_name, val in candidates:
             cleaned = (val or "").strip()
             if cleaned:
                 return cleaned, src_name
         return "", "none"
+
+    def _resolve_twofactor_template_with_source(self) -> tuple[str, str]:
+        """Preserve any configured 2Factor.in template verbatim, defaulting to OTP1 only if unset."""
+        import os
+        candidates = [
+            ("TWOFACTOR_OTP_TEMPLATE", os.getenv("TWOFACTOR_OTP_TEMPLATE")),
+            ("TWO_FACTOR_OTP_TEMPLATE", os.getenv("TWO_FACTOR_OTP_TEMPLATE")),
+            ("TWOFACTOR_TEMPLATE", os.getenv("TWOFACTOR_TEMPLATE")),
+            ("TWO_FACTOR_TEMPLATE", os.getenv("TWO_FACTOR_TEMPLATE")),
+            ("settings.TWOFACTOR_OTP_TEMPLATE", self.TWOFACTOR_OTP_TEMPLATE),
+        ]
+        for src_name, val in candidates:
+            cleaned = (val or "").strip()
+            if cleaned:
+                return cleaned, src_name
+        return "OTP1", "default_OTP1"
 
     @property
     def RESOLVED_TWOFACTOR_API_KEY(self) -> str:
@@ -156,15 +167,8 @@ class Settings(BaseSettings):
 
     @property
     def RESOLVED_TWOFACTOR_OTP_TEMPLATE(self) -> str:
-        import os
         import urllib.parse
-        raw = (
-            os.getenv("TWOFACTOR_OTP_TEMPLATE")
-            or os.getenv("SMS_TEMPLATE_ID")
-            or self.TWOFACTOR_OTP_TEMPLATE
-            or self.SMS_TEMPLATE_ID
-            or "OTP1"
-        ).strip() or "OTP1"
+        raw, _ = self._resolve_twofactor_template_with_source()
         return urllib.parse.quote(raw, safe="")
     
     # Database (Default to SQLite file for robust local testing without external daemon)

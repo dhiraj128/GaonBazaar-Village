@@ -63,10 +63,9 @@ async def test_twofactor_sms_otp_success_mock(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_twofactor_fallback_env_vars_and_sanitized_diagnostic(monkeypatch):
-    """Verify TWO_FACTOR_API_KEY and SMS_API_KEY resolve cleanly and diagnostic hides secret value."""
+    """Verify TWO_FACTOR_API_KEY + custom template resolve cleanly and hide secret values."""
     monkeypatch.delenv("TWOFACTOR_API_KEY", raising=False)
-    monkeypatch.delenv("TWO_FACTOR_API_KEY", raising=False)
-    monkeypatch.setenv("SMS_API_KEY", "secret-legacy-sms-api-key-999")
+    monkeypatch.setenv("TWO_FACTOR_API_KEY", "secret-twofactor-key-999")
     monkeypatch.setenv("TWOFACTOR_OTP_TEMPLATE", "GAON_LOGIN")
 
     bal_resp = httpx.Response(
@@ -79,11 +78,39 @@ async def test_twofactor_fallback_env_vars_and_sanitized_diagnostic(monkeypatch)
         diag = await diagnose_twofactor_configuration()
 
     assert diag["key_configured"] is True
-    assert diag["key_source"] == "SMS_API_KEY"
+    assert diag["key_source"] == "TWO_FACTOR_API_KEY"
     assert diag["active_template"] == "GAON_LOGIN"
-    assert "secret-legacy-sms-api-key-999" not in str(diag)
+    assert diag["template_source"] == "TWOFACTOR_OTP_TEMPLATE"
+    assert "secret-twofactor-key-999" not in str(diag)
     assert diag["gateway_balance_check"]["http_status"] == 200
     assert diag["gateway_balance_check"]["provider_status"] == "Success"
+
+
+@pytest.mark.asyncio
+async def test_legacy_fast2sms_sms_api_key_is_never_used_as_twofactor_key(monkeypatch):
+    """Ensure legacy Fast2SMS SMS_API_KEY is never mistaken for a 2Factor.in credential."""
+    monkeypatch.delenv("TWOFACTOR_API_KEY", raising=False)
+    monkeypatch.delenv("TWO_FACTOR_API_KEY", raising=False)
+    monkeypatch.delenv("TWO_FACTOR_AUTH_API_KEY", raising=False)
+    monkeypatch.setenv("SMS_API_KEY", "legacy-fast2sms-key-should-be-ignored")
+
+    diag = await diagnose_twofactor_configuration()
+    assert diag["key_configured"] is False
+    assert diag["key_source"] == "none"
+    assert diag["legacy_sms_api_key_ignored"] is True
+
+    orig_env, orig_testing = settings.ENVIRONMENT, settings.TESTING
+    settings.ENVIRONMENT = "production"
+    settings.TESTING = False
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post("/api/v1/auth/otp/send", json={"phone": "9811223344", "role": "customer"})
+            assert res.status_code == 503
+            assert "missing twofactor_api_key" in res.json()["detail"].lower()
+    finally:
+        settings.ENVIRONMENT = orig_env
+        settings.TESTING = orig_testing
 
 
 @pytest.mark.asyncio
