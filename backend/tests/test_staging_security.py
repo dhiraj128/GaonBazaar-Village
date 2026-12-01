@@ -5,55 +5,49 @@ from app.core.config import settings
 from tests.conftest import issue_and_verify_test_token
 
 @pytest.mark.asyncio
-async def test_otp_bypass_restricted_for_public_numbers():
-    """Verify fixed '123456' OTP cannot be used by unauthorized public numbers."""
+async def test_otp_bypass_restricted_for_public_numbers(monkeypatch):
+    """Verify fixed '123456' OTP and whitelist personas cannot bypass OTP when TESTING=False or in production/staging."""
+    from unittest.mock import patch, AsyncMock
+    import httpx
     settings.TESTING = False
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             public_phone = "9876543219"
-            
-            # 1. Send OTP to public number
-            send_res = await client.post("/api/v1/auth/otp/send", json={
+
+            # 1. Without SMS credentials in non-test mode, send_otp fails closed with 503
+            monkeypatch.delenv("TWOFACTOR_API_KEY", raising=False)
+            monkeypatch.delenv("TWO_FACTOR_API_KEY", raising=False)
+            monkeypatch.delenv("SMS_API_KEY", raising=False)
+            unconfigured_res = await client.post("/api/v1/auth/otp/send", json={
                 "phone": public_phone,
                 "role": "customer"
             })
-            assert send_res.status_code == 200
-            send_data = send_res.json()
-            assert send_data["mock_otp"] is None, "Public numbers must NEVER expose mock_otp in API response"
+            assert unconfigured_res.status_code == 503
 
-            # 2. Attempt fixed OTP '123456' bypass on public number -> must fail
-            verify_res = await client.post("/api/v1/auth/otp/verify", json={
-                "phone": public_phone,
-                "otp": "123456",
-                "role": "customer"
-            })
-            assert verify_res.status_code == 400, "Fixed OTP bypass must be rejected for public non-whitelisted numbers"
-            assert "गलत ओटीपी" in verify_res.json()["detail"]
+            # 2. Even with 2Factor gateway active, neither public number nor legacy persona can use fixed '123456'
+            monkeypatch.setenv("TWOFACTOR_API_KEY", "test-sec-staging-key")
+            seq = {"i": 0}
 
-            # 3. Verify authorized whitelisted test persona (9800000000) requires genuine challenge issuance first
-            from app.api.v1.auth import OTP_STORAGE
-            from app.db.session import AsyncSessionLocal
-            from app.models.base import OtpChallenge
-            from sqlalchemy import delete
-            test_phone = "9800000000"
-            OTP_STORAGE.pop(test_phone, None)
-            async with AsyncSessionLocal() as session:
-                await session.execute(delete(OtpChallenge).where(OtpChallenge.phone == test_phone))
-                await session.commit()
-            t_send = await client.post("/api/v1/auth/otp/send", json={
-                "phone": test_phone,
-                "role": "customer"
-            })
-            assert t_send.status_code == 200
-            assert t_send.json()["mock_otp"] is None, "Even for test personas, response must never leak usable OTP"
+            def _mock_2f(url, *args, **kwargs):
+                if "/AUTOGEN/" in url:
+                    seq["i"] += 1
+                    return httpx.Response(200, json={"Status": "Success", "Details": f"sec-sess-{seq['i']}"}, request=httpx.Request("GET", url))
+                return httpx.Response(200, json={"Status": "Error", "Details": "OTP Mismatch"}, request=httpx.Request("GET", url))
 
-            t_verify = await client.post("/api/v1/auth/otp/verify", json={
-                "phone": test_phone,
-                "otp": "123456",
-                "role": "customer"
-            })
-            assert t_verify.status_code == 200
-            assert "access_token" in t_verify.json()
+            with patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=_mock_2f):
+                for test_phone in (public_phone, "9800000000", "9999999999"):
+                    s_res = await client.post("/api/v1/auth/otp/send", json={"phone": test_phone, "role": "customer"})
+                    assert s_res.status_code == 200
+                    assert s_res.json()["mock_otp"] is None
+                    assert s_res.json()["delivery_status"] == "provider_accepted"
+
+                    v_res = await client.post("/api/v1/auth/otp/verify", json={
+                        "phone": test_phone,
+                        "otp": "123456",
+                        "session_id": s_res.json()["session_id"],
+                        "role": "customer"
+                    })
+                    assert v_res.status_code == 400
     finally:
         settings.TESTING = True
 

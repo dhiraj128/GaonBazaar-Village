@@ -35,7 +35,7 @@ export function LoginView({
       // Strict Super Admin RBAC Gate: Only authorized administrative credentials permitted
       const isAllowedAdmin =
         cleanId === '9800000099' ||
-        cleanId === '9999999999' ||
+        cleanId === '9800000098' ||
         cleanId.toLowerCase().includes('admin') ||
         cleanId.toLowerCase().endsWith('@gaonbazaar.in');
 
@@ -116,7 +116,7 @@ export function LoginView({
                   autoComplete="off"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="9800000099 or admin@gaonbazaar.in"
+                  placeholder={lang === 'hi' ? 'अधिकृत एडमिन फ़ोन या ईमेल' : 'Authorized Admin phone or email'}
                   required
                   className="w-full min-h-[48px] h-12 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-emerald-500 font-semibold text-slate-800 text-sm"
                 />
@@ -133,7 +133,7 @@ export function LoginView({
                   autoComplete="off"
                   value={secretOrOtp}
                   onChange={(e) => setSecretOrOtp(e.target.value)}
-                  placeholder="Passcode 123456 or Master Key"
+                  placeholder={lang === 'hi' ? 'मास्टर कुंजी दर्ज करें' : 'Enter Admin Master Key'}
                   required
                   className="w-full min-h-[48px] h-12 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-emerald-500 font-mono text-slate-800 text-sm"
                 />

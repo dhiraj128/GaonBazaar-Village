@@ -50,6 +50,7 @@ export function AdminApp() {
   const [currentUser, setCurrentUser] = useState<AdminUser | null>(() => adminApi.getCurrentUser());
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   // Unauthorized Gatekeeper State
@@ -398,13 +399,15 @@ export function AdminApp() {
         openTicketsCount={openTicketsCount}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+        isMobileOpen={isMobileMenuOpen}
+        onCloseMobile={() => setIsMobileMenuOpen(false)}
         lang={lang}
       />
 
       {/* Main Content Area (Right, Dynamic) */}
       <div
-        className={`flex-1 flex flex-col min-h-screen transition-all duration-300 ${
-          isSidebarCollapsed ? 'ml-20' : 'ml-64'
+        className={`flex-1 flex flex-col min-w-0 min-h-screen transition-all duration-300 ml-0 ${
+          isSidebarCollapsed ? 'lg:ml-20' : 'lg:ml-64'
         }`}
       >
         {/* Sticky Top Nav */}
@@ -417,12 +420,13 @@ export function AdminApp() {
           alerts={alerts}
           onResolveAlert={handleResolveAlert}
           isSidebarCollapsed={isSidebarCollapsed}
+          onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           lang={lang}
           onToggleLang={handleToggleLang}
         />
 
         {/* Dynamic View Body */}
-        <main className="flex-1 p-6 lg:p-8 mt-16 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 mt-16 max-w-7xl w-full mx-auto overflow-x-hidden">
           <ErrorBoundary key={currentTab} sectionTitle={currentTab}>
             {currentTab === 'dashboard' && (
               <DashboardView
@@ -476,6 +480,7 @@ export function AdminApp() {
                 onRecordCodDeposit={handleRecordCodDeposit}
                 onDownloadVendorCsv={handleDownloadVendorCsv}
                 onDownloadRunnerCsv={handleDownloadRunnerCsv}
+                onRefresh={fetchAllData}
                 lang={lang}
               />
             )}

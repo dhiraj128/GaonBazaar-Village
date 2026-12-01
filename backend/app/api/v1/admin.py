@@ -29,8 +29,11 @@ from app.models.base import (
     Replacement,
     StoreProduct,
     PayoutAccount,
+    PartnerPayout,
+    CodCashDeposit,
 )
 from app.core.config import settings
+from app.services.pricing_service import calculate_vendor_order_earnings
 from app.core.security import (
     get_current_admin,
     require_super_admin,
@@ -229,11 +232,11 @@ async def admin_login(req: AdminLoginRequest, db: AsyncSession = Depends(get_db)
             detail="Forbidden: The entered credentials are not authorized for administrative access"
         )
 
-    # Demo passcodes work only in explicitly enabled non-production tests.
-    is_env_prod = getattr(settings, "ENVIRONMENT", "").lower() == "production"
+    # Demo passcodes work only in isolated automated test harness, never in staging or production.
+    is_env_test = (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() in ("test", "testing")
     safe_admin_key = bool(settings.ADMIN_API_KEY and not settings.ADMIN_API_KEY.startswith("dev-insecure-"))
     is_key_match = bool(credential and safe_admin_key and secrets.compare_digest(credential, settings.ADMIN_API_KEY))
-    is_staging_passcode_match = bool(settings.TESTING and not is_env_prod and credential in {"123456", "888888"})
+    is_staging_passcode_match = bool(settings.TESTING and is_env_test and credential in {"123456", "888888"})
 
     if not (is_key_match or is_staging_passcode_match):
         raise HTTPException(
@@ -1816,29 +1819,77 @@ async def notify_riders_to_red_zone(
 
 
 # ---------------------------------------------------------
-# Module 5: Financials & Ledger (Settlements)
+# Module 5: Financials & Ledger (Manual Settlements)
 # ---------------------------------------------------------
+class ManualPayoutRecordRequest(BaseModel):
+    partner_type: str # "vendor" or "runner"
+    partner_id: str # store_id or runner_id
+    amount: float
+    payment_method: str # "UPI", "BANK_TRANSFER", "CASH"
+    transaction_reference: str # UTR, Bank Ref, or Cash Receipt #
+    payment_date: Optional[str] = None
+    notes: Optional[str] = None
+
+
 @router.get("/settlements")
 async def get_settlements_ledger(
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_super_admin)
 ):
     """
-    Financial summary: Vendor earnings minus platform commission, runner delivery payouts,
-    and platform fees collected. Restricted to Super Admin role.
+    Authoritative Financial Summary & Settlements Ledger:
+    - Calculates eligible earnings for all verified delivered orders
+    - Subtracts actual manual payouts recorded in PartnerPayout
+    - Computes real-time remaining unpaid balance and payout status
+    - Strictly 0% vendor commission, no 2% platform deduction
     """
     res = await db.execute(
         select(Order).options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.items)).where(Order.status == "DELIVERED")
     )
     delivered_orders = res.scalars().all()
 
-    vendor_totals = {}
-    runner_totals = {}
+    # Load all recorded partner payouts to compute actual paid balances
+    payout_res = await db.execute(select(PartnerPayout))
+    all_payouts = payout_res.scalars().all()
+
+    vendor_paid_map: Dict[str, float] = {}
+    runner_paid_map: Dict[str, float] = {}
+    vendor_payout_history: Dict[str, List[Dict[str, Any]]] = {}
+    runner_payout_history: Dict[str, List[Dict[str, Any]]] = {}
+
+    for p in all_payouts:
+        p_info = {
+            "id": p.id,
+            "amount": p.amount,
+            "payment_method": p.payment_method,
+            "transaction_reference": p.transaction_reference,
+            "payment_date": p.payment_date.isoformat() if p.payment_date else None,
+            "admin_name": p.admin_name or "Super Admin",
+            "notes": p.notes
+        }
+        if p.partner_type == "vendor":
+            vendor_paid_map[p.partner_id] = round(vendor_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+            vendor_payout_history.setdefault(p.partner_id, []).append(p_info)
+        elif p.partner_type == "runner":
+            runner_paid_map[p.partner_id] = round(runner_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+            runner_payout_history.setdefault(p.partner_id, []).append(p_info)
+
+    # Load payout accounts directory for clean bank details
+    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.is_active == True))
+    all_payout_accs = pa_res.scalars().all()
+    payout_acc_map: Dict[str, PayoutAccount] = {pa.user_id: pa for pa in all_payout_accs}
+
+    vendor_totals: Dict[str, Dict[str, Any]] = {}
+    runner_totals: Dict[str, Dict[str, Any]] = {}
 
     total_customer_collected = 0.0
     item_margins_total = 0.0
     platform_delivery_share_total = 0.0
     platform_checkout_fee_total = 0.0
+    vendor_processing_deduction_total = 0.0
+    vendor_processing_gst_total = 0.0
+    razorpay_actual_gateway_fee_total = 0.0
+    razorpay_actual_gateway_tax_total = 0.0
 
     for o in delivered_orders:
         if o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
@@ -1848,73 +1899,130 @@ async def get_settlements_ledger(
         p_fee = o.platform_fee if o.platform_fee is not None else settings.PLATFORM_FEE
         platform_checkout_fee_total += p_fee
 
-        # Compute order items vendor payout and platform item margin
-        order_vendor_payout = 0.0
+        # Compute order items vendor payout (gross & post-deduction net) and platform item margin
+        v_breakdown = calculate_vendor_order_earnings(o)
+        order_vendor_gross = v_breakdown["gross_vendor_price"]
+        order_vendor_net = v_breakdown["net_vendor_earning"]
+        order_deduction = v_breakdown["processing_deduction"]
+        order_gst = v_breakdown["processing_gst"]
+
+        vendor_processing_deduction_total += order_deduction
+        vendor_processing_gst_total += order_gst
+        if (o.payment_method or "COD").upper() != "COD" and o.payment_status == "PAID":
+            razorpay_actual_gateway_fee_total += float(getattr(o, "razorpay_gateway_fee_actual", None) or 0.0)
+            razorpay_actual_gateway_tax_total += float(getattr(o, "razorpay_gateway_tax_actual", None) or 0.0)
+
         if o.items:
             for itm in o.items:
                 v_unit = itm.vendor_price if itm.vendor_price is not None else itm.unit_price
                 c_unit = itm.customer_price if itm.customer_price is not None else itm.unit_price
                 m_unit = itm.item_margin if itm.item_margin is not None else max(0.0, round(c_unit - v_unit, 2))
-                order_vendor_payout += (v_unit * itm.quantity)
                 item_margins_total += (m_unit * itm.quantity)
-        else:
-            order_vendor_payout = o.subtotal
-
-        order_vendor_payout = round(order_vendor_payout, 2)
 
         if o.store_id:
             s_name = o.store.shop_name if o.store else "Store"
             if o.store_id not in vendor_totals:
                 b_ac = "NOT_CONFIGURED"
                 b_ifsc = "NOT_CONFIGURED"
-                if o.store and o.store.bank_account_info:
+                b_name = "NOT_CONFIGURED"
+                u_id = o.store.upi_id if o.store else "NOT_CONFIGURED"
+
+                # Check PayoutAccount table
+                if o.store and o.store.owner_id in payout_acc_map:
+                    pa = payout_acc_map[o.store.owner_id]
+                    if pa.payout_method == "bank" and pa.account_number:
+                        b_ac = pa.account_number
+                        b_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
+                        b_name = pa.account_holder_name or s_name
+                    elif pa.payout_method == "upi" and pa.upi_id:
+                        u_id = pa.upi_id
+
+                # Check store.bank_account_info fallback
+                if b_ac == "NOT_CONFIGURED" and o.store and o.store.bank_account_info:
                     try:
                         bd = json.loads(o.store.bank_account_info)
                         b_ac = bd.get("account_number") or "NOT_CONFIGURED"
                         b_ifsc = bd.get("ifsc_code") or bd.get("ifsc") or "NOT_CONFIGURED"
+                        b_name = bd.get("account_holder_name") or s_name
                     except Exception:
                         pass
+
                 vendor_totals[o.store_id] = {
                     "store_id": o.store_id,
                     "store_name": s_name,
                     "gross_sales": 0.0,
                     "platform_commission": 0.0,
-                    "total_payout": 0.0,
+                    "online_processing_deduction": 0.0,
+                    "online_processing_gst": 0.0,
+                    "total_deductions": 0.0,
+                    "total_eligible_earnings": 0.0,
+                    "total_paid": 0.0,
+                    "unpaid_balance": 0.0,
                     "order_count": 0,
+                    "cod_orders_count": 0,
+                    "upi_orders_count": 0,
                     "bank_account": b_ac,
-                    "ifsc": b_ifsc
+                    "ifsc": b_ifsc,
+                    "account_holder_name": b_name,
+                    "upi_id": u_id,
+                    "payout_status": "UNPAID",
+                    "payout_history": []
                 }
-            # Vendor receives 100% of vendor price for items sold, 0% cut
-            net_payout = order_vendor_payout
 
-            vendor_totals[o.store_id]["gross_sales"] += net_payout
-            vendor_totals[o.store_id]["online_gateway_fee"] = 0.0
-            vendor_totals[o.store_id]["platform_commission"] = 0.0
-            vendor_totals[o.store_id]["total_payout"] += net_payout
+            vendor_totals[o.store_id]["gross_sales"] += order_vendor_gross
+            vendor_totals[o.store_id]["online_processing_deduction"] += order_deduction
+            vendor_totals[o.store_id]["online_processing_gst"] += order_gst
+            vendor_totals[o.store_id]["total_deductions"] += (order_deduction + order_gst)
+            vendor_totals[o.store_id]["total_eligible_earnings"] += order_vendor_net
             vendor_totals[o.store_id]["order_count"] += 1
+            if o.payment_method == "COD":
+                vendor_totals[o.store_id]["cod_orders_count"] += 1
+            else:
+                vendor_totals[o.store_id]["upi_orders_count"] += 1
 
         if o.runner_id:
             r_name = o.runner.full_name if o.runner else "Runner"
             if o.runner_id not in runner_totals:
                 r_ac = "NOT_CONFIGURED"
                 r_ifsc = "NOT_CONFIGURED"
-                if o.runner and o.runner.upi_id and o.runner.upi_id.startswith("A/C:"):
+                r_holder = r_name
+                r_upi = o.runner.upi_id if o.runner else "NOT_CONFIGURED"
+
+                # Check PayoutAccount table
+                if o.runner and o.runner.user_id in payout_acc_map:
+                    pa = payout_acc_map[o.runner.user_id]
+                    if pa.payout_method == "bank" and pa.account_number:
+                        r_ac = pa.account_number
+                        r_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
+                        r_holder = pa.account_holder_name or r_name
+                    elif pa.payout_method == "upi" and pa.upi_id:
+                        r_upi = pa.upi_id
+
+                if r_ac == "NOT_CONFIGURED" and o.runner and o.runner.upi_id and o.runner.upi_id.startswith("A/C:"):
                     parts = o.runner.upi_id.split(":")
                     if len(parts) >= 3:
-                        r_ac = f"A/C Ending in {parts[1]}"
+                        r_ac = parts[1]
                         r_ifsc = parts[2]
+
                 runner_totals[o.runner_id] = {
                     "runner_id": o.runner_id,
                     "runner_name": r_name,
                     "delivery_fees": 0.0,
                     "bonuses": 0.0,
-                    "online_gateway_fee": 0.0,
-                    "total_payout": 0.0,
+                    "total_eligible_earnings": 0.0,
+                    "total_paid": 0.0,
+                    "unpaid_balance": 0.0,
                     "order_count": 0,
+                    "cod_deliveries_count": 0,
+                    "upi_deliveries_count": 0,
                     "bank_account": r_ac,
-                    "ifsc": r_ifsc
+                    "ifsc": r_ifsc,
+                    "account_holder_name": r_holder,
+                    "upi_id": r_upi,
+                    "payout_status": "UNPAID",
+                    "payout_history": []
                 }
-            # Runner receives 100% of calculated distance-based delivery share (exact 80%), 0% cut
+
             r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
             net_r_payout = round(r_base, 2)
 
@@ -1923,36 +2031,461 @@ async def get_settlements_ledger(
             platform_delivery_share_total += p_deliv_share
 
             runner_totals[o.runner_id]["delivery_fees"] += net_r_payout
-            runner_totals[o.runner_id]["online_gateway_fee"] = 0.0
-            runner_totals[o.runner_id]["total_payout"] += net_r_payout
+            runner_totals[o.runner_id]["total_eligible_earnings"] += net_r_payout
             runner_totals[o.runner_id]["order_count"] += 1
+            if o.payment_method == "COD":
+                runner_totals[o.runner_id]["cod_deliveries_count"] += 1
+            else:
+                runner_totals[o.runner_id]["upi_deliveries_count"] += 1
         else:
-            # If no runner assigned yet delivered, all delivery fee goes to platform
             platform_delivery_share_total += (o.delivery_fee or 0.0)
 
-    total_vendor_payable = round(sum(v["total_payout"] for v in vendor_totals.values()), 2)
-    total_runner_payable = round(sum(r["total_payout"] for r in runner_totals.values()), 2)
+    # Compute paid, unpaid, and status for each vendor
+    for sid, v in vendor_totals.items():
+        v["gross_sales"] = round(v["gross_sales"], 2)
+        v["online_processing_deduction"] = round(v["online_processing_deduction"], 2)
+        v["online_processing_gst"] = round(v["online_processing_gst"], 2)
+        v["total_deductions"] = round(v["total_deductions"], 2)
+        v["total_eligible_earnings"] = round(v["total_eligible_earnings"], 2)
+        v["total_paid"] = round(vendor_paid_map.get(sid, 0.0), 2)
+        v["unpaid_balance"] = max(0.0, round(v["total_eligible_earnings"] - v["total_paid"], 2))
+        v["total_payout"] = v["unpaid_balance"] # For backwards compatibility with older admin components
+        if v["unpaid_balance"] == 0.0 and v["total_paid"] > 0.0:
+            v["payout_status"] = "FULLY_PAID"
+        elif v["total_paid"] > 0.0 and v["unpaid_balance"] > 0.0:
+            v["payout_status"] = "PARTIALLY_PAID"
+        else:
+            v["payout_status"] = "UNPAID"
+        v["payout_history"] = vendor_payout_history.get(sid, [])
+
+    # Compute paid, unpaid, and status for each runner
+    for rid, r in runner_totals.items():
+        r["total_eligible_earnings"] = round(r["total_eligible_earnings"], 2)
+        r["delivery_fees"] = r["total_eligible_earnings"]
+        r["total_paid"] = round(runner_paid_map.get(rid, 0.0), 2)
+        r["unpaid_balance"] = max(0.0, round(r["total_eligible_earnings"] - r["total_paid"], 2))
+        r["total_payout"] = r["unpaid_balance"] # For backwards compatibility with older admin components
+        if r["unpaid_balance"] == 0.0 and r["total_paid"] > 0.0:
+            r["payout_status"] = "FULLY_PAID"
+        elif r["total_paid"] > 0.0 and r["unpaid_balance"] > 0.0:
+            r["payout_status"] = "PARTIALLY_PAID"
+        else:
+            r["payout_status"] = "UNPAID"
+        r["payout_history"] = runner_payout_history.get(rid, [])
+
+    total_vendor_gross = round(sum(v["gross_sales"] for v in vendor_totals.values()), 2)
+    total_vendor_eligible = round(sum(v["total_eligible_earnings"] for v in vendor_totals.values()), 2)
+    total_vendor_paid = round(sum(v["total_paid"] for v in vendor_totals.values()), 2)
+    total_vendor_unpaid = round(sum(v["unpaid_balance"] for v in vendor_totals.values()), 2)
+
+    total_runner_eligible = round(sum(r["total_eligible_earnings"] for r in runner_totals.values()), 2)
+    total_runner_paid = round(sum(r["total_paid"] for r in runner_totals.values()), 2)
+    total_runner_unpaid = round(sum(r["unpaid_balance"] for r in runner_totals.values()), 2)
+
     item_margins_total = round(item_margins_total, 2)
     platform_delivery_share_total = round(platform_delivery_share_total, 2)
     platform_checkout_fee_total = round(platform_checkout_fee_total, 2)
-    net_platform_profit = round(item_margins_total + platform_delivery_share_total + platform_checkout_fee_total, 2)
+    vendor_processing_deduction_total = round(vendor_processing_deduction_total, 2)
+    vendor_processing_gst_total = round(vendor_processing_gst_total, 2)
+    total_vendor_deductions = round(vendor_processing_deduction_total + vendor_processing_gst_total, 2)
+    razorpay_actual_gateway_fee_total = round(razorpay_actual_gateway_fee_total, 2)
+    razorpay_actual_gateway_tax_total = round(razorpay_actual_gateway_tax_total, 2)
+    razorpay_fee_uncovered_platform_cost = max(0.0, round(razorpay_actual_gateway_fee_total - total_vendor_deductions, 2))
+    gross_platform_revenue = round(item_margins_total + platform_delivery_share_total + platform_checkout_fee_total, 2)
+    net_platform_profit = round(gross_platform_revenue + total_vendor_deductions - razorpay_actual_gateway_fee_total, 2)
 
     return {
         "vendor_settlements": list(vendor_totals.values()),
         "runner_settlements": list(runner_totals.values()),
-        "vendor_payouts_due": total_vendor_payable,
-        "runner_payouts_due": total_runner_payable,
-        "total_online_gateway_fee": 0.0,
+        "vendor_payouts_due": total_vendor_unpaid,
+        "runner_payouts_due": total_runner_unpaid,
+        "total_online_gateway_fee": total_vendor_deductions,
+        "vendor_processing_deduction_total": vendor_processing_deduction_total,
+        "vendor_processing_gst_total": vendor_processing_gst_total,
+        "total_vendor_deductions": total_vendor_deductions,
+        "razorpay_actual_gateway_fee_total": razorpay_actual_gateway_fee_total,
+        "razorpay_actual_gateway_tax_total": razorpay_actual_gateway_tax_total,
+        "razorpay_fee_uncovered_platform_cost": razorpay_fee_uncovered_platform_cost,
+        "gateway_fee_disclosure": (
+            "Vendor processing deduction (2% + 18% GST on vendor product price only) applies strictly to paid Razorpay online orders (₹0 on COD) "
+            "and is tracked separately from actual Razorpay gateway charges on full customer order totals."
+        ),
         "platform_fee_collected": platform_checkout_fee_total,
         "total_delivered_orders": len(delivered_orders),
-        # Part 4 metrics:
+        # Platform financial aggregates
         "total_customer_collected": round(total_customer_collected, 2),
-        "total_vendor_payable": total_vendor_payable,
-        "total_runner_payable": total_runner_payable,
+        "vendor_gross_payable": total_vendor_gross,
+        "total_vendor_payable": total_vendor_eligible,
+        "total_vendor_paid": total_vendor_paid,
+        "total_vendor_unpaid": total_vendor_unpaid,
+        "total_runner_payable": total_runner_eligible,
+        "total_runner_paid": total_runner_paid,
+        "total_runner_unpaid": total_runner_unpaid,
         "item_margins_total": item_margins_total,
         "platform_delivery_share_total": platform_delivery_share_total,
         "platform_checkout_fee_total": platform_checkout_fee_total,
+        "gross_platform_revenue": gross_platform_revenue,
         "net_platform_profit": net_platform_profit
+    }
+
+
+@router.post("/settlements/record-payout")
+async def record_manual_payout(
+    req: ManualPayoutRecordRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin)
+):
+    """
+    Super Admin Records an External Manual Payout (UPI / Bank Transfer / Cash).
+    Guards:
+    1. Validates recipient existence.
+    2. Enforces amount > 0.
+    3. Prevents overpayment: amount cannot exceed current unpaid balance.
+    4. Prevents duplicate transaction reference entries.
+    5. Updates persistent ledger (PartnerPayout) and writes AuditLog.
+    6. Does NOT trigger any automatic financial transfer.
+    """
+    p_type = req.partner_type.lower().strip()
+    if p_type not in ["vendor", "runner"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="partner_type must be 'vendor' or 'runner'"
+        )
+
+    if req.amount <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Payout amount must be greater than zero"
+        )
+
+    ref_clean = req.transaction_reference.strip().upper()
+    if not ref_clean:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Transaction reference / UTR is required"
+        )
+
+    # Check for duplicate transaction reference
+    dup_check = await db.execute(
+        select(PartnerPayout).where(PartnerPayout.transaction_reference == ref_clean)
+    )
+    if dup_check.scalars().first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Duplicate payment reference: '{ref_clean}' has already been processed and recorded."
+        )
+
+    # Verify recipient and compute eligible earnings
+    recipient_name = "Partner"
+    user_id = None
+    eligible_earnings = 0.0
+
+    if p_type == "vendor":
+        s_res = await db.execute(select(Store).where(Store.id == req.partner_id))
+        store = s_res.scalars().first()
+        if not store:
+            raise HTTPException(status_code=404, detail="Store not found")
+        recipient_name = store.shop_name
+        user_id = store.owner_id
+
+        # Calculate eligible vendor earnings from delivered orders
+        o_res = await db.execute(
+            select(Order).options(selectinload(Order.items)).where(
+                and_(
+                    Order.store_id == store.id,
+                    Order.status == "DELIVERED",
+                    Order.payment_status != "REFUNDED"
+                )
+            )
+        )
+        for o in o_res.scalars().all():
+            if o.refund_status == "PROCESSED":
+                continue
+            eligible_earnings += calculate_vendor_order_earnings(o)["net_vendor_earning"]
+
+    elif p_type == "runner":
+        r_res = await db.execute(select(Runner).where(Runner.id == req.partner_id))
+        runner = r_res.scalars().first()
+        if not runner:
+            raise HTTPException(status_code=404, detail="Runner not found")
+        recipient_name = runner.full_name
+        user_id = runner.user_id
+
+        # Calculate eligible runner delivery fees from delivered orders
+        o_res = await db.execute(
+            select(Order).where(
+                and_(
+                    Order.runner_id == runner.id,
+                    Order.status == "DELIVERED",
+                    Order.payment_status != "REFUNDED"
+                )
+            )
+        )
+        for o in o_res.scalars().all():
+            if o.refund_status == "PROCESSED":
+                continue
+            r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
+            eligible_earnings += r_base
+
+    eligible_earnings = round(eligible_earnings, 2)
+
+    # Fetch existing recorded payouts for this partner
+    past_payouts_res = await db.execute(
+        select(PartnerPayout).where(
+            and_(
+                PartnerPayout.partner_type == p_type,
+                PartnerPayout.partner_id == req.partner_id
+            )
+        )
+    )
+    existing_paid = round(sum(p.amount for p in past_payouts_res.scalars().all()), 2)
+    unpaid_balance = max(0.0, round(eligible_earnings - existing_paid, 2))
+
+    # Guard: Prevent overpayment
+    if req.amount > (unpaid_balance + 0.05): # 5 paise floating point tolerance
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Payment amount of ₹{req.amount:.2f} exceeds outstanding unpaid balance of ₹{unpaid_balance:.2f}. Overpayment is strictly prohibited."
+        )
+
+    # Parse payment date
+    p_date = datetime.now(timezone.utc)
+    if req.payment_date:
+        try:
+            p_date = datetime.fromisoformat(req.payment_date.replace("Z", "+00:00"))
+        except Exception:
+            p_date = datetime.now(timezone.utc)
+
+    admin_sub = admin.get("sub", "super_admin")
+    admin_name = admin.get("name", "Super Admin")
+
+    payout = PartnerPayout(
+        partner_type=p_type,
+        partner_id=req.partner_id,
+        recipient_user_id=user_id,
+        recipient_name=recipient_name,
+        amount=round(req.amount, 2),
+        payment_method=req.payment_method.upper(),
+        transaction_reference=ref_clean,
+        payment_date=p_date,
+        admin_id=admin_sub,
+        admin_name=admin_name,
+        notes=req.notes
+    )
+    db.add(payout)
+
+    audit = AuditLog(
+        actor_id=admin_sub,
+        actor_role="super_admin",
+        action="RECORD_MANUAL_PAYOUT",
+        target_type=f"{p_type.upper()}_PAYOUT",
+        target_id=req.partner_id,
+        details=f"Recorded manual payout of ₹{req.amount:.2f} to {p_type} '{recipient_name}' via {req.payment_method}. Ref: {ref_clean}. Notes: {req.notes or 'None'}"
+    )
+    db.add(audit)
+    await db.commit()
+    await db.refresh(payout)
+
+    new_total_paid = round(existing_paid + req.amount, 2)
+    new_unpaid = max(0.0, round(eligible_earnings - new_total_paid, 2))
+    payout_status = "FULLY_PAID" if new_unpaid == 0.0 else "PARTIALLY_PAID"
+
+    return {
+        "success": True,
+        "message": f"Successfully recorded manual payment of ₹{req.amount:.2f} for {recipient_name}.",
+        "payout_id": payout.id,
+        "partner_type": p_type,
+        "partner_id": req.partner_id,
+        "recipient_name": recipient_name,
+        "amount_paid": req.amount,
+        "payment_method": req.payment_method.upper(),
+        "transaction_reference": ref_clean,
+        "payment_date": p_date.isoformat(),
+        "eligible_earnings": eligible_earnings,
+        "total_paid_to_date": new_total_paid,
+        "remaining_unpaid_balance": new_unpaid,
+        "payout_status": payout_status
+    }
+
+
+@router.get("/settlements/payout-history")
+async def get_payout_history(
+    partner_type: Optional[str] = Query(None),
+    partner_id: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin)
+):
+    """
+    Returns full ledger history of all recorded manual payouts.
+    Filterable by partner_type ('vendor' or 'runner') and partner_id.
+    """
+    query = select(PartnerPayout)
+    if partner_type:
+        query = query.where(PartnerPayout.partner_type == partner_type.lower().strip())
+    if partner_id:
+        query = query.where(PartnerPayout.partner_id == partner_id)
+
+    query = query.order_by(PartnerPayout.payment_date.desc())
+    res = await db.execute(query)
+    payouts = res.scalars().all()
+
+    return [
+        {
+            "id": p.id,
+            "partner_type": p.partner_type,
+            "partner_id": p.partner_id,
+            "recipient_name": p.recipient_name,
+            "amount": p.amount,
+            "payment_method": p.payment_method,
+            "transaction_reference": p.transaction_reference,
+            "payment_date": p.payment_date.isoformat() if p.payment_date else None,
+            "admin_name": p.admin_name or "Super Admin",
+            "notes": p.notes,
+            "created_at": p.created_at.isoformat() if p.created_at else None
+        }
+        for p in payouts
+    ]
+
+
+@router.post("/settlements/process-weekly-batch")
+async def process_weekly_batch_payout(
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin)
+):
+    """
+    Weekly batch payout reconciliation report endpoint.
+    Computes genuine outstanding vendor and runner balances by subtracting
+    actual historical manual payouts recorded in PartnerPayout.
+    Generates an administrative batch reconciliation report without executing bank transfers.
+    """
+    now = datetime.now(timezone.utc)
+    batch_id = f"BATCH-PAY-{int(now.timestamp())}"
+
+    res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.items))
+        .where(Order.status == "DELIVERED")
+    )
+    orders = res.scalars().all()
+
+    # Load all recorded partner payouts to compute actual paid balances
+    payout_res = await db.execute(select(PartnerPayout))
+    all_payouts = payout_res.scalars().all()
+
+    vendor_paid_map: Dict[str, float] = {}
+    runner_paid_map: Dict[str, float] = {}
+
+    for p in all_payouts:
+        if p.partner_type == "vendor":
+            vendor_paid_map[p.partner_id] = round(vendor_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+        elif p.partner_type == "runner":
+            runner_paid_map[p.partner_id] = round(runner_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+
+    # Accumulate eligible earnings per vendor and runner
+    vendor_raw: Dict[str, Dict[str, Any]] = {}
+    runner_raw: Dict[str, Dict[str, Any]] = {}
+
+    for o in orders:
+        if o.payment_status in ["REFUNDED", "CANCELLED"] or o.refund_status == "PROCESSED":
+            continue
+
+        if o.store_id and o.store:
+            if o.store_id not in vendor_raw:
+                vendor_raw[o.store_id] = {
+                    "store_id": o.store_id,
+                    "shop_name": o.store.shop_name,
+                    "eligible_earnings": 0.0,
+                    "orders_count": 0
+                }
+            # Compute order vendor payout net of eligible Razorpay 2% + 18% GST deductions
+            v_breakdown = calculate_vendor_order_earnings(o)
+            order_vendor_payout = v_breakdown["net_vendor_earning"]
+
+            vendor_raw[o.store_id]["eligible_earnings"] = round(vendor_raw[o.store_id]["eligible_earnings"] + order_vendor_payout, 2)
+            vendor_raw[o.store_id]["orders_count"] += 1
+
+        if o.runner_id and o.runner:
+            if o.runner_id not in runner_raw:
+                runner_raw[o.runner_id] = {
+                    "runner_id": o.runner_id,
+                    "runner_name": o.runner.full_name,
+                    "eligible_earnings": 0.0,
+                    "deliveries_count": 0
+                }
+            # Runner gets 80% delivery fee share (0% gateway fee deduction)
+            r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
+            runner_raw[o.runner_id]["eligible_earnings"] = round(runner_raw[o.runner_id]["eligible_earnings"] + r_base, 2)
+            runner_raw[o.runner_id]["deliveries_count"] += 1
+
+    # Filter for partners with actual net outstanding unpaid balance > 0
+    vendor_payouts: Dict[str, Dict[str, Any]] = {}
+    for sid, v in vendor_raw.items():
+        total_eligible = v["eligible_earnings"]
+        total_paid = vendor_paid_map.get(sid, 0.0)
+        unpaid_balance = max(0.0, round(total_eligible - total_paid, 2))
+        if unpaid_balance > 0.0:
+            vendor_payouts[sid] = {
+                "store_id": sid,
+                "shop_name": v["shop_name"],
+                "total_eligible_earnings": total_eligible,
+                "total_paid": total_paid,
+                "amount": unpaid_balance,
+                "unpaid_balance": unpaid_balance,
+                "orders_count": v["orders_count"]
+            }
+
+    runner_payouts: Dict[str, Dict[str, Any]] = {}
+    for rid, r in runner_raw.items():
+        total_eligible = r["eligible_earnings"]
+        total_paid = runner_paid_map.get(rid, 0.0)
+        unpaid_balance = max(0.0, round(total_eligible - total_paid, 2))
+        if unpaid_balance > 0.0:
+            runner_payouts[rid] = {
+                "runner_id": rid,
+                "runner_name": r["runner_name"],
+                "total_eligible_earnings": total_eligible,
+                "total_paid": total_paid,
+                "amount": unpaid_balance,
+                "unpaid_balance": unpaid_balance,
+                "deliveries_count": r["deliveries_count"]
+            }
+
+    total_vendor_amt = round(sum(v["amount"] for v in vendor_payouts.values()), 2)
+    total_runner_amt = round(sum(r["amount"] for r in runner_payouts.values()), 2)
+    grand_total = round(total_vendor_amt + total_runner_amt, 2)
+
+    audit = AuditLog(
+        actor_id=admin.get("sub", "super_admin"),
+        actor_role="super_admin",
+        action="GENERATE_WEEKLY_BATCH_REPORT",
+        target_type="SettlementsLedger",
+        target_id=batch_id,
+        details=json.dumps({
+            "batch_id": batch_id,
+            "action_type": "REPORT_GENERATION",
+            "eligible_vendors": len(vendor_payouts),
+            "eligible_runners": len(runner_payouts),
+            "vendor_outstanding_total": total_vendor_amt,
+            "runner_outstanding_total": total_runner_amt,
+            "grand_total": grand_total,
+            "notice": "Reconciliation batch report generated. No automated bank transfers were executed.",
+            "timestamp": now.isoformat()
+        })
+    )
+    db.add(audit)
+    await db.commit()
+
+    return {
+        "success": True,
+        "batch_id": batch_id,
+        "report_type": "WEEKLY_BATCH_RECONCILIATION",
+        "message": f"Weekly batch reconciliation report generated for {len(vendor_payouts)} vendors and {len(runner_payouts)} runners with ₹{grand_total:.2f} total outstanding. No automated bank transfers were executed.",
+        "settled_vendors": len(vendor_payouts),
+        "settled_runners": len(runner_payouts),
+        "total_settled_amount": grand_total,
+        "vendor_totals": list(vendor_payouts.values()),
+        "runner_totals": list(runner_payouts.values()),
+        "processed_at": now.isoformat()
     }
 
 
@@ -1962,20 +2495,36 @@ async def get_cod_reconciliation_list(
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
     """
-    COD Reconciliation: List of runners and the exact cash (COD) they hold.
-    Hub Managers use this to mark cash as "Received & Deposited" when runners return to base.
+    COD Reconciliation: Lists runners with total cash collected, cash deposited at hub,
+    and remaining cash to remit.
     """
     res = await db.execute(
         select(Order).options(selectinload(Order.runner).selectinload(Runner.user))
         .where(
             and_(
                 Order.payment_method == "COD",
-                Order.status == "DELIVERED",
-                Order.payment_status != "PAID"
+                Order.status == "DELIVERED"
             )
         )
     )
     cod_orders = res.scalars().all()
+
+    # Load recorded COD cash deposits
+    dep_res = await db.execute(select(CodCashDeposit).order_by(CodCashDeposit.deposited_at.desc()))
+    all_deposits = dep_res.scalars().all()
+    deposits_by_runner: Dict[str, float] = {}
+    deposit_records_by_runner: Dict[str, List[Dict[str, Any]]] = {}
+
+    for d in all_deposits:
+        deposits_by_runner[d.runner_id] = round(deposits_by_runner.get(d.runner_id, 0.0) + d.amount, 2)
+        deposit_records_by_runner.setdefault(d.runner_id, []).append({
+            "id": d.id,
+            "amount": d.amount,
+            "receipt_reference": d.receipt_reference,
+            "deposited_at": d.deposited_at.isoformat() if d.deposited_at else None,
+            "admin_name": d.admin_name or "Hub Manager",
+            "notes": d.notes
+        })
 
     runners_cash: Dict[str, Dict[str, Any]] = {}
     for o in cod_orders:
@@ -1990,14 +2539,27 @@ async def get_cod_reconciliation_list(
                 "runner_id": r_id,
                 "runner_name": r_name,
                 "phone": r_phone,
-                "cash_held_inr": 0.0,
+                "total_cash_collected": 0.0,
+                "cash_held_inr": 0.0, # Remaining liability
+                "cash_remitted_inr": 0.0,
+                "delivered_cod_orders_count": 0,
                 "undeposited_orders_count": 0,
                 "order_ids": [],
-                "status": "HOLDING_CASH"
+                "status": "CLEAR",
+                "deposit_history": deposit_records_by_runner.get(r_id, [])
             }
-        runners_cash[r_id]["cash_held_inr"] += o.total_amount
-        runners_cash[r_id]["undeposited_orders_count"] += 1
-        runners_cash[r_id]["order_ids"].append(o.id)
+        runners_cash[r_id]["total_cash_collected"] += o.total_amount
+        runners_cash[r_id]["delivered_cod_orders_count"] += 1
+        if o.payment_status != "PAID":
+            runners_cash[r_id]["undeposited_orders_count"] += 1
+            runners_cash[r_id]["order_ids"].append(o.id)
+
+    # Compute remaining liability after accounting for deposits
+    for rid, r in runners_cash.items():
+        r["total_cash_collected"] = round(r["total_cash_collected"], 2)
+        r["cash_remitted_inr"] = round(deposits_by_runner.get(rid, 0.0), 2)
+        r["cash_held_inr"] = max(0.0, round(r["total_cash_collected"] - r["cash_remitted_inr"], 2))
+        r["status"] = "HOLDING_CASH" if r["cash_held_inr"] > 0 else "SETTLED_CLEAR"
 
     return list(runners_cash.values())
 
@@ -2006,12 +2568,11 @@ async def get_cod_reconciliation_list(
 async def record_cod_cash_deposit(
     req: CodDepositRequest,
     db: AsyncSession = Depends(get_db),
-    _admin: dict = Depends(require_hub_manager_or_super_admin)
+    admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
     """
     Hub Manager records runner COD cash deposit at local hub.
-    Amount-accurate COD accounting: Supports partial deposits, prevents double reconciliation,
-    and only clears liability up to the verified cash deposited.
+    Updates persistent CodCashDeposit ledger and clears order liabilities.
     """
     if req.amount <= 0:
         raise HTTPException(
@@ -2019,21 +2580,17 @@ async def record_cod_cash_deposit(
             detail="Deposit amount must be greater than zero"
         )
 
-    # Check idempotency of receipt_reference to prevent double deposit
-    if req.receipt_reference:
-        dup_check = await db.execute(
-            select(AuditLog).where(
-                and_(
-                    AuditLog.action == "COD_CASH_DEPOSITED_AT_HUB",
-                    AuditLog.details.like(f"%Receipt #{req.receipt_reference}%")
-                )
-            )
+    receipt_no = (req.receipt_reference or f"HUB-COD-{int(datetime.now(timezone.utc).timestamp())}").strip()
+
+    # Check idempotency of receipt_reference (case-insensitive)
+    dup_check = await db.execute(
+        select(CodCashDeposit).where(func.upper(CodCashDeposit.receipt_reference) == receipt_no.upper())
+    )
+    if dup_check.scalars().first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Duplicate deposit: Receipt reference '{receipt_no}' has already been processed"
         )
-        if dup_check.scalars().first():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Duplicate deposit: Receipt reference '{req.receipt_reference}' has already been processed"
-            )
 
     # Fetch delivered COD orders pending payment for this runner in FIFO order
     res = await db.execute(
@@ -2049,7 +2606,6 @@ async def record_cod_cash_deposit(
     orders_to_settle = res.scalars().all()
     total_unpaid = sum(o.total_amount for o in orders_to_settle)
 
-    # Amount-accurate FIFO allocation: only mark individual orders as PAID if fully covered
     remaining_cash = req.amount
     settled_count = 0
     total_cleared = 0.0
@@ -2063,25 +2619,45 @@ async def record_cod_cash_deposit(
             settled_count += 1
             cleared_order_ids.append(o.id)
         else:
-            # Partial amount remaining cannot clear the next full order
             break
 
     remaining_liability = max(0.0, round(total_unpaid - total_cleared, 2))
-    receipt_no = req.receipt_reference or f"HUB-COD-{int(datetime.now(timezone.utc).timestamp())}"
+
+    # Fetch runner name
+    r_res = await db.execute(select(Runner).where(Runner.id == req.runner_id))
+    runner = r_res.scalars().first()
+    runner_name = runner.full_name if runner else f"Runner #{req.runner_id[:6]}"
+
+    admin_sub = admin.get("sub", "hub_manager")
+    admin_name = admin.get("name", "Hub Manager")
+
+    deposit = CodCashDeposit(
+        runner_id=req.runner_id,
+        runner_name=runner_name,
+        amount=req.amount,
+        receipt_reference=receipt_no,
+        admin_id=admin_sub,
+        admin_name=admin_name,
+        notes=req.notes
+    )
+    db.add(deposit)
 
     audit = AuditLog(
+        actor_id=admin_sub,
+        actor_role="hub_manager",
         action="COD_CASH_DEPOSITED_AT_HUB",
         target_type="RUNNER_COD",
         target_id=req.runner_id,
-        details=f"Received ₹{req.amount} COD cash from runner {req.runner_id}. Receipt #{receipt_no}. Orders Cleared: {settled_count} ({cleared_order_ids}). Total Cleared: ₹{total_cleared}. Remaining Liability: ₹{remaining_liability}. Notes: {req.notes or 'None'}"
+        details=f"Received ₹{req.amount} COD cash from runner '{runner_name}'. Receipt #{receipt_no}. Orders Cleared: {settled_count}. Total Cleared: ₹{total_cleared}. Remaining Liability: ₹{remaining_liability}. Notes: {req.notes or 'None'}"
     )
     db.add(audit)
     await db.commit()
 
     return {
-        "message": f"Successfully received ₹{req.amount} COD cash. Cleared {settled_count} order(s). Remaining liability: ₹{remaining_liability}.",
+        "message": f"Successfully received ₹{req.amount} COD cash from {runner_name}. Cleared {settled_count} order(s). Remaining liability: ₹{remaining_liability}.",
         "receipt_number": receipt_no,
         "runner_id": req.runner_id,
+        "runner_name": runner_name,
         "amount_deposited": req.amount,
         "amount_cleared": total_cleared,
         "orders_reconciled": settled_count,
@@ -2097,13 +2673,23 @@ async def export_vendor_payouts_csv(
     _admin: dict = Depends(require_super_admin)
 ):
     """
-    Generates batch CSV file formatted for direct upload to corporate bank accounts (NEFT/RTGS).
-    Super Admin privilege strictly required.
+    Generates batch CSV file formatted for corporate bank uploads (NEFT/RTGS).
+    STRICT REQUIREMENT: Only includes vendors with remaining unpaid balance > 0,
+    exporting the exact remaining payable amount.
     """
     res = await db.execute(
         select(Order).options(selectinload(Order.store), selectinload(Order.items)).where(Order.status == "DELIVERED")
     )
     delivered = res.scalars().all()
+
+    # Load recorded payouts
+    payout_res = await db.execute(select(PartnerPayout).where(PartnerPayout.partner_type == "vendor"))
+    paid_map: Dict[str, float] = {}
+    for p in payout_res.scalars().all():
+        paid_map[p.partner_id] = round(paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+
+    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.is_active == True))
+    payout_acc_map = {pa.user_id: pa for pa in pa_res.scalars().all()}
 
     vendor_totals: Dict[str, Dict[str, Any]] = {}
     for o in delivered:
@@ -2113,42 +2699,51 @@ async def export_vendor_payouts_csv(
             s_name = o.store.shop_name if o.store else "Store"
             b_ac = "NOT_CONFIGURED"
             b_ifsc = "NOT_CONFIGURED"
-            if o.store and o.store.bank_account_info:
+            b_name = s_name
+
+            if o.store and o.store.owner_id in payout_acc_map:
+                pa = payout_acc_map[o.store.owner_id]
+                if pa.payout_method == "bank" and pa.account_number:
+                    b_ac = pa.account_number
+                    b_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
+                    b_name = pa.account_holder_name or s_name
+
+            if b_ac == "NOT_CONFIGURED" and o.store and o.store.bank_account_info:
                 try:
                     bd = json.loads(o.store.bank_account_info)
                     b_ac = bd.get("account_number") or "NOT_CONFIGURED"
                     b_ifsc = bd.get("ifsc_code") or bd.get("ifsc") or "NOT_CONFIGURED"
+                    b_name = bd.get("account_holder_name") or s_name
                 except Exception:
                     pass
+
             if o.store_id not in vendor_totals:
                 vendor_totals[o.store_id] = {
-                    "name": s_name,
+                    "name": b_name,
                     "account": b_ac,
                     "ifsc": b_ifsc,
-                    "amount": 0.0
+                    "eligible": 0.0
                 }
-            if o.items:
-                v_net = round(sum((getattr(i, "vendor_price", None) or i.unit_price) * i.quantity for i in o.items), 2)
-            else:
-                v_net = round(o.subtotal, 2)
-            vendor_totals[o.store_id]["amount"] += v_net
+            v_net = calculate_vendor_order_earnings(o)["net_vendor_earning"]
+            vendor_totals[o.store_id]["eligible"] += v_net
 
     output = io.StringIO()
     writer = csv.writer(output)
-    # Corporate bulk payout header (NEFT/RTGS standard)
-    writer.writerow(["Beneficiary Name", "Account Number", "IFSC Code", "Amount (INR)", "Payment Reference", "Remarks"])
+    writer.writerow(["Beneficiary Name", "Account Number", "IFSC Code", "Remaining Payable (INR)", "Payment Reference", "Remarks"])
     for sid, v in vendor_totals.items():
-        # Exclude unconfigured bank accounts from direct corporate bank batch files
-        if v["account"] == "NOT_CONFIGURED" or len(v["account"]) < 9:
+        total_paid = paid_map.get(sid, 0.0)
+        unpaid = max(0.0, round(v["eligible"] - total_paid, 2))
+        # Exclude fully paid vendors and unconfigured bank accounts
+        if unpaid <= 0.0 or v["account"] == "NOT_CONFIGURED" or len(v["account"]) < 9:
             continue
         ref = f"GBV-{sid[:8]}-{int(datetime.now(timezone.utc).timestamp())}"
-        writer.writerow([v["name"], v["account"], v["ifsc"], round(v["amount"], 2), ref, "GaonBazaar Vendor Weekly Settlement"])
+        writer.writerow([v["name"], v["account"], v["ifsc"], unpaid, ref, "GaonBazaar Vendor Manual Settlement"])
 
     output.seek(0)
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=gaonbazaar_vendor_payouts_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv"}
+        headers={"Content-Disposition": f"attachment; filename=gaonbazaar_vendor_unpaid_payouts_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv"}
     )
 
 
@@ -2158,12 +2753,22 @@ async def export_runner_payouts_csv(
     _admin: dict = Depends(require_super_admin)
 ):
     """
-    Generates batch CSV file for runner delivery fees and bonuses. Super Admin strictly required.
+    Generates batch CSV file for runner delivery fees.
+    STRICT REQUIREMENT: Only includes runners with remaining unpaid balance > 0,
+    exporting the exact remaining payable amount.
     """
     res = await db.execute(
         select(Order).options(selectinload(Order.runner).selectinload(Runner.user)).where(Order.status == "DELIVERED")
     )
     delivered = res.scalars().all()
+
+    payout_res = await db.execute(select(PartnerPayout).where(PartnerPayout.partner_type == "runner"))
+    paid_map: Dict[str, float] = {}
+    for p in payout_res.scalars().all():
+        paid_map[p.partner_id] = round(paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+
+    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.is_active == True))
+    payout_acc_map = {pa.user_id: pa for pa in pa_res.scalars().all()}
 
     runner_totals: Dict[str, Dict[str, Any]] = {}
     for o in delivered:
@@ -2173,139 +2778,48 @@ async def export_runner_payouts_csv(
             r_name = o.runner.full_name if o.runner else "Runner"
             r_ac = "NOT_CONFIGURED"
             r_ifsc = "NOT_CONFIGURED"
-            if o.runner and o.runner.upi_id and o.runner.upi_id.startswith("A/C:"):
+            r_holder = r_name
+
+            if o.runner and o.runner.user_id in payout_acc_map:
+                pa = payout_acc_map[o.runner.user_id]
+                if pa.payout_method == "bank" and pa.account_number:
+                    r_ac = pa.account_number
+                    r_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
+                    r_holder = pa.account_holder_name or r_name
+
+            if r_ac == "NOT_CONFIGURED" and o.runner and o.runner.upi_id and o.runner.upi_id.startswith("A/C:"):
                 parts = o.runner.upi_id.split(":")
                 if len(parts) >= 3:
                     r_ac = parts[1]
                     r_ifsc = parts[2]
+
             if o.runner_id not in runner_totals:
                 runner_totals[o.runner_id] = {
-                    "name": r_name,
+                    "name": r_holder,
                     "account": r_ac,
                     "ifsc": r_ifsc,
-                    "amount": 0.0
+                    "eligible": 0.0
                 }
             r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
-            net = round(r_base, 2)
-            runner_totals[o.runner_id]["amount"] += net
+            runner_totals[o.runner_id]["eligible"] += round(r_base, 2)
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Beneficiary Name", "Account Number", "IFSC Code", "Amount (INR)", "Payment Reference", "Remarks"])
+    writer.writerow(["Beneficiary Name", "Account Number", "IFSC Code", "Remaining Payable (INR)", "Payment Reference", "Remarks"])
     for rid, r in runner_totals.items():
-        # Exclude unconfigured accounts from corporate bank batch file
-        if r["account"] == "NOT_CONFIGURED" or len(r["account"]) < 9:
+        total_paid = paid_map.get(rid, 0.0)
+        unpaid = max(0.0, round(r["eligible"] - total_paid, 2))
+        if unpaid <= 0.0 or r["account"] == "NOT_CONFIGURED" or len(r["account"]) < 9:
             continue
         ref = f"GBR-{rid[:8]}-{int(datetime.now(timezone.utc).timestamp())}"
-        writer.writerow([r["name"], r["account"], r["ifsc"], round(r["amount"], 2), ref, "GaonBazaar Runner Delivery Settlement"])
+        writer.writerow([r["name"], r["account"], r["ifsc"], unpaid, ref, "GaonBazaar Runner Delivery Settlement"])
 
     output.seek(0)
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=gaonbazaar_runner_payouts_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv"}
+        headers={"Content-Disposition": f"attachment; filename=gaonbazaar_runner_unpaid_payouts_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv"}
     )
-
-
-@router.post("/settlements/process-weekly-batch")
-async def process_weekly_batch_settlement(
-    db: AsyncSession = Depends(get_db),
-    admin: dict = Depends(require_super_admin)
-):
-    """
-    Executes weekly payout batch settlement for verified vendors and runners.
-    Ensures bank account is validated before settlement dispatch.
-    Logs audit trail event.
-    """
-    res = await db.execute(
-        select(Order).options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.items)).where(Order.status == "DELIVERED")
-    )
-    delivered = res.scalars().all()
-
-    vendor_payouts = {}
-    runner_payouts = {}
-    now = datetime.now(timezone.utc)
-    batch_id = f"BATCH_SETTLE_{int(now.timestamp())}"
-
-    for o in delivered:
-        if o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
-            continue
-
-        if o.store_id and o.store:
-            is_verified = False
-            if o.store.bank_account_info:
-                try:
-                    bd = json.loads(o.store.bank_account_info)
-                    if bd.get("account_number") and len(str(bd.get("account_number"))) >= 9 and bd.get("ifsc_code"):
-                        is_verified = True
-                except Exception:
-                    pass
-            if is_verified:
-                if o.store_id not in vendor_payouts:
-                    vendor_payouts[o.store_id] = {
-                        "store_id": o.store_id,
-                        "shop_name": o.store.shop_name,
-                        "amount": 0.0,
-                        "orders_count": 0
-                    }
-                if o.items:
-                    v_net = round(sum((getattr(i, "vendor_price", None) or i.unit_price) * i.quantity for i in o.items), 2)
-                else:
-                    v_net = round(o.subtotal, 2)
-                vendor_payouts[o.store_id]["amount"] += v_net
-                vendor_payouts[o.store_id]["orders_count"] += 1
-
-        if o.runner_id and o.runner:
-            is_r_verified = False
-            if o.runner.upi_id and len(o.runner.upi_id) >= 5:
-                is_r_verified = True
-            if is_r_verified:
-                if o.runner_id not in runner_payouts:
-                    runner_payouts[o.runner_id] = {
-                        "runner_id": o.runner_id,
-                        "runner_name": o.runner.full_name,
-                        "amount": 0.0,
-                        "deliveries_count": 0
-                    }
-                r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
-                r_net = round(r_base, 2)
-                runner_payouts[o.runner_id]["amount"] += r_net
-                runner_payouts[o.runner_id]["deliveries_count"] += 1
-
-    total_vendor_amt = sum(v["amount"] for v in vendor_payouts.values())
-    total_runner_amt = sum(r["amount"] for r in runner_payouts.values())
-    grand_total = total_vendor_amt + total_runner_amt
-
-    audit = AuditLog(
-        actor_id=admin.get("sub", "super_admin"),
-        actor_role="super_admin",
-        action="PROCESS_WEEKLY_BATCH_PAYOUT",
-        target_type="SettlementsLedger",
-        target_id=batch_id,
-        details=json.dumps({
-            "batch_id": batch_id,
-            "settled_vendors": len(vendor_payouts),
-            "settled_runners": len(runner_payouts),
-            "vendor_payout_total": round(total_vendor_amt, 2),
-            "runner_payout_total": round(total_runner_amt, 2),
-            "grand_total": round(grand_total, 2),
-            "timestamp": now.isoformat()
-        })
-    )
-    db.add(audit)
-    await db.commit()
-
-    return {
-        "success": True,
-        "batch_id": batch_id,
-        "message": f"Weekly batch payout processed successfully for {len(vendor_payouts)} vendors and {len(runner_payouts)} runners.",
-        "settled_vendors": len(vendor_payouts),
-        "settled_runners": len(runner_payouts),
-        "total_settled_amount": round(grand_total, 2),
-        "vendor_totals": list(vendor_payouts.values()),
-        "runner_totals": list(runner_payouts.values()),
-        "processed_at": now.isoformat()
-    }
 
 
 # ---------------------------------------------------------

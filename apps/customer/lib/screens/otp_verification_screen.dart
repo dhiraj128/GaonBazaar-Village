@@ -22,7 +22,9 @@ class OtpVerificationScreen extends StatefulWidget {
 
 class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   final TextEditingController _otpController = TextEditingController();
+  late String? _sessionId = widget.sessionId;
   bool _isLoading = false;
+  bool _isResending = false;
   String? _errorMessage;
   int _secondsRemaining = 60;
   Timer? _timer;
@@ -55,7 +57,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   Future<void> _handleVerify() async {
     final loc = GBLocalizations.of(context);
     final otp = _otpController.text.trim();
-    if (otp.length < 4) {
+    if (otp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(otp)) {
       setState(() => _errorMessage = loc.tr('otp_invalid'));
       return;
     }
@@ -69,7 +71,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     final response = await state.apiClient.verifyOtp(
       phone: widget.phone,
       otp: otp,
-      sessionId: widget.sessionId,
+      sessionId: _sessionId,
       role: 'customer',
     );
 
@@ -155,35 +157,6 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                     ),
                   ),
                 ),
-                if (widget.phone == '9800000000') ...[
-                  const SizedBox(height: 12),
-                  InkWell(
-                    onTap: () => setState(() {
-                      _otpController.text = '123456';
-                      _errorMessage = null;
-                    }),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: GBColors.primary.withOpacity(0.08),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: GBColors.primary.withOpacity(0.3)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.science_outlined, size: 16, color: GBColors.primary),
-                          const SizedBox(width: 8),
-                          Text(
-                            loc.isHindi ? 'स्टेजिंग टेस्ट ओटीपी: 123456 (टैप करें)' : 'Staging Test OTP: 123456 (Tap to fill)',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
                 if (_errorMessage != null) ...[
                   const SizedBox(height: 10),
                   Text(
@@ -195,27 +168,47 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      _secondsRemaining > 0
-                          ? '${loc.tr('resend_in')} ${_secondsRemaining} ${loc.tr('seconds')}'
-                          : (loc.isHindi ? 'ओटीपी नहीं मिला?' : 'Didn\'t receive OTP?'),
-                      style: GBTypography.bodySmall(context),
+                    Expanded(
+                      child: Text(
+                        _secondsRemaining > 0
+                            ? '${loc.tr('resend_in')} ${_secondsRemaining} ${loc.tr('seconds')}'
+                            : (loc.isHindi ? 'ओटीपी नहीं मिला?' : 'Didn\'t receive OTP?'),
+                        style: GBTypography.bodySmall(context),
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     TextButton(
-                      onPressed: _secondsRemaining == 0
-                          ? () {
-                              _startCountdown();
-                              AppStateProvider.of(context).apiClient.sendOtp(
+                      onPressed: (_secondsRemaining == 0 && !_isResending && !_isLoading)
+                          ? () async {
+                              setState(() {
+                                _isResending = true;
+                                _errorMessage = null;
+                              });
+                              final resendRes = await AppStateProvider.of(context).apiClient.sendOtp(
                                     phone: widget.phone,
                                     role: 'customer',
                                   );
+                              if (!mounted) return;
+                              setState(() => _isResending = false);
+                              if (resendRes.isSuccess) {
+                                final newSession = resendRes.data?['session_id'] as String?;
+                                if (newSession != null && newSession.isNotEmpty) {
+                                  _sessionId = newSession;
+                                }
+                                _otpController.clear();
+                                _startCountdown();
+                              } else {
+                                setState(() {
+                                  _errorMessage = resendRes.errorMessage ?? loc.tr('network_error');
+                                });
+                              }
                             }
                           : null,
                       child: Text(
-                        loc.tr('resend_otp'),
+                        _isResending ? '...' : loc.tr('resend_otp'),
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: _secondsRemaining == 0 ? GBColors.primary : Colors.grey,
+                          color: (_secondsRemaining == 0 && !_isResending) ? GBColors.primary : Colors.grey,
                         ),
                       ),
                     ),

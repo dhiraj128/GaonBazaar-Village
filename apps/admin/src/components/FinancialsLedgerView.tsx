@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CircleDollarSign,
   Wallet,
@@ -13,10 +13,20 @@ import {
   X,
   IndianRupee,
   Lock,
+  PlusCircle,
+  History,
+  Store,
+  Bike,
+  AlertTriangle,
+  BadgeAlert,
+  CheckCircle2,
+  Clock,
+  Sparkles
 } from 'lucide-react';
-import type { SettlementLedger, CodReconciliationItem, AdminRole } from '../types';
+import type { SettlementLedger, CodReconciliationItem, PartnerPayoutItem } from '../types';
 import type { Language } from '../i18n';
 import { translations } from '../i18n';
+import { adminApi } from '../api';
 
 interface FinancialsLedgerViewProps {
   ledger: SettlementLedger | null;
@@ -24,6 +34,7 @@ interface FinancialsLedgerViewProps {
   onRecordCodDeposit: (runnerId: string, amount: number, receiptReference?: string, notes?: string) => Promise<void>;
   onDownloadVendorCsv: () => Promise<void>;
   onDownloadRunnerCsv: () => Promise<void>;
+  onRefresh?: () => Promise<void>;
   lang?: Language;
 }
 
@@ -33,10 +44,26 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
   onRecordCodDeposit,
   onDownloadVendorCsv,
   onDownloadRunnerCsv,
+  onRefresh,
   lang = 'en',
 }) => {
   const t = translations[lang];
-  const [activeTab, setActiveTab] = useState<'cod' | 'vendors' | 'runners'>('cod');
+  const [activeTab, setActiveTab] = useState<'vendors' | 'runners' | 'cod' | 'history'>('vendors');
+
+  // Manual Payout Modal State
+  const [showPayoutModal, setShowPayoutModal] = useState<boolean>(false);
+  const [payoutPartnerType, setPayoutPartnerType] = useState<'vendor' | 'runner'>('vendor');
+  const [payoutPartnerId, setPayoutPartnerId] = useState<string>('');
+  const [payoutRecipientName, setPayoutRecipientName] = useState<string>('');
+  const [payoutMaxAmount, setPayoutMaxAmount] = useState<number>(0);
+  const [payoutAmount, setPayoutAmount] = useState<string>('');
+  const [payoutMethod, setPayoutMethod] = useState<'UPI' | 'BANK_TRANSFER' | 'CASH'>('UPI');
+  const [payoutReference, setPayoutReference] = useState<string>('');
+  const [payoutDate, setPayoutDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [payoutNotes, setPayoutNotes] = useState<string>('');
+  const [isSubmittingPayout, setIsSubmittingPayout] = useState<boolean>(false);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+  const [payoutSuccess, setPayoutSuccess] = useState<string | null>(null);
 
   // COD Deposit Modal State
   const [selectedCodRunner, setSelectedCodRunner] = useState<CodReconciliationItem | null>(null);
@@ -44,6 +71,147 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
   const [receiptRefInput, setReceiptRefInput] = useState<string>('');
   const [depositNotes, setDepositNotes] = useState<string>('Cash received and reconciled at Muzaffarpur Operations Hub');
   const [isDepositSubmitting, setIsDepositSubmitting] = useState<boolean>(false);
+
+  // History Ledger State
+  const [payoutHistory, setPayoutHistory] = useState<PartnerPayoutItem[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
+
+  const fetchHistory = async () => {
+    setIsLoadingHistory(true);
+    try {
+      const data = await adminApi.getPayoutHistory();
+      setPayoutHistory(data);
+    } catch (e) {
+      console.error('Failed to load payout history', e);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'history') {
+      fetchHistory();
+    }
+  }, [activeTab]);
+
+  const handleOpenPayoutModal = (
+    type: 'vendor' | 'runner',
+    id: string,
+    name: string,
+    unpaid: number
+  ) => {
+    setPayoutPartnerType(type);
+    setPayoutPartnerId(id);
+    setPayoutRecipientName(name);
+    setPayoutMaxAmount(unpaid);
+    setPayoutAmount(unpaid > 0 ? unpaid.toString() : '');
+    setPayoutMethod('UPI');
+    setPayoutReference('');
+    setPayoutDate(new Date().toISOString().slice(0, 10));
+    setPayoutNotes('');
+    setPayoutError(null);
+    setPayoutSuccess(null);
+    setShowPayoutModal(true);
+  };
+
+  const handleOpenGenericPayoutModal = () => {
+    const defaultVendor = ledger?.vendor_settlements?.[0];
+    const initialType = 'vendor';
+    const initialId = defaultVendor?.store_id || '';
+    const initialName = defaultVendor?.store_name || '';
+    const initialUnpaid = defaultVendor?.unpaid_balance ?? defaultVendor?.total_payout ?? 0;
+
+    handleOpenPayoutModal(initialType, initialId, initialName, initialUnpaid);
+  };
+
+  const handlePartnerSelectChange = (partnerId: string) => {
+    setPayoutPartnerId(partnerId);
+    if (payoutPartnerType === 'vendor') {
+      const v = ledger?.vendor_settlements.find((item) => item.store_id === partnerId);
+      if (v) {
+        setPayoutRecipientName(v.store_name);
+        const unp = v.unpaid_balance ?? v.total_payout;
+        setPayoutMaxAmount(unp);
+        setPayoutAmount(unp > 0 ? unp.toString() : '');
+      }
+    } else {
+      const r = ledger?.runner_settlements.find((item) => item.runner_id === partnerId);
+      if (r) {
+        setPayoutRecipientName(r.runner_name || r.runner_id);
+        const unp = r.unpaid_balance ?? r.total_payout;
+        setPayoutMaxAmount(unp);
+        setPayoutAmount(unp > 0 ? unp.toString() : '');
+      }
+    }
+    setPayoutError(null);
+  };
+
+  const handlePartnerTypeToggle = (type: 'vendor' | 'runner') => {
+    setPayoutPartnerType(type);
+    if (type === 'vendor') {
+      const v = ledger?.vendor_settlements?.[0];
+      setPayoutPartnerId(v?.store_id || '');
+      setPayoutRecipientName(v?.store_name || '');
+      const unp = v ? (v.unpaid_balance ?? v.total_payout) : 0;
+      setPayoutMaxAmount(unp);
+      setPayoutAmount(unp > 0 ? unp.toString() : '');
+    } else {
+      const r = ledger?.runner_settlements?.[0];
+      setPayoutPartnerId(r?.runner_id || '');
+      setPayoutRecipientName(r?.runner_name || r?.runner_id || '');
+      const unp = r ? (r.unpaid_balance ?? r.total_payout) : 0;
+      setPayoutMaxAmount(unp);
+      setPayoutAmount(unp > 0 ? unp.toString() : '');
+    }
+    setPayoutError(null);
+  };
+
+  const handleConfirmManualPayout = async () => {
+    const amt = parseFloat(payoutAmount);
+    if (isNaN(amt) || amt <= 0) {
+      setPayoutError('Please enter a valid payout amount greater than zero.');
+      return;
+    }
+    if (amt > payoutMaxAmount + 0.05) {
+      setPayoutError(`Amount of ₹${amt.toFixed(2)} exceeds remaining unpaid balance of ₹${payoutMaxAmount.toFixed(2)}. Overpayment is prohibited.`);
+      return;
+    }
+    if (!payoutReference.trim()) {
+      setPayoutError('Payment Reference / UTR / Cash receipt number is required.');
+      return;
+    }
+
+    setIsSubmittingPayout(true);
+    setPayoutError(null);
+    setPayoutSuccess(null);
+
+    try {
+      const res = await adminApi.recordManualPayout({
+        partner_type: payoutPartnerType,
+        partner_id: payoutPartnerId,
+        amount: amt,
+        payment_method: payoutMethod,
+        transaction_reference: payoutReference.trim().toUpperCase(),
+        payment_date: payoutDate ? `${payoutDate}T12:00:00Z` : undefined,
+        notes: payoutNotes.trim() || undefined,
+      });
+
+      setPayoutSuccess(`Manual payout of ₹${amt.toFixed(2)} to ${payoutRecipientName} recorded successfully! Reference: ${res.transaction_reference}`);
+      if (onRefresh) {
+        await onRefresh();
+      }
+      if (activeTab === 'history') {
+        await fetchHistory();
+      }
+      setTimeout(() => {
+        setShowPayoutModal(false);
+      }, 1500);
+    } catch (e: any) {
+      setPayoutError(e.message || 'Failed to record manual payout');
+    } finally {
+      setIsSubmittingPayout(false);
+    }
+  };
 
   const handleOpenDepositModal = (item: CodReconciliationItem) => {
     setSelectedCodRunner(item);
@@ -65,6 +233,9 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
         receiptRefInput,
         depositNotes
       );
+      if (onRefresh) {
+        await onRefresh();
+      }
       alert(lang === 'hi' ? `₹${depositAmountInput} नकद सफलतापूर्वक प्राप्त एवं जमा दर्ज किया गया!` : `Successfully marked ₹${depositAmountInput} cash as Received & Deposited!`);
       setSelectedCodRunner(null);
     } catch (e: any) {
@@ -74,126 +245,516 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
     }
   };
 
+  const totalCodHeld = codItems.reduce((acc, c) => acc + c.cash_held_inr, 0);
+
   return (
     <div className="space-y-6">
       {/* Module Navigation Header */}
-      <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-emerald-950 via-teal-950 to-slate-900 rounded-3xl p-6 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-5 border border-emerald-800/40">
         <div>
-          <div className="flex items-center space-x-2">
-            <CircleDollarSign className="w-5 h-5 text-emerald-600" />
-            <h2 className="text-sm font-extrabold text-slate-900">
-              {t.financialsHeader}
-            </h2>
+          <div className="flex items-center space-x-2 text-emerald-400 text-xs font-bold uppercase tracking-wider mb-1.5">
+            <ShieldAlert className="w-4 h-4 text-emerald-400" />
+            <span>Authoritative Manual Settlement Clearinghouse</span>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {t.financialsSub}
+          <h2 className="text-xl font-black text-white">
+            {lang === 'hi' ? 'गांवबाज़ार वित्तीय बहीखाता एवं निपटान' : 'Apna GaonBazaar Financial Ledger & Disbursements'}
+          </h2>
+          <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
+            Direct external UPI, NEFT, and Cash payouts recorded manually by Super Admin.
+            Enforces 0% vendor commission, 0% deduction on COD orders, and transparent 2% + 18% GST processing deduction on Razorpay online orders only.
           </p>
         </div>
 
-        {/* Tab Switcher */}
-        <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+        {/* Global Action Controls */}
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
-            onClick={() => setActiveTab('cod')}
-            className={`px-3 py-1.5 rounded-lg transition ${
-              activeTab === 'cod'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={handleOpenGenericPayoutModal}
+            className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-slate-950 font-black rounded-xl text-xs flex items-center space-x-2 shadow-lg shadow-emerald-500/30 transition"
           >
-            {t.codTab} ({codItems.length})
+            <PlusCircle className="w-4 h-4" />
+            <span>Record Manual Payout</span>
           </button>
           <button
-            onClick={() => setActiveTab('vendors')}
-            className={`px-3 py-1.5 rounded-lg transition ${
-              activeTab === 'vendors'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={onDownloadVendorCsv}
+            className="px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 transition border border-white/20 active:scale-95"
+            title="Export Unpaid Vendors CSV"
           >
-            {t.vendorPayoutsTab}
+            <Download className="w-4 h-4" />
+            <span>Vendor Unpaid CSV</span>
           </button>
           <button
-            onClick={() => setActiveTab('runners')}
-            className={`px-3 py-1.5 rounded-lg transition ${
-              activeTab === 'runners'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={onDownloadRunnerCsv}
+            className="px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 transition border border-white/20 active:scale-95"
+            title="Export Unpaid Runners CSV"
           >
-            {t.runnerPayoutsTab}
+            <Download className="w-4 h-4" />
+            <span>Runner Unpaid CSV</span>
           </button>
         </div>
       </div>
 
       {/* Top Financial Pulse Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-            {t.undepositedCod}
-          </span>
-          <div className="text-2xl font-black text-amber-700">
-            ₹{codItems.reduce((acc, c) => acc + c.cash_held_inr, 0).toLocaleString('en-IN')}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        {/* Card 1: Customer Collected */}
+        <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
+              Customer Gross Collected
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
+              <CircleDollarSign className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[11px] text-amber-600 font-semibold mt-1 block">
-            {lang === 'hi'
-              ? `${codItems.length} सक्रिय डिलीवरी रनर्स द्वारा धारित`
-              : `Across ${codItems.length} active delivery runners`}
-          </span>
+          <div className="text-xl font-black text-slate-900">
+            ₹{(ledger?.total_customer_collected || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          </div>
+          <div className="text-[10px] text-slate-400 mt-1">
+            Across {ledger?.total_delivered_orders || 0} delivered orders
+          </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-            {t.vendorSettlementsDue}
-          </span>
-          <div className="text-2xl font-black text-slate-900">
-            ₹{(ledger?.vendor_payouts_due || 0).toLocaleString('en-IN')}
+        {/* Card 2: Vendor Net Payable */}
+        <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-extrabold text-emerald-700 uppercase tracking-wider">
+              Vendor Net Payable
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <Store className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[11px] text-slate-500 font-semibold mt-1 block">
-            {lang === 'hi'
-              ? 'बिक्री मूल्य घटाव प्लेटफॉर्म कमीशन (शुद्ध देय)'
-              : 'Net payout (Order Value minus Platform Commission)'}
-          </span>
+          <div className="text-xl font-black text-emerald-700">
+            ₹{(ledger?.total_vendor_payable || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          </div>
+          <div className="text-[10px] text-slate-500 mt-1 flex justify-between font-medium">
+            <span>Gross: ₹{(ledger?.vendor_gross_payable ?? ledger?.total_vendor_payable ?? 0).toLocaleString('en-IN')}</span>
+            <span className="text-amber-700 font-bold">Due: ₹{(ledger?.total_vendor_unpaid || 0).toLocaleString('en-IN')}</span>
+          </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-            {t.runnerFeesDue}
-          </span>
-          <div className="text-2xl font-black text-slate-900">
-            ₹{(ledger?.runner_payouts_due || 0).toLocaleString('en-IN')}
+        {/* Card 3: Runner Payable (80% Delivery Split) */}
+        <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-extrabold text-blue-700 uppercase tracking-wider">
+              Runner Payable (80%)
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
+              <Bike className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[11px] text-slate-500 font-semibold mt-1 block">
-            {lang === 'hi' ? 'पूर्ण की गई ग्रामीण डिलीवरी पर आधारित' : 'Based on completed rural deliveries'}
-          </span>
+          <div className="text-xl font-black text-blue-700">
+            ₹{(ledger?.total_runner_payable || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          </div>
+          <div className="text-[10px] text-slate-500 mt-1 flex justify-between font-medium">
+            <span>Paid: ₹{(ledger?.total_runner_paid || 0).toLocaleString('en-IN')}</span>
+            <span className="text-amber-700 font-bold">Due: ₹{(ledger?.total_runner_unpaid || 0).toLocaleString('en-IN')}</span>
+          </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-            {t.platformFeesCollected}
-          </span>
-          <div className="text-2xl font-black text-emerald-700">
-            ₹{(ledger?.platform_fee_collected || 0).toLocaleString('en-IN')}
+        {/* Card 4: Net Platform Profit */}
+        <div className="bg-gradient-to-br from-purple-50 to-indigo-50/60 p-4.5 rounded-2xl border border-purple-200 shadow-xs">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-extrabold text-purple-900 uppercase tracking-wider">
+              Net Platform Profit
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-purple-600 text-white flex items-center justify-center">
+              <IndianRupee className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <span className="text-[11px] text-emerald-600 font-semibold mt-1 block">
-            {ledger?.total_delivered_orders || 0} {lang === 'hi' ? 'ऑर्डर डिलीवर हुए' : 'orders delivered'}
-          </span>
+          <div className="text-xl font-black text-purple-900">
+            ₹{(ledger?.net_platform_profit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          </div>
+          <div className="text-[10px] text-purple-700 font-medium mt-1">
+            Markups + 20% Delivery + ₹3 Fees
+          </div>
+        </div>
+
+        {/* Card 5: Undeposited COD Cash */}
+        <div className="bg-white p-4.5 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wider">
+              Undeposited COD Cash
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
+              <Wallet className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div className="text-xl font-black text-amber-700">
+            ₹{totalCodHeld.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          </div>
+          <div className="text-[10px] text-amber-700 font-semibold mt-1">
+            Liability across {codItems.filter((c) => c.cash_held_inr > 0).length} runner(s)
+          </div>
         </div>
       </div>
 
-      {/* SECTION 1: COD Reconciliation */}
+      {/* Clear Revenue Audit Breakdown */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4.5 shadow-xs space-y-3">
+        <h4 className="text-[11px] font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+          <span>Platform Revenue & Razorpay Gateway Fee Accounting</span>
+        </h4>
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+          <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+            <span className="text-[10px] font-bold text-slate-500 block">1. Item Markup Margins</span>
+            <span className="text-base font-black text-slate-900">
+              ₹{(ledger?.item_margins_total || 0).toFixed(2)}
+            </span>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              ₹2 (packaged below MRP) & ₹4 (loose items). Kept separate from deductions.
+            </p>
+          </div>
+          <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+            <span className="text-[10px] font-bold text-slate-500 block">2. Platform Delivery Share (20%)</span>
+            <span className="text-base font-black text-slate-900">
+              ₹{(ledger?.platform_delivery_share_total || 0).toFixed(2)}
+            </span>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              Exact 20% platform cut; Runner 80% share has ₹0 gateway deduction.
+            </p>
+          </div>
+          <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+            <span className="text-[10px] font-bold text-slate-500 block">3. Checkout Platform Fees</span>
+            <span className="text-base font-black text-slate-900">
+              ₹{(ledger?.platform_checkout_fee_total ?? ledger?.platform_fee_collected ?? 0).toFixed(2)}
+            </span>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              Fixed ₹3.00 customer checkout fee per delivered order.
+            </p>
+          </div>
+          <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200">
+            <span className="text-[10px] font-bold text-amber-800 block">4. Vendor Online Deductions (2% + 18% GST)</span>
+            <span className="text-base font-black text-amber-900">
+              ₹{(ledger?.total_vendor_deductions || 0).toFixed(2)}
+            </span>
+            <p className="text-[10px] text-amber-800 mt-0.5">
+              2%: ₹{(ledger?.vendor_processing_deduction_total || 0).toFixed(2)} + GST: ₹{(ledger?.vendor_processing_gst_total || 0).toFixed(2)} (Online only)
+            </p>
+          </div>
+          <div className="p-3 bg-rose-50/70 rounded-xl border border-rose-200">
+            <span className="text-[10px] font-bold text-rose-800 block">5. Actual Razorpay Fees (Total Order)</span>
+            <span className="text-base font-black text-rose-900">
+              ₹{(ledger?.razorpay_actual_gateway_fee_total || 0).toFixed(2)}
+            </span>
+            <p className="text-[10px] text-rose-800 mt-0.5">
+              Incl. Razorpay GST ₹{(ledger?.razorpay_actual_gateway_tax_total || 0).toFixed(2)}. Charged on full payment; separate from Vendor 2%.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs Navigation Bar */}
+      <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-2xl w-full sm:w-fit max-w-full overflow-x-auto whitespace-nowrap text-xs font-bold">
+        <button
+          onClick={() => setActiveTab('vendors')}
+          className={`px-4 py-2 rounded-xl transition flex items-center space-x-1.5 ${
+            activeTab === 'vendors'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Store className="w-3.5 h-3.5 text-emerald-600" />
+          <span>Kirana Vendors ({ledger?.vendor_settlements?.length || 0})</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('runners')}
+          className={`px-4 py-2 rounded-xl transition flex items-center space-x-1.5 ${
+            activeTab === 'runners'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Bike className="w-3.5 h-3.5 text-blue-600" />
+          <span>Delivery Runners ({ledger?.runner_settlements?.length || 0})</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('cod')}
+          className={`px-4 py-2 rounded-xl transition flex items-center space-x-1.5 ${
+            activeTab === 'cod'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Wallet className="w-3.5 h-3.5 text-amber-600" />
+          <span>COD Cash In Hand ({codItems.length})</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('history')}
+          className={`px-4 py-2 rounded-xl transition flex items-center space-x-1.5 ${
+            activeTab === 'history'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <History className="w-3.5 h-3.5 text-purple-600" />
+          <span>Payout History Ledger</span>
+        </button>
+      </div>
+
+      {/* TAB 1: Kirana Vendor Settlements */}
+      {activeTab === 'vendors' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                Kirana Merchant Settlements (100% Product Price Pass-Through)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                GaonBazaar charges 0% commission to village shopkeepers. Manual external disbursements tracked here.
+              </p>
+            </div>
+            <button
+              onClick={onDownloadVendorCsv}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center space-x-1.5 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Unpaid Vendors CSV</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="px-5 py-3">Store Name</th>
+                  <th className="px-5 py-3">Bank / UPI Account</th>
+                  <th className="px-5 py-3">Delivered Orders</th>
+                  <th className="px-5 py-3">Gross Price (₹)</th>
+                  <th className="px-5 py-3">Online 2% Fee</th>
+                  <th className="px-5 py-3">18% GST</th>
+                  <th className="px-5 py-3">Net Eligible (₹)</th>
+                  <th className="px-5 py-3">Total Paid (₹)</th>
+                  <th className="px-5 py-3">Unpaid Balance (₹)</th>
+                  <th className="px-5 py-3">Payout Status</th>
+                  <th className="px-5 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                {(ledger?.vendor_settlements || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="px-5 py-10 text-center text-slate-400">
+                      No delivered vendor orders recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  (ledger?.vendor_settlements || []).map((v) => {
+                    const gross = v.gross_sales ?? v.total_eligible_earnings ?? v.total_payout;
+                    const ded = v.online_processing_deduction ?? 0;
+                    const gst = v.online_processing_gst ?? 0;
+                    const eligible = v.total_eligible_earnings ?? v.total_payout;
+                    const paid = v.total_paid ?? 0;
+                    const unpaid = v.unpaid_balance ?? v.total_payout;
+                    const status = v.payout_status || (unpaid === 0 && paid > 0 ? 'FULLY_PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
+
+                    return (
+                      <tr key={v.store_id} className="hover:bg-slate-50/80 transition">
+                        <td className="px-5 py-4">
+                          <div className="font-bold text-slate-900">{v.store_name}</div>
+                          <div className="text-[10px] font-mono text-slate-400">ID: {v.store_id.slice(0, 8)}</div>
+                        </td>
+                        <td className="px-5 py-4 font-mono text-[11px] text-slate-600">
+                          {v.bank_account && v.bank_account !== 'NOT_CONFIGURED' ? (
+                            <div>
+                              <span className="font-bold">{v.bank_account}</span>
+                              <div className="text-[10px] text-slate-400">IFSC: {v.ifsc || 'N/A'}</div>
+                            </div>
+                          ) : v.upi_id && v.upi_id !== 'NOT_CONFIGURED' ? (
+                            <span className="text-emerald-700 font-bold">{v.upi_id}</span>
+                          ) : (
+                            <span className="text-slate-400 italic">Not Configured</span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4">
+                          <span className="font-bold text-slate-900">{v.order_count}</span>
+                          <span className="text-[10px] text-slate-400 block">
+                            (COD: {v.cod_orders_count ?? 0} | Online: {v.upi_orders_count ?? 0})
+                          </span>
+                        </td>
+                        <td className="px-5 py-4 font-semibold text-slate-700">
+                          ₹{gross.toFixed(2)}
+                        </td>
+                        <td className="px-5 py-4 font-semibold text-amber-800">
+                          {ded > 0 ? `-₹${ded.toFixed(2)}` : '₹0.00'}
+                        </td>
+                        <td className="px-5 py-4 font-semibold text-amber-800">
+                          {gst > 0 ? `-₹${gst.toFixed(2)}` : '₹0.00'}
+                        </td>
+                        <td className="px-5 py-4 font-bold text-slate-900">
+                          ₹{eligible.toFixed(2)}
+                        </td>
+                        <td className="px-5 py-4 font-bold text-emerald-700">
+                          ₹{paid.toFixed(2)}
+                        </td>
+                        <td className="px-5 py-4 font-black text-base text-amber-700">
+                          ₹{unpaid.toFixed(2)}
+                        </td>
+                        <td className="px-5 py-4">
+                          {status === 'FULLY_PAID' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                              FULLY PAID
+                            </span>
+                          ) : status === 'PARTIALLY_PAID' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+                              <Clock className="w-3 h-3 text-amber-600" />
+                              PARTIAL
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-800 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200">
+                              <BadgeAlert className="w-3 h-3 text-rose-600" />
+                              UNPAID
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4 text-right">
+                          <button
+                            onClick={() => handleOpenPayoutModal('vendor', v.store_id, v.store_name, unpaid)}
+                            disabled={unpaid <= 0}
+                            className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-xs transition disabled:opacity-40 disabled:hover:bg-emerald-600"
+                          >
+                            {unpaid <= 0 ? 'All Settled' : 'Record Payout'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: Runner Delivery Settlements */}
+      {activeTab === 'runners' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                Runner Delivery Earnings (80% Distance-Based Delivery Share)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Runners receive exact 80% delivery fee share for verified OTP handovers.
+              </p>
+            </div>
+            <button
+              onClick={onDownloadRunnerCsv}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center space-x-1.5 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Unpaid Runners CSV</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="px-5 py-3">Runner Partner</th>
+                  <th className="px-5 py-3">Bank / UPI Account</th>
+                  <th className="px-5 py-3">Completed Deliveries</th>
+                  <th className="px-5 py-3">Total Eligible (₹)</th>
+                  <th className="px-5 py-3">Total Paid (₹)</th>
+                  <th className="px-5 py-3">Unpaid Balance (₹)</th>
+                  <th className="px-5 py-3">Payout Status</th>
+                  <th className="px-5 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                {(ledger?.runner_settlements || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-5 py-10 text-center text-slate-400">
+                      No delivered runner orders recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  (ledger?.runner_settlements || []).map((r) => {
+                    const rName = r.runner_name || `Runner #${r.runner_id.slice(0, 8)}`;
+                    const eligible = r.total_eligible_earnings ?? r.delivery_fees ?? r.total_payout;
+                    const paid = r.total_paid ?? 0;
+                    const unpaid = r.unpaid_balance ?? r.total_payout;
+                    const status = r.payout_status || (unpaid === 0 && paid > 0 ? 'FULLY_PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
+
+                    return (
+                      <tr key={r.runner_id} className="hover:bg-slate-50/80 transition">
+                        <td className="px-5 py-4">
+                          <div className="font-bold text-slate-900">{rName}</div>
+                          <div className="text-[10px] font-mono text-slate-400">ID: {r.runner_id.slice(0, 8)}</div>
+                        </td>
+                        <td className="px-5 py-4 font-mono text-[11px] text-slate-600">
+                          {r.bank_account && r.bank_account !== 'NOT_CONFIGURED' ? (
+                            <div>
+                              <span className="font-bold">{r.bank_account}</span>
+                              <div className="text-[10px] text-slate-400">IFSC: {r.ifsc || 'N/A'}</div>
+                            </div>
+                          ) : r.upi_id && r.upi_id !== 'NOT_CONFIGURED' ? (
+                            <span className="text-blue-700 font-bold">{r.upi_id}</span>
+                          ) : (
+                            <span className="text-slate-400 italic">Not Configured</span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4">
+                          <span className="font-bold text-slate-900">{r.order_count}</span>
+                          <span className="text-[10px] text-slate-400 block">
+                            (COD: {r.cod_deliveries_count ?? 0} | UPI: {r.upi_deliveries_count ?? 0})
+                          </span>
+                        </td>
+                        <td className="px-5 py-4 font-bold text-slate-900">
+                          ₹{eligible.toFixed(2)}
+                        </td>
+                        <td className="px-5 py-4 font-bold text-blue-700">
+                          ₹{paid.toFixed(2)}
+                        </td>
+                        <td className="px-5 py-4 font-black text-base text-amber-700">
+                          ₹{unpaid.toFixed(2)}
+                        </td>
+                        <td className="px-5 py-4">
+                          {status === 'FULLY_PAID' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                              FULLY PAID
+                            </span>
+                          ) : status === 'PARTIALLY_PAID' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+                              <Clock className="w-3 h-3 text-amber-600" />
+                              PARTIAL
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-800 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200">
+                              <BadgeAlert className="w-3 h-3 text-rose-600" />
+                              UNPAID
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4 text-right">
+                          <button
+                            onClick={() => handleOpenPayoutModal('runner', r.runner_id, rName, unpaid)}
+                            disabled={unpaid <= 0}
+                            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs shadow-xs transition disabled:opacity-40 disabled:hover:bg-blue-600"
+                          >
+                            {unpaid <= 0 ? 'All Settled' : 'Record Payout'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: COD Cash Reconciliation */}
       {activeTab === 'cod' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <div>
               <h3 className="text-sm font-extrabold text-slate-900">
-                {lang === 'hi'
-                  ? 'रनर सीओडी नकद समाधान (हब वापसी बहीखाता)'
-                  : 'Runner COD Cash In Hand (Base Return Reconciliation)'}
+                Runner COD Cash In Hand (Base Return Reconciliation)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                {lang === 'hi'
-                  ? 'जब रनर शिफ्ट पूरी करके लौटते हैं, हब प्रबंधक सटीक नकद दर्ज करते हैं।'
-                  : 'Track and reconcile cash held by each specific runner when returning to hub.'}
+                Track exact cash collected from customers, cash deposited at hub, and remaining liability.
               </p>
             </div>
           </div>
@@ -202,26 +763,26 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200">
                 <tr>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'डिलीवरी रनर' : 'Runner Partner'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'फ़ोन' : 'Phone'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'डिलीवर सीओडी ऑर्डर' : 'Delivered COD Orders'}</th>
-                  <th className="px-6 py-3">{t.exactCashHeld}</th>
-                  <th className="px-6 py-3">{t.status}</th>
-                  <th className="px-6 py-3 text-right">{t.actions}</th>
+                  <th className="px-6 py-3">Runner Partner</th>
+                  <th className="px-6 py-3">Phone</th>
+                  <th className="px-6 py-3">Delivered COD Orders</th>
+                  <th className="px-6 py-3">Cash Collected</th>
+                  <th className="px-6 py-3">Cash Remitted to Hub</th>
+                  <th className="px-6 py-3">Remaining Liability</th>
+                  <th className="px-6 py-3">Status</th>
+                  <th className="px-6 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                 {codItems.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
+                    <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
                       <CheckCircle className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-60" />
-                      {lang === 'hi'
-                        ? 'सभी रनर सीओडी नकद स्थानीय हब बहीखाते में जमा हो चुका है।'
-                        : 'All runner COD cash has been received & deposited to local hub ledger.'}
+                      All runner COD cash has been received & deposited to local hub ledger.
                     </td>
                   </tr>
                 ) : (
-                  codItems.map((item) => (
+                  codItems.map((item: any) => (
                     <tr key={item.runner_id} className="hover:bg-slate-50/80 transition">
                       <td className="px-6 py-4">
                         <div className="font-bold text-slate-900">{item.runner_name}</div>
@@ -232,26 +793,39 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                       <td className="px-6 py-4 text-slate-800 font-semibold">{item.phone}</td>
                       <td className="px-6 py-4">
                         <span className="font-bold text-slate-900">
-                          {item.undeposited_orders_count}
+                          {item.delivered_cod_orders_count ?? item.undeposited_orders_count}
                         </span>{' '}
-                        <span className="text-[11px] text-slate-400">{lang === 'hi' ? 'ऑर्डर' : 'orders'}</span>
+                        <span className="text-[11px] text-slate-400">orders</span>
+                      </td>
+                      <td className="px-6 py-4 font-bold text-slate-900">
+                        ₹{(item.total_cash_collected ?? item.cash_held_inr).toFixed(2)}
+                      </td>
+                      <td className="px-6 py-4 font-bold text-emerald-700">
+                        ₹{(item.cash_remitted_inr ?? 0).toFixed(2)}
                       </td>
                       <td className="px-6 py-4">
                         <span className="text-sm font-black text-amber-700">
-                          ₹{item.cash_held_inr.toLocaleString('en-IN')}
+                          ₹{item.cash_held_inr.toFixed(2)}
                         </span>
                       </td>
                       <td className="px-6 py-4">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                          {lang === 'hi' ? 'नकद धारित' : 'Holding Cash'}
-                        </span>
+                        {item.cash_held_inr > 0 ? (
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                            HOLDING CASH
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            CLEAR
+                          </span>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-right">
                         <button
                           onClick={() => handleOpenDepositModal(item)}
-                          className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-xs transition"
+                          disabled={item.cash_held_inr <= 0}
+                          className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-xs transition disabled:opacity-40"
                         >
-                          {t.receivedAndDeposited}
+                          Record Deposit
                         </button>
                       </td>
                     </tr>
@@ -263,29 +837,25 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
         </div>
       )}
 
-      {/* SECTION 2: Vendor Payouts & Batch CSV Export */}
-      {activeTab === 'vendors' && (
+      {/* TAB 4: Authoritative Payout History Ledger */}
+      {activeTab === 'history' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                {lang === 'hi'
-                  ? 'विक्रेता निपटान सारांश (साप्ताहिक बैंक भुगतान बहीखाता)'
-                  : 'Vendor Weekly Settlement Summary (Weekly Bank Payout Ledger)'}
+              <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                <History className="w-4 h-4 text-purple-600" />
+                <span>Authoritative Manual Disbursement Ledger</span>
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                {lang === 'hi'
-                  ? 'कॉर्पोरेट नेट बैंकिंग (NEFT/RTGS) के लिए थोक बैच फ़ाइल।'
-                  : 'Corporate batch file formatted for direct upload to corporate net banking (NEFT/RTGS).'}
+                Every external manual payment executed and recorded in the database.
               </p>
             </div>
-
             <button
-              onClick={onDownloadVendorCsv}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-sm flex items-center space-x-2 transition"
+              onClick={fetchHistory}
+              disabled={isLoadingHistory}
+              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-xs transition"
             >
-              <Download className="w-4 h-4" />
-              <span>{t.exportVendorCsv}</span>
+              {isLoadingHistory ? 'Refreshing...' : 'Refresh History'}
             </button>
           </div>
 
@@ -293,99 +863,306 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200">
                 <tr>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'दुकान का नाम' : 'Store Name'}</th>
-                  <th className="px-6 py-3">{t.grossSales}</th>
-                  <th className="px-6 py-3">{t.platformCommission}</th>
-                  <th className="px-6 py-3">{t.netPayoutDue}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'पूर्ण ऑर्डर' : 'Delivered Orders'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'लाभार्थी बैंक खाता' : 'Beneficiary A/C'}</th>
+                  <th className="px-6 py-3">Payment Date</th>
+                  <th className="px-6 py-3">Beneficiary</th>
+                  <th className="px-6 py-3">Role</th>
+                  <th className="px-6 py-3">Amount Paid</th>
+                  <th className="px-6 py-3">Method</th>
+                  <th className="px-6 py-3">UTR / Bank Reference</th>
+                  <th className="px-6 py-3">Authorized By</th>
+                  <th className="px-6 py-3">Notes</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                {(ledger?.vendor_settlements || []).map((v) => (
-                  <tr key={v.store_id} className="hover:bg-slate-50/80 transition">
-                    <td className="px-6 py-4 font-bold text-slate-900">{v.store_name}</td>
-                    <td className="px-6 py-4 text-slate-700">₹{(v.gross_sales || v.total_payout).toFixed(2)}</td>
-                    <td className="px-6 py-4 text-slate-500">₹{(v.platform_commission || 0).toFixed(2)}</td>
-                    <td className="px-6 py-4 font-black text-emerald-700">₹{v.total_payout.toFixed(2)}</td>
-                    <td className="px-6 py-4">{v.order_count} {lang === 'hi' ? 'ऑर्डर' : 'orders'}</td>
-                    <td className="px-6 py-4 font-mono text-[11px] text-slate-500">
-                      {v.bank_account || '918237465019'} ({v.ifsc || 'SBIN0001234'})
+                {isLoadingHistory ? (
+                  <tr>
+                    <td colSpan={8} className="px-6 py-10 text-center text-slate-400">
+                      Loading authoritative payout ledger...
                     </td>
                   </tr>
-                ))}
+                ) : payoutHistory.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-6 py-10 text-center text-slate-400">
+                      No manual payouts recorded in ledger yet.
+                    </td>
+                  </tr>
+                ) : (
+                  payoutHistory.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/80 transition">
+                      <td className="px-6 py-4 font-mono text-[11px] text-slate-600">
+                        {item.payment_date ? item.payment_date.slice(0, 10) : 'N/A'}
+                      </td>
+                      <td className="px-6 py-4 font-bold text-slate-900">
+                        {item.recipient_name}
+                      </td>
+                      <td className="px-6 py-4">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            item.partner_type === 'vendor'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-blue-50 text-blue-800 border border-blue-200'
+                          }`}
+                        >
+                          {item.partner_type}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 font-black text-slate-900">
+                        ₹{item.amount.toFixed(2)}
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                          {item.payment_method}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 font-mono text-xs font-bold text-slate-800">
+                        {item.transaction_reference}
+                      </td>
+                      <td className="px-6 py-4 text-slate-600 text-[11px]">
+                        {item.admin_name || 'Super Admin'}
+                      </td>
+                      <td className="px-6 py-4 text-slate-500 text-[11px] max-w-xs truncate">
+                        {item.notes || '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
-      {/* SECTION 3: Runner Payouts & Batch CSV Export */}
-      {activeTab === 'runners' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                {lang === 'hi'
-                  ? 'रनर डिलीवरी शुल्क एवं शिफ्ट प्रोत्साहन'
-                  : 'Runner Delivery Fees & Shift Bonuses'}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {lang === 'hi'
-                  ? 'कॉर्पोरेट बैंक खातों में सीधे अपलोड के लिए थोक भुगतान फ़ाइल।'
-                  : 'Bulk payout file for direct upload to corporate bank accounts (NEFT/RTGS).'}
-              </p>
+      {/* RECORD MANUAL PAYOUT MODAL */}
+      {showPayoutModal && (
+        <div className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center space-x-2 text-emerald-700">
+                <PlusCircle className="w-5 h-5 text-emerald-600" />
+                <h4 className="text-base font-extrabold text-slate-900">
+                  Record External Manual Payout
+                </h4>
+              </div>
+              <button
+                onClick={() => setShowPayoutModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            <button
-              onClick={onDownloadRunnerCsv}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-sm flex items-center space-x-2 transition"
-            >
-              <Download className="w-4 h-4" />
-              <span>{t.exportRunnerCsv}</span>
-            </button>
-          </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Record an external payout completed via your bank, UPI app, or cash.
+              This writes an authoritative audit entry to the persistent ledger without auto-debiting bank funds.
+            </p>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200">
-                <tr>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'डिलीवरी रनर' : 'Runner Partner'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'पूर्ण डिलीवरी' : 'Completed Deliveries'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'अर्जित डिलीवरी शुल्क' : 'Delivery Fees Earned'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'कुल देय राशि' : 'Total Payout Due'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'लाभार्थी खाता' : 'Beneficiary Account'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                {(ledger?.runner_settlements || []).map((r) => (
-                  <tr key={r.runner_id} className="hover:bg-slate-50/80 transition">
-                    <td className="px-6 py-4 font-bold text-slate-900">
-                      {r.runner_name || `Runner #${r.runner_id.slice(0, 8)}`}
-                    </td>
-                    <td className="px-6 py-4">{r.order_count} {lang === 'hi' ? 'डिलीवरी' : 'deliveries'}</td>
-                    <td className="px-6 py-4 text-slate-700">₹{(r.delivery_fees || r.total_payout).toFixed(2)}</td>
-                    <td className="px-6 py-4 font-black text-emerald-700">₹{r.total_payout.toFixed(2)}</td>
-                    <td className="px-6 py-4 font-mono text-[11px] text-slate-500">
-                      {r.bank_account || '919876543210'} ({r.ifsc || 'PUNB0004321'})
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {payoutSuccess && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{payoutSuccess}</span>
+              </div>
+            )}
+
+            {payoutError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{payoutError}</span>
+              </div>
+            )}
+
+            <div className="space-y-3.5 text-xs">
+              {/* Partner Type Toggle */}
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                  Partner Type
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handlePartnerTypeToggle('vendor')}
+                    className={`py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${
+                      payoutPartnerType === 'vendor'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Store className="w-3.5 h-3.5" />
+                    <span>Kirana Vendor</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handlePartnerTypeToggle('runner')}
+                    className={`py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${
+                      payoutPartnerType === 'runner'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Bike className="w-3.5 h-3.5" />
+                    <span>Delivery Runner</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Recipient Dropdown */}
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                  Recipient Beneficiary *
+                </label>
+                <select
+                  value={payoutPartnerId}
+                  onChange={(e) => handlePartnerSelectChange(e.target.value)}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none font-medium text-xs text-slate-900"
+                >
+                  {payoutPartnerType === 'vendor'
+                    ? (ledger?.vendor_settlements || []).map((v) => (
+                        <option key={v.store_id} value={v.store_id}>
+                          {v.store_name} — Unpaid Due: ₹{(v.unpaid_balance ?? v.total_payout).toFixed(2)}
+                        </option>
+                      ))
+                    : (ledger?.runner_settlements || []).map((r) => (
+                        <option key={r.runner_id} value={r.runner_id}>
+                          {r.runner_name || r.runner_id} — Unpaid Due: ₹{(r.unpaid_balance ?? r.total_payout).toFixed(2)}
+                        </option>
+                      ))}
+                </select>
+              </div>
+
+              {/* Outstanding Unpaid Balance Banner */}
+              <div className="bg-amber-50 border border-amber-200 p-2.5 rounded-xl flex items-center justify-between text-xs">
+                <span className="text-amber-800 font-semibold">Remaining Unpaid Balance:</span>
+                <span className="text-base font-black text-amber-900">₹{payoutMaxAmount.toFixed(2)}</span>
+              </div>
+
+              {/* Amount Input with Quick-Fill buttons */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500">
+                    Payout Amount (₹) *
+                  </label>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setPayoutAmount((payoutMaxAmount * 0.5).toFixed(2))}
+                      className="text-[10px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded"
+                    >
+                      50%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayoutAmount(payoutMaxAmount.toFixed(2))}
+                      className="text-[10px] bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-bold px-1.5 py-0.5 rounded"
+                    >
+                      Full Balance
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  max={payoutMaxAmount}
+                  value={payoutAmount}
+                  onChange={(e) => setPayoutAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none font-black text-emerald-700 text-base"
+                />
+              </div>
+
+              {/* Payment Method Selector */}
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                  Disbursement Method *
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['UPI', 'BANK_TRANSFER', 'CASH'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setPayoutMethod(m)}
+                      className={`py-1.5 px-2 rounded-xl text-xs font-bold transition text-center ${
+                        payoutMethod === m
+                          ? 'bg-slate-900 text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {m === 'BANK_TRANSFER' ? 'NEFT / IMPS' : m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Transaction Reference / UTR */}
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                  Transaction Reference / UTR / Cash Receipt # *
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. UTR123456789012 or CHQ-0012"
+                  value={payoutReference}
+                  onChange={(e) => setPayoutReference(e.target.value)}
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl outline-none font-mono text-xs uppercase"
+                />
+              </div>
+
+              {/* Payment Date & Notes */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                    Disbursement Date
+                  </label>
+                  <input
+                    type="date"
+                    value={payoutDate}
+                    onChange={(e) => setPayoutDate(e.target.value)}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl outline-none text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                    Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Weekly batch, etc."
+                    value={payoutNotes}
+                    onChange={(e) => setPayoutNotes(e.target.value)}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl outline-none text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 flex items-center justify-end space-x-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowPayoutModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmManualPayout}
+                disabled={isSubmittingPayout || payoutMaxAmount <= 0}
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl shadow-md transition disabled:opacity-50"
+              >
+                {isSubmittingPayout ? 'Recording...' : 'Record Payment in Ledger'}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* COD Deposit Confirmation Modal */}
       {selectedCodRunner && (
-        <div className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center space-x-2">
                 <Receipt className="w-5 h-5 text-emerald-600" />
                 <h4 className="text-sm font-extrabold text-slate-900">
-                  {lang === 'hi' ? 'हब नकद जमा समाधान' : 'Record Base Cash Deposit'}
+                  {lang === 'hi' ? 'हब नकद जमा समाधान' : 'Record Hub COD Cash Deposit'}
                 </h4>
               </div>
               <button
@@ -427,7 +1204,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                   type="text"
                   value={receiptRefInput}
                   onChange={(e) => setReceiptRefInput(e.target.value)}
-                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl outline-none font-mono text-xs"
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl outline-none font-mono text-xs uppercase"
                 />
               </div>
 

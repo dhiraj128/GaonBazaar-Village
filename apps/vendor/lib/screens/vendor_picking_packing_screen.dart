@@ -22,7 +22,10 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
   @override
   void initState() {
     super.initState();
-    _pickedItems = {for (var item in widget.order.items) item.id: widget.order.status != 'PLACED' && widget.order.status != 'ACCEPTED'};
+    _pickedItems = {
+      for (var item in widget.order.items)
+        item.id: !['PLACED', 'CONFIRMED', 'ACCEPTED'].contains(widget.order.status)
+    };
     _outOfStockItems = {for (var item in widget.order.items) item.id: false};
   }
 
@@ -73,7 +76,7 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
     final isHi = loc.isHindi;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final canPack = widget.order.status == 'ACCEPTED' || widget.order.status == 'PLACED';
+    final canPack = ['PLACED', 'CONFIRMED', 'ACCEPTED'].contains(widget.order.status);
     final isPacked = widget.order.status == 'PACKED' || widget.order.status == 'RUNNER_ASSIGNED';
 
     return Scaffold(

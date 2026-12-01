@@ -87,16 +87,35 @@ class ProductDetailsScreen extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: GBColors.success.withOpacity(0.1),
+                          color: (product.inStock && product.stockQuantity > 0
+                                  ? GBColors.success
+                                  : GBColors.error)
+                              .withOpacity(0.1),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.check_circle, size: 12, color: GBColors.success),
+                            Icon(
+                              product.inStock && product.stockQuantity > 0
+                                  ? Icons.check_circle
+                                  : Icons.remove_circle_outline,
+                              size: 12,
+                              color: product.inStock && product.stockQuantity > 0
+                                  ? GBColors.success
+                                  : GBColors.error,
+                            ),
                             const SizedBox(width: 4),
                             Text(
-                              loc.isHindi ? 'उपलब्ध है' : 'In Stock',
-                              style: const TextStyle(color: GBColors.success, fontSize: 11, fontWeight: FontWeight.w700),
+                              product.inStock && product.stockQuantity > 0
+                                  ? (loc.isHindi ? 'उपलब्ध (${product.stockQuantity})' : 'In Stock (${product.stockQuantity})')
+                                  : (loc.isHindi ? 'स्टॉक समाप्त' : 'Out of Stock'),
+                              style: TextStyle(
+                                color: product.inStock && product.stockQuantity > 0
+                                    ? GBColors.success
+                                    : GBColors.error,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ],
                         ),

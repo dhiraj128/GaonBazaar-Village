@@ -6252,145 +6252,32 @@ function createProductCardElement(p) {
     var upiPollCount = 0;
 
     function openUpiVerificationModal(orderId, amount, appChoice) {
-      activeUpiOrderId = orderId;
-      activeUpiAmount = amount;
-      upiPollCount = 0;
-
-      const payeeVpa = "gaonbazaar@icici";
-      const payeeName = "Apna GaonBazaar";
-      const note = "Apna GaonBazaar Order #" + orderId.slice(-6);
-      const formattedAmount = amount.toFixed(2);
-
-      // Base standard NPCI UPI Intent URI
-      activeUpiDeepLink = "upi://pay?pa=" + payeeVpa +
-        "&pn=" + encodeURIComponent(payeeName) +
-        "&tr=" + orderId +
-        "&am=" + formattedAmount +
-        "&cu=INR&tn=" + encodeURIComponent(note);
-
-      // App-specific URI schemes
-      if (appChoice === 'gpay') {
-        activeUpiAppScheme = "tez://upi/pay?pa=" + payeeVpa + "&pn=" + encodeURIComponent(payeeName) + "&tr=" + orderId + "&am=" + formattedAmount + "&cu=INR&tn=" + encodeURIComponent(note);
-      } else if (appChoice === 'phonepe') {
-        activeUpiAppScheme = "phonepe://pay?pa=" + payeeVpa + "&pn=" + encodeURIComponent(payeeName) + "&tr=" + orderId + "&am=" + formattedAmount + "&cu=INR&tn=" + encodeURIComponent(note);
-      } else if (appChoice === 'paytm') {
-        activeUpiAppScheme = "paytmmp://pay?pa=" + payeeVpa + "&pn=" + encodeURIComponent(payeeName) + "&tr=" + orderId + "&am=" + formattedAmount + "&cu=INR&tn=" + encodeURIComponent(note);
-      } else {
-        activeUpiAppScheme = activeUpiDeepLink;
-      }
-
-      // Populate UI fields
-      const amtEl = document.getElementById('upi-modal-amount');
-      if (amtEl) amtEl.innerText = "₹" + formattedAmount;
-
-      const vpaEl = document.getElementById('upi-modal-vpa');
-      if (vpaEl) vpaEl.innerText = payeeVpa;
-
-      const appLabel = document.getElementById('btn-upi-app-name-label');
-      if (appLabel) {
-        const appNames = { gpay: 'Google Pay', phonepe: 'PhonePe', paytm: 'Paytm', bhim: 'BHIM UPI' };
-        appLabel.innerText = "Open " + (appNames[appChoice] || 'UPI App') + " to Pay";
-      }
-
-      // Render Dynamic QR Code SVG
-      renderUpiQrCode(activeUpiDeepLink);
-
-      // Show Modal
-      const modal = document.getElementById('modal-upi-verification');
-      if (modal) {
-        modal.classList.remove('hidden');
-        modal.classList.add('flex');
-      }
-
-      // Start auto-poll every 3 seconds (up to 120 seconds)
-      clearInterval(upiStatusPollInterval);
-      const pollTimerEl = document.getElementById('upi-poll-timer');
-      if (pollTimerEl) pollTimerEl.innerText = "Polling bank status...";
-
-      upiStatusPollInterval = setInterval(async () => {
-        upiPollCount++;
-        if (upiPollCount > 40) {
-          clearInterval(upiStatusPollInterval);
-          if (pollTimerEl) pollTimerEl.innerText = "Please enter 12-digit UTR above";
-          return;
-        }
-
-        try {
-          const res = await apiRequest('/api/v1/payments/upi-status/' + activeUpiOrderId, 'GET');
-          if (res && res.payment_status === 'PAID') {
-            handleUpiPaymentConfirmed(res.transaction_id || 'UPI_CONFIRMED');
-          }
-        } catch (pollErr) {
-          // Silent polling retry
-        }
-      }, 3000);
-
-      // Trigger Intent Deep Link on mobile browsers
-      const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-      if (isMobileDevice) {
-        try {
-          window.location.href = activeUpiAppScheme || activeUpiDeepLink;
-        } catch (e) {
-          try { window.location.href = activeUpiDeepLink; } catch (err) {}
-        }
-      }
-
-      safeCreateIcons();
+      toastError(currentLang === 'hi'
+        ? "कृपया सुरक्षित भुगतान के लिए आधिकारिक Razorpay UPI विंडो का उपयोग करें।"
+        : "Please complete online payment securely through the official Razorpay UPI window or choose COD.");
     }
     window.openUpiVerificationModal = openUpiVerificationModal;
 
     function renderUpiQrCode(qrData) {
       const container = document.getElementById('upi-dynamic-qr');
-      if (!container) return;
-      const encoded = encodeURIComponent(qrData);
-      container.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encoded}" alt="UPI QR Code" class="w-full h-full object-contain rounded-lg shadow-2xs" onerror="this.parentElement.innerHTML='<div class=\'text-center text-xs text-slate-500 font-mono\'>Scan UPI:<br><b>gaonbazaar@icici</b></div>'">`;
+      if (container) container.innerHTML = '';
     }
 
     function openUpiIntentApp() {
-      try {
-        window.location.href = activeUpiAppScheme || activeUpiDeepLink;
-      } catch (e) {
-        try { window.location.href = activeUpiDeepLink; } catch (err) {}
-      }
+      toastError(currentLang === 'hi'
+        ? "कृपया Razorpay चेकआउट का उपयोग करें।"
+        : "Please use Razorpay Checkout to pay.");
     }
     window.openUpiIntentApp = openUpiIntentApp;
 
     function copyUpiVpa() {
-      const vpa = document.getElementById('upi-modal-vpa')?.innerText || 'gaonbazaar@icici';
-      navigator.clipboard.writeText(vpa).then(() => {
-        toastSuccess(currentLang === 'hi' ? "UPI ID कॉपी हो गया!" : "UPI ID copied to clipboard!");
-      }).catch(() => {
-        toastSuccess("UPI ID: " + vpa);
-      });
+      toastError("Direct VPA transfer disabled; use verified Razorpay checkout.");
     }
     window.copyUpiVpa = copyUpiVpa;
 
     async function submitUtrVerification() {
-      const utrInput = document.getElementById('upi-utr-input');
-      const utrVal = (utrInput?.value || '').trim().toUpperCase();
-
-      if (!utrVal || utrVal.length < 8) {
-        toastError(currentLang === 'hi' ? "कृपया 12-अंकों का वैध UTR नंबर दर्ज करें" : "Please enter a valid 12-digit UTR / Reference number");
-        utrInput?.focus();
-        return;
-      }
-
-      const btn = document.getElementById('btn-submit-utr');
-      const origHtml = btn ? btn.innerHTML : '';
-      if (btn) {
-        btn.innerHTML = `<span class="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></span>`;
-        btn.disabled = true;
-      }
-
-      try {
-        const res = await apiRequest('/api/v1/payments/verify-upi', 'POST', {
-          order_id: activeUpiOrderId,
-          utr_number: utrVal,
-          amount: activeUpiAmount,
-          upi_app: selectedUpiAppChoice || 'upi'
-        });
-
-        if (res && res.status === 'SUCCESS') {
+      toastError("Manual UTR bypass is disabled; payments verify automatically via Razorpay.");
+    }
           handleUpiPaymentConfirmed(utrVal);
         } else {
           toastSuccess(currentLang === 'hi' ? "UTR दर्ज हुआ। बैंक सत्यापन जारी है।" : "UTR submitted. Bank verification in progress.");
@@ -6500,8 +6387,7 @@ function createProductCardElement(p) {
                   },
                   modal: {
                     ondismiss: function() {
-                      // Fallback to Direct UPI modal if dismissed
-                      openUpiVerificationModal(placedOrder.id, grandTotal, selectedUpiAppChoice || 'gpay');
+                      toastError(currentLang === 'hi' ? "भुगतान रद्द किया गया। आप पुनः प्रयास करें या COD चुन सकते हैं।" : "Payment cancelled. Your order is preserved; retry UPI or switch to COD.");
                     }
                   }
                 };
@@ -6509,22 +6395,13 @@ function createProductCardElement(p) {
                 rzp.open();
               }
             } catch (rzpErr) {
-              console.warn("Razorpay live checkout fallback:", rzpErr);
+              console.warn("Razorpay live checkout error:", rzpErr);
+              toastError(rzpErr.message || "Unable to open Razorpay Checkout. Please choose COD.");
             }
           }
 
           if (!openedRazorpay) {
-            // Direct Native UPI Intent & Dynamic QR Modal Fallback
-            try {
-              await apiRequest('/api/v1/payments/verify-upi', 'POST', {
-                order_id: orderIdToVerify,
-                upi_app: selectedUpiAppChoice || 'upi',
-                amount: grandTotal
-              });
-            } catch (initErr) {
-              console.warn("UPI init notice:", initErr);
-            }
-            openUpiVerificationModal(orderIdToVerify, grandTotal, selectedUpiAppChoice || 'gpay');
+            toastError(currentLang === 'hi' ? "Razorpay चेकआउट उपलब्ध नहीं है। कृपया COD चुनें।" : "Razorpay Checkout unavailable. Please switch to Cash on Delivery (COD).");
           }
         } finally {
           if (btn) {

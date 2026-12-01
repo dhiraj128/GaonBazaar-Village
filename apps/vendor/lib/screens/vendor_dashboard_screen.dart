@@ -175,7 +175,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   }
 
   void _showBankUpdateModal(VendorAppState state, bool isHi) {
-    final otpCtrl = TextEditingController(text: '123456');
+    final otpCtrl = TextEditingController();
     final holderCtrl = TextEditingController(text: state.currentUser?.name ?? state.myStore?.ownerName ?? '');
     final acctCtrl = TextEditingController();
     final ifscCtrl = TextEditingController();
@@ -223,17 +223,44 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
 
                 if (modalStep == 1) ...[
                   Text(
-                    isHi ? 'सुरक्षा हेतु पंजीकृत मोबाइल पर भेजा गया 4/6-अंकीय ओटीपी दर्ज करें:' : 'Enter OTP sent to your registered mobile:',
+                    isHi ? 'सुरक्षा हेतु पंजीकृत मोबाइल पर भेजे गए 6-अंकीय ओटीपी को दर्ज करें:' : 'Send and enter the 6-digit OTP on your registered mobile:',
                     style: const TextStyle(fontSize: 13, color: Colors.grey),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.sms_outlined, size: 18),
+                      label: Text(isHi ? 'एसएमएस ओटीपी भेजें' : 'Send Security OTP'),
+                      onPressed: isLoading || (state.currentUser?.phone ?? '').trim().isEmpty
+                          ? null
+                          : () async {
+                              setModalState(() {
+                                isLoading = true;
+                                errorMsg = null;
+                              });
+                              final res = await state.apiClient.sendOtp(
+                                phone: state.currentUser!.phone.trim(),
+                                role: 'vendor',
+                              );
+                              if (!mounted) return;
+                              setModalState(() {
+                                isLoading = false;
+                                if (!res.isSuccess) {
+                                  errorMsg = res.errorMessage ?? (isHi ? 'ओटीपी भेजने में विफल' : 'Failed to send OTP');
+                                }
+                              });
+                            },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   TextField(
                     controller: otpCtrl,
                     keyboardType: TextInputType.number,
                     maxLength: 6,
                     decoration: InputDecoration(
                       labelText: isHi ? 'सुरक्षा ओटीपी' : 'Security OTP',
-                      hintText: '123456',
+                      hintText: '------',
                       prefixIcon: const Icon(Icons.lock_clock_outlined),
                       border: const OutlineInputBorder(),
                     ),
@@ -245,8 +272,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
                       onPressed: () {
-                        if (otpCtrl.text.trim().length < 4) {
-                          setModalState(() => errorMsg = isHi ? 'वैध ओटीपी दर्ज करें' : 'Enter valid OTP');
+                        final enteredOtp = otpCtrl.text.trim();
+                        if (enteredOtp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(enteredOtp)) {
+                          setModalState(() => errorMsg = isHi ? 'मान्य 6-अंकीय ओटीपी दर्ज करें' : 'Enter valid 6-digit OTP');
                           return;
                         }
                         setModalState(() {
@@ -311,21 +339,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                                 errorMsg = null;
                               });
 
-                              // ₹1 Penny drop verification first
-                              final pennyRes = await state.verifyPennyDrop(
-                                accountHolderName: holderCtrl.text.trim(),
-                                accountNumber: acct,
-                                ifscCode: ifsc,
-                              );
-                              if (pennyRes['success'] != true) {
-                                setModalState(() {
-                                  isLoading = false;
-                                  errorMsg = pennyRes['error'] as String? ?? (isHi ? 'पेनी ड्रॉप विफल' : 'Penny drop failed');
-                                });
-                                return;
-                              }
-
-                              // Update bank details with 48h cooldown
+                              // Update bank details (pending Admin verification + 48h cooldown)
                               final updateRes = await state.updateBankDetails(
                                 accountHolderName: holderCtrl.text.trim(),
                                 accountNumber: acct,
@@ -523,7 +537,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
             NavigationDestination(
               icon: const Icon(Icons.person_outline),
               selectedIcon: const Icon(Icons.person),
-              label: isHi ? 'प्रोफ़ाइल और सेटिंग्स' : 'Profile & Settings',
+              label: isHi ? 'प्रोफ़ाइल' : 'Profile',
             ),
           ],
         ),
@@ -537,7 +551,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   // Flow: Accept order -> Check items -> Mark as Ready -> Enter Runner 4-digit code to Handover
   // =========================================================================
   Widget _buildTab1Orders(VendorAppState state, bool isHi, bool isDark) {
-    final newOrders = state.storeOrders.where((o) => o.status == 'PLACED').toList();
+    final newOrders = state.storeOrders
+        .where((o) => o.status == 'PLACED' || o.status == 'CONFIRMED')
+        .toList();
     final preparingOrders = state.storeOrders.where((o) => o.status == 'ACCEPTED' || o.status == 'PREPARING').toList();
     final readyOrders = state.storeOrders.where((o) => o.status == 'PACKED' || o.status == 'RUNNER_ASSIGNED').toList();
 
@@ -641,7 +657,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('• ${item.nameHi.isNotEmpty ? (isHi ? item.nameHi : item.nameEn) : item.nameEn} x${item.quantity}', style: const TextStyle(fontSize: 13)),
+                          Expanded(
+                            child: Text(
+                              '• ${item.nameHi.isNotEmpty ? (isHi ? item.nameHi : item.nameEn) : item.nameEn} x${item.quantity}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           Text('₹${item.totalPrice.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                         ],
                       ),
@@ -656,7 +680,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                       Expanded(
                         child: OutlinedButton(
                           onPressed: _isActing ? null : () => _handleAction(state, order.id, 'REJECT'),
-                          child: Text(isHi ? 'अस्वीकार करें' : 'Reject'),
+                          child: Text(
+                            isHi ? 'अस्वीकार' : 'Reject',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -664,7 +692,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
                           onPressed: _isActing ? null : () => _handleAction(state, order.id, 'ACCEPT'),
-                          child: Text(isHi ? 'ऑर्डर स्वीकार करें' : 'Accept Order'),
+                          child: Text(
+                            isHi ? 'स्वीकार करें' : 'Accept',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                     ],
@@ -828,9 +860,17 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   Widget _buildTab3Ledger(VendorAppState state, bool isHi, bool isDark) {
     final finances = state.finances;
     final todaySales = (finances?['today_sales'] as num?)?.toDouble() ?? 0.0;
-    final weeklySales = (finances?['weekly_sales'] as num?)?.toDouble() ?? (todaySales * 5.2);
-    final commissionDeductions = (finances?['commission_deductions'] as num?)?.toDouble() ?? 0.0;
-    final netPayout = (finances?['net_payout'] as num?)?.toDouble() ?? (todaySales - commissionDeductions);
+    final weeklySales = (finances?['weekly_sales'] as num?)?.toDouble() ?? 0.0;
+    final grossSales = (finances?['gross_sales'] as num?)?.toDouble() ?? 0.0;
+    final onlineDeduction = (finances?['online_processing_deduction'] as num?)?.toDouble() ?? 0.0;
+    final onlineGst = (finances?['online_processing_gst'] as num?)?.toDouble() ?? 0.0;
+    final commissionDeductions = (finances?['commission_deducted'] as num?)?.toDouble() ??
+        (finances?['commission_deductions'] as num?)?.toDouble() ??
+        0.0;
+    final netPayout = (finances?['unpaid_balance'] as num?)?.toDouble() ??
+        (finances?['total_eligible_earnings'] as num?)?.toDouble() ??
+        0.0;
+    final payoutHistory = (finances?['payout_history'] as List<dynamic>?) ?? [];
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -881,28 +921,79 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.verified_outlined, color: Colors.green, size: 20),
-                  const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isHi ? 'प्लेटफ़ॉर्म कमीशन कटौती (0%)' : 'Platform Commission Deductions (0%)',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.verified_outlined, color: Colors.green, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isHi ? 'प्लेटफ़ॉर्म कमीशन कटौती (0%)' : 'Platform Commission Deductions (0%)',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          Text(
+                            isHi ? 'गाँव बाज़ार शून्य-कमीशन ग्रामीण नीति' : 'GaonBazaar 0% Rural Introductory Policy',
+                            style: const TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                        ],
                       ),
-                      Text(
-                        isHi ? 'गाँव बाज़ार शून्य-कमीशन ग्रामीण नीति' : 'GaonBazaar 0% Rural Introductory Policy',
-                        style: const TextStyle(fontSize: 11, color: Colors.grey),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '₹${commissionDeductions.toStringAsFixed(0)}',
                 style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontSize: 15),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Razorpay Online Processing Fee & GST Transparency Tile (₹0 on COD)
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isHi
+                    ? 'Razorpay ऑनलाइन कटौती (केवल ऑनलाइन भुगतान पर; COD ₹0)'
+                    : 'Razorpay Processing Deductions (Online Orders Only; ₹0 on COD)',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(child: Text(isHi ? 'सकल वस्तु बिक्री (मूल कीमत):' : 'Gross Item Sales:', style: const TextStyle(fontSize: 12))),
+                  Text('₹${grossSales.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(child: Text(isHi ? 'प्रोसेसिंग शुल्क (2%):' : 'Processing Deduction (2%):', style: const TextStyle(fontSize: 12))),
+                  Text('- ₹${onlineDeduction.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.orange.shade800)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(child: Text(isHi ? 'प्रोसेसिंग GST (18% on 2%):' : 'GST on Deduction (18%):', style: const TextStyle(fontSize: 12))),
+                  Text('- ₹${onlineGst.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.orange.shade800)),
+                ],
               ),
             ],
           ),
@@ -919,20 +1010,23 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi ? 'बैंक में शुद्ध देय पेआउट:' : 'Net Bank Payout Accrued:',
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '₹${netPayout.toStringAsFixed(0)}',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 24),
-                  ),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isHi ? 'बैंक में बकाया शुद्ध पेआउट:' : 'Net Unpaid Bank Balance:',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '₹${netPayout.toStringAsFixed(2)}',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 24),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: GBColors.primary),
                 onPressed: () => _showBankUpdateModal(state, isHi),
@@ -950,11 +1044,26 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         ),
         const SizedBox(height: 10),
 
-        ...[
-          {'date': '02 Nov 2026', 'amount': '₹1,450', 'status': 'SETTLED', 'ref': 'CMS_9823101'},
-          {'date': '01 Nov 2026', 'amount': '₹2,100', 'status': 'SETTLED', 'ref': 'CMS_9812902'},
-          {'date': '31 Oct 2026', 'amount': '₹1,850', 'status': 'SETTLED', 'ref': 'CMS_9798114'},
-        ].map((h) => Card(
+        if (payoutHistory.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                isHi
+                    ? 'अभी तक एडमिन द्वारा कोई मैनुअल बैंक पेआउट दर्ज नहीं किया गया है।'
+                    : 'No manual admin payouts recorded yet.',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ),
+          )
+        else
+          ...payoutHistory.map((raw) {
+            final h = raw as Map<String, dynamic>;
+            final amt = (h['amount'] as num?)?.toDouble() ?? 0.0;
+            final date = (h['payment_date'] as String?)?.split('T').first ?? 'Recent';
+            final ref = (h['transaction_reference'] as String?) ?? 'UTR';
+            final method = (h['payment_method'] as String?) ?? 'UPI';
+            return Card(
               margin: const EdgeInsets.only(bottom: 8),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               child: ListTile(
@@ -962,8 +1071,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                   backgroundColor: Color(0xFFE8F5E9),
                   child: Icon(Icons.account_balance, color: GBColors.primary, size: 20),
                 ),
-                title: Text(h['amount']!, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: Text('${h['date']} • Ref: ${h['ref']}'),
+                title: Text('₹${amt.toStringAsFixed(2)} ($method)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                subtitle: Text('$date • Ref: $ref'),
                 trailing: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(6)),
@@ -973,7 +1082,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                   ),
                 ),
               ),
-            )),
+            );
+          }),
       ],
     );
   }
@@ -1142,16 +1252,16 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         ),
         const SizedBox(height: 8),
 
-        // Support & Logout: Contact Admin/Support, and Logout button (PDF Page 2)
+        // Support & Logout: Email Support & Logout button
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           child: ListTile(
             leading: const Icon(Icons.headset_mic_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'एडमिन / सहायता हेल्पलाइन' : 'Contact Admin / Support', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: const Text('+91 98000 00000'),
-            trailing: const Icon(Icons.phone, color: GBColors.primary),
+            title: Text(isHi ? 'एडमिन / सहायता ईमेल' : 'Contact Admin / Support', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            subtitle: const Text('support@apnagaonbazaar.in'),
+            trailing: const Icon(Icons.mail_outline, color: GBColors.primary),
             onTap: () async {
-              final uri = Uri.parse('tel:+919800000000');
+              final uri = Uri.parse('mailto:support@apnagaonbazaar.in?subject=GaonDukaan%20Vendor%20Support');
               if (await canLaunchUrl(uri)) await launchUrl(uri);
             },
           ),
@@ -1188,6 +1298,69 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                       );
                     },
                     child: Text(isHi ? 'लॉगआउट' : 'Logout'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.red.shade800,
+            side: BorderSide(color: Colors.red.shade300),
+            minimumSize: const Size.fromHeight(44),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          icon: const Icon(Icons.delete_forever_outlined, size: 20),
+          label: Text(
+            isHi ? 'विक्रेता खाता और डेटा हटाएं' : 'Delete Vendor Account & Data',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          onPressed: () {
+            showDialog(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text(isHi ? 'विक्रेता खाता हटाने की पुष्टि' : 'Delete Vendor Account'),
+                content: Text(
+                  isHi
+                      ? 'क्या आप वाकई अपना विक्रेता खाता और दुकान प्रोफ़ाइल डेटा हमेशा के लिए हटाना चाहते हैं? यह क्रिया वापस नहीं की जा सकती।'
+                      : 'Are you sure you want to permanently delete your vendor account and store profile data? This action cannot be undone.',
+                ),
+                actions: [
+                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red.shade800,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () async {
+                      Navigator.of(ctx).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(isHi ? 'विक्रेता खाता हटाने की प्रक्रिया जारी है...' : 'Processing vendor account deletion...'),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                      final result = await state.deleteAccount();
+                      if (!context.mounted) return;
+                      if (result['success'] == true) {
+                        Navigator.of(context).pushAndRemoveUntil(
+                          MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
+                          (r) => false,
+                        );
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(result['message'] as String? ?? 'Error deleting account'),
+                            backgroundColor: GBColors.error,
+                            duration: const Duration(seconds: 4),
+                          ),
+                        );
+                      }
+                    },
+                    child: Text(isHi ? 'स्थायी रूप से हटाएं' : 'Delete Permanently'),
                   ),
                 ],
               ),

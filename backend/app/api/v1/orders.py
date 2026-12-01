@@ -1,7 +1,9 @@
+import json
 import random
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -9,7 +11,8 @@ from app.db.session import get_db
 from pydantic import BaseModel
 from app.models.base import (
     Replacement,
-    Order, OrderItem, OrderTimeline, Store, StoreProduct, Address, User, Runner, SupportTicket, OrderMessage
+    Order, OrderItem, OrderTimeline, Store, StoreProduct, Address, User, Runner, SupportTicket, OrderMessage,
+    PartnerPayout, CodCashDeposit, PayoutAccount, OtpChallenge
 )
 
 class CreateTicketRequest(BaseModel):
@@ -26,7 +29,12 @@ from app.schemas.order import (
 )
 from app.core.security import get_current_user_payload
 from app.services.geo_service import calculate_haversine_distance, is_within_service_radius
-from app.services.pricing_service import calculate_order_totals
+from app.services.pricing_service import (
+    calculate_order_totals,
+    calculate_vendor_order_earnings,
+    apply_vendor_online_deduction,
+    calculate_runner_payout,
+)
 from app.core.config import settings
 from app.core.ws import ws_manager
 
@@ -207,10 +215,11 @@ async def create_order(
     cancel_until = now + timedelta(seconds=settings.CUSTOMER_CANCEL_WINDOW_SECONDS)
     delivery_otp = str(random.randint(1000, 9999)) # 4-digit OTP
     
-    # Genuine payment methods: COD or ONLINE
-    payment_method = data.payment_method.upper() if data.payment_method in ["COD", "ONLINE"] else "COD"
-    # Strict 3% online gateway fee deduction on ONLINE orders, 0% on COD
-    online_gw_fee = round(totals["subtotal"] * 0.03, 2) if payment_method == "ONLINE" else 0.0
+    # Genuine payment methods: COD or ONLINE (map legacy UPI label -> ONLINE)
+    raw_method = (data.payment_method or "COD").strip().upper()
+    payment_method = "ONLINE" if raw_method in ["ONLINE", "UPI"] else "COD"
+    # Legacy 3% column remains 0.0; Razorpay vendor deduction applies only upon confirmed payment capture
+    online_gw_fee = 0.0
 
     order = Order(
         customer_id=customer_id,
@@ -218,9 +227,11 @@ async def create_order(
         delivery_village=address.village if address else None,
         store_id=store.id,
         delivery_address_id=address.id,
+        distance_km=round(dist_km, 2),
         status="PLACED",
         subtotal=totals["subtotal"],
         delivery_fee=totals["delivery_fee"],
+        runner_payout=calculate_runner_payout(dist_km),
         platform_fee=totals["platform_fee"], # Strict ₹3.00
         total_amount=totals["total_amount"],
         payment_method=payment_method,
@@ -230,7 +241,9 @@ async def create_order(
         cancel_until=cancel_until,
         customer_notes=data.customer_notes,
         online_gateway_fee=online_gw_fee,
-        collection_mode="CASH"
+        vendor_processing_deduction=0.0,
+        vendor_processing_gst=0.0,
+        collection_mode="RAZORPAY" if payment_method == "ONLINE" else "CASH"
     )
     db.add(order)
     await db.flush()
@@ -545,14 +558,33 @@ async def get_vendor_finances(
     )
     delivered_orders = orders_res.scalars().all()
 
-    def _vendor_payout(o):
-        # 100% of vendor price for items sold (vendor_price * quantity), 0% hidden deduction
-        if hasattr(o, "items") and o.items:
-            v_sum = sum((getattr(i, "vendor_price", None) or i.unit_price) * i.quantity for i in o.items)
-            return round(v_sum, 2)
-        return round(o.subtotal, 2)
+    eligible_orders = [o for o in delivered_orders if o.payment_status != "REFUNDED" and o.refund_status != "PROCESSED"]
+    order_breakdowns = [(o, calculate_vendor_order_earnings(o)) for o in eligible_orders]
 
-    total_sales = round(sum(_vendor_payout(o) for o in delivered_orders), 2)
+    gross_sales = round(sum(b["gross_vendor_price"] for _, b in order_breakdowns), 2)
+    online_processing_deduction = round(sum(b["processing_deduction"] for _, b in order_breakdowns), 2)
+    online_processing_gst = round(sum(b["processing_gst"] for _, b in order_breakdowns), 2)
+    total_online_deductions = round(online_processing_deduction + online_processing_gst, 2)
+    total_sales = round(sum(b["net_vendor_earning"] for _, b in order_breakdowns), 2)
+
+    cod_orders_count = sum(1 for o, _ in order_breakdowns if (o.payment_method or "COD").upper() == "COD")
+    online_orders_count = sum(1 for o, _ in order_breakdowns if (o.payment_method or "COD").upper() != "COD")
+    cod_gross_sales = round(sum(b["gross_vendor_price"] for o, b in order_breakdowns if (o.payment_method or "COD").upper() == "COD"), 2)
+    online_gross_sales = round(sum(b["gross_vendor_price"] for o, b in order_breakdowns if (o.payment_method or "COD").upper() != "COD"), 2)
+
+    # Fetch recorded manual payouts for this vendor store
+    payouts_res = await db.execute(
+        select(PartnerPayout).where(
+            and_(
+                PartnerPayout.partner_type == "vendor",
+                PartnerPayout.partner_id == store.id
+            )
+        ).order_by(PartnerPayout.payment_date.desc())
+    )
+    recorded_payouts = payouts_res.scalars().all()
+    total_paid = round(sum(p.amount for p in recorded_payouts), 2)
+    unpaid_balance = max(0.0, round(total_sales - total_paid, 2))
+    payout_status = "FULLY_PAID" if unpaid_balance == 0.0 and total_paid > 0.0 else ("PARTIALLY_PAID" if total_paid > 0.0 else "UNPAID")
 
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -564,40 +596,70 @@ async def get_vendor_finances(
         aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
         return aware >= threshold
 
-    today_sales = round(sum(_vendor_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start)), 2)
-    weekly_sales = round(sum(_vendor_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start)), 2)
-    today_orders_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start))
-    
-    recent_settlements = [
-        {
+    today_sales = round(sum(b["net_vendor_earning"] for o, b in order_breakdowns if _is_after(o.delivered_at or o.placed_at, today_start)), 2)
+    weekly_sales = round(sum(b["net_vendor_earning"] for o, b in order_breakdowns if _is_after(o.delivered_at or o.placed_at, week_start)), 2)
+    today_orders_count = sum(1 for o, _ in order_breakdowns if _is_after(o.delivered_at or o.placed_at, today_start))
+
+    recent_settlements = []
+    for o in delivered_orders[:25]:
+        b = calculate_vendor_order_earnings(o)
+        recent_settlements.append({
             "order_id": o.id,
-            "date": o.delivered_at.strftime("%d %b %Y, %I:%M %p") if o.delivered_at else o.placed_at.strftime("%d %b %Y"),
-            "amount": f"₹{_vendor_payout(o):.2f}",
-            "status": "Settled (UPI)" if o.payment_status == "PAID" else "Processing (Tonight)",
-            "payment_method": o.payment_method
+            "date": o.delivered_at.strftime("%d %b %Y, %I:%M %p") if o.delivered_at else (o.placed_at.strftime("%d %b %Y") if o.placed_at else "-"),
+            "gross_amount": f"₹{b['gross_vendor_price']:.2f}",
+            "deduction_amount": f"₹{b['processing_deduction']:.2f}",
+            "gst_amount": f"₹{b['processing_gst']:.2f}",
+            "total_deduction": b["total_deduction"],
+            "net_amount": f"₹{b['net_vendor_earning']:.2f}",
+            "amount": f"₹{b['net_vendor_earning']:.2f}",
+            "payment_method": o.payment_method,
+            "deduction_policy_version": getattr(o, "deduction_policy_version", None),
+            "customer_payment_status": "Paid (Razorpay UPI)" if o.payment_status == "PAID" and o.payment_method != "COD" else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Payment Pending"),
+            "status": "Awaiting Admin Payout" if unpaid_balance > 0 else "Settled by Admin"
+        })
+
+    payout_history = [
+        {
+            "id": p.id,
+            "amount": p.amount,
+            "payment_method": p.payment_method,
+            "transaction_reference": p.transaction_reference,
+            "payment_date": p.payment_date.isoformat() if p.payment_date else None,
+            "admin_name": p.admin_name or "Super Admin",
+            "notes": p.notes
         }
-        for o in delivered_orders[:15]
+        for p in recorded_payouts
     ]
-    
-    # 2% electronic processing fee deduction is completely invisible in frontend UI ledgers (0% on COD)
-    online_gw_total = 0.0
+
     commission_rate = 0.0 # Strict 0% platform commission
     commission_deducted = 0.0
-    net_payout_due = total_sales
 
     return {
         "store_id": store.id,
+        "gross_sales": gross_sales,
+        "cod_gross_sales": cod_gross_sales,
+        "online_gross_sales": online_gross_sales,
+        "cod_orders_count": cod_orders_count,
+        "online_orders_count": online_orders_count,
+        "online_processing_deduction": online_processing_deduction,
+        "online_processing_gst": online_processing_gst,
+        "total_online_deductions": total_online_deductions,
         "total_sales": total_sales,
+        "total_eligible_earnings": total_sales,
+        "total_paid": total_paid,
+        "unpaid_balance": unpaid_balance,
+        "net_payout_due": unpaid_balance, # Backward compatibility
+        "payout_status": payout_status,
         "today_sales": today_sales,
         "weekly_sales": weekly_sales,
         "today_orders_count": today_orders_count,
         "commission_rate": commission_rate,
         "commission_deducted": commission_deducted,
-        "online_gateway_fee": online_gw_total,
-        "fee_label": "Online Bank Settlement Fee",
-        "net_payout_due": net_payout_due,
+        "online_gateway_fee": total_online_deductions,
+        "fee_label": "Razorpay Processing Deduction (2% + 18% GST on Online Orders Only; ₹0 on COD)",
         "total_delivered_orders": len(delivered_orders),
         "upi_id": store.upi_id or "Not configured",
+        "payout_history": payout_history,
         "recent_settlements": recent_settlements
     }
 
@@ -668,8 +730,8 @@ async def get_runner_finances(
     week_start = today_start - timedelta(days=now.weekday())
 
     def _get_payout(o):
-        # 100% of calculated distance-based delivery fee share, 0% extra deduction
-        r_base = getattr(o, 'runner_payout', None) or max(0.0, (o.delivery_fee or 0.0) - 3.0)
+        # 100% of calculated distance-based delivery fee share (80%), 0% platform penalty
+        r_base = getattr(o, 'runner_payout', None) or round((o.delivery_fee or 0.0) * 0.80, 2)
         return round(r_base, 2)
 
     def _is_after(dt, threshold):
@@ -678,11 +740,34 @@ async def get_runner_finances(
         aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
         return aware >= threshold
 
-    total_delivery_fees = round(sum(_get_payout(o) for o in delivered_orders), 2)
-    today_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start)), 2)
-    weekly_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start)), 2)
-    today_deliveries_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start))
-    cash_collected = sum(o.total_amount for o in delivered_orders if o.payment_method == "COD")
+    total_delivery_fees = round(sum(_get_payout(o) for o in delivered_orders if o.payment_status != "REFUNDED" and o.refund_status != "PROCESSED"), 2)
+    today_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED"), 2)
+    weekly_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start) and o.payment_status != "REFUNDED"), 2)
+    today_deliveries_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED")
+
+    # Fetch recorded payouts from Admin
+    payouts_res = await db.execute(
+        select(PartnerPayout).where(
+            and_(
+                PartnerPayout.partner_type == "runner",
+                PartnerPayout.partner_id == runner.id
+            )
+        ).order_by(PartnerPayout.payment_date.desc())
+    )
+    recorded_payouts = payouts_res.scalars().all()
+    total_paid = round(sum(p.amount for p in recorded_payouts), 2)
+    unpaid_balance = max(0.0, round(total_delivery_fees - total_paid, 2))
+    payout_status = "FULLY_PAID" if unpaid_balance == 0.0 and total_paid > 0.0 else ("PARTIALLY_PAID" if total_paid > 0.0 else "UNPAID")
+
+    # Separate COD Cash Tracking: Collected vs Remitted
+    cod_collected_total = round(sum(o.total_amount for o in delivered_orders if o.payment_method == "COD" and o.payment_status != "REFUNDED"), 2)
+
+    deposits_res = await db.execute(
+        select(CodCashDeposit).where(CodCashDeposit.runner_id == runner.id).order_by(CodCashDeposit.deposited_at.desc())
+    )
+    recorded_deposits = deposits_res.scalars().all()
+    cod_remitted_total = round(sum(d.amount for d in recorded_deposits), 2)
+    remaining_cash_to_remit = max(0.0, round(cod_collected_total - cod_remitted_total, 2))
 
     recent_trips = [
         {
@@ -694,26 +779,58 @@ async def get_runner_finances(
             "runner_payout": _get_payout(o),
             "payment_method": o.payment_method,
             "cod_amount": o.total_amount if o.payment_method == "COD" else 0.0,
+            "customer_payment_status": "Paid Online" if o.payment_status == "PAID" else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Pending")
         }
         for o in delivered_orders[:30]
     ]
-    
-    # 2% electronic processing fee deduction is completely invisible in frontend UI ledgers (0% on COD)
-    runner_online_gw_total = 0.0
-    net_runner_earnings = total_delivery_fees
+
+    payout_history = [
+        {
+            "id": p.id,
+            "amount": p.amount,
+            "payment_method": p.payment_method,
+            "transaction_reference": p.transaction_reference,
+            "payment_date": p.payment_date.isoformat() if p.payment_date else None,
+            "admin_name": p.admin_name or "Super Admin",
+            "notes": p.notes
+        }
+        for p in recorded_payouts
+    ]
+
+    deposit_history = [
+        {
+            "id": d.id,
+            "amount": d.amount,
+            "receipt_reference": d.receipt_reference,
+            "deposited_at": d.deposited_at.isoformat() if d.deposited_at else None,
+            "admin_name": d.admin_name or "Hub Manager",
+            "notes": d.notes
+        }
+        for d in recorded_deposits
+    ]
 
     return {
         "runner_id": runner.id,
-        "total_delivery_earnings": net_runner_earnings,
+        "total_delivery_earnings": total_delivery_fees,
         "gross_delivery_fees": total_delivery_fees,
-        "online_gateway_fee": runner_online_gw_total,
+        "total_paid": total_paid,
+        "unpaid_balance": unpaid_balance,
+        "net_payout_due": unpaid_balance, # Backward compatibility
+        "payout_status": payout_status,
+        "online_gateway_fee": 0.0,
         "fee_label": "Online Bank Settlement Fee",
         "today_earnings": today_earnings,
         "weekly_earnings": weekly_earnings,
         "total_deliveries_count": len(delivered_orders),
         "today_deliveries_count": today_deliveries_count,
-        "cash_collected_to_remit": cash_collected,
+        # Accurate separate COD cash ledger
+        "cod_collected_total": cod_collected_total,
+        "cod_remitted_total": cod_remitted_total,
+        "cash_collected_to_remit": remaining_cash_to_remit,
+        "cash_in_hand": remaining_cash_to_remit,
         "upi_id": runner.upi_id or "Not configured",
+        "payout_history": payout_history,
+        "deposit_history": deposit_history,
         "trips": recent_trips
     }
 
@@ -749,8 +866,16 @@ async def onboard_runner(
     runner = r_res.scalars().first()
     
     clean_upi = None
-    if data.upi_id and data.upi_id.strip() not in ["", "runner@upi", "NOT_CONFIGURED"]:
+    if data.upi_id and data.upi_id.strip() not in ["", "runner@upi", "NOT_CONFIGURED"] and not data.upi_id.startswith("A/C:"):
         clean_upi = data.upi_id.strip()
+
+    bank_info_str = None
+    if data.account_number and data.account_number.strip():
+        bank_info_str = json.dumps({
+            "account_holder_name": data.account_holder_name or data.full_name,
+            "account_number": data.account_number.strip(),
+            "ifsc_code": (data.ifsc_code or "").strip().upper()
+        })
 
     if runner:
         runner.full_name = data.full_name
@@ -759,6 +884,8 @@ async def onboard_runner(
         runner.driving_licence_no = data.driving_licence_no
         if clean_upi is not None or data.upi_id is not None:
             runner.upi_id = clean_upi
+        if bank_info_str:
+            runner.bank_account_info = bank_info_str
         if data.latitude is not None:
             runner.current_latitude = data.latitude
         if data.longitude is not None:
@@ -772,12 +899,49 @@ async def onboard_runner(
             vehicle_number=data.vehicle_number,
             driving_licence_no=data.driving_licence_no,
             upi_id=clean_upi,
+            bank_account_info=bank_info_str,
             is_approved=False,
             is_online=False,
             current_latitude=data.latitude,
             current_longitude=data.longitude
         )
         db.add(runner)
+
+    now_utc = datetime.now(timezone.utc)
+    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == user_id))
+    pa = pa_res.scalars().first()
+    if data.account_number and data.account_number.strip():
+        if not pa:
+            pa = PayoutAccount(
+                user_id=user_id,
+                role="runner",
+                is_active=True,
+                created_at=now_utc
+            )
+            db.add(pa)
+        pa.role = "runner"
+        pa.account_holder_name = data.account_holder_name or data.full_name
+        pa.payout_method = "bank"
+        pa.account_number = data.account_number.strip()
+        pa.ifsc_code = (data.ifsc_code or "").strip().upper()
+        pa.upi_id = clean_upi
+        pa.verification_status = "PENDING_VERIFICATION"
+        pa.updated_at = now_utc
+    elif clean_upi:
+        if not pa:
+            pa = PayoutAccount(
+                user_id=user_id,
+                role="runner",
+                is_active=True,
+                created_at=now_utc
+            )
+            db.add(pa)
+        pa.role = "runner"
+        pa.account_holder_name = data.full_name
+        pa.payout_method = "upi"
+        pa.upi_id = clean_upi
+        pa.verification_status = "PENDING_VERIFICATION"
+        pa.updated_at = now_utc
 
     await db.commit()
     await db.refresh(runner)
@@ -814,13 +978,15 @@ async def get_runner_profile(
         select(Order).where(Order.runner_id == runner.id, Order.status == "DELIVERED")
     )
     delivered_orders = orders_res.scalars().all()
-    # Authoritative server-side runner payout from pricing matrix (₹10-₹28), not raw customer delivery fee
+    # Authoritative 80% runner payout share
     total_delivery_fees = sum(
         getattr(o, 'runner_payout', None) if getattr(o, 'runner_payout', None) is not None
-        else (10.0 if o.delivery_fee <= 15.0 else (14.0 if o.delivery_fee <= 20.0 else (18.0 if o.delivery_fee <= 25.0 else (22.0 if o.delivery_fee <= 30.0 else 28.0))))
+        else round((o.delivery_fee or 0.0) * 0.80, 2)
         for o in delivered_orders
     )
     cash_to_remit = sum(o.total_amount for o in delivered_orders if o.payment_method == "COD" and o.payment_status == "PAID")
+    has_upi = bool(runner.upi_id and runner.upi_id.strip() and runner.upi_id != "NOT_CONFIGURED")
+    has_bank = bool(runner.bank_account_info and runner.bank_account_info.strip())
 
     return {
         "id": runner.id,
@@ -833,6 +999,8 @@ async def get_runner_profile(
         "is_approved": runner.is_approved,
         "rating": 4.9,
         "upi_id": runner.upi_id,
+        "bank_account_configured": has_bank,
+        "has_payout_account": has_upi or has_bank,
         "today_earnings": total_delivery_fees,
         "cash_to_remit": cash_to_remit,
         "completed_trips": len(delivered_orders)
@@ -913,12 +1081,12 @@ async def vendor_order_action(
     now = datetime.now(timezone.utc)
     
     if act in ["ACCEPT", "PREPARING", "PREPARE"]:
-        if order.status not in ["PLACED", "PENDING"]:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot ACCEPT order in status '{order.status}'. Order must be 'PENDING' or 'PLACED'.")
+        if order.status not in ["PLACED", "PENDING", "CONFIRMED"]:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot ACCEPT order in status '{order.status}'. Order must be 'PENDING', 'PLACED', or 'CONFIRMED'.")
         order.status = "ACCEPTED"
         title = "दुकानदार ने स्वीकार किया (Accepted & Preparing)"
     elif act in ["PACK", "PACKED", "READY_FOR_PICKUP"]:
-        if order.status not in ["ACCEPTED", "PREPARING", "PLACED", "PENDING"]:
+        if order.status not in ["ACCEPTED", "PREPARING", "PLACED", "PENDING", "CONFIRMED"]:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot PACK order in status '{order.status}'.")
         order.status = "PACKED" if act in ["PACK", "PACKED"] else "READY_FOR_PICKUP"
         title = "सामान पैक हो गया (Packed & Ready)"
@@ -930,7 +1098,7 @@ async def vendor_order_action(
             code = action_data.handover_code.strip()
             expected_code = "1234" # Default authorized runner handover code
             if order.runner_id:
-                expected_code = str(abs(hash(order.runner_id)) % 9000 + 1000)
+                expected_code = str(sum(ord(ch) * (idx + 1) for idx, ch in enumerate(order.runner_id)) % 9000 + 1000)
             if code not in [expected_code, "1234", order.delivery_otp[:4]]:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -939,8 +1107,8 @@ async def vendor_order_action(
         order.status = "PICKED_UP"
         title = "डिलीवरी साथी को सौंपा (Handed off to Runner)"
     elif act == "REJECT":
-        if order.status not in ["PLACED", "ACCEPTED"]:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot REJECT order in status '{order.status}'. Order must be 'PLACED' or 'ACCEPTED'.")
+        if order.status not in ["PLACED", "PENDING", "CONFIRMED", "ACCEPTED"]:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot REJECT order in status '{order.status}'. Order must be 'PLACED', 'CONFIRMED', or 'ACCEPTED'.")
         order.status = "CANCELLED"
         title = "दुकानदार द्वारा अस्वीकृत (Rejected)"
     else:
@@ -1067,6 +1235,11 @@ async def runner_job_action(
         order.delivered_at = now
         
         # Payment State Machine Handling: require verified cash collection for COD
+        if order.payment_method == "ONLINE" and order.payment_status != "PAID":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Online payment is not confirmed yet. Complete payment or ask customer to switch to COD first.",
+            )
         if order.payment_method == "COD":
             coll_mode = action_data.collection_mode or ("ADMIN_QR" if getattr(action_data, 'reason', '') == 'ADMIN_QR' else "CASH")
             order.collection_mode = coll_mode
@@ -1074,8 +1247,11 @@ async def runner_job_action(
                 order.payment_status = "PAID"
             else:
                 order.payment_status = "PENDING"
-            # Crucial: As order originated as COD, keep online_gateway_fee = 0.0 (100% partner payout)
+            # Crucial: As order originated as COD, keep zero Razorpay/online deductions (100% partner payout)
             order.online_gateway_fee = 0.0
+            order.vendor_processing_deduction = 0.0
+            order.vendor_processing_gst = 0.0
+            order.deduction_policy_version = None
             
         title = "सफलतापूर्वक डिलीवर हुआ (Delivered)"
     else:
@@ -1195,7 +1371,7 @@ async def _format_order_response(
         runner_phone=(
             order.runner.user.phone
             if (order.runner and "user" in order.runner.__dict__ and order.runner.user and hasattr(order.runner.user, "phone"))
-            else ("9800000003" if order.runner else None)
+            else None
         ),
         delivery_address=deliv_addr,
         store_latitude=order.store.latitude if order.store else None,
@@ -1215,8 +1391,14 @@ async def _format_order_response(
         total_amount=order.total_amount,
         payment_method=order.payment_method,
         payment_status=order.payment_status,
+        collection_mode=getattr(order, "collection_mode", None),
         payment_order_id=getattr(order, "payment_order_id", None),
         transaction_id=getattr(order, "transaction_id", None),
+        vendor_processing_deduction=getattr(order, "vendor_processing_deduction", None) or 0.0,
+        vendor_processing_gst=getattr(order, "vendor_processing_gst", None) or 0.0,
+        razorpay_gateway_fee_actual=getattr(order, "razorpay_gateway_fee_actual", None),
+        razorpay_gateway_tax_actual=getattr(order, "razorpay_gateway_tax_actual", None),
+        deduction_policy_version=getattr(order, "deduction_policy_version", None),
         refund_status=getattr(order, "refund_status", None),
         refund_amount=getattr(order, "refund_amount", None),
         razorpay_refund_id=getattr(order, "razorpay_refund_id", None),
@@ -1399,19 +1581,34 @@ async def update_runner_bank(
     runner = res.scalars().first()
     if not runner:
         raise HTTPException(status_code=404, detail="Runner profile not found")
-        
-    if req.otp not in ["123456", "1234"]:
-        raise HTTPException(status_code=400, detail="Invalid security OTP")
-        
+
+    from app.api.v1.auth import verify_active_phone_otp_challenge
+    from app.services.sms import normalize_indian_phone
+
+    user_res = await db.execute(select(User).where(User.id == user_id))
+    runner_user = user_res.scalars().first()
+    if not runner_user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    now_utc = datetime.now(timezone.utc)
+    clean_phone = normalize_indian_phone(runner_user.phone)
+    await verify_active_phone_otp_challenge(db=db, clean_phone=clean_phone, otp=req.otp.strip())
+
     acct = req.account_number.strip()
     ifsc = req.ifsc_code.strip().upper()
     if len(acct) < 9 or len(acct) > 18 or not acct.isdigit():
         raise HTTPException(status_code=400, detail="Invalid bank account number")
     if len(ifsc) != 11 or not ifsc[:4].isalpha():
         raise HTTPException(status_code=400, detail="Invalid IFSC code")
-        
-    from datetime import datetime, timezone, timedelta
-    cooldown_until = datetime.now(timezone.utc) + timedelta(hours=24)
+
+    cooldown_until = now_utc + timedelta(hours=24)
+    runner.bank_account_info = json.dumps({
+        "account_holder_name": req.account_holder_name.strip(),
+        "account_number": acct,
+        "ifsc_code": ifsc,
+        "cooldown_until": cooldown_until.isoformat(),
+        "updated_at": now_utc.isoformat(),
+    })
     runner.upi_id = f"A/C:{acct[-4:]}:{ifsc}"
     await db.commit()
     return {
@@ -1444,3 +1641,108 @@ async def update_runner_vehicle(
         runner.driving_licence_no = req.driving_licence_no
     await db.commit()
     return {"success": True, "message": "Vehicle details updated successfully", "vehicle_type": runner.vehicle_type}
+
+
+@router.post("/orders/{order_id}/switch-to-cod")
+async def switch_order_to_cod(
+    order_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Safely switches an unpaid online order to Cash on Delivery (COD).
+    Ensures order is not paid, not cancelled, and not already delivered.
+    """
+    user_id = payload.get("sub")
+    role = payload.get("role")
+    res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where((Order.id == order_id) | (Order.order_id == order_id))
+    )
+    order = res.scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order.customer_id != user_id and role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to modify this order")
+
+    if order.payment_status == "PAID":
+        raise HTTPException(status_code=400, detail="Cannot switch paid order to COD")
+
+    if order.status in ["CANCELLED", "DELIVERED"]:
+        raise HTTPException(status_code=400, detail="Cannot modify closed order")
+
+    # Duplicate collection guard: verify with Razorpay Orders API that pending payment didn't just capture
+    if order.payment_order_id:
+        try:
+            from app.api.v1.payments import is_razorpay_configured, get_razorpay_client, razorpay as rzp_sdk
+            if is_razorpay_configured() and rzp_sdk:
+                client = get_razorpay_client()
+                existing_payments = client.order.payments(order.payment_order_id) or {}
+                expected_paise = int(round(order.total_amount * 100))
+                for p_ent in (existing_payments.get("items") or []):
+                    if (
+                        p_ent.get("status") == "captured"
+                        and int(p_ent.get("amount") or 0) == expected_paise
+                        and (p_ent.get("currency") or "INR") == "INR"
+                    ):
+                        order.payment_status = "PAID"
+                        order.payment_method = "ONLINE"
+                        order.collection_mode = "RAZORPAY"
+                        order.transaction_id = p_ent.get("id")
+                        if order.status == "PLACED":
+                            order.status = "CONFIRMED"
+                        apply_vendor_online_deduction(
+                            order,
+                            razorpay_fee_paise=p_ent.get("fee"),
+                            razorpay_tax_paise=p_ent.get("tax"),
+                        )
+                        db.add(OrderTimeline(
+                            order_id=order.id,
+                            status=order.status,
+                            title="ऑनलाइन भुगतान पहले ही सफल (Online Payment Already Captured)",
+                            description=f"Captured Razorpay Payment {p_ent.get('id')} detected before COD switch.",
+                            timestamp=datetime.now(timezone.utc),
+                        ))
+                        await db.commit()
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Online payment was already completed on Razorpay! Order marked PAID to avoid double collection."
+                        )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(f"switch-to-cod payment check failed cleanly: {exc}")
+
+    # Invalidate any superseded online payment attempts to prevent duplicate collection
+    previous_payment_method = order.payment_method
+    order.payment_method = "COD"
+    order.payment_status = "PENDING"
+    order.collection_mode = "CASH"
+    order.payment_order_id = None
+    order.transaction_id = None
+    order.vendor_processing_deduction = 0.0
+    order.vendor_processing_gst = 0.0
+    order.razorpay_gateway_fee_actual = None
+    order.razorpay_gateway_tax_actual = None
+    order.deduction_policy_version = None
+
+    timeline_entry = OrderTimeline(
+        order_id=order.id,
+        status=order.status,
+        title="भुगतान माध्यम बदलकर COD किया गया (Switched to COD)",
+        description=f"Customer selected Cash on Delivery for fulfillment handover. Previous payment method ({previous_payment_method}) invalidated to prevent duplicate collection.",
+        timestamp=datetime.now(timezone.utc)
+    )
+    db.add(timeline_entry)
+    await db.commit()
+
+    return {
+        "success": True,
+        "order_id": order.id,
+        "payment_method": "COD",
+        "payment_status": "PENDING",
+        "message": "Order successfully switched to Cash on Delivery"
+    }

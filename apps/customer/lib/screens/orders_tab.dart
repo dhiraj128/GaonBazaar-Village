@@ -153,7 +153,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                           ),
                         ),
                         const SizedBox(width: 8),
-                        GBOrderStatusBadge(status: order.status),
+                        Flexible(
+                          child: GBOrderStatusBadge(status: order.status),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 6),
@@ -191,14 +193,19 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          '${loc.tr('order_id')}$shortId',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                        Expanded(
+                          child: Text(
+                            '${loc.tr('order_id')}$shortId',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                            ),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         Row(
                           children: [
                             Text(

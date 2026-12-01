@@ -980,17 +980,22 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               painter: _RuralMapPainter(isDark: isDark),
             ),
             // Geofence Circle (8.0 km radius visualization)
-            Container(
-              width: 340,
-              height: 340,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: _isServiceable ? GBColors.success.withAlpha(140) : GBColors.error.withAlpha(140),
-                  width: 2.5,
-                ),
-                color: (_isServiceable ? GBColors.success : GBColors.error).withAlpha(15),
-              ),
+            Builder(
+              builder: (ctx) {
+                final circleSize = (MediaQuery.of(ctx).size.width * 0.82).clamp(220.0, 340.0);
+                return Container(
+                  width: circleSize,
+                  height: circleSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: _isServiceable ? GBColors.success.withAlpha(140) : GBColors.error.withAlpha(140),
+                      width: 2.5,
+                    ),
+                    color: (_isServiceable ? GBColors.success : GBColors.error).withAlpha(15),
+                  ),
+                );
+              },
             ),
             // Hub Marker
             Positioned(
@@ -1021,7 +1026,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))],
                   ),
                   child: Text(
-                    ' ( km)',
+                    '${_selectedVillage.isNotEmpty ? _selectedVillage : (loc.isHindi ? "चयनित स्थान" : "Selected Pin")} (${_distanceKm.toStringAsFixed(1)} km)',
                     style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800),
                   ),
                 ),

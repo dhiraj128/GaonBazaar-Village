@@ -26,9 +26,7 @@ class AccountTab extends StatelessWidget {
         ? currentName.trim()
         : (loc.isHindi ? 'गाँव बाज़ार ग्राहक' : 'GaonBazaar Customer');
 
-    final userPhone = (state.currentUser?.phone != null && state.currentUser!.phone.isNotEmpty)
-        ? state.currentUser!.phone
-        : '9800000000';
+    final userPhone = state.currentUser?.phone.trim() ?? '';
 
     final userEmail = state.currentUser?.email;
 
@@ -88,7 +86,9 @@ class AccountTab extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '+91 $userPhone',
+                          userPhone.isNotEmpty
+                              ? '+91 $userPhone'
+                              : (loc.isHindi ? 'मोबाइल नंबर उपलब्ध नहीं' : 'Mobile number not linked'),
                           style: TextStyle(
                             fontSize: 13,
                             color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
@@ -138,14 +138,15 @@ class AccountTab extends StatelessWidget {
             const SizedBox(height: 18),
 
             // EXACTLY 7 PRIMARY ENTRIES LINKED TO DEDICATED FULL SCREENS
-            Container(
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.cardDark : Colors.white,
+            Material(
+              color: isDark ? GBColors.cardDark : Colors.white,
+              shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
+                side: BorderSide(
                   color: isDark ? GBColors.borderDark : GBColors.borderLight,
                 ),
               ),
+              clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
                   // 1. My Profile
@@ -250,6 +251,18 @@ class AccountTab extends StatelessWidget {
                     iconColor: GBColors.error,
                     onTap: () => _confirmLogout(context, state, loc),
                   ),
+                  const Divider(height: 1, indent: 56),
+
+                  // 8. Delete Account
+                  _buildMenuItem(
+                    context: context,
+                    icon: Icons.delete_forever_outlined,
+                    title: loc.isHindi ? 'खाता और डेटा हटाएं' : 'Delete Account & Data',
+                    subtitle: loc.isHindi ? 'स्थायी रूप से प्रोफ़ाइल और डेटा हटाएं' : 'Permanently delete profile & data',
+                    textColor: Colors.red.shade800,
+                    iconColor: Colors.red.shade800,
+                    onTap: () => _confirmDeleteAccount(context, state, loc),
+                  ),
                 ],
               ),
             ),
@@ -285,6 +298,57 @@ class AccountTab extends StatelessWidget {
               );
             },
             child: Text(loc.tr('confirm')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmDeleteAccount(BuildContext context, CustomerAppState state, GBLocalizations loc) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(loc.isHindi ? 'खाता और डेटा हटाने की पुष्टि' : 'Delete Account & Data'),
+        content: Text(
+          loc.isHindi
+              ? 'क्या आप वाकई अपना खाता और सारा व्यक्तिगत डेटा स्थायी रूप से हटाना चाहते हैं? यह क्रिया पूर्ववत नहीं की जा सकती।'
+              : 'Are you sure you want to permanently delete your account and personal data? This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(loc.tr('cancel')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red.shade800,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(loc.isHindi ? 'खाता हटाने की प्रक्रिया जारी है...' : 'Processing account deletion...'),
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+              final result = await state.deleteAccount();
+              if (!context.mounted) return;
+              if (result['success'] == true) {
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const LanguageSelectionScreen()),
+                  (r) => false,
+                );
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(result['message'] as String? ?? 'Error deleting account'),
+                    backgroundColor: GBColors.error,
+                  ),
+                );
+              }
+            },
+            child: Text(loc.isHindi ? 'स्थायी रूप से हटाएं' : 'Delete Permanently'),
           ),
         ],
       ),

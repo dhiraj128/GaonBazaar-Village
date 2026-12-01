@@ -212,7 +212,7 @@ const Map<String, String> stringsHi = {
   'ticket_message': 'अपनी समस्या विस्तार से लिखें',
   'submit_ticket': 'शिकायत दर्ज करें',
   'ticket_created_success': 'सहायता शिकायत दर्ज हो गई। हमारी टीम 30 मिनट में समाधान करेगी।',
-  'call_emergency_support': 'आपातकालीन सहायता नंबर: +91 9800000000',
+  'call_emergency_support': 'सहायता ईमेल: support@apnagaonbazaar.in',
   
   // Policies & Legal
   'policies_title': 'नियम व कानूनी शर्तें',
@@ -283,7 +283,7 @@ const Map<String, String> stringsHi = {
   'today_earnings': 'आज की कमाई',
   'trips_completed': 'पूर्ण की गई ट्रिप्स',
   'cash_collected': 'जमा करने हेतु नकद संग्रह',
-  'runner_emergency_help': 'डिलीवरी आपातकालीन हेल्पलाइन: +91 9800000000',
+  'runner_emergency_help': 'पार्टनर सहायता ईमेल: support@apnagaonbazaar.in',
 
   // Operational & Quick-Commerce Additions
   'tab_catalog': 'कैटलॉग',

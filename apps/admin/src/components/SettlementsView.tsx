@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CircleDollarSign, Store, Bike, CheckCircle, Download, Send, AlertTriangle, ShieldCheck, RotateCcw, X } from 'lucide-react';
 import type { SettlementLedger } from '../types';
+import { getAdminToken, getApiRoot } from '../api';
 
 interface SettlementsViewProps {
   ledger: SettlementLedger | null;
@@ -38,9 +39,9 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
     setBatchError(null);
     setBatchResult(null);
 
-    const token = localStorage.getItem('token') || localStorage.getItem('access_token');
+    const token = getAdminToken();
     try {
-      const res = await fetch('/api/v1/admin/settlements/process-weekly-batch', {
+      const res = await fetch(`${getApiRoot()}/admin/settlements/process-weekly-batch`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -68,9 +69,9 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
     setIsRefunding(true);
     setRefundErrorMsg(null);
     setRefundSuccessMsg(null);
-    const token = localStorage.getItem('token') || localStorage.getItem('access_token');
+    const token = getAdminToken();
     try {
-      const res = await fetch('/api/v1/payments/refund', {
+      const res = await fetch(`${getApiRoot()}/payments/refund`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -98,12 +99,36 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
     }
   };
 
+  const downloadAuthenticatedCsv = async (path: string, filename: string) => {
+    const token = getAdminToken();
+    try {
+      const res = await fetch(`${getApiRoot()}${path}`, {
+        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        setBatchError('Failed to download CSV export');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setBatchError('Network error while downloading CSV');
+    }
+  };
+
   const downloadVendorCsv = () => {
-    window.open('/api/v1/admin/settlements/payouts/vendor-csv', '_blank');
+    void downloadAuthenticatedCsv('/admin/settlements/payouts/vendor-csv', 'vendor-payouts.csv');
   };
 
   const downloadRunnerCsv = () => {
-    window.open('/api/v1/admin/settlements/payouts/runner-csv', '_blank');
+    void downloadAuthenticatedCsv('/admin/settlements/payouts/runner-csv', 'runner-payouts.csv');
   };
 
   return (
@@ -117,7 +142,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
           </div>
           <h2 className="text-xl font-black">Apna GaonBazaar Payout Clearinghouse</h2>
           <p className="text-xs text-slate-300 mt-1 max-w-xl leading-relaxed">
-            Direct bank and UPI settlement queue. GaonBazaar operates at 0% vendor commission with 100% pass-through of product subtotals to Kirana shopkeepers and delivery fees to runners.
+            Direct manual bank and UPI settlement queue. GaonBazaar charges 0% platform commission, ₹0 online fee on COD orders, and only 2% + 18% GST processing deduction on paid Razorpay online orders.
           </p>
         </div>
 
@@ -449,15 +474,15 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
                     ₹{v.total_payout.toFixed(2)}
                   </td>
                   <td className="py-3 px-4">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                       <CheckCircle className="w-3 h-3 text-emerald-600" />
-                      Penny Drop Verified
+                      Account Provided
                     </span>
                   </td>
                   <td className="py-3 px-4">
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                       <CheckCircle className="w-3 h-3" />
-                      Ready for Weekly Batch
+                      Manual Payout Ready
                     </span>
                   </td>
                 </tr>
@@ -506,15 +531,15 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
                     ₹{r.total_payout.toFixed(2)}
                   </td>
                   <td className="py-3 px-4">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      <CheckCircle className="w-3 h-3 text-emerald-600" />
-                      Penny Drop Verified
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                      <CheckCircle className="w-3 h-3 text-blue-600" />
+                      Account Provided
                     </span>
                   </td>
                   <td className="py-3 px-4">
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                       <CheckCircle className="w-3 h-3" />
-                      Ready for Friday Batch
+                      Manual Payout Ready
                     </span>
                   </td>
                 </tr>

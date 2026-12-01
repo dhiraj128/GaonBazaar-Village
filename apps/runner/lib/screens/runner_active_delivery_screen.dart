@@ -216,7 +216,7 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
     final isHi = state.isHindi;
     final order = _currentOrder;
     final isCod = order.paymentMethod.toUpperCase() == 'COD';
-    final payout = order.runnerPayout ?? order.deliveryFee;
+    final payout = order.runnerPayout ?? double.parse((order.deliveryFee * 0.80).toStringAsFixed(2));
 
     // Delivery progress status
     final isPickedUp = ['PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED'].contains(order.status);
@@ -274,21 +274,21 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                 children: [
                   Row(
                     children: [
-                      _buildStepCircle(1, isPickedUp, isHi ? 'दुकान पिकअप' : 'Store Pickup'),
+                      Flexible(child: _buildStepCircle(1, isPickedUp, isHi ? 'पिकअप' : 'Store Pickup')),
                       Expanded(
                         child: Container(
                           height: 2,
                           color: isPickedUp ? GBColors.primary : Colors.grey.shade300,
                         ),
                       ),
-                      _buildStepCircle(2, isOutForDelivery, isHi ? 'रास्ते में' : 'En Route'),
+                      Flexible(child: _buildStepCircle(2, isOutForDelivery, isHi ? 'रास्ते में' : 'En Route')),
                       Expanded(
                         child: Container(
                           height: 2,
                           color: isDelivered ? GBColors.primary : Colors.grey.shade300,
                         ),
                       ),
-                      _buildStepCircle(3, isDelivered, isHi ? 'ग्राहक डिलीवरी' : 'Delivered'),
+                      Flexible(child: _buildStepCircle(3, isDelivered, isHi ? 'डिलीवरी' : 'Delivered')),
                     ],
                   ),
                 ],
@@ -511,15 +511,19 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                     Row(
                       children: [
                         Expanded(
+                          flex: 2,
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: GBColors.secondary,
                               side: const BorderSide(color: GBColors.secondary),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                              minimumSize: const Size(0, 40),
                             ),
-                            icon: const Icon(Icons.navigation, size: 16),
+                            icon: const Icon(Icons.navigation, size: 15),
                             label: Text(
                               isHi ? 'ग्राहक का रास्ता' : 'Drop Map',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                             ),
                             onPressed: () => _launchMaps(
@@ -530,40 +534,50 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                           ),
                         ),
                         const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.teal,
-                            side: const BorderSide(color: Colors.teal),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        Expanded(
+                          flex: 1,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.teal,
+                              side: const BorderSide(color: Colors.teal),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                              minimumSize: const Size(0, 40),
+                            ),
+                            icon: const Icon(Icons.phone, size: 15),
+                            label: Text(
+                              isHi ? 'कॉल' : 'Call',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                            ),
+                            onPressed: () => _makeCall(order.customerPhone),
                           ),
-                          icon: const Icon(Icons.phone, size: 16),
-                          label: Text(
-                            isHi ? 'कॉल' : 'Call',
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                          ),
-                          onPressed: () => _makeCall(order.customerPhone),
                         ),
                         const SizedBox(width: 8),
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: GBColors.primary,
-                            side: const BorderSide(color: GBColors.primary),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                          ),
-                          child: const Icon(Icons.chat_bubble_outline, size: 16),
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => OrderChatScreen(
-                                  apiClient: state.apiClient,
-                                  orderId: order.id,
-                                  currentRole: 'runner',
-                                  partnerName: order.customerName ?? 'Customer',
-                                  partnerPhone: order.customerPhone ?? '',
+                        SizedBox(
+                          width: 44,
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: GBColors.primary,
+                              side: const BorderSide(color: GBColors.primary),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                              minimumSize: const Size(44, 40),
+                            ),
+                            child: const Icon(Icons.chat_bubble_outline, size: 16),
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => OrderChatScreen(
+                                    apiClient: state.apiClient,
+                                    orderId: order.id,
+                                    currentRole: 'runner',
+                                    partnerName: order.customerName ?? 'Customer',
+                                    partnerPhone: order.customerPhone ?? '',
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
                       ],
                     ),
@@ -581,25 +595,32 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
-                              children: [
-                                const Icon(Icons.payments_outlined, color: Colors.red, size: 24),
-                                const SizedBox(width: 10),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      isHi ? 'सीओडी नकद एकत्र करें' : 'Collect Cash on Delivery',
-                                      style: const TextStyle(fontSize: 12, color: Colors.red, fontWeight: FontWeight.w700),
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.payments_outlined, color: Colors.red, size: 24),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          isHi ? 'सीओडी नकद एकत्र करें' : 'Collect Cash on Delivery',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 12, color: Colors.red, fontWeight: FontWeight.w700),
+                                        ),
+                                        Text(
+                                          '₹${order.totalAmount.toStringAsFixed(0)}',
+                                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.red),
+                                        ),
+                                      ],
                                     ),
-                                    Text(
-                                      '₹${order.totalAmount.toStringAsFixed(0)}',
-                                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.red),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                                  ),
+                                ],
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
@@ -682,6 +703,9 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
         const SizedBox(height: 4),
         Text(
           label,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 10,
             fontWeight: isDone ? FontWeight.w700 : FontWeight.w500,

@@ -132,12 +132,16 @@ class GBStoreCard extends StatelessWidget {
                     color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
                   ),
                   const SizedBox(width: 2),
-                  Text(
-                    '${distanceKm!.toStringAsFixed(1)} km',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                  Flexible(
+                    child: Text(
+                      '${distanceKm!.toStringAsFixed(1)} km',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                      ),
                     ),
                   ),
                   const Spacer(),
@@ -261,28 +265,35 @@ class GBProductCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (mrp != null && mrp! > price)
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (mrp != null && mrp! > price)
+                        Text(
+                          '₹${mrp!.toStringAsFixed(0)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            decoration: TextDecoration.lineThrough,
+                            color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                          ),
+                        ),
                       Text(
-                        '₹${mrp!.toStringAsFixed(0)}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          decoration: TextDecoration.lineThrough,
-                          color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                        '₹${price.toStringAsFixed(0)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: GBColors.primary,
                         ),
                       ),
-                    Text(
-                      '₹${price.toStringAsFixed(0)}',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: GBColors.primary,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 4),
                 GBAddToCartButton(
                   quantity: quantityInCart,
                   onAdd: onAdd,
@@ -342,13 +353,15 @@ class GBOrderStatusBadge extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
         label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: fg,
           fontSize: 11,

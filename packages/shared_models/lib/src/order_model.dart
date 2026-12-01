@@ -85,6 +85,12 @@ class GBOrder {
   final double totalAmount;
   final String paymentMethod;
   final String paymentStatus;
+  final String? collectionMode;
+  final String? paymentOrderId;
+  final String? transactionId;
+  final double? vendorProcessingDeduction;
+  final double? vendorProcessingGst;
+  final String? deductionPolicyVersion;
   final String deliveryOtp;
   final double? runnerPayout;
   final DateTime placedAt;
@@ -120,6 +126,12 @@ class GBOrder {
     required this.totalAmount,
     required this.paymentMethod,
     required this.paymentStatus,
+    this.collectionMode,
+    this.paymentOrderId,
+    this.transactionId,
+    this.vendorProcessingDeduction,
+    this.vendorProcessingGst,
+    this.deductionPolicyVersion,
     required this.deliveryOtp,
     this.runnerPayout,
     required this.placedAt,
@@ -157,6 +169,12 @@ class GBOrder {
       totalAmount: (json['total_amount'] as num).toDouble(),
       paymentMethod: json['payment_method'] as String,
       paymentStatus: json['payment_status'] as String,
+      collectionMode: json['collection_mode'] as String?,
+      paymentOrderId: json['payment_order_id'] as String?,
+      transactionId: json['transaction_id'] as String?,
+      vendorProcessingDeduction: (json['vendor_processing_deduction'] as num?)?.toDouble(),
+      vendorProcessingGst: (json['vendor_processing_gst'] as num?)?.toDouble(),
+      deductionPolicyVersion: json['deduction_policy_version'] as String?,
       deliveryOtp: json['delivery_otp'] as String? ?? '',
       runnerPayout: (json['runner_payout'] as num?)?.toDouble() ?? _deriveRunnerPayout((json['delivery_fee'] as num).toDouble()),
       placedAt: DateTime.parse(json['placed_at'] as String),
@@ -171,6 +189,57 @@ class GBOrder {
               ?.map((item) => GBOrderTimelineItem.fromJson(item as Map<String, dynamic>))
               .toList() ??
           [],
+    );
+  }
+
+  GBOrder copyWith({
+    String? status,
+    String? paymentMethod,
+    String? paymentStatus,
+    String? collectionMode,
+    String? paymentOrderId,
+    String? transactionId,
+  }) {
+    return GBOrder(
+      id: id,
+      customerId: customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      storeId: storeId,
+      storeName: storeName,
+      storePhone: storePhone,
+      runnerId: runnerId,
+      runnerName: runnerName,
+      runnerPhone: runnerPhone,
+      deliveryAddress: deliveryAddress,
+      storeLatitude: storeLatitude,
+      storeLongitude: storeLongitude,
+      storeAddress: storeAddress,
+      deliveryLatitude: deliveryLatitude,
+      deliveryLongitude: deliveryLongitude,
+      distanceKm: distanceKm,
+      cancellationReason: cancellationReason,
+      status: status ?? this.status,
+      subtotal: subtotal,
+      deliveryFee: deliveryFee,
+      platformFee: platformFee,
+      totalAmount: totalAmount,
+      paymentMethod: paymentMethod ?? this.paymentMethod,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
+      collectionMode: collectionMode ?? this.collectionMode,
+      paymentOrderId: paymentOrderId ?? this.paymentOrderId,
+      transactionId: transactionId ?? this.transactionId,
+      vendorProcessingDeduction: vendorProcessingDeduction,
+      vendorProcessingGst: vendorProcessingGst,
+      deductionPolicyVersion: deductionPolicyVersion,
+      deliveryOtp: deliveryOtp,
+      runnerPayout: runnerPayout,
+      placedAt: placedAt,
+      cancelUntil: cancelUntil,
+      canCancel: canCancel,
+      cancelSecondsRemaining: cancelSecondsRemaining,
+      items: items,
+      timeline: timeline,
     );
   }
 

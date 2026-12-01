@@ -78,8 +78,14 @@ class OrderResponse(BaseModel):
     total_amount: float
     payment_method: str
     payment_status: str
+    collection_mode: Optional[str] = None
     payment_order_id: Optional[str] = None
     transaction_id: Optional[str] = None
+    vendor_processing_deduction: Optional[float] = 0.0
+    vendor_processing_gst: Optional[float] = 0.0
+    razorpay_gateway_fee_actual: Optional[float] = None
+    razorpay_gateway_tax_actual: Optional[float] = None
+    deduction_policy_version: Optional[str] = None
     refund_status: Optional[str] = None
     refund_amount: Optional[float] = None
     razorpay_refund_id: Optional[str] = None

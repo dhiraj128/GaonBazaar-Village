@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import type { Language } from '../i18n';
 import { translations } from '../i18n';
@@ -35,6 +36,8 @@ interface SidebarProps {
   openTicketsCount?: number;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
+  isMobileOpen?: boolean;
+  onCloseMobile?: () => void;
   lang: Language;
 }
 
@@ -47,6 +50,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   openTicketsCount = 0,
   isCollapsed,
   onToggleCollapse,
+  isMobileOpen = false,
+  onCloseMobile,
   lang,
 }) => {
   const t = translations[lang];
@@ -121,12 +126,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
+  const handleTabClick = (tab: NavTab) => {
+    onSelectTab(tab);
+    onCloseMobile?.();
+  };
+
   return (
-    <aside
-      className={`fixed top-0 bottom-0 left-0 bg-slate-900 border-r border-slate-800 z-30 transition-all duration-300 flex flex-col justify-between ${
-        isCollapsed ? 'w-20' : 'w-64'
-      }`}
-    >
+    <>
+      {isMobileOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/60 z-30 lg:hidden"
+          onClick={onCloseMobile}
+        />
+      )}
+      <aside
+        className={`fixed top-0 bottom-0 left-0 bg-slate-900 border-r border-slate-800 z-40 transition-all duration-300 flex flex-col justify-between overflow-y-auto ${
+          isCollapsed ? 'lg:w-20' : 'lg:w-64'
+        } w-64 ${isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+      >
       <div>
         {/* Brand Header */}
         <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800">
@@ -151,13 +168,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
-          <button
-            onClick={onToggleCollapse}
-            className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800 transition"
-            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-          </button>
+          <div className="flex items-center space-x-1">
+            <button
+              onClick={onToggleCollapse}
+              className="hidden lg:inline-flex text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800 transition"
+              title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            </button>
+            {onCloseMobile && (
+              <button
+                onClick={onCloseMobile}
+                className="lg:hidden text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800 transition"
+                aria-label="Close navigation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Primary 6 Core Modules */}
@@ -174,7 +202,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               return (
                 <button
                   key={item.id}
-                  onClick={() => onSelectTab(item.id)}
+                  onClick={() => handleTabClick(item.id)}
                   title={isCollapsed ? item.label : undefined}
                   className={`w-full flex items-center rounded-lg transition-all text-left text-xs font-semibold ${
                     isCollapsed ? 'justify-center p-3' : 'px-3 py-2.5 space-x-3'
@@ -224,7 +252,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               return (
                 <button
                   key={item.id}
-                  onClick={() => onSelectTab(item.id)}
+                  onClick={() => handleTabClick(item.id)}
                   title={isCollapsed ? item.label : undefined}
                   className={`w-full flex items-center rounded-lg transition-all text-left text-xs font-semibold ${
                     isCollapsed ? 'justify-center p-3' : 'px-3 py-2 space-x-3'
@@ -276,6 +304,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
       </div>
-    </aside>
+      </aside>
+    </>
   );
 };

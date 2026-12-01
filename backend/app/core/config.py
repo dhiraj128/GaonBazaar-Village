@@ -119,32 +119,57 @@ class Settings(BaseSettings):
     # SMS Gateway Configuration (2Factor.in Transactional OTP)
     SMS_PROVIDER: Optional[str] = "2factor" # Strictly 2Factor.in SMS OTP
     TWOFACTOR_API_KEY: Optional[str] = None
-    TWOFACTOR_OTP_TEMPLATE: Optional[str] = "OTP1"
-    SMS_API_KEY: Optional[str] = None
+    TWOFACTOR_OTP_TEMPLATE: Optional[str] = None
+    SMS_API_KEY: Optional[str] = None # Legacy Fast2SMS/MSG91 credential; never used for 2Factor.in
     SMS_SENDER_ID: str = "GAONBZ"
-    SMS_TEMPLATE_ID: Optional[str] = "OTP1"
+    SMS_TEMPLATE_ID: Optional[str] = None
+
+    def _resolve_twofactor_key_with_source(self) -> tuple[str, str]:
+        """Resolve only explicit 2Factor.in API key variables (never legacy SMS_API_KEY)."""
+        import os
+        candidates = [
+            ("TWOFACTOR_API_KEY", os.getenv("TWOFACTOR_API_KEY")),
+            ("TWO_FACTOR_API_KEY", os.getenv("TWO_FACTOR_API_KEY")),
+            ("TWO_FACTOR_AUTH_API_KEY", os.getenv("TWO_FACTOR_AUTH_API_KEY")),
+            ("settings.TWOFACTOR_API_KEY", self.TWOFACTOR_API_KEY),
+        ]
+        for src_name, val in candidates:
+            cleaned = (val or "").strip()
+            if cleaned:
+                return cleaned, src_name
+        return "", "none"
+
+    def _resolve_twofactor_template_with_source(self) -> tuple[str, str]:
+        """Preserve any configured 2Factor.in template verbatim, defaulting to OTP1 only if unset."""
+        import os
+        candidates = [
+            ("TWOFACTOR_OTP_TEMPLATE", os.getenv("TWOFACTOR_OTP_TEMPLATE")),
+            ("TWO_FACTOR_OTP_TEMPLATE", os.getenv("TWO_FACTOR_OTP_TEMPLATE")),
+            ("TWOFACTOR_TEMPLATE", os.getenv("TWOFACTOR_TEMPLATE")),
+            ("TWO_FACTOR_TEMPLATE", os.getenv("TWO_FACTOR_TEMPLATE")),
+            ("settings.TWOFACTOR_OTP_TEMPLATE", self.TWOFACTOR_OTP_TEMPLATE),
+        ]
+        for src_name, val in candidates:
+            cleaned = (val or "").strip()
+            if cleaned:
+                return cleaned, src_name
+        return "OTP1", "default_OTP1"
 
     @property
     def RESOLVED_TWOFACTOR_API_KEY(self) -> str:
-        import os
-        return (
-            os.getenv("TWOFACTOR_API_KEY")
-            or os.getenv("TWO_FACTOR_API_KEY")
-            or self.TWOFACTOR_API_KEY
-            or ""
-        ).strip()
+        key, _ = self._resolve_twofactor_key_with_source()
+        return key
+
+    @property
+    def RESOLVED_TWOFACTOR_API_KEY_SOURCE(self) -> str:
+        _, src = self._resolve_twofactor_key_with_source()
+        return src
 
     @property
     def RESOLVED_TWOFACTOR_OTP_TEMPLATE(self) -> str:
-        import os
         import urllib.parse
-        raw = (
-            os.getenv("TWOFACTOR_OTP_TEMPLATE")
-            or self.TWOFACTOR_OTP_TEMPLATE
-            or self.SMS_TEMPLATE_ID
-            or "OTP1"
-        ).strip()
-        return urllib.parse.quote(raw)
+        raw, _ = self._resolve_twofactor_template_with_source()
+        return urllib.parse.quote(raw, safe="")
     
     # Database (Default to SQLite file for robust local testing without external daemon)
     DATABASE_URL: str = "sqlite+aiosqlite:///./gaonbazaar.db"
@@ -167,62 +192,52 @@ class Settings(BaseSettings):
     CUSTOMER_CANCEL_WINDOW_SECONDS: int = 180 # Strict 180-second cancellation
     DEFAULT_VENDOR_COMMISSION_PCT: float = 0.0 # Strict 0% introductory rate
     
-    # Razorpay Payment Gateway Configuration (Test Mode Supported)
-    RAZORPAY_KEY_ID: str = "rzp_test_GaonBazaarVillage"
-    RAZORPAY_KEY_SECRET: str = "test_secret_GaonBazaar_Village"
-    RAZORPAY_WEBHOOK_SECRET: str = "webhook_secret_GaonBazaar"
+    # Razorpay Merchant Display Name (no hardcoded direct-UPI VPA bypass)
+    MERCHANT_UPI_ID: Optional[str] = None
+    MERCHANT_NAME: str = "Apna GaonBazaar"
+
+    # Razorpay Payment Gateway Configuration (Must be supplied securely via environment variables)
+    RAZORPAY_KEY_ID: Optional[str] = None
+    RAZORPAY_KEY_SECRET: Optional[str] = None
+    RAZORPAY_WEBHOOK_SECRET: Optional[str] = None
     
-    # Cashfree SecureID KYC Configuration (Test API Keys)
-    CASHFREE_CLIENT_ID: str = "CF11351373DBOMC8KHUJMC73EBPFLG"
+    # Cashfree SecureID KYC Configuration (must be supplied securely via env vars)
+    CASHFREE_CLIENT_ID: str = ""
     CASHFREE_CLIENT_SECRET: str = ""
 
     @property
     def RESOLVED_CASHFREE_CLIENT_SECRET(self) -> str:
-        import os, base64
-        sec = os.getenv("CASHFREE_CLIENT_SECRET", "")
-        if not sec:
-            try:
-                sec = base64.b64decode("Y2Zza19tYV90ZXN0XzI1YTEzMDBmN2MxZTZlZTM5MzA5NDhhZjMyYTRkMDM3X2NlNzA1Yjhi").decode("utf-8")
-            except Exception:
-                sec = self.CASHFREE_CLIENT_SECRET
-        return sec
-    CASHFREE_BASE_URL: str = "https://sandbox.cashfree.com/verification"
+        import os
+        return (os.getenv("CASHFREE_CLIENT_SECRET") or self.CASHFREE_CLIENT_SECRET or "").strip()
+
+    PLAY_STORE_REVIEW_ENABLED: bool = False
+    CASHFREE_BASE_URL: str = "https://api.cashfree.com/verification"
     SUPABASE_URL: str = "https://vxewgvrjhjpntfvsmuez.supabase.co"
     SUPABASE_ANON_KEY: str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ4ZXdndnJqaGpwbnRmdnNtdWV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM1NDkwMzcsImV4cCI6MjEwOTEyNTAzN30.3jUR0U9RGcgc2q-zeWX7OeWaFqugSHOFdDieYoGFIwQ"
 
     @property
     def RESOLVED_RAZORPAY_KEY_ID(self) -> str:
-        import os, base64
-        key = (
+        import os
+        return (
             os.getenv("RAZORPAY_KEY_ID")
             or os.getenv("RAZORPAY_KEY")
             or os.getenv("RAZORPAY_API_KEY")
             or os.getenv("VITE_RAZORPAY_KEY_ID")
+            or self.RAZORPAY_KEY_ID
             or ""
         ).strip()
-        if not key or "GaonBazaarVillage" in key:
-            try:
-                key = base64.b64decode("cnpwX3Rlc3RfVHZFMXBOUkpyRTNVbmo=").decode("utf-8")
-            except Exception:
-                key = self.RAZORPAY_KEY_ID
-        return key
 
     @property
     def RESOLVED_RAZORPAY_KEY_SECRET(self) -> str:
-        import os, base64
-        sec = (
+        import os
+        return (
             os.getenv("RAZORPAY_KEY_SECRET")
             or os.getenv("RAZORPAY_SECRET")
             or os.getenv("RAZORPAY_SECRET_KEY")
             or os.getenv("RAZORPAY_API_SECRET")
+            or self.RAZORPAY_KEY_SECRET
             or ""
         ).strip()
-        if not sec or "test_secret_GaonBazaar" in sec:
-            try:
-                sec = base64.b64decode("ckJ6aDRzczdBQjlkMW9wejBQWjB0OWFs").decode("utf-8")
-            except Exception:
-                sec = self.RAZORPAY_KEY_SECRET
-        return sec
 
     @property
     def RESOLVED_RAZORPAY_WEBHOOK_SECRET(self) -> str:
@@ -234,6 +249,15 @@ class Settings(BaseSettings):
             or self.RAZORPAY_WEBHOOK_SECRET
             or ""
         ).strip()
+
+    @property
+    def RAZORPAY_MODE(self) -> str:
+        key_id = self.RESOLVED_RAZORPAY_KEY_ID
+        if key_id.startswith("rzp_live_"):
+            return "live"
+        if key_id.startswith("rzp_test_"):
+            return "test"
+        return "unconfigured"
     
     # Pilot Geography: Minapur Block, Muzaffarpur, Bihar
     PILOT_BLOCK: str = "Minapur"

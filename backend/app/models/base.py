@@ -213,9 +213,14 @@ class Order(Base):
     runner_payout = Column(Float, default=10.0)
     
     payment_method = Column(String(20), default="COD") # COD, ONLINE
-    payment_status = Column(String(20), default="PENDING") # PENDING, PAID, REFUNDED
-    collection_mode = Column(String(30), default="CASH") # CASH, ADMIN_QR
-    online_gateway_fee = Column(Float, default=0.0) # 3% on ONLINE, 0 on COD
+    payment_status = Column(String(20), default="PENDING") # PENDING, FAILED, PAID, REFUNDED
+    collection_mode = Column(String(30), default="CASH") # CASH, ADMIN_QR, RAZORPAY
+    online_gateway_fee = Column(Float, default=0.0) # Deprecated legacy 3% column - kept 0.0
+    vendor_processing_deduction = Column(Float, nullable=True, default=None) # 2% of vendor product price on new paid Razorpay online orders
+    vendor_processing_gst = Column(Float, nullable=True, default=None) # 18% GST on the 2% vendor processing deduction
+    razorpay_gateway_fee_actual = Column(Float, nullable=True, default=None) # Actual fee charged by Razorpay on full customer payment (incl. Razorpay GST)
+    razorpay_gateway_tax_actual = Column(Float, nullable=True, default=None) # Actual GST component inside Razorpay fee
+    deduction_policy_version = Column(String(40), nullable=True, default=None) # None/'legacy_exempt' vs 'razorpay_vendor_2pct_gst18_v1'
     payment_order_id = Column(String(100), nullable=True) # Razorpay Order ID
     transaction_id = Column(String(100), nullable=True) # Razorpay Payment ID
     refund_status = Column(String(30), nullable=True) # PENDING, PROCESSED, FAILED
@@ -465,3 +470,35 @@ class PayoutAccount(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class PartnerPayout(Base):
+    __tablename__ = "partner_payouts"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    partner_type = Column(String(20), nullable=False, index=True) # "vendor" or "runner"
+    partner_id = Column(String(36), nullable=False, index=True) # store_id for vendor, runner_id for runner
+    recipient_user_id = Column(String(36), nullable=True)
+    recipient_name = Column(String(150), nullable=False)
+    amount = Column(Float, nullable=False)
+    payment_method = Column(String(30), nullable=False) # "UPI", "BANK_TRANSFER", "CASH"
+    transaction_reference = Column(String(100), unique=True, index=True, nullable=False) # UTR, Bank Ref, or Receipt No
+    payment_date = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    admin_id = Column(String(36), nullable=True)
+    admin_name = Column(String(100), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class CodCashDeposit(Base):
+    __tablename__ = "cod_cash_deposits"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    runner_id = Column(String(36), ForeignKey("runners.id"), nullable=False, index=True)
+    runner_name = Column(String(100), nullable=True)
+    amount = Column(Float, nullable=False)
+    receipt_reference = Column(String(100), unique=True, index=True, nullable=False)
+    admin_id = Column(String(36), nullable=True)
+    admin_name = Column(String(100), nullable=True)
+    notes = Column(Text, nullable=True)
+    deposited_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))

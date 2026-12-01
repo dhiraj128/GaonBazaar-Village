@@ -178,16 +178,23 @@ class CartTab extends StatelessWidget {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
-                              children: [
-                                const Icon(Icons.location_on_outlined, color: GBColors.primary, size: 20),
-                                const SizedBox(width: 6),
-                                Text(
-                                  loc.tr('delivery_address'),
-                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                                ),
-                              ],
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.location_on_outlined, color: GBColors.primary, size: 20),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      loc.tr('delivery_address'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             InkWell(
                               onTap: () {
                                 Navigator.of(context).push(
@@ -249,10 +256,15 @@ class CartTab extends StatelessWidget {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              loc.tr('total_to_pay'),
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                            Expanded(
+                              child: Text(
+                                loc.tr('total_to_pay'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Text(
                               '₹${state.cartTotal.toStringAsFixed(0)}',
                               style: const TextStyle(
@@ -325,7 +337,15 @@ class CartTab extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: const TextStyle(fontSize: 13)),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+        const SizedBox(width: 8),
         Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
       ],
     );

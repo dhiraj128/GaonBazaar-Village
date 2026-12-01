@@ -71,6 +71,8 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
     switch (status) {
       case 'PLACED':
         return 'bg-blue-100 text-blue-800 border-blue-200';
+      case 'CONFIRMED':
+        return 'bg-teal-100 text-teal-800 border-teal-200';
       case 'ACCEPTED':
         return 'bg-amber-100 text-amber-800 border-amber-200';
       case 'PACKED':
@@ -161,15 +163,15 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center space-x-3">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
+          <div className="relative flex-1 sm:flex-initial">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={lang === 'hi' ? 'आईडी, ग्राहक या दुकान से खोजें...' : 'Search by ID, customer, store...'}
-              className="text-xs pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-emerald-500"
+              className="w-full sm:w-auto text-xs pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-emerald-500"
             />
           </div>
 
@@ -180,6 +182,7 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
           >
             <option value="ALL">{lang === 'hi' ? `सभी स्थितियां (${orders.length})` : `All Statuses (${orders.length})`}</option>
             <option value="PLACED">Placed</option>
+            <option value="CONFIRMED">Confirmed (Paid)</option>
             <option value="ACCEPTED">Accepted</option>
             <option value="PACKED">Packed</option>
             <option value="RUNNER_ASSIGNED">Runner Assigned</option>

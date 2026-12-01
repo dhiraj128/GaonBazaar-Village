@@ -5,16 +5,17 @@ from app.main import app
 from app.core.config import settings
 from app.core.security import create_access_token
 from app.models.base import Order, Store, User, Runner
+from app.services.pricing_service import calculate_vendor_order_earnings, VENDOR_ONLINE_DEDUCTION_POLICY
 
 @pytest.mark.asyncio
 async def test_vendor_and_runner_invisible_deductions():
     """
-    Verify 0% deduction on Vendor and Runner payouts:
-    1. Vendor Online: subtotal * 1.00 (100% of item earnings)
-    2. Vendor COD: subtotal * 1.00 (100% of item earnings)
-    3. Runner Online: runner_base * 1.00 (100% of delivery fee share)
-    4. Runner COD: runner_base * 1.00 (100% of delivery fee share)
-    5. UI ledgers: total_online_gateway_fee == 0.0
+    Verify approved Razorpay vendor deduction & COD/Runner protection:
+    1. Vendor Online (paid Razorpay order): 2% of vendor price + 18% GST on 2% (₹100 -> ₹97.64)
+    2. Vendor COD: 100% of item earnings (₹0 Razorpay deduction)
+    3. Runner Online: 100% of runner delivery fee share (₹0 deduction)
+    4. Runner COD: 100% of runner delivery fee share (₹0 deduction)
+    5. Admin ledger tracks vendor deductions & actual Razorpay fees separately
     """
     settings.TESTING = True
 
@@ -28,6 +29,7 @@ async def test_vendor_and_runner_invisible_deductions():
         total_amount=128.0,
         payment_method="ONLINE",
         payment_status="PAID",
+        deduction_policy_version=VENDOR_ONLINE_DEDUCTION_POLICY,
         status="DELIVERED",
         delivered_at=datetime.now(timezone.utc)
     )
@@ -46,12 +48,15 @@ async def test_vendor_and_runner_invisible_deductions():
         delivered_at=datetime.now(timezone.utc)
     )
 
-    def _calc_vendor_payout(o):
-        # 100% of vendor price earnings with 0% platform percentage deduction
-        return round(float(o.subtotal), 2)
+    online_breakdown = calculate_vendor_order_earnings(order_online_vendor)
+    cod_breakdown = calculate_vendor_order_earnings(order_cod_vendor)
 
-    assert _calc_vendor_payout(order_online_vendor) == 100.00
-    assert _calc_vendor_payout(order_cod_vendor) == 100.00
+    assert online_breakdown["processing_deduction"] == 2.00
+    assert online_breakdown["processing_gst"] == 0.36
+    assert online_breakdown["net_vendor_earning"] == 97.64
+    assert cod_breakdown["processing_deduction"] == 0.00
+    assert cod_breakdown["processing_gst"] == 0.00
+    assert cod_breakdown["net_vendor_earning"] == 100.00
 
     # 2. Runner Online & COD calculation check
     order_online_runner = Order(
@@ -92,7 +97,7 @@ async def test_vendor_and_runner_invisible_deductions():
 
 @pytest.mark.asyncio
 async def test_admin_settlements_ledger_invisible_fee():
-    """Verify that get_settlements_ledger hides the 2% fee and sets total_online_gateway_fee to 0.0."""
+    """Verify that get_settlements_ledger exposes separated vendor 2% + 18% GST and actual Razorpay fees cleanly."""
     settings.TESTING = True
 
     admin_token = create_access_token(
@@ -109,5 +114,10 @@ async def test_admin_settlements_ledger_invisible_fee():
         data = res.json()
         assert "vendor_settlements" in data
         assert "runner_settlements" in data
-        # Invisibility requirement: total_online_gateway_fee must be 0.0
-        assert data.get("total_online_gateway_fee") == 0.0
+        assert "vendor_processing_deduction_total" in data
+        assert "vendor_processing_gst_total" in data
+        assert "total_vendor_deductions" in data
+        assert "razorpay_actual_gateway_fee_total" in data
+        assert "razorpay_actual_gateway_tax_total" in data
+        assert "gateway_fee_disclosure" in data
+        assert data.get("total_online_gateway_fee") == data.get("total_vendor_deductions")

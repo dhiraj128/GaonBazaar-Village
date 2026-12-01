@@ -152,7 +152,7 @@ class GBApiClient {
     if (baseUrl.startsWith('https://')) {
       try {
         final healthUri = Uri.parse(baseUrl.replaceAll('/api/v1', '/health'));
-        final response = await http.get(healthUri).timeout(const Duration(seconds: 10));
+        final response = await http.get(healthUri).timeout(const Duration(seconds: 25));
         if (response.statusCode == 200) {
           return;
         }
@@ -185,10 +185,10 @@ class GBApiClient {
         Uri.parse('$baseUrl${Endpoints.sendOtp}'),
         headers: _headers(),
         body: jsonEncode({'phone': phone, 'role': role}),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
       }
       return ApiResponse(
@@ -217,10 +217,10 @@ class GBApiClient {
           'session_id': sessionId,
           'role': role,
         }),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
         if (data.containsKey('access_token')) {
           setAuthToken(data['access_token'] as String);
         }
@@ -240,7 +240,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.currentUser}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -273,7 +273,7 @@ class GBApiClient {
         Uri.parse('$baseUrl${Endpoints.updateProfile}'),
         headers: _headers(),
         body: jsonEncode(payload),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -291,11 +291,34 @@ class GBApiClient {
         Uri.parse('$baseUrl${Endpoints.uploadAvatar}'),
         headers: _headers(),
         body: jsonEncode({'avatar_data': avatarData}),
-      ).timeout(const Duration(seconds: 12));
+      ).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ApiResponse(isSuccess: true, data: GBUser.fromJson(data), statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> deleteAccount({String? reason}) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl${Endpoints.currentUser}'),
+        headers: _headers(),
+        body: jsonEncode({
+          'reason': reason ?? 'User requested account deletion',
+          'confirm': true,
+        }),
+      ).timeout(const Duration(seconds: 25));
+
+      if (response.statusCode == 200 || response.statusCode == 204) {
+        final data = response.body.isNotEmpty
+            ? jsonDecode(response.body) as Map<String, dynamic>
+            : <String, dynamic>{'status': 'SUCCESS'};
+        return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
       }
       return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
     } catch (e) {
@@ -315,7 +338,7 @@ class GBApiClient {
       if (featuredOnly) {
         urlStr += '&featured_only=true';
       }
-      final response = await http.get(Uri.parse(urlStr), headers: _headers()).timeout(const Duration(seconds: 8));
+      final response = await http.get(Uri.parse(urlStr), headers: _headers()).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -333,7 +356,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.storeProducts(storeId)}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -351,7 +374,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.globalCatalog}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
@@ -382,7 +405,7 @@ class GBApiClient {
           'items': items,
           'customer_notes': customerNotes,
         }),
-      ).timeout(const Duration(seconds: 12));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -406,7 +429,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.customerOrders}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -424,7 +447,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.orderDetails(orderId)}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -446,10 +469,10 @@ class GBApiClient {
         Uri.parse('$baseUrl${Endpoints.cancelOrder(orderId)}'),
         headers: _headers(),
         body: jsonEncode({'reason': reason}),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
       }
       return ApiResponse(
@@ -467,7 +490,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.addresses}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -487,7 +510,7 @@ class GBApiClient {
         Uri.parse('$baseUrl${Endpoints.addresses}'),
         headers: _headers(),
         body: jsonEncode(address.toJson()),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -503,7 +526,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.pilotLocalities}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -520,7 +543,7 @@ class GBApiClient {
     try {
       final response = await http
           .delete(Uri.parse('$baseUrl${Endpoints.addressDetails(addressId)}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 204 || response.statusCode == 200) {
         return ApiResponse(isSuccess: true, data: true, statusCode: response.statusCode);
@@ -546,7 +569,7 @@ class GBApiClient {
           'store_id': storeId,
           'language': language,
         }),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -579,7 +602,7 @@ class GBApiClient {
           'affected_product_id': affectedProductId,
           'attachment_url': attachmentUrl,
         }),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -595,7 +618,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.supportTickets}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
@@ -611,7 +634,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.supportTickets}/$ticketId'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -636,7 +659,7 @@ class GBApiClient {
           'message': message,
           'attachment_url': attachmentUrl,
         }),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -661,7 +684,7 @@ class GBApiClient {
           'status': status,
           'resolution_notes': resolutionNotes,
         }),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -677,7 +700,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl/api/v1/support/refund-status'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
@@ -703,7 +726,7 @@ class GBApiClient {
           'language': language,
           'order_id': orderId,
         }),
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -720,7 +743,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.myStore}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -740,7 +763,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode({'is_online': isOnline}),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -760,7 +783,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode(storeData),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -776,7 +799,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.vendorOrders}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -794,7 +817,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.vendorFinances}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -814,7 +837,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode({'action': action}),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -834,7 +857,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode(productData),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -864,7 +887,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode(body),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -885,7 +908,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode(runnerData),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -901,7 +924,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.runnerMe}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -921,7 +944,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode({'is_online': isOnline}),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -937,7 +960,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.runnerJobs}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -955,7 +978,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.runnerFinances}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -984,7 +1007,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode(body),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -1006,7 +1029,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode({'order_id': orderId}),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -1036,7 +1059,7 @@ class GBApiClient {
               'razorpay_signature': razorpaySignature,
             }),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -1053,7 +1076,7 @@ class GBApiClient {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.paymentStatus}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -1065,12 +1088,104 @@ class GBApiClient {
     }
   }
 
+  Future<ApiResponse<Map<String, dynamic>>> getUpiStatus(String orderId) async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.upiStatus(orderId)}'), headers: _headers())
+          .timeout(const Duration(seconds: 25));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Switch Online Order to Cash on Delivery (COD) ---
+  Future<ApiResponse<Map<String, dynamic>>> switchToCod(String orderId) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.switchToCod(orderId)}'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 25));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Confirmed Merchant UPI Configuration ---
+  Future<ApiResponse<Map<String, dynamic>>> getMerchantConfig() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.merchantConfig}'), headers: _headers())
+          .timeout(const Duration(seconds: 25));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Native UPI Verification (Pending Settlement Verification) ---
+  Future<ApiResponse<Map<String, dynamic>>> verifyUpiPayment({
+    required String orderId,
+    String? utrNumber,
+    String? upiApp,
+    double? amount,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.verifyUpi}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'order_id': orderId,
+              if (utrNumber != null) 'utr_number': utrNumber,
+              'upi_app': upiApp ?? 'upi',
+              if (amount != null) 'amount': amount,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   // --- Order-Scoped Chat & Live Location Messages ---
   Future<ApiResponse<List<GBOrderMessage>>> getOrderMessages(String orderId) async {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.orderMessages(orderId)}'), headers: _headers())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -1107,7 +1222,7 @@ class GBApiClient {
             headers: _headers(),
             body: jsonEncode(body),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -1127,7 +1242,7 @@ class GBApiClient {
             Uri.parse('$baseUrl${Endpoints.notifications}'),
             headers: _headers(),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = jsonDecode(response.body) as List<dynamic>;
@@ -1147,7 +1262,7 @@ class GBApiClient {
             Uri.parse('$baseUrl${Endpoints.notificationsMarkAllRead}'),
             headers: _headers(),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         return ApiResponse(isSuccess: true, data: true, statusCode: 200);
@@ -1174,7 +1289,7 @@ class GBApiClient {
           if (reason != null) 'reason': reason,
           if (refundType != null) 'refund_type': refundType,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -1201,7 +1316,7 @@ class GBApiClient {
           'items_json': itemsJson,
           if (ticketId != null) 'ticket_id': ticketId,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -1249,7 +1364,7 @@ class GBApiClient {
           if (ifscCode != null) 'ifsc_code': ifscCode,
           if (upiId != null) 'upi_id': upiId,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -1277,7 +1392,7 @@ class GBApiClient {
           'ifsc_code': ifscCode,
           'otp': otp,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -1305,7 +1420,7 @@ class GBApiClient {
           'ifsc_code': ifscCode,
           'otp': otp,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -1331,7 +1446,7 @@ class GBApiClient {
           if (vehicleNumber != null) 'vehicle_number': vehicleNumber,
           if (drivingLicenceNo != null) 'driving_licence_no': drivingLicenceNo,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
@@ -1376,7 +1491,7 @@ class GBApiClient {
           'action': 'HANDOFF',
           'handover_code': handoverCode,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 25));
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {

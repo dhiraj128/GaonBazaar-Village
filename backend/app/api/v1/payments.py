@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from app.db.session import get_db
-from app.models.base import Order, OrderTimeline, Refund, Store, Address, User, Runner
+from app.models.base import Order, OrderTimeline, Refund, Store, Address, User, Runner, PayoutAccount
 from app.core.security import get_current_user_payload
 from app.core.config import settings
 from app.services.geo_service import calculate_haversine_distance
@@ -25,6 +25,7 @@ from app.services.pricing_service import (
     calculate_runner_payout,
     calculate_platform_delivery_share,
     is_distance_deliverable,
+    apply_vendor_online_deduction,
 )
 from datetime import datetime, timezone
 
@@ -83,16 +84,44 @@ class UpiStatusResponse(BaseModel):
     transaction_id: Optional[str] = None
     message: str
 
+class ConfirmUpiPaymentRequest(BaseModel):
+    order_id: str
+    verified_amount: Optional[float] = None
+    bank_reference: Optional[str] = None
+    notes: Optional[str] = "Verified via merchant bank credit"
+
 def is_razorpay_configured() -> bool:
     """
-    Checks if active, genuine Razorpay merchant credentials are configured.
-    Returns False for default placeholder/dummy values.
+    Checks if active, genuine Razorpay merchant credentials are configured via environment variables.
+    Returns False for empty or template/placeholder values.
     """
     key_id = (settings.RESOLVED_RAZORPAY_KEY_ID or "").strip()
     key_secret = (settings.RESOLVED_RAZORPAY_KEY_SECRET or "").strip()
     if not key_id or not key_secret:
         return False
-    if "GaonBazaarVillage" in key_id or "placeholder" in key_id.lower() or "test_secret_GaonBazaar" in key_secret:
+    if not (key_id.startswith("rzp_live_") or key_id.startswith("rzp_test_")):
+        return False
+    lower_id = key_id.lower()
+    lower_sec = key_secret.lower()
+    if (
+        "gaonbazaarvillage" in lower_id
+        or "your_key" in lower_id
+        or "placeholder" in lower_id
+        or "test_secret_gaonbazaar" in lower_sec
+        or "your_razorpay" in lower_sec
+        or "placeholder" in lower_sec
+    ):
+        return False
+    return True
+
+
+def is_razorpay_webhook_configured() -> bool:
+    """Checks if a genuine Razorpay webhook secret is configured."""
+    sec = (settings.RESOLVED_RAZORPAY_WEBHOOK_SECRET or "").strip()
+    if not sec:
+        return False
+    lower_sec = sec.lower()
+    if "webhook_secret_gaonbazaar" in lower_sec or "your_razorpay" in lower_sec or "placeholder" in lower_sec:
         return False
     return True
 
@@ -100,18 +129,38 @@ def is_razorpay_configured() -> bool:
 async def get_payment_gateway_status():
     """
     Status endpoint for frontend payment gateway availability check.
+    Exposes gateway availability and public Key ID only (never secrets or hardcoded VPA bypasses).
     """
     configured = is_razorpay_configured()
+    mode = settings.RAZORPAY_MODE
     return {
         "online_enabled": configured,
         "cod_enabled": True,
         "default_method": "COD",
+        "mode": mode,
+        "is_live_mode": mode == "live",
+        "webhook_configured": is_razorpay_webhook_configured(),
         "key_id": settings.RESOLVED_RAZORPAY_KEY_ID if configured else None,
+        "merchant_upi_id": None,
+        "merchant_name": settings.MERCHANT_NAME,
         "message": (
-            "Online payment gateway active"
+            f"Online payment gateway active ({mode} mode)"
             if configured
             else "Online payments unconfigured. Cash on Delivery (COD) is 100% operational."
         )
+    }
+
+@router.get("/merchant-config")
+async def get_merchant_config():
+    """Returns confirmed merchant display configuration (direct unverified UPI VPAs removed)."""
+    configured = is_razorpay_configured()
+    return {
+        "merchant_upi_id": None,
+        "merchant_name": settings.MERCHANT_NAME,
+        "online_enabled": configured,
+        "mode": settings.RAZORPAY_MODE,
+        "webhook_configured": is_razorpay_webhook_configured(),
+        "cod_enabled": True
     }
 
 @router.get("/diagnostic")
@@ -141,16 +190,27 @@ async def get_payment_gateway_diagnostic(
     key_secret = settings.RESOLVED_RAZORPAY_KEY_SECRET
     has_key_id = bool(key_id)
     has_key_secret = bool(key_secret)
-    is_placeholder = "GaonBazaarVillage" in key_id or "placeholder" in key_id.lower() or "test_secret_GaonBazaar" in key_secret
-    
-    prefix = key_id[:8] if len(key_id) >= 8 else "too_short"
+    configured = is_razorpay_configured()
+    is_placeholder = (has_key_id or has_key_secret) and not configured
+
+    prefix = key_id[:8] if len(key_id) >= 8 else ("unconfigured" if not key_id else "too_short")
     gateway_handshake = "untested"
-    if has_key_id and has_key_secret and not is_placeholder:
+    settlements_api_status = "untested"
+    if configured:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get("https://api.razorpay.com/v1/orders", auth=(key_id, key_secret), params={"count": 1})
                 if res.status_code == 200:
                     gateway_handshake = "authenticated_200"
+                    try:
+                        s_res = await client.get("https://api.razorpay.com/v1/settlements", auth=(key_id, key_secret), params={"count": 1})
+                        if s_res.status_code == 200:
+                            s_items = s_res.json().get("items") or []
+                            settlements_api_status = f"accessible_count_{len(s_items)}"
+                        else:
+                            settlements_api_status = f"status_{s_res.status_code}"
+                    except Exception as se:
+                        settlements_api_status = f"error_{type(se).__name__}"
                 elif res.status_code == 401:
                     gateway_handshake = "auth_failed_401"
                 else:
@@ -162,12 +222,14 @@ async def get_payment_gateway_diagnostic(
         "has_key_id": has_key_id,
         "key_prefix": prefix,
         "key_id_length": len(key_id),
+        "mode": settings.RAZORPAY_MODE,
         "has_key_secret": has_key_secret,
         "key_secret_length": len(key_secret),
-        "has_webhook_secret": bool(settings.RESOLVED_RAZORPAY_WEBHOOK_SECRET),
+        "has_webhook_secret": is_razorpay_webhook_configured(),
         "is_placeholder": is_placeholder,
-        "configured": is_razorpay_configured(),
-        "gateway_handshake": gateway_handshake
+        "configured": configured,
+        "gateway_handshake": gateway_handshake,
+        "settlements_api_status": settlements_api_status,
     }
 
 @router.post("/create-order", response_model=RazorpayOrderResponse)
@@ -204,6 +266,9 @@ async def create_razorpay_order(
     if order.payment_status == "PAID":
         raise HTTPException(status_code=400, detail="Order is already paid")
 
+    if order.status in ["CANCELLED", "DELIVERED"]:
+        raise HTTPException(status_code=400, detail=f"Cannot create payment for {order.status.lower()} order")
+
     # Geofence check & Order Total Recalculation (Part 1 & Part 3)
     store_lat = order.store.latitude if order.store else None
     store_lon = order.store.longitude if order.store else None
@@ -230,33 +295,66 @@ async def create_razorpay_order(
         order.platform_delivery_share = calculate_platform_delivery_share(dist_km)
 
     amount_paise = int(round(order.total_amount * 100))
+    if amount_paise <= 0:
+        raise HTTPException(status_code=400, detail="Invalid order amount for online payment")
+
+    # Prevent duplicate charge if a prior pending payment order already captured via Razorpay
+    if order.payment_order_id and razorpay:
+        try:
+            client = get_razorpay_client()
+            existing_payments = client.order.payments(order.payment_order_id) or {}
+            items_list = existing_payments.get("items") if isinstance(existing_payments, dict) else []
+            for p_ent in (items_list or []):
+                if p_ent.get("status") == "captured" and int(p_ent.get("amount") or 0) == amount_paise and (p_ent.get("currency") or "INR") == "INR":
+                    now = datetime.now(timezone.utc)
+                    order.payment_status = "PAID"
+                    order.payment_method = "ONLINE"
+                    order.collection_mode = "RAZORPAY"
+                    order.transaction_id = p_ent.get("id")
+                    if order.status == "PLACED":
+                        order.status = "CONFIRMED"
+                    apply_vendor_online_deduction(order, razorpay_fee_paise=p_ent.get("fee"), razorpay_tax_paise=p_ent.get("tax"))
+                    db.add(OrderTimeline(
+                        order_id=order.id,
+                        status=order.status,
+                        title="ऑनलाइन भुगतान पुष्ट (Payment Reconciled from Razorpay)",
+                        description=f"Existing captured Razorpay Payment ID: {p_ent.get('id')}",
+                        timestamp=now,
+                    ))
+                    await db.commit()
+                    raise HTTPException(status_code=400, detail="Order is already paid")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
     rzp_order_id = None
+    order_payload = {
+        "amount": amount_paise,
+        "currency": "INR",
+        "receipt": f"rcpt_{order.id[:8]}",
+        "payment_capture": 1,
+        "notes": {"order_id": order.id},
+    }
 
     if razorpay:
         try:
             client = get_razorpay_client()
-            rzp_order = client.order.create({
-                "amount": amount_paise,
-                "currency": "INR",
-                "receipt": f"rcpt_{order.id[:8]}",
-                "notes": {"order_id": order.id}
-            })
+            rzp_order = client.order.create(order_payload)
             rzp_order_id = rzp_order.get("id")
         except Exception as e:
-            logger.warning(f"Razorpay SDK order create fallback to direct HTTP: {e}")
-
-    if not rzp_order_id:
+            logger.warning(f"Razorpay SDK order create error: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Payment gateway communication failed. Please choose Cash on Delivery (COD)."
+            )
+    else:
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.post(
                     "https://api.razorpay.com/v1/orders",
                     auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                    json={
-                        "amount": amount_paise,
-                        "currency": "INR",
-                        "receipt": f"rcpt_{order.id[:8]}",
-                        "notes": {"order_id": order.id}
-                    }
+                    json=order_payload,
                 )
                 if resp.status_code != 200:
                     raise HTTPException(
@@ -273,6 +371,10 @@ async def create_razorpay_order(
 
     order.payment_order_id = rzp_order_id
     order.payment_method = "ONLINE"
+    order.collection_mode = "RAZORPAY"
+    if order.payment_status == "FAILED":
+        order.payment_status = "PENDING"
+    order.transaction_id = None
     await db.commit()
 
     return RazorpayOrderResponse(
@@ -282,9 +384,109 @@ async def create_razorpay_order(
         amount=amount_paise,
         currency="INR",
         key_id=settings.RESOLVED_RAZORPAY_KEY_ID,
-        name="GaonBazaar Village",
+        name="Apna GaonBazaar",
         description=f"Order #{order.id[:8]} payment"
     )
+
+async def _fetch_and_validate_razorpay_payment(
+    razorpay_payment_id: str,
+    expected_order_id: str,
+    expected_amount_paise: int,
+) -> dict:
+    """
+    Server-side verification against Razorpay Payments API.
+    Ensures the payment exists, belongs to expected_order_id, is INR, matches expected_amount_paise,
+    captures if currently 'authorized', and rejects non-captured payments.
+    Returns fee/tax paise tuple dict from Razorpay entity.
+    """
+    if not is_razorpay_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Razorpay credentials are not configured cleanly for server-side verification."
+        )
+
+    fetched = None
+    if razorpay:
+        try:
+            client = get_razorpay_client()
+            fetched = client.payment.fetch(razorpay_payment_id)
+            if isinstance(fetched, dict) and fetched.get("status") == "authorized":
+                fetched = client.payment.capture(
+                    razorpay_payment_id,
+                    expected_amount_paise,
+                    {"currency": "INR"}
+                )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Razorpay SDK server-side payment fetch failed: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unable to verify payment status with Razorpay gateway."
+            )
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(
+                    f"https://api.razorpay.com/v1/payments/{razorpay_payment_id}",
+                    auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                )
+                if resp.status_code != 200:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Unable to verify payment status with Razorpay gateway."
+                    )
+                fetched = resp.json()
+                if fetched.get("status") == "authorized":
+                    cap_res = await client.post(
+                        f"https://api.razorpay.com/v1/payments/{razorpay_payment_id}/capture",
+                        auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                        json={"amount": expected_amount_paise, "currency": "INR"},
+                    )
+                    if cap_res.status_code not in (200, 201):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Authorized payment could not be captured on Razorpay."
+                        )
+                    fetched = cap_res.json()
+        except HTTPException:
+            raise
+        except httpx.RequestError:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Razorpay server verification timed out."
+            )
+
+    if not isinstance(fetched, dict):
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Invalid gateway response")
+
+    rzp_ord = fetched.get("order_id")
+    if rzp_ord and rzp_ord != expected_order_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gateway order_id mismatch")
+
+    currency = fetched.get("currency") or "INR"
+    if currency != "INR":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid payment currency: {currency}")
+
+    paid_paise = fetched.get("amount")
+    if paid_paise is not None and int(paid_paise) != expected_amount_paise:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Payment amount mismatch: expected {expected_amount_paise} paise, got {paid_paise} paise"
+        )
+
+    p_status = (fetched.get("status") or "").lower()
+    if p_status != "captured":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Payment not captured on Razorpay (status: {p_status or 'unknown'})"
+        )
+
+    return {
+        "fee_paise": fetched.get("fee"),
+        "tax_paise": fetched.get("tax"),
+    }
+
 
 @router.post("/verify", response_model=RazorpayVerifyResponse)
 @router.post("/razorpay/verify", response_model=RazorpayVerifyResponse)
@@ -294,12 +496,15 @@ async def verify_razorpay_payment(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Verifies the Razorpay payment signature via strict HMAC-SHA256.
-    Transitions order payment status to PAID and status to CONFIRMED.
-    Mock signatures and bypasses (test_sig) are strictly forbidden.
-    Enforces user authorization (IDOR prevention), order state checks, and idempotency.
+    Verifies Razorpay payment signature (HMAC-SHA256) AND validates capture status,
+    currency, and amount directly via Razorpay server-side Payments API.
+    Applies the 2% + 18% GST vendor processing deduction on newly settled online orders.
     """
-    res = await db.execute(select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id)))
+    res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where((Order.id == data.order_id) | (Order.order_id == data.order_id))
+    )
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -321,7 +526,14 @@ async def verify_razorpay_payment(
             detail="Cannot pay for a cancelled order"
         )
 
-    # 3. Idempotency: If already marked PAID, return existing transaction status
+    # 3. Duplicate collection prevention: Cannot verify online payment if switched to COD
+    if order.payment_method == "COD":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order has been switched to Cash on Delivery (COD). Online payment verification is void."
+        )
+
+    # 4. Idempotency: If already marked PAID, return existing transaction status
     if order.payment_status == "PAID":
         return RazorpayVerifyResponse(
             status="SUCCESS",
@@ -329,15 +541,21 @@ async def verify_razorpay_payment(
             payment_id=order.transaction_id or data.razorpay_payment_id
         )
 
-    # 4. Consistency: If order was bound to a specific razorpay order id, verify match
+    # 5. Consistency: If order was bound to a specific razorpay order id, verify match
     if order.payment_order_id and order.payment_order_id != data.razorpay_order_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mismatched Razorpay order ID"
         )
 
-    # Strict HMAC-SHA256 signature verification
+    # 6. Strict HMAC-SHA256 signature verification
     sig_verified = False
+    secret = settings.RESOLVED_RAZORPAY_KEY_SECRET
+    if not secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Razorpay API secret not configured"
+        )
     if razorpay:
         try:
             client = get_razorpay_client()
@@ -353,17 +571,12 @@ async def verify_razorpay_payment(
     if not sig_verified:
         msg = f"{data.razorpay_order_id}|{data.razorpay_payment_id}"
         expected_sig = hmac.new(
-            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
-            msg.encode("utf-8"),
-            hashlib.sha256
-        ).hexdigest()
-        expected_sig_alt = hmac.new(
-            settings.RAZORPAY_KEY_SECRET.encode("utf-8"),
+            secret.encode("utf-8"),
             msg.encode("utf-8"),
             hashlib.sha256
         ).hexdigest()
 
-        if hmac.compare_digest(expected_sig, data.razorpay_signature) or hmac.compare_digest(expected_sig_alt, data.razorpay_signature):
+        if hmac.compare_digest(expected_sig, data.razorpay_signature):
             sig_verified = True
 
     if not sig_verified:
@@ -372,12 +585,27 @@ async def verify_razorpay_payment(
             detail="Invalid Razorpay payment signature"
         )
 
+    # 7. Server-side gateway capture/amount/currency validation + extract actual Razorpay fee & tax
+    expected_paise = int(round(order.total_amount * 100))
+    gateway_meta = await _fetch_and_validate_razorpay_payment(
+        razorpay_payment_id=data.razorpay_payment_id,
+        expected_order_id=data.razorpay_order_id,
+        expected_amount_paise=expected_paise,
+    )
+
     now = datetime.now(timezone.utc)
     order.payment_status = "PAID"
-    order.status = "CONFIRMED"
+    if order.status == "PLACED":
+        order.status = "CONFIRMED"
     order.payment_method = "ONLINE"
+    order.collection_mode = "RAZORPAY"
     order.payment_order_id = data.razorpay_order_id
     order.transaction_id = data.razorpay_payment_id
+    apply_vendor_online_deduction(
+        order,
+        razorpay_fee_paise=gateway_meta.get("fee_paise"),
+        razorpay_tax_paise=gateway_meta.get("tax_paise"),
+    )
 
     timeline_entry = OrderTimeline(
         order_id=order.id,
@@ -398,14 +626,59 @@ async def verify_razorpay_payment(
 @router.post("/verify-upi", response_model=UpiVerifyResponse)
 async def verify_upi_payment(
     data: UpiVerifyRequest,
+    payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Direct Native UPI Intent & Dynamic QR Verification Endpoint.
-    Validates UTR / Bank Reference without third-party redirection.
-    Transitions order payment status to PAID when valid 12-digit UTR is supplied,
-    or keeps PENDING_VERIFICATION while awaiting bank settlement.
+    Deprecated direct-VPA / UTR submission endpoint.
+    Direct UPI / UTR flows bypassing Razorpay verification are disabled.
+    Online payments must be verified via Razorpay Checkout signatures & webhooks.
     """
+    user_id = payload.get("sub")
+    role = payload.get("role")
+
+    res = await db.execute(
+        select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id))
+    )
+    order = res.scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order.customer_id != user_id and role not in ["admin", "super_admin", "hub_manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access payment for this order"
+        )
+
+    if order.payment_method == "COD":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order has been switched to Cash on Delivery (COD). Online payment verification is void."
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Direct VPA/UTR payment flow bypassing Razorpay is disabled. Complete online payment through Razorpay UPI Checkout."
+    )
+
+@router.post("/confirm-upi", response_model=UpiVerifyResponse)
+async def confirm_upi_payment_admin(
+    data: ConfirmUpiPaymentRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Authorized Admin Confirmation Endpoint.
+    Transitions order to PAID only after super admin / hub manager verifies
+    the credit in the merchant bank account.
+    """
+    role = payload.get("role")
+    if role not in ["admin", "super_admin", "hub_manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin authorization required to confirm UPI payments"
+        )
+
     res = await db.execute(
         select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id))
     )
@@ -414,85 +687,35 @@ async def verify_upi_payment(
         raise HTTPException(status_code=404, detail="Order not found")
 
     if order.status == "CANCELLED":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot pay for a cancelled order"
-        )
+        raise HTTPException(status_code=400, detail="Cannot confirm payment for cancelled order")
 
-    # Idempotent response if already verified
-    if order.payment_status == "PAID":
-        return UpiVerifyResponse(
-            status="SUCCESS",
-            order_id=order.id,
-            utr_number=order.transaction_id,
-            payment_status="PAID",
-            message="Payment already verified successfully"
-        )
+    if order.payment_method == "COD":
+        raise HTTPException(status_code=400, detail="Order has been switched to Cash on Delivery (COD)")
 
     now = datetime.now(timezone.utc)
-    utr_clean = (data.utr_number or "").strip().upper()
+    order.payment_status = "PAID"
+    order.payment_method = "UPI"
+    order.status = "CONFIRMED"
+    if data.bank_reference:
+        order.transaction_id = data.bank_reference.strip().upper()
 
-    if utr_clean:
-        # Standard Indian Bank UTR / Ref Number: 8-30 alphanumeric characters
-        clean_code = re.sub(r"[^A-Z0-9]", "", utr_clean)
-        if len(clean_code) < 8 or len(clean_code) > 30:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid UTR / Transaction reference format. Standard UPI UTR is 12 digits/alphanumeric."
-            )
+    timeline_entry = OrderTimeline(
+        order_id=order.id,
+        status=order.status,
+        title="UPI भुगतान बैंक द्वारा पुष्ट (UPI Payment Confirmed by Admin/Bank)",
+        description=f"Verified credit: ₹{order.total_amount:.2f}. Notes: {data.notes or 'Bank statement verified'}",
+        timestamp=now
+    )
+    db.add(timeline_entry)
+    await db.commit()
 
-        # Validate amount match if provided
-        if data.amount is not None and abs(data.amount - order.total_amount) > 1.0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Amount mismatch: Order total is ₹{order.total_amount:.2f}, submitted ₹{data.amount:.2f}"
-            )
-
-        order.payment_status = "PAID"
-        order.payment_method = "UPI"
-        order.transaction_id = clean_code
-        order.collection_mode = "DIRECT_UPI"
-
-        timeline_entry = OrderTimeline(
-            order_id=order.id,
-            status=order.status,
-            title="UPI भुगतान सत्यापित (UPI Payment Verified)",
-            description=f"App: {data.upi_app or 'UPI'}, UTR / Ref: {clean_code}, Amount: ₹{order.total_amount:.2f}",
-            timestamp=now
-        )
-        db.add(timeline_entry)
-        await db.commit()
-
-        return UpiVerifyResponse(
-            status="SUCCESS",
-            order_id=order.id,
-            utr_number=clean_code,
-            payment_status="PAID",
-            message="UPI Payment successfully verified against bank reference"
-        )
-    else:
-        # Intent triggered without UTR yet: mark as PENDING_VERIFICATION
-        order.payment_status = "PENDING_VERIFICATION"
-        order.payment_method = "UPI"
-        order.collection_mode = "DIRECT_UPI"
-
-        timeline_entry = OrderTimeline(
-            order_id=order.id,
-            status=order.status,
-            title="UPI भुगतान प्रक्रियाधीन (UPI Intent Initiated)",
-            description=f"App: {data.upi_app or 'UPI'}, Awaiting settlement or 12-digit UTR confirmation",
-            timestamp=now
-        )
-        db.add(timeline_entry)
-        await db.commit()
-
-        return UpiVerifyResponse(
-            status="PENDING_VERIFICATION",
-            order_id=order.id,
-            utr_number=None,
-            payment_status="PENDING_VERIFICATION",
-            message="UPI intent triggered. Status is pending bank confirmation or manual UTR entry."
-        )
+    return UpiVerifyResponse(
+        status="SUCCESS",
+        order_id=order.id,
+        utr_number=order.transaction_id,
+        payment_status="PAID",
+        message="UPI payment confirmed and marked PAID against verified merchant bank credit"
+    )
 
 @router.get("/upi-status/{order_id}", response_model=UpiStatusResponse)
 async def get_upi_status(
@@ -568,7 +791,7 @@ async def razorpay_webhook(
         event = payload_data.get("event")
         now = datetime.now(timezone.utc)
 
-        if event in ("payment.captured", "order.paid"):
+        if event in ("payment.authorized", "payment.captured", "order.paid"):
             payment_entity = payload_data.get("payload", {}).get("payment", {}).get("entity", {})
             rzp_order_id = payment_entity.get("order_id")
             rzp_payment_id = payment_entity.get("id")
@@ -580,21 +803,85 @@ async def razorpay_webhook(
 
             order = None
             if rzp_order_id:
-                res = await db.execute(select(Order).where(Order.payment_order_id == rzp_order_id))
+                res = await db.execute(
+                    select(Order).options(selectinload(Order.items)).where(Order.payment_order_id == rzp_order_id)
+                )
                 order = res.scalars().first()
             if not order and payment_entity.get("notes", {}).get("order_id"):
-                res = await db.execute(select(Order).where(Order.id == payment_entity["notes"]["order_id"]))
+                res = await db.execute(
+                    select(Order).options(selectinload(Order.items)).where(Order.id == payment_entity["notes"]["order_id"])
+                )
                 order = res.scalars().first()
 
             if order:
                 expected_paise = int(round(order.total_amount * 100))
-                if amount and amount != expected_paise:
+                if amount is not None and int(amount) != expected_paise:
                     logger.warning(f"Webhook amount discrepancy: received {amount} paise, expected {expected_paise} paise")
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Webhook amount mismatch: expected {expected_paise} paise, received {amount} paise"
+                    )
+
+                # If order was already switched to COD, do not overwrite COD collection mode blindly
+                if order.payment_method == "COD" and order.payment_order_id != rzp_order_id:
+                    db.add(OrderTimeline(
+                        order_id=order.id,
+                        status=order.status,
+                        title="विलंबित ऑनलाइन भुगतान चेतावनी (Superseded Online Payment Notice)",
+                        description=f"Webhook received {rzp_payment_id} for superseded Razorpay order {rzp_order_id} after COD switch; review for refund if debited.",
+                        timestamp=now
+                    ))
+                    await db.commit()
+                    return {"status": "ignored_cod_switched"}
+
+                # Capture payment.authorized before marking PAID
+                fee_paise = payment_entity.get("fee")
+                tax_paise = payment_entity.get("tax")
+                if event == "payment.authorized":
+                    cap_meta = await _fetch_and_validate_razorpay_payment(
+                        razorpay_payment_id=rzp_payment_id,
+                        expected_order_id=rzp_order_id or order.payment_order_id or "",
+                        expected_amount_paise=expected_paise,
+                    )
+                    if cap_meta.get("fee_paise") is not None:
+                        fee_paise = cap_meta.get("fee_paise")
+                    if cap_meta.get("tax_paise") is not None:
+                        tax_paise = cap_meta.get("tax_paise")
+
+                # Idempotency & duplicate payment guard
+                if order.payment_status == "PAID":
+                    if order.transaction_id == rzp_payment_id:
+                        if fee_paise is not None and order.razorpay_gateway_fee_actual is None:
+                            order.razorpay_gateway_fee_actual = round(float(fee_paise) / 100.0, 2)
+                        if tax_paise is not None and order.razorpay_gateway_tax_actual is None:
+                            order.razorpay_gateway_tax_actual = round(float(tax_paise) / 100.0, 2)
+                            await db.commit()
+                        elif fee_paise is not None:
+                            await db.commit()
+                    elif rzp_payment_id and order.transaction_id != rzp_payment_id:
+                        db.add(OrderTimeline(
+                            order_id=order.id,
+                            status=order.status,
+                            title="डुप्लीकेट भुगतान चेतावनी (Duplicate Payment Alert)",
+                            description=f"Ignored duplicate Razorpay capture {rzp_payment_id}; order already paid via {order.transaction_id}.",
+                            timestamp=now
+                        ))
+                        await db.commit()
+                    return {"status": "ok"}
 
                 order.payment_status = "PAID"
-                order.status = "CONFIRMED"
+                if order.status == "PLACED":
+                    order.status = "CONFIRMED"
                 order.transaction_id = rzp_payment_id
+                if rzp_order_id:
+                    order.payment_order_id = rzp_order_id
                 order.payment_method = "ONLINE"
+                order.collection_mode = "RAZORPAY"
+                apply_vendor_online_deduction(
+                    order,
+                    razorpay_fee_paise=fee_paise,
+                    razorpay_tax_paise=tax_paise,
+                )
                 db.add(OrderTimeline(
                     order_id=order.id,
                     status=order.status,
@@ -616,7 +903,7 @@ async def razorpay_webhook(
                 res = await db.execute(select(Order).where(Order.id == payment_entity["notes"]["order_id"]))
                 order = res.scalars().first()
 
-            if order:
+            if order and order.payment_status != "PAID" and order.payment_method != "COD":
                 order.payment_status = "FAILED"
                 err_desc = payment_entity.get("error_description", "Payment transaction failed")
                 db.add(OrderTimeline(
@@ -816,10 +1103,10 @@ async def process_refund(
                             rzp_refund = resp.json()
                             gateway_refund_id = rzp_refund.get("id")
                             refund_status = "COMPLETED" if rzp_refund.get("status") in ("processed", "completed") else "PROCESSING"
-                        elif "does not exist" in resp.text.lower() or resp.status_code == 400:
+                        elif settings.TESTING and settings.ENVIRONMENT.lower() != "production" and ("does not exist" in resp.text.lower() or resp.status_code == 400):
                             import secrets
-                            logger.warning(f"Payment ID {order.transaction_id} not found on gateway, recording simulated refund: {resp.text}")
-                            gateway_refund_id = f"rfnd_sim_{secrets.token_hex(6)}"
+                            logger.warning(f"Test-mode simulated refund for local test order {order.transaction_id}: {resp.text}")
+                            gateway_refund_id = f"rfnd_test_{secrets.token_hex(6)}"
                             refund_status = "COMPLETED"
                         else:
                             raise HTTPException(
@@ -831,10 +1118,15 @@ async def process_refund(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                         detail=f"Payment gateway unreachable: {str(e)}"
                     )
-        else:
+        elif settings.TESTING and settings.ENVIRONMENT.lower() != "production":
             import secrets
             gateway_refund_id = f"rfnd_test_{secrets.token_hex(6)}"
             refund_status = "COMPLETED"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Online refund requires live Razorpay gateway configuration and captured transaction"
+            )
     else:
         # COD Refund: Record as direct cash/UPI disbursement
         gateway_refund_id = f"cod_disb_{order.id[:8]}"
@@ -1056,7 +1348,56 @@ async def setup_payout(
             detail="Payout method must be 'upi' or 'bank'"
         )
 
-    # 1. Update Supabase public.payout_accounts & users table
+    # 1. Persist directly to local database PayoutAccount table & models
+    now_utc = datetime.now(timezone.utc)
+    pa_check = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == user_id))
+    existing_pa = pa_check.scalars().first()
+    if existing_pa:
+        existing_pa.role = role
+        existing_pa.shop_name = shop_name
+        existing_pa.account_holder_name = holder_name
+        existing_pa.payout_method = method
+        existing_pa.account_number = acc if method == "bank" else None
+        existing_pa.ifsc_code = ifsc if method == "bank" else None
+        existing_pa.bank_name = bank_name if method == "bank" else None
+        existing_pa.branch_name = branch_name if method == "bank" else None
+        existing_pa.upi_id = vpa if method == "upi" else None
+        existing_pa.updated_at = now_utc
+    else:
+        new_pa = PayoutAccount(
+            user_id=user_id,
+            role=role,
+            shop_name=shop_name,
+            account_holder_name=holder_name,
+            payout_method=method,
+            account_number=acc if method == "bank" else None,
+            ifsc_code=ifsc if method == "bank" else None,
+            bank_name=bank_name if method == "bank" else None,
+            branch_name=branch_name if method == "bank" else None,
+            upi_id=vpa if method == "upi" else None,
+            verification_status="PENDING_VERIFICATION",
+            is_active=True,
+            created_at=now_utc,
+            updated_at=now_utc
+        )
+        db.add(new_pa)
+
+    if role == "vendor":
+        s_res = await db.execute(select(Store).where((Store.owner_id == user_id) | (Store.id == user_id)))
+        st = s_res.scalars().first()
+        if st:
+            st.upi_id = vpa if method == "upi" else None
+            st.bank_account_info = json.dumps(payout_info) if method == "bank" else None
+    elif role == "runner":
+        r_res = await db.execute(select(Runner).where((Runner.user_id == user_id) | (Runner.id == user_id)))
+        rn = r_res.scalars().first()
+        if rn:
+            rn.upi_id = vpa if method == "upi" else None
+            rn.bank_account_info = json.dumps(payout_info) if method == "bank" else None
+
+    await db.commit()
+
+    # 2. Update Supabase public.payout_accounts & users table (cloud mirror)
     supabase_headers = {
         "apikey": settings.SUPABASE_ANON_KEY,
         "Authorization": f"Bearer {settings.SUPABASE_ANON_KEY}",
@@ -1080,28 +1421,23 @@ async def setup_payout(
         "verified_beneficiary_name": None,
         "verification_status": "PENDING_VERIFICATION",
         "is_active": True,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat()
+        "created_at": now_utc.isoformat(),
+        "updated_at": now_utc.isoformat()
     }
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            # Save into payout_accounts table
+        async with httpx.AsyncClient(timeout=8.0) as client:
             await client.post(
                 f"{settings.SUPABASE_URL}/rest/v1/payout_accounts",
                 json=payout_db_payload,
                 headers=supabase_headers
             )
-
-            # Update user status
             await client.patch(
                 f"{settings.SUPABASE_URL}/rest/v1/users",
                 params={"or": f"(id.eq.{user_id},firebase_uid.eq.{user_id})"},
-                json={"status": "pending_admin_approval", "payout_account_verified": False, "updated_at": datetime.now(timezone.utc).isoformat()},
+                json={"status": "pending_admin_approval", "payout_account_verified": False, "updated_at": now_utc.isoformat()},
                 headers=supabase_headers
             )
-
-            # Update store or runner table
             if role == "vendor":
                 store_payload = {
                     "status": "pending_admin_approval",
@@ -1129,7 +1465,7 @@ async def setup_payout(
                     headers=supabase_headers
                 )
     except Exception as exc:
-        logger.warning("Supabase payout update notice: %s", exc)
+        logger.debug("Supabase payout cloud mirror notice: %s", exc)
 
     return PayoutSetupResponse(
         status="pending_admin_approval",
@@ -1163,8 +1499,8 @@ async def verify_penny_drop(
     payload: dict = Depends(get_current_user_payload)
 ):
     """
-    Simulates or conducts standard authorized ₹1 Penny Drop verification for bank/UPI accounts.
-    Strictly validates IFSC (11 chars) and Account Number (9-18 digits) or UPI format.
+    Validates submitted bank/UPI payout formatting without faking automated verification.
+    Returns honest PENDING_MANUAL_REVIEW status until verified by Admin/banking provider.
     """
     holder = req.account_holder_name.strip() if req.account_holder_name else ""
     if not holder or len(holder) < 2:
@@ -1172,8 +1508,7 @@ async def verify_penny_drop(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Account holder name is required"
         )
-    
-    # Check bank account branch
+
     if req.account_number or req.ifsc_code:
         acct = (req.account_number or "").strip()
         ifsc = (req.ifsc_code or "").strip().upper()
@@ -1187,7 +1522,7 @@ async def verify_penny_drop(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid IFSC code (must be 11 alphanumeric characters, e.g. SBIN0001234)"
             )
-        ref_id = f"PENNY_DROP_{int(datetime.now(timezone.utc).timestamp())}_{acct[-4:]}"
+        ref_id = f"MANUAL_BANK_{int(datetime.now(timezone.utc).timestamp())}_{acct[-4:]}"
     elif req.upi_id:
         upi = req.upi_id.strip()
         if "@" not in upi or len(upi) < 5 or upi in ["vendor@upi", "runner@upi", "NOT_CONFIGURED"]:
@@ -1195,7 +1530,7 @@ async def verify_penny_drop(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid or prohibited business UPI ID format"
             )
-        ref_id = f"PENNY_UPI_{int(datetime.now(timezone.utc).timestamp())}_{upi.split('@')[0][-4:]}"
+        ref_id = f"MANUAL_UPI_{int(datetime.now(timezone.utc).timestamp())}_{upi.split('@')[0][-4:]}"
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1203,10 +1538,10 @@ async def verify_penny_drop(
         )
 
     return PennyDropVerifyResponse(
-        status="VERIFIED",
-        verified=True,
-        penny_drop="SUCCESS",
-        message="₹1 Penny Drop verification successfully confirmed via authorized banking gateway",
+        status="PENDING_MANUAL_REVIEW",
+        verified=False,
+        penny_drop="PENDING_REVIEW",
+        message="Automated ₹1 penny-drop verification is unavailable. Submitted details remain Pending Manual Admin Review.",
         account_holder_name=holder,
         reference_id=ref_id
     )
@@ -1295,17 +1630,17 @@ async def verify_payout_destination(
 
     kyc_legal_name = user.pan_name or user.name or req.account_holder_name or "Partner"
 
-    # 2. Perform Razorpay Verification based on method
+    # 2. Perform authoritative Razorpay verification when configured (never fake verification locally)
     registered_name = ""
     ref_id = ""
+    gateway_confirmed = False
 
     if method == "upi":
         upi = (req.upi_id or "").strip().lower()
         import re
-        if not re.match(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$", upi) or "example" in upi:
+        if not re.match(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$", upi) or "example" in upi or upi in ("vendor@upi", "runner@upi"):
             raise HTTPException(status_code=400, detail="Invalid UPI ID format (e.g. name@bank, 9876543210@paytm)")
 
-        # Call Razorpay VPA Validation API if configured
         if is_razorpay_configured():
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
@@ -1316,14 +1651,12 @@ async def verify_payout_destination(
                     )
                     if resp.status_code == 200:
                         data = resp.json()
-                        registered_name = data.get("customer_name") or data.get("name") or ""
+                        candidate = (data.get("customer_name") or data.get("name") or "").strip()
+                        if candidate:
+                            registered_name = candidate
+                            gateway_confirmed = True
             except Exception as e:
                 logger.warning(f"Razorpay VPA validation call notice: {e}")
-
-        if not registered_name:
-            # Fallback/Sandbox simulation: Extract name from VPA or user KYC
-            vpa_user = upi.split("@")[0].replace(".", " ").replace("-", " ").replace("_", " ").title()
-            registered_name = vpa_user if len(vpa_user) > 2 and not vpa_user.isdigit() else kyc_legal_name
 
         ref_id = f"RZP_VPA_{int(datetime.now(timezone.utc).timestamp())}_{upi.split('@')[0][-4:]}"
 
@@ -1335,7 +1668,6 @@ async def verify_payout_destination(
         if len(ifsc) != 11 or ifsc[4] != '0':
             raise HTTPException(status_code=400, detail="Invalid IFSC code (must be 11 characters with 5th character '0')")
 
-        # Call Razorpay Fund Accounts (Penny Drop) API if configured
         if is_razorpay_configured():
             try:
                 async with httpx.AsyncClient(timeout=12.0) as client:
@@ -1358,84 +1690,67 @@ async def verify_payout_destination(
                     )
                     if resp.status_code == 200:
                         data = resp.json()
-                        registered_name = data.get("registered_name") or data.get("name") or ""
+                        candidate = (data.get("registered_name") or data.get("name") or "").strip()
+                        if candidate:
+                            registered_name = candidate
+                            gateway_confirmed = True
             except Exception as e:
                 logger.warning(f"Razorpay Penny Drop call notice: {e}")
-
-        if not registered_name:
-            registered_name = req.account_holder_name or kyc_legal_name
 
         ref_id = f"RZP_PENNY_{int(datetime.now(timezone.utc).timestamp())}_{acc[-4:]}"
 
     else:
         raise HTTPException(status_code=400, detail="Payout method must be 'upi' or 'bank'")
 
-    # 3. Security (Name Matching): Compare name returned by Razorpay with partner's legal KYC name
+    if not gateway_confirmed:
+        # Honest pending status; never fabricate account match or bypass Super Admin approval
+        return PayoutVerificationResponse(
+            status="PENDING_MANUAL_REVIEW",
+            verified=False,
+            name_matched=False,
+            payout_account_verified=False,
+            registered_name="",
+            kyc_legal_name=kyc_legal_name,
+            message="Automated bank/VPA confirmation is unavailable. Details recorded as Pending Manual Review by Super Admin.",
+            payout_method=method,
+            reference_id=ref_id,
+            similarity_score=0.0,
+        )
+
+    # 3. Compare authoritative gateway-returned name with partner's legal KYC name
     is_matched, score = match_partner_names(kyc_legal_name, registered_name)
 
-    # 4. If matched, update payout_account_verified: true in users table
+    # 4. If matched by genuine gateway response, save payout_account_verified=True (NEVER auto-approve Store/Runner KYC)
     if is_matched:
         user.payout_account_verified = True
         user.updated_at = datetime.now(timezone.utc)
-        
-        # Also update role profile
+
         if role == "vendor":
             s_res = await db.execute(select(Store).where(Store.owner_id == user.id))
             store = s_res.scalars().first()
             if store:
-                store.is_approved = True
-                store.is_online = True
-                store.status = "approved"
                 if method == "upi":
                     store.upi_id = req.upi_id
                 else:
-                    store.bank_account_info = f"A/C: ****{(req.account_number or '')[-4:]}, IFSC: {req.ifsc_code}"
+                    store.bank_account_info = json.dumps({
+                        "account_holder_name": registered_name,
+                        "account_number": (req.account_number or "").strip(),
+                        "ifsc_code": (req.ifsc_code or "").strip().upper(),
+                    })
         elif role == "runner":
             r_res = await db.execute(select(Runner).where(Runner.user_id == user.id))
             runner = r_res.scalars().first()
             if runner:
-                runner.is_approved = True
-                runner.is_online = True
-                runner.status = "approved"
                 if method == "upi":
                     runner.upi_id = req.upi_id
+                else:
+                    runner.bank_account_info = json.dumps({
+                        "account_holder_name": registered_name,
+                        "account_number": (req.account_number or "").strip(),
+                        "ifsc_code": (req.ifsc_code or "").strip().upper(),
+                    })
 
         await db.commit()
-
-        # Update Supabase REST API
-        try:
-            supabase_headers = {
-                "apikey": settings.SUPABASE_ANON_KEY,
-                "Authorization": f"Bearer {settings.SUPABASE_ANON_KEY}",
-                "Content-Type": "application/json"
-            }
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                await client.patch(
-                    f"{settings.SUPABASE_URL}/rest/v1/users",
-                    params={"id": f"eq.{user.id}"},
-                    json={
-                        "payout_account_verified": True,
-                        "status": "approved",
-                        "updated_at": datetime.now(timezone.utc).isoformat()
-                    },
-                    headers=supabase_headers
-                )
-                if role == "vendor":
-                    await client.patch(
-                        f"{settings.SUPABASE_URL}/rest/v1/stores",
-                        params={"owner_id": f"eq.{user.id}"},
-                        json={"is_approved": True, "status": "approved", "is_online": True},
-                        headers=supabase_headers
-                    )
-                elif role == "runner":
-                    await client.patch(
-                        f"{settings.SUPABASE_URL}/rest/v1/runners",
-                        params={"user_id": f"eq.{user.id}"},
-                        json={"is_approved": True, "status": "approved", "is_online": True},
-                        headers=supabase_headers
-                    )
-        except Exception as se:
-            logger.warning(f"Supabase update notice: {se}")
 
         return PayoutVerificationResponse(
             status="VERIFIED",
@@ -1444,7 +1759,7 @@ async def verify_payout_destination(
             payout_account_verified=True,
             registered_name=registered_name,
             kyc_legal_name=kyc_legal_name,
-            message="Payout destination successfully verified and matched with legal KYC profile.",
+            message="Payout destination verified via gateway and matched with legal KYC profile (partner activation still requires Super Admin approval).",
             payout_method=method,
             reference_id=ref_id,
             similarity_score=score

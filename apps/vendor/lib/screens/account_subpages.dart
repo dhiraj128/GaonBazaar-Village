@@ -16,10 +16,13 @@ class _VendorPersonalProfileScreenState extends State<VendorPersonalProfileScree
   final _nameCtrl = TextEditingController();
   final _altPhoneCtrl = TextEditingController();
   bool _isSaving = false;
+  bool _initialized = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = VendorStateProvider.of(context);
     _nameCtrl.text = state.currentUser?.name ?? state.myStore?.ownerName ?? '';
   }
@@ -122,10 +125,13 @@ class _VendorMyStoreScreenState extends State<VendorMyStoreScreen> {
   final _shopNameCtrl = TextEditingController();
   late String _category;
   bool _isSaving = false;
+  bool _initialized = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = VendorStateProvider.of(context);
     _shopNameCtrl.text = state.myStore?.shopName ?? '';
     _category = state.myStore?.category ?? 'Grocery';
@@ -230,10 +236,13 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
   final _landmarkCtrl = TextEditingController();
   final _blockCtrl = TextEditingController();
   final _districtCtrl = TextEditingController();
+  bool _initialized = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = VendorStateProvider.of(context);
     _villageCtrl.text = state.myStore?.village ?? '';
     _landmarkCtrl.text = state.myStore?.landmark ?? '';
@@ -434,8 +443,18 @@ class VendorBusinessVerificationScreen extends StatelessWidget {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
             leading: const Icon(Icons.badge_outlined, color: GBColors.primary),
             title: Text(isHi ? 'आधार / व्यापार पहचान पत्र' : 'Aadhaar / Business ID'),
-            subtitle: const Text('XXXX-XXXX-1234'),
-            trailing: const Chip(label: Text('Verified', style: TextStyle(fontSize: 11, color: Colors.green)), backgroundColor: Color(0xFFE8F5E9)),
+            subtitle: Text(
+              isApproved
+                  ? (isHi ? 'प्रशासन द्वारा सत्यापित केवाईसी' : 'Admin Verified KYC Document')
+                  : (isHi ? 'सत्यापन लंबित' : 'Verification Pending'),
+            ),
+            trailing: Chip(
+              label: Text(
+                isApproved ? (isHi ? 'सत्यापित' : 'Verified') : (isHi ? 'लंबित' : 'Pending'),
+                style: TextStyle(fontSize: 11, color: isApproved ? Colors.green : Colors.orange.shade800),
+              ),
+              backgroundColor: isApproved ? const Color(0xFFE8F5E9) : Colors.orange.shade50,
+            ),
           ),
         ],
       ),
@@ -459,10 +478,13 @@ class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
   final _accountNoCtrl = TextEditingController();
   final _ifscCtrl = TextEditingController();
   bool _isSaving = false;
+  bool _initialized = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     final state = VendorStateProvider.of(context);
     final upi = state.linkedUpiId;
     _upiCtrl.text = upi;

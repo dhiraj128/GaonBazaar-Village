@@ -16,7 +16,15 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.7
       - key: ENVIRONMENT
-        value: staging
+        value: production
+      - key: TESTING
+        value: "false"
+      - key: SMS_PROVIDER
+        value: 2factor
+      - key: TWOFACTOR_OTP_TEMPLATE
+        sync: false # Preserved in Render dashboard; backend falls back to OTP1 only when unset
+      - key: TWOFACTOR_API_KEY
+        sync: false # Set securely in Render dashboard (legacy Fast2SMS SMS_API_KEY is ignored for 2Factor.in)
       - key: PILOT_BLOCK
         value: Minapur
       - key: PILOT_DISTRICT
@@ -37,6 +45,12 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false # Set securely in Render dashboard environment settings
+      - key: RAZORPAY_KEY_ID
+        sync: false # Set securely in Render dashboard environment settings (rzp_live_... or rzp_test_...)
+      - key: RAZORPAY_KEY_SECRET
+        sync: false # Set securely in Render dashboard environment settings
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false # Set securely in Render dashboard environment settings matching Razorpay Webhook secret
 
   # ----------------------------------------------------------------------
   # B. GaonBazaar-Village Super Admin Dashboard Static Site
@@ -56,4 +70,4 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://gaonbazaar-village-api.onrender.com/api/v1
+        value: https://gaonbazaar-village.onrender.com/api/v1
