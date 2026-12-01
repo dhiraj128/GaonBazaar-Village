@@ -16,6 +16,14 @@ from app.db.session import async_engine, AsyncSessionLocal
 from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit
 from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc
 
+import logging
+
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s:%(name)s: %(message)s",
+    )
+
 logger = logging.getLogger("gaonbazaar")
 
 async def init_db_and_seed():
@@ -53,8 +61,19 @@ async def init_db_and_seed():
     add_ticket_prefix = "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE support_tickets ADD COLUMN "
     add_store_prefix = "ALTER TABLE stores ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE stores ADD COLUMN "
     add_runner_prefix = "ALTER TABLE runners ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE runners ADD COLUMN "
+    add_sp_prefix = "ALTER TABLE store_products ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE store_products ADD COLUMN "
+    add_oi_prefix = "ALTER TABLE order_items ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE order_items ADD COLUMN "
 
+    # Run schema additions safely in sequence
     migration_stmts = [
+        f"{add_col_prefix}preferred_payment_method VARCHAR(30);",
+        f"{add_col_prefix}saved_upi_id VARCHAR(120);",
+        f"{add_sp_prefix}vendor_price FLOAT;",
+        f"{add_sp_prefix}customer_price FLOAT;",
+        f"{add_sp_prefix}item_margin FLOAT;",
+        f"{add_oi_prefix}vendor_price FLOAT;",
+        f"{add_oi_prefix}customer_price FLOAT;",
+        f"{add_oi_prefix}item_margin FLOAT;",
         f"{add_col_prefix}avatar_url VARCHAR(500);",
         f"{add_col_prefix}primary_village VARCHAR(100);",
         f"{add_col_prefix}primary_panchayat VARCHAR(100);",
@@ -328,7 +347,16 @@ async def lifespan(app: FastAPI):
     app.state.db_healthy = False
     app.state.db_error = None
     from app.services.sms import log_sanitized_sms_gateway_summary
+    from app.services.gemini_service import get_gemini_diagnostic
+
     log_sanitized_sms_gateway_summary("Startup")
+    gem_diag = get_gemini_diagnostic()
+    logger.info(
+        "[Gemini Startup] configured=%s model=%s transport=%s",
+        gem_diag["configured"],
+        gem_diag["model"],
+        gem_diag["transport"],
+    )
     
     if settings.TESTING:
         # In test environments, synchronously initialize schema and seed data
@@ -457,12 +485,12 @@ async def health_db():
             is_healthy = bool(getattr(app.state, "db_healthy", False))
             if not is_healthy and val == 1:
                 try:
-                    store_check = await session.execute(text("SELECT 1 FROM stores LIMIT 1"))
-                    if store_check.scalar() is not None:
-                        app.state.db_healthy = True
-                        is_healthy = True
-                except Exception:
-                    pass
+                    sp_check = await session.execute(text("SELECT vendor_price FROM store_products LIMIT 1"))
+                    _ = sp_check.first()
+                    app.state.db_healthy = True
+                    is_healthy = True
+                except Exception as probe_exc:
+                    logger.warning("Schema readiness probe failed: %s", probe_exc)
             return {
                 "status": "connected",
                 "database_engine": "postgresql" if "postgresql" in settings.ASYNC_DATABASE_URL else "sqlite",

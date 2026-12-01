@@ -259,6 +259,8 @@ class GBApiClient {
     String? avatarUrl,
     String? primaryVillage,
     String? primaryPanchayat,
+    String? preferredPaymentMethod,
+    String? savedUpiId,
   }) async {
     try {
       final payload = <String, dynamic>{};
@@ -268,6 +270,8 @@ class GBApiClient {
       if (avatarUrl != null) payload['avatar_url'] = avatarUrl;
       if (primaryVillage != null) payload['primary_village'] = primaryVillage;
       if (primaryPanchayat != null) payload['primary_panchayat'] = primaryPanchayat;
+      if (preferredPaymentMethod != null) payload['preferred_payment_method'] = preferredPaymentMethod;
+      if (savedUpiId != null) payload['saved_upi_id'] = savedUpiId;
 
       final response = await http.patch(
         Uri.parse('$baseUrl${Endpoints.updateProfile}'),
@@ -716,6 +720,9 @@ class GBApiClient {
     required String query,
     String language = 'hi',
     String? orderId,
+    double? latitude,
+    double? longitude,
+    List<Map<String, dynamic>>? history,
   }) async {
     try {
       final response = await http.post(
@@ -724,7 +731,11 @@ class GBApiClient {
         body: jsonEncode({
           'query': query,
           'language': language,
+          'preferred_language': language,
           'order_id': orderId,
+          if (latitude != null) 'latitude': latitude,
+          if (longitude != null) 'longitude': longitude,
+          if (history != null) 'history': history,
         }),
       ).timeout(const Duration(seconds: 25));
 
@@ -1496,6 +1507,252 @@ class GBApiClient {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
         return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Address Serviceability (Strictly Approved Online Store -> Customer Address) ---
+  Future<ApiResponse<Map<String, dynamic>>> checkAddressServiceability({
+    required double latitude,
+    required double longitude,
+    String? storeId,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.checkServiceability}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'latitude': latitude,
+              'longitude': longitude,
+              if (storeId != null) 'store_id': storeId,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Smart Shopping Assistant (Gemini / Grounded Backend) ---
+  Future<ApiResponse<Map<String, dynamic>>> querySmartAssistant({
+    required String query,
+    String? storeId,
+    String preferredLanguage = 'hi',
+    double? latitude,
+    double? longitude,
+    List<Map<String, dynamic>>? history,
+    List<Map<String, dynamic>>? cartItems,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.aiQuery}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'query': query,
+              'language_code': preferredLanguage,
+              'preferred_language': preferredLanguage,
+              if (storeId != null) 'store_id': storeId,
+              if (latitude != null) 'latitude': latitude,
+              if (longitude != null) 'longitude': longitude,
+              if (history != null) 'history': history,
+              if (cartItems != null) 'cart_items': cartItems,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Monthly Ration List APIs ---
+  Future<ApiResponse<List<Map<String, dynamic>>>> getRationLists() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.rationLists}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        final list = (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
+        return ApiResponse(isSuccess: true, data: list, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> createRationList({
+    required String name,
+    List<Map<String, dynamic>>? items,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.rationLists}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'name': name,
+              if (items != null) 'items': items,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: response.statusCode,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> updateRationList(
+    String listId, {
+    String? name,
+    List<Map<String, dynamic>>? items,
+  }) async {
+    try {
+      final response = await http
+          .put(
+            Uri.parse('$baseUrl${Endpoints.rationListDetails(listId)}'),
+            headers: _headers(),
+            body: jsonEncode({
+              if (name != null) 'name': name,
+              if (items != null) 'items': items,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<bool>> deleteRationList(String listId) async {
+    try {
+      final response = await http
+          .delete(Uri.parse('$baseUrl${Endpoints.rationListDetails(listId)}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 204 || response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: true, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> validateRationListCart(
+    String listId, {
+    String? storeId,
+    double? latitude,
+    double? longitude,
+  }) async {
+    try {
+      final qp = <String, String>{};
+      if (storeId != null && storeId.isNotEmpty) qp['store_id'] = storeId;
+      if (latitude != null) qp['latitude'] = latitude.toString();
+      if (longitude != null) qp['longitude'] = longitude.toString();
+      final uri = Uri.parse('$baseUrl${Endpoints.rationValidateCart(listId)}')
+          .replace(queryParameters: qp.isEmpty ? null : qp);
+      final response = await http.post(uri, headers: _headers()).timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Customer Payment Preferences ---
+  Future<ApiResponse<Map<String, dynamic>>> getCustomerPaymentPreferences() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.customerPaymentPreferences}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> updateCustomerPaymentPreferences({
+    String? preferredPaymentMethod,
+    String? savedUpiId,
+  }) async {
+    try {
+      final payload = <String, dynamic>{};
+      if (preferredPaymentMethod != null) {
+        payload['preferred_payment_method'] = preferredPaymentMethod;
+      }
+      if (savedUpiId != null) {
+        payload['saved_upi_id'] = savedUpiId;
+      }
+      final response = await http
+          .put(
+            Uri.parse('$baseUrl${Endpoints.customerPaymentPreferences}'),
+            headers: _headers(),
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
       }
       return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
     } catch (e) {

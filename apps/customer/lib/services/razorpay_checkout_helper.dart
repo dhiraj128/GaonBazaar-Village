@@ -75,10 +75,11 @@ class RazorpayCheckoutHelper {
     required GBOrder order,
     required String customerName,
     required String customerPhone,
+    String? preferredMethod,
   }) async {
     dispose();
 
-    // 1. Create verified Razorpay order on FastAPI backend (authoritative amount calculation & 9km geofence check)
+    // 1. Create verified Razorpay order on FastAPI backend (authoritative amount calculation & 8.0 km geofence check)
     final rzpOrderRes = await apiClient.createRazorpayOrder(order.id);
     if (!rzpOrderRes.isSuccess || rzpOrderRes.data == null) {
       // Check if order was already paid via asynchronous webhook before erroring
@@ -126,9 +127,13 @@ class RazorpayCheckoutHelper {
     rzp.on(Razorpay.EVENT_PAYMENT_ERROR, _onError);
     rzp.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
 
-    // Restrict Razorpay Checkout strictly to UPI Intent so no card/netbanking/wallet forms or QR screens appear unnecessarily.
-    // Note: Direct headless 1-tap app launching bypassing Razorpay's UI sheet requires Razorpay Custom UI Merchant ID whitelisting
-    // (razorpay_flutter_customui) on top of standard Dashboard UPI activation.
+    String prefillMethod = 'upi';
+    if (preferredMethod == 'CARD') {
+      prefillMethod = 'card';
+    } else if (preferredMethod == 'NETBANKING') {
+      prefillMethod = 'netbanking';
+    }
+
     final options = <String, dynamic>{
       'key': keyId,
       'amount': amountPaise,
@@ -141,34 +146,29 @@ class RazorpayCheckoutHelper {
       'prefill': {
         if (customerPhone.isNotEmpty) 'contact': customerPhone,
         if (customerName.isNotEmpty) 'name': customerName,
-        'method': 'upi',
+        'method': prefillMethod,
       },
-      'config': {
+      'theme': {'color': '#1B5E20'},
+    };
+    if (prefillMethod == 'upi') {
+      options['config'] = {
         'display': {
           'blocks': {
-            'upi_only': {
-              'name': 'Pay with UPI App',
+            'upi_block': {
+              'name': 'Pay with UPI App / VPA',
               'instruments': [
                 {
                   'method': 'upi',
-                  'flows': ['intent'],
+                  'flows': ['intent', 'collect'],
                 }
               ],
             }
           },
-          'hide': [
-            {'method': 'card'},
-            {'method': 'netbanking'},
-            {'method': 'wallet'},
-            {'method': 'emi'},
-            {'method': 'paylater'},
-          ],
-          'sequence': ['block.upi_only'],
-          'preferences': {'show_default_blocks': false},
+          'sequence': ['block.upi_block'],
+          'preferences': {'show_default_blocks': true},
         }
-      },
-      'theme': {'color': '#1B5E20'},
-    };
+      };
+    }
 
     try {
       rzp.open(options);

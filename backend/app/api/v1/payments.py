@@ -276,11 +276,13 @@ async def create_razorpay_order(
     addr_lon = order.delivery_address.longitude if order.delivery_address else None
 
     if store_lat is not None and store_lon is not None and addr_lat is not None and addr_lon is not None:
+        max_km = settings.MAX_DELIVERY_RADIUS_KM
+        max_km_label = int(max_km) if float(max_km).is_integer() else max_km
         dist_km = calculate_haversine_distance(store_lat, store_lon, addr_lat, addr_lon)
-        if dist_km > 9.0:
+        if dist_km > max_km:
             raise HTTPException(
                 status_code=400,
-                detail="Out of delivery area. We currently deliver within 9 km of the store."
+                detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
             )
         # Recalculate subtotal, delivery fee, platform fee, and total amount
         subtotal = sum((itm.customer_price if itm.customer_price is not None else itm.unit_price) * itm.quantity for itm in order.items) if order.items else order.subtotal
@@ -1777,3 +1779,82 @@ async def verify_payout_destination(
             reference_id=ref_id,
             similarity_score=score
         )
+
+
+class CustomerPaymentPreferenceRequest(BaseModel):
+    preferred_payment_method: Optional[str] = None
+    saved_upi_id: Optional[str] = None
+
+
+class CustomerPaymentPreferenceResponse(BaseModel):
+    preferred_payment_method: Optional[str] = None
+    saved_upi_id: Optional[str] = None
+    online_gateway_configured: bool = False
+    supported_methods: list[str] = []
+
+
+@router.get("/customer-preferences", response_model=CustomerPaymentPreferenceResponse)
+async def get_customer_payment_preferences(
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    user_id = payload.get("sub")
+    res = await db.execute(select(User).where(User.id == user_id))
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    online_ok = is_razorpay_configured()
+    supported = ["UPI_GPAY", "UPI_PHONEPE", "UPI_PAYTM", "UPI_OTHER", "CARD", "NETBANKING", "COD"] if online_ok else ["COD"]
+    return CustomerPaymentPreferenceResponse(
+        preferred_payment_method=getattr(user, "preferred_payment_method", None),
+        saved_upi_id=getattr(user, "saved_upi_id", None),
+        online_gateway_configured=online_ok,
+        supported_methods=supported,
+    )
+
+
+@router.put("/customer-preferences", response_model=CustomerPaymentPreferenceResponse)
+async def update_customer_payment_preferences(
+    req: CustomerPaymentPreferenceRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.api.v1.auth import _ALLOWED_PREF_METHODS, _UPI_VPA_RE, mask_upi_vpa
+
+    user_id = payload.get("sub")
+    res = await db.execute(select(User).where(User.id == user_id))
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if req.preferred_payment_method is not None:
+        pref = req.preferred_payment_method.strip().upper()
+        if pref == "":
+            user.preferred_payment_method = None
+        elif pref in _ALLOWED_PREF_METHODS:
+            user.preferred_payment_method = pref
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported payment preference")
+
+    if req.saved_upi_id is not None:
+        raw_upi = req.saved_upi_id.strip().lower()
+        if raw_upi == "":
+            user.saved_upi_id = None
+        else:
+            if not _UPI_VPA_RE.fullmatch(raw_upi):
+                raise HTTPException(status_code=400, detail="Invalid UPI ID (VPA) format. Example: name@okaxis")
+            user.saved_upi_id = mask_upi_vpa(raw_upi)
+
+    await db.commit()
+    await db.refresh(user)
+
+    online_ok = is_razorpay_configured()
+    supported = ["UPI_GPAY", "UPI_PHONEPE", "UPI_PAYTM", "UPI_OTHER", "CARD", "NETBANKING", "COD"] if online_ok else ["COD"]
+    return CustomerPaymentPreferenceResponse(
+        preferred_payment_method=user.preferred_payment_method,
+        saved_upi_id=user.saved_upi_id,
+        online_gateway_configured=online_ok,
+        supported_methods=supported,
+    )
+

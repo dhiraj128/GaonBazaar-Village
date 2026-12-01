@@ -361,7 +361,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   void _shareDeliveryLocation() {
     final loc = GBLocalizations.of(context);
     final isHi = loc.isHindi;
-    final mapLink = 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent("${_order.deliveryAddress}, Minapur, Muzaffarpur, Bihar")}';
+    final mapLink = 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(_order.deliveryAddress)}';
 
     Clipboard.setData(ClipboardData(text: mapLink));
 

@@ -39,7 +39,7 @@ const Map<String, String> stringsEn = {
   'listening_prompt': 'Say something like: "2 kg potato" or "1 litre milk"',
   'categories': 'Categories',
   'featured_stores': 'Featured Village Stores',
-  'minapur_stores': 'Verified Kirana Stores in Minapur Block',
+  'minapur_stores': 'Verified Kirana Stores Near You',
   'popular_products': 'Village Essentials & Products',
   'view_all': 'View All',
   'add': 'ADD',
@@ -212,12 +212,12 @@ const Map<String, String> stringsEn = {
   'ticket_message': 'Describe your issue in detail',
   'submit_ticket': 'Submit Support Request',
   'ticket_created_success': 'Support ticket created successfully. Our team will resolve within 30 minutes.',
-  'call_emergency_support': 'Support Desk: support@apnagaonbazaar.in',
+  'call_emergency_support': 'Support Email: contact@apnagaonbazaar.in',
   
   // Policies & Legal
   'policies_title': 'Policies & Legal',
   'policy_delivery_title': '1. 8.0 km Delivery Radius Policy',
-  'policy_delivery_body': 'GaonBazaar operates strictly within an 8.0 km radius from participating stores in Minapur Block. Orders exceeding this geographical threshold are automatically blocked by the geofence engine to guarantee freshness and rapid delivery.',
+  'policy_delivery_body': 'GaonBazaar delivers strictly within an 8.0 km radius from approved participating stores near your delivery address. Orders exceeding this 8.0 km threshold from a store are blocked by the geofence engine to guarantee freshness and timely delivery.',
   'policy_fee_title': '2. Fixed 3.00 Platform Fee',
   'policy_fee_body': 'Every order includes a non-negotiable rural platform fee of 3.00. This nominal fee directly funds local runner insurance and technological maintenance of our village delivery network.',
   'policy_cancel_title': '3. 180-Second Zero-Penalty Cancellation',

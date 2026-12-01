@@ -185,12 +185,28 @@ class Settings(BaseSettings):
         return clean_and_normalize_database_url(url, is_async=False)
     
     # Rural Hyperlocal Configuration
-    MAX_DELIVERY_RADIUS_KM: float = 9.0
+    MAX_DELIVERY_RADIUS_KM: float = 8.0
     BASE_DELIVERY_FEE: float = 15.0
     PER_KM_DELIVERY_FEE: float = 5.0
     PLATFORM_FEE: float = 3.0 # Strict ₹3 platform fee
     CUSTOMER_CANCEL_WINDOW_SECONDS: int = 180 # Strict 180-second cancellation
     DEFAULT_VENDOR_COMMISSION_PCT: float = 0.0 # Strict 0% introductory rate
+
+    # Gemini AI (Backend-only; never bundled into mobile APKs)
+    GEMINI_API_KEY: str = ""
+    GOOGLE_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-4-hydrogen"
+
+    @property
+    def RESOLVED_GEMINI_API_KEY(self) -> str:
+        import os
+        return (
+            os.getenv("GEMINI_API_KEY")
+            or os.getenv("GOOGLE_API_KEY")
+            or self.GEMINI_API_KEY
+            or self.GOOGLE_API_KEY
+            or ""
+        ).strip()
     
     # Razorpay Merchant Display Name (no hardcoded direct-UPI VPA bypass)
     MERCHANT_UPI_ID: Optional[str] = None

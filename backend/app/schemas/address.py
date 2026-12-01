@@ -52,5 +52,7 @@ class ServiceabilityCheckResponse(BaseModel):
     distance_km: float
     max_allowed_km: float
     estimated_delivery_minutes: int
+    nearby_store_count: int = 0
+    nearest_store_name: Optional[str] = None
     village_hint: Optional[str] = None
     message: str

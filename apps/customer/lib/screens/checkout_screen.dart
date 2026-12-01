@@ -4,6 +4,7 @@ import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
 import '../services/razorpay_checkout_helper.dart';
 import '../state/app_state.dart';
+import 'map_picker_screen.dart';
 import 'order_tracking_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
@@ -14,8 +15,10 @@ class CheckoutScreen extends StatefulWidget {
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  // Payment Options: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'COD'
+  // Payment Options: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'CARD', 'NETBANKING', 'COD'
   String _selectedPaymentOption = 'UPI_GPAY';
+  bool _saveAsPreferred = false;
+  bool _prefLoaded = false;
   bool _isSubmitting = false;
   bool _isCheckingStatus = false;
   bool _isSwitchingToCod = false;
@@ -24,7 +27,23 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String? _pendingStatusNote;
   final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
 
-  bool get _isOnlinePayment => _selectedPaymentOption.startsWith('UPI_');
+  bool get _isOnlinePayment => _selectedPaymentOption != 'COD';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_prefLoaded) {
+      _prefLoaded = true;
+      final state = AppStateProvider.of(context);
+      final savedPref = state.preferredPaymentMethod;
+      if (savedPref != null && savedPref.isNotEmpty) {
+        _selectedPaymentOption = savedPref;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) state.fetchCustomerPaymentPreferences();
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -46,7 +65,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Future<bool> _ensureSelectedUpiAppOrAlternative(BuildContext context) async {
-    if (_selectedPaymentOption == 'UPI_OTHER' || !_isOnlinePayment) {
+    if (!_selectedPaymentOption.startsWith('UPI_') || _selectedPaymentOption == 'UPI_OTHER') {
       return true;
     }
     final isInstalled = await UpiAppAvailability.isSelectedAppInstalled(_selectedPaymentOption);
@@ -122,6 +141,24 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final isHi = loc.isHindi;
     final state = AppStateProvider.of(context);
 
+    // Require a valid saved delivery address (first-time customers route cleanly to MapPickerScreen)
+    if (!state.hasConfirmedAddress) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const MapPickerScreen()),
+      );
+      if (!mounted || !state.hasConfirmedAddress) return;
+    }
+
+    final storeId = state.currentCartStoreId;
+    if (storeId == null || storeId.isEmpty) {
+      setState(() {
+        _errorMessage = isHi
+            ? 'दुकान की जानकारी उपलब्ध नहीं है। कृपया होम से सामान पुनः जोड़ें।'
+            : 'Store information missing. Please re-add items from the store.';
+      });
+      return;
+    }
+
     // Prevent ordering again cleanly if an online order is already pending retry and user chose COD
     if (_pendingOnlineOrder != null && !_isOnlinePayment) {
       await _switchPendingOrderToCod();
@@ -132,6 +169,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       final proceed = await _ensureSelectedUpiAppOrAlternative(context);
       if (!proceed || !mounted) return;
       if (!_isOnlinePayment) return;
+    }
+
+    if (_saveAsPreferred) {
+      state.updateCustomerPaymentPreferences(preferredMethod: _selectedPaymentOption);
     }
 
     setState(() {
@@ -149,7 +190,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       final backendMethod = _isOnlinePayment ? 'ONLINE' : 'COD';
 
       final response = await state.apiClient.createOrder(
-        storeId: state.currentCartStoreId ?? 'str_01',
+        storeId: storeId,
         deliveryAddressId: state.selectedAddress.id,
         paymentMethod: backendMethod,
         items: itemsPayload,
@@ -188,6 +229,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       order: targetOrder,
       customerName: state.currentUser?.name ?? state.selectedAddress.recipientName,
       customerPhone: state.currentUser?.phone ?? state.selectedAddress.phone,
+      preferredMethod: _selectedPaymentOption,
     );
 
     if (!mounted) return;
@@ -530,29 +572,51 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                         ),
                       ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const MapPickerScreen()),
+                          );
+                        },
+                        child: Text(
+                          state.hasConfirmedAddress
+                              ? (isHi ? 'बदलें' : 'Change')
+                              : (isHi ? 'पता जोड़ें' : 'Add Address'),
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  if (state.selectedAddress.recipientName.trim().isNotEmpty ||
-                      state.selectedAddress.phone.trim().isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  if (!state.hasConfirmedAddress)
                     Text(
-                      [
-                        if (state.selectedAddress.recipientName.trim().isNotEmpty)
-                          state.selectedAddress.recipientName.trim(),
-                        if (state.selectedAddress.phone.trim().isNotEmpty)
-                          '+91 ${state.selectedAddress.phone.trim()}',
-                      ].join(' • '),
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                      isHi
+                          ? 'ऑर्डर देने के लिए कृपया पहले अपना डिलीवरी पता चुनें या सहेजें।'
+                          : 'No saved delivery address yet. Tap Add Address to continue checkout.',
+                      style: const TextStyle(fontSize: 12, color: GBColors.warning, fontWeight: FontWeight.w600),
+                    )
+                  else ...[
+                    if (state.selectedAddress.recipientName.trim().isNotEmpty ||
+                        state.selectedAddress.phone.trim().isNotEmpty) ...[
+                      Text(
+                        [
+                          if (state.selectedAddress.recipientName.trim().isNotEmpty)
+                            state.selectedAddress.recipientName.trim(),
+                          if (state.selectedAddress.phone.trim().isNotEmpty)
+                            '+91 ${state.selectedAddress.phone.trim()}',
+                        ].join(' • '),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
+                    Text(
+                      state.selectedAddress.readableAddress,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                      ),
                     ),
-                    const SizedBox(height: 2),
                   ],
-                  Text(
-                    '${state.selectedAddress.village}, ${state.selectedAddress.landmark != null ? (isHi ? "निकट " : "Near ") + state.selectedAddress.landmark! + ", " : ""}${state.selectedAddress.block}, ${state.selectedAddress.district}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -664,11 +728,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     isDark: isDark,
                   ),
 
-                  // 4. Other UPI Apps
+                  // 4. Other UPI Apps / Saved VPA
                   _buildPaymentOptionTile(
                     value: 'UPI_OTHER',
-                    title: isHi ? 'अन्य UPI ऐप' : 'Other UPI Apps',
-                    subtitle: isHi ? 'BHIM, Cred, Amazon Pay या अन्य' : 'BHIM, Cred, Amazon Pay or any bank UPI',
+                    title: isHi ? 'अन्य UPI ऐप / UPI ID' : 'Other UPI Apps / UPI ID',
+                    subtitle: state.savedUpiId != null
+                        ? (isHi ? 'सहेजी गई ID: ${state.savedUpiId}' : 'Saved VPA: ${state.savedUpiId}')
+                        : (isHi ? 'BHIM, Cred, Amazon Pay या VPA द्वारा' : 'BHIM, Cred, Amazon Pay or any bank UPI'),
                     leadingIcon: Container(
                       width: 34,
                       height: 34,
@@ -681,7 +747,41 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     isDark: isDark,
                   ),
 
-                  // 5. Cash on Delivery (COD)
+                  // 5. Debit / Credit Cards
+                  _buildPaymentOptionTile(
+                    value: 'CARD',
+                    title: isHi ? 'डेबिट / क्रेडिट कार्ड' : 'Debit / Credit Card',
+                    subtitle: isHi ? 'Visa, Mastercard, RuPay (Razorpay सुरक्षित)' : 'Visa, Mastercard, RuPay via Razorpay',
+                    leadingIcon: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: Colors.indigo.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.credit_card, size: 20, color: Colors.indigo),
+                    ),
+                    isDark: isDark,
+                  ),
+
+                  // 6. NetBanking
+                  _buildPaymentOptionTile(
+                    value: 'NETBANKING',
+                    title: isHi ? 'नेटबैंकिंग' : 'NetBanking',
+                    subtitle: isHi ? 'SBI, HDFC, ICICI व प्रमुख बैंक' : 'Major Indian banks supported via Razorpay',
+                    leadingIcon: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: Colors.teal.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.account_balance, size: 20, color: Colors.teal),
+                    ),
+                    isDark: isDark,
+                  ),
+
+                  // 7. Cash on Delivery (COD)
                   _buildPaymentOptionTile(
                     value: 'COD',
                     title: isHi ? 'कैश ऑन डिलीवरी (COD)' : 'Cash on Delivery (COD)',
@@ -696,6 +796,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       child: const Icon(Icons.payments_outlined, size: 20, color: GBColors.primary),
                     ),
                     isDark: isDark,
+                  ),
+
+                  Material(
+                    color: Colors.transparent,
+                    child: CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: _saveAsPreferred,
+                      activeColor: GBColors.primary,
+                      onChanged: (val) => setState(() => _saveAsPreferred = val ?? false),
+                      title: Text(
+                        isHi ? 'इसे मेरा पसंदीदा भुगतान तरीका बनाएं' : 'Save as my preferred payment method',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ),
                 ],
               ),

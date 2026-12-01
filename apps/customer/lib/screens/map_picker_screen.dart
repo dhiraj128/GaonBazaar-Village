@@ -24,11 +24,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   bool _isLocating = false;
   bool _isSaving = false;
 
-  // Reference Minapur Hub coordinates
-  static const double hubLat = 26.2200;
-  static const double hubLng = 85.3500;
-
-  // Selected Pin Coordinates & State
+  // Selected Pin Coordinates & Live Store Serviceability
   double _currentLat = 26.2230;
   double _currentLng = 85.3520;
   String _selectedVillage = '';
@@ -37,7 +33,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   String _district = '';
   String _state = 'Bihar';
   String _pinCode = '';
-  double _distanceKm = 0.8;
+  double _distanceKm = 0.0;
+  int _nearbyStoreCount = 0;
+  String? _serviceabilityMessage;
   bool _isServiceable = true;
 
   // Manual Form Controllers
@@ -90,8 +88,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       'lng': 85.3420,
     },
     {
-      'village': 'Kanti Border (Outside 8.0 km)',
-      'village_hi': 'कांटी बॉर्डर (8.0 किमी बाहर)',
+      'village': 'Kanti',
+      'village_hi': 'कांटी',
       'landmark': 'Highway Toll Plaza',
       'landmark_hi': 'हाईवे टोल प्लाजा के पास',
       'lat': 26.2900,
@@ -105,15 +103,32 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     _calculateServiceability();
   }
 
+  bool _coordsInitialized = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final state = AppStateProvider.of(context);
+    if (!_coordsInitialized) {
+      _coordsInitialized = true;
+      if (state.hasConfirmedAddress) {
+        _currentLat = state.selectedAddress.latitude;
+        _currentLng = state.selectedAddress.longitude;
+        _selectedVillage = state.selectedAddress.village;
+        _landmark = state.selectedAddress.landmark ?? '';
+        _block = state.selectedAddress.block;
+        _district = state.selectedAddress.district;
+        _state = state.selectedAddress.state;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _calculateServiceability();
+        });
+      }
+    }
     if (_nameController.text.isEmpty && state.currentUser != null) {
       final currentUserName = state.currentUser?.name;
       _nameController.text = (currentUserName != null && currentUserName.isNotEmpty)
           ? currentUserName
-          : 'Customer';
+          : '';
       _phoneController.text = state.currentUser!.phone;
     }
   }
@@ -142,22 +157,43 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     return 12742 * math.asin(math.sqrt(a));
   }
 
-  void _calculateServiceability() {
-    final dist = _haversineKm(hubLat, hubLng, _currentLat, _currentLng);
-    final distanceKm = double.parse(dist.toStringAsFixed(1));
-    setState(() {
-      _distanceKm = distanceKm;
-      _isServiceable = _currentLat != 0.0 && _currentLng != 0.0 && distanceKm <= 8.0;
-    });
+  Future<void> _calculateServiceability() async {
+    if (_currentLat == 0.0 && _currentLng == 0.0) {
+      if (mounted) {
+        setState(() {
+          _distanceKm = 0.0;
+          _nearbyStoreCount = 0;
+          _isServiceable = false;
+          _serviceabilityMessage = 'Select a valid pin on the map or use GPS.';
+        });
+      }
+      return;
+    }
+    try {
+      final state = AppStateProvider.of(context);
+      final res = await state.apiClient.checkAddressServiceability(
+        latitude: _currentLat,
+        longitude: _currentLng,
+      );
+      if (!mounted) return;
+      if (res.isSuccess && res.data != null) {
+        final d = res.data!;
+        final dist = (d['distance_km'] as num?)?.toDouble() ?? 0.0;
+        final count = (d['nearby_store_count'] as num?)?.toInt() ?? 0;
+        setState(() {
+          _distanceKm = double.parse(dist.toStringAsFixed(1));
+          _nearbyStoreCount = count;
+          _isServiceable = d['is_serviceable'] == true;
+          _serviceabilityMessage = d['message']?.toString();
+        });
+        return;
+      }
+    } catch (_) {}
   }
 
   void _updateCoordinates(double lat, double lng, {String? customVillage, String? customLandmark}) {
-    final dist = _haversineKm(hubLat, hubLng, lat, lng);
-    final distanceKm = double.parse(dist.toStringAsFixed(1));
-    final isWithin = distanceKm <= 8.0;
-
-    String villageName = customVillage ?? 'Confirmed Pin Location';
-    String landmarkName = customLandmark ?? (isWithin ? 'Near Pin (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})' : 'Exceeds 8.0 km service radius (${distanceKm} km)');
+    String villageName = customVillage ?? 'Pinned Location';
+    String landmarkName = customLandmark ?? 'GPS (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})';
 
     if (customVillage == null) {
       for (final p in _pilotLocations) {
@@ -173,8 +209,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     setState(() {
       _currentLat = lat;
       _currentLng = lng;
-      _distanceKm = distanceKm;
-      _isServiceable = isWithin;
       _selectedVillage = villageName;
       _landmark = landmarkName;
     });
@@ -186,6 +220,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         );
       } catch (_) {}
     }
+
+    _calculateServiceability();
   }
 
   void _selectPilotLocation(Map<String, dynamic> loc) {
@@ -231,10 +267,13 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           timeLimit: const Duration(seconds: 8),
         );
         _updateCoordinates(pos.latitude, pos.longitude);
+        await _calculateServiceability();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('GPS updated: ${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)} (${_distanceKm} km from Minapur Hub)'),
+              content: Text(
+                'GPS updated: ${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}',
+              ),
               backgroundColor: _isServiceable ? GBColors.success : GBColors.warning,
               duration: const Duration(seconds: 3),
             ),
@@ -290,7 +329,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             : (state.currentUser?.name ?? 'Customer'),
         phone: _phoneController.text.trim().isNotEmpty
             ? _phoneController.text.trim()
-            : (state.currentUser?.phone ?? '9876543210'),
+            : (state.currentUser?.phone ?? ''),
         latitude: _currentLat,
         longitude: _currentLng,
         village: _villageController.text.trim().isNotEmpty ? _villageController.text.trim() : _selectedVillage,
@@ -306,7 +345,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       );
 
       final success = await state.saveAddress(addr);
-      state.setAddress(addr);
       if (!mounted) return;
 
       if (success) {
@@ -316,15 +354,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             backgroundColor: GBColors.success,
           ),
         );
-        Navigator.of(context).pop();
+        Navigator.of(context).pop(true);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Address selected locally (ऑफलाइन सहेजा गया)'),
-            backgroundColor: GBColors.primary,
+            content: Text('Could not save address. Please check recipient phone/village and connection.'),
+            backgroundColor: GBColors.error,
           ),
         );
-        Navigator.of(context).pop();
       }
     } catch (e) {
       if (mounted) {
@@ -537,14 +574,12 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             itemBuilder: (context, idx) {
               final item = _pilotLocations[idx];
               final isSelected = item['village'] == _selectedVillage;
-              final dist = _haversineKm(hubLat, hubLng, item['lat'] as double, item['lng'] as double);
-              final isWithin = dist <= 8.0;
 
               return ActionChip(
                 avatar: Icon(
-                  isWithin ? Icons.location_on : Icons.location_off,
+                  Icons.location_on,
                   size: 14,
-                  color: isSelected ? Colors.white : (isWithin ? GBColors.primary : GBColors.error),
+                  color: isSelected ? Colors.white : GBColors.primary,
                 ),
                 label: Text(
                   loc.isHindi ? item['village_hi'] : item['village'],
@@ -588,7 +623,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     onDragEnd: (pos) => _updateCoordinates(pos.latitude, pos.longitude),
                     infoWindow: InfoWindow(
                       title: _selectedVillage,
-                      snippet: '${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)} (${_distanceKm} km from Minapur Hub)',
+                      snippet: '${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)}',
                     ),
                   ),
                 },
@@ -598,7 +633,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 zoomControlsEnabled: false,
               ),
 
-              // 8km Geofence Indicator Badge
+              // Store Serviceability Badge (8.0 km from approved online stores)
               Positioned(
                 left: 14,
                 top: 14,
@@ -608,7 +643,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     color: isDark ? GBColors.cardDark.withOpacity(0.95) : Colors.white.withOpacity(0.95),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: _isServiceable ? GBColors.success : GBColors.error,
+                      color: _isServiceable ? GBColors.success : GBColors.warning,
                       width: 1.5,
                     ),
                     boxShadow: const [
@@ -619,19 +654,23 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        _isServiceable ? Icons.check_circle : Icons.error,
+                        _isServiceable ? Icons.check_circle : Icons.info_outline,
                         size: 16,
-                        color: _isServiceable ? GBColors.success : GBColors.error,
+                        color: _isServiceable ? GBColors.success : GBColors.warning,
                       ),
                       const SizedBox(width: 6),
                       Text(
                         _isServiceable
-                            ? (loc.isHindi ? 'डिलीवरी क्षेत्र के अंदर (${_distanceKm} किमी)' : 'Within 8.0 km Zone (${_distanceKm} km)')
-                            : (loc.isHindi ? 'डिलीवरी क्षेत्र से बाहर (${_distanceKm} किमी)' : 'Outside 8.0 km Zone (${_distanceKm} km)'),
+                            ? (loc.isHindi
+                                ? '$_nearbyStoreCount दुकान उपलब्ध (8.0 किमी के अंदर)'
+                                : '$_nearbyStoreCount store(s) delivering within 8.0 km')
+                            : (loc.isHindi
+                                ? 'इस स्थान पर अभी सक्रिय दुकान नहीं (पता सहेजा जा सकता है)'
+                                : 'No stores currently delivering (you can still save address)'),
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: _isServiceable ? GBColors.success : GBColors.error,
+                          color: _isServiceable ? GBColors.success : Colors.orange.shade800,
                         ),
                       ),
                     ],
@@ -707,7 +746,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'GPS: ${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)} • ${_distanceKm} km to Minapur Hub',
+                            _serviceabilityMessage ??
+                                (_nearbyStoreCount > 0
+                                    ? 'Nearest store: ${_distanceKm.toStringAsFixed(1)} km • GPS: ${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)}'
+                                    : 'GPS: ${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)}'),
                             style: const TextStyle(fontSize: 11, color: Colors.grey),
                           ),
                         ],
@@ -717,10 +759,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 ),
                 const SizedBox(height: 14),
                 GBPrimaryButton(
-                  label: _isServiceable
-                      ? (loc.isHindi ? 'स्थान पक्का करें और पता जोड़ें' : 'Confirm Pin & Add Address Details')
-                      : (loc.isHindi ? '8.0 किमी सीमा से बाहर (डिलीवरी अनुपलब्ध)' : 'Outside 8.0 km Delivery Boundary'),
-                  onPressed: _isServiceable ? _proceedToAddressDetails : null,
+                  label: loc.isHindi ? 'स्थान पक्का करें और पता जोड़ें' : 'Confirm Pin & Add Address Details',
+                  onPressed: (_currentLat != 0.0 || _currentLng != 0.0) ? _proceedToAddressDetails : null,
                 ),
               ],
             ),
@@ -758,7 +798,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                       ),
                       Text(
-                        '${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)} (${_distanceKm} km from Minapur Hub)',
+                        '${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)}',
                         style: const TextStyle(fontSize: 11, color: Colors.grey),
                       ),
                     ],
@@ -997,36 +1037,19 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 );
               },
             ),
-            // Hub Marker
-            Positioned(
-              top: 130,
-              child: Column(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.black87,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Text('Minapur Hub', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                  ),
-                  const Icon(Icons.store, color: Color(0xFF2E7D32), size: 24),
-                ],
-              ),
-            ),
-            // Current Delivery Pin
+            // Selected Delivery Pin
             Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: _isServiceable ? GBColors.primary : GBColors.error,
+                    color: _isServiceable ? GBColors.primary : Colors.orange.shade800,
                     borderRadius: BorderRadius.circular(12),
                     boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))],
                   ),
                   child: Text(
-                    '${_selectedVillage.isNotEmpty ? _selectedVillage : (loc.isHindi ? "चयनित स्थान" : "Selected Pin")} (${_distanceKm.toStringAsFixed(1)} km)',
+                    _selectedVillage.isNotEmpty ? _selectedVillage : (loc.isHindi ? 'चयनित स्थान' : 'Selected Pin'),
                     style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800),
                   ),
                 ),

@@ -31,31 +31,7 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
     if (res.isSuccess && res.data != null) {
       _products = res.data!;
     } else {
-      // Fallback local products
-      _products = [
-        GBProduct(
-          id: 'prd_01',
-          storeId: widget.store.id,
-          nameEn: 'Chakki Fresh Atta',
-          nameHi: 'ताज़ा चक्की आटा',
-          category: 'Grocery',
-          unit: '1 kg',
-          price: 38.0,
-          mrp: 45.0,
-          imageUrl: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=500&q=80',
-        ),
-        GBProduct(
-          id: 'prd_02',
-          storeId: widget.store.id,
-          nameEn: 'Kachhi Ghani Mustard Oil',
-          nameHi: 'कच्ची घानी सरसों तेल',
-          category: 'Grocery',
-          unit: '1 L',
-          price: 142.0,
-          mrp: 155.0,
-          imageUrl: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500&q=80',
-        ),
-      ];
+      _products = [];
     }
     if (mounted) {
       setState(() => _isLoading = false);

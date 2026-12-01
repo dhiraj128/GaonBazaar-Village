@@ -14,6 +14,7 @@ from app.schemas.store import (
 )
 from app.services.geo_service import calculate_haversine_distance, is_within_service_radius
 from app.services.pricing_service import compute_item_pricing
+from app.core.config import settings
 from app.core.security import get_current_user_payload
 
 router = APIRouter(tags=["Stores & Products"])
@@ -152,17 +153,21 @@ async def onboard_store(
 async def get_nearby_stores(
     latitude: float = Query(...),
     longitude: float = Query(...),
-    radius_km: float = Query(9.0),
+    radius_km: Optional[float] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
+    effective_radius_km = min(
+        float(radius_km) if radius_km is not None else settings.MAX_DELIVERY_RADIUS_KM,
+        settings.MAX_DELIVERY_RADIUS_KM,
+    )
     result = await db.execute(select(Store).where(Store.is_approved == True))
     all_stores = result.scalars().all()
     
     nearby = []
     for store in all_stores:
         is_serv, dist = is_within_service_radius(store.latitude, store.longitude, latitude, longitude)
-        if dist <= radius_km:
-            nearby.append((store, dist, is_serv and dist <= 9.0))
+        if dist <= effective_radius_km and store.is_online:
+            nearby.append((store, dist, is_serv and dist <= settings.MAX_DELIVERY_RADIUS_KM))
             
     # Sort by distance
     nearby.sort(key=lambda x: x[1])

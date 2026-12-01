@@ -96,7 +96,11 @@ class RefundStatusItem(BaseModel):
 class SupportChatRequest(BaseModel):
     query: str
     language: str = "hi"  # hi or en
+    preferred_language: Optional[str] = None
     order_id: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    history: Optional[List[dict]] = None
 
 class SupportChatResponse(BaseModel):
     reply: str
@@ -104,6 +108,7 @@ class SupportChatResponse(BaseModel):
     order_id: Optional[str] = None
     ticket_id: Optional[str] = None
     suggested_actions: List[str] = []
+    ai_provider: str = "deterministic"
 
 
 EVIDENCE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "storage", "evidence"))
@@ -506,119 +511,302 @@ async def ai_support_chat(
 ):
     """
     Grounded AI Support Assistant.
-    Never pretends a human agent was alerted unless a genuine ticket is created.
+    Uses Gemini Interactions API (when configured) + live DB order/refund/serviceability state.
+    Never invents ticket IDs, refunds, or claims human agents were alerted unless a ticket is saved.
     """
+    from app.core.config import settings
+    from app.models.base import Address, Replacement, Store
+    from app.services.gemini_service import generate_structured_support_response
+    from app.services.geo_service import is_within_service_radius
+
     user_id = payload.get("sub")
-    q = req.query.lower().strip()
-    is_hi = req.language == "hi" or any(w in q for w in ["ऑर्डर", "कहाँ", "कब", "सामान", "मदद", "पैसा", "शिकायत"])
-    
-    # Fetch most recent order for customer
+    raw_q = (req.query or "").strip()
+    q = raw_q.lower()
+    lang_pref = (req.preferred_language or req.language or "hi").lower()
+    is_hi = lang_pref == "hi" or any(w in q for w in ["ऑर्डर", "कहाँ", "कब", "सामान", "मदद", "पैसा", "शिकायत", "रद्द"])
+
     o_res = await db.execute(
-        select(Order).options(selectinload(Order.store), selectinload(Order.runner)).where(Order.customer_id == user_id).order_by(Order.placed_at.desc())
+        select(Order)
+        .options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.refunds))
+        .where(Order.customer_id == user_id)
+        .order_by(Order.placed_at.desc())
+        .limit(5)
     )
-    latest_order = o_res.scalars().first()
-    
-    # 1. Where is my order?
-    if any(k in q for k in ["where", "status", "track", "कहाँ", "कब तक", "ट्रैक", "स्थिति"]):
-        if not latest_order:
-            reply = "आपके खाते में अभी कोई सक्रिय ऑर्डर नहीं मिला।" if is_hi else "No active orders found in your account."
-            return SupportChatResponse(reply=reply, intent="ORDER_STATUS")
-        
-        status_map_hi = {
-            "PLACED": "दुकानदार द्वारा स्वीकार किए जाने की प्रतीक्षा में है",
-            "ACCEPTED": "दुकानदार ने स्वीकार कर लिया है और सामान तैयार कर रहे हैं",
-            "PACKED": "सामान पैक हो चुका है, डिलीवरी साथी को सौंपा जा रहा है",
-            "RUNNER_ASSIGNED": f"डिलीवरी साथी {latest_order.runner.full_name if latest_order.runner else ''} दुकान पहुँच रहे हैं",
-            "OUT_FOR_DELIVERY": "डिलीवरी साथी आपके पते के लिए निकल चुके हैं",
-            "DELIVERED": "सफलतापूर्वक डिलीवर हो चुका है",
-            "CANCELLED": "ऑर्डर रद्द कर दिया गया है"
-        }
-        status_desc = status_map_hi.get(latest_order.status, latest_order.status) if is_hi else f"is currently {latest_order.status.replace('_', ' ').title()}"
-        
-        reply = (
-            f"आपका अंतिम ऑर्डर (#{latest_order.id[-6:]}) {status_desc}। कुल राशि ₹{latest_order.total_amount:.2f} है।"
-            if is_hi else
-            f"Your latest order (#{latest_order.id[-6:]}) {status_desc}. Total amount is ₹{latest_order.total_amount:.2f}."
-        )
-        return SupportChatResponse(
-            reply=reply,
-            intent="ORDER_STATUS",
-            order_id=latest_order.id,
-            suggested_actions=["ऑर्डर ट्रैक करें", "समस्या दर्ज करें"] if is_hi else ["Track Order", "Report an Issue"]
-        )
+    recent_orders = o_res.scalars().all()
+    latest_order = None
+    if req.order_id:
+        latest_order = next((o for o in recent_orders if o.id == req.order_id or o.order_id == req.order_id), None)
+    if latest_order is None and recent_orders:
+        latest_order = recent_orders[0]
 
-    # 2. Missing / Damaged Item
-    elif any(k in q for k in ["missing", "damaged", "wrong", "गायब", "टूटा", "खराब", "गलत सामान"]):
-        reply = (
-            "हमें असुविधा के लिए खेद है। कृपया 'समस्या दर्ज करें' (Report an Issue) विकल्प चुनकर संबंधित ऑर्डर और सामान का विवरण दर्ज करें। आपका टिकट बनने के बाद सहायता टीम तुरंत समीक्षा करेगी।"
-            if is_hi else
-            "We apologize for the inconvenience. Please choose 'Report an Issue' to specify the order and affected product. Our team will review your ticket once submitted."
-        )
-        return SupportChatResponse(
-            reply=reply,
-            intent="REPORT_ISSUE",
-            order_id=latest_order.id if latest_order else None,
-            suggested_actions=["समस्या दर्ज करें", "मेरे टिकट देखें"] if is_hi else ["Report Issue", "My Tickets"]
-        )
+    now = datetime.now(timezone.utc)
+    cancel_secs_left = 0
+    if latest_order and latest_order.cancel_until:
+        cu = latest_order.cancel_until if latest_order.cancel_until.tzinfo else latest_order.cancel_until.replace(tzinfo=timezone.utc)
+        cancel_secs_left = max(0, int((cu - now).total_seconds()))
 
-    # 3. Cancellation / Refund
-    elif any(k in q for k in ["cancel", "refund", "वापस", "रद्द", "पैसे"]):
-        reply = (
-            "गाँव बाज़ार में ऑर्डर देने के 180 सेकंड के भीतर शून्य शुल्क पर रद्दीकरण संभव है। डिलीवर होने के बाद केवल क्षतिग्रस्त या गलत सामान पर रिफ़ंड दिया जाता है। आप नीचे 'रिफ़ंड स्थिति' से स्थिति जांच सकते हैं।"
-            if is_hi else
-            "Orders can be cancelled with 0 fee within 180 seconds of placement. After delivery, refunds apply to damaged or missing items. Check 'Refund Status' for updates."
-        )
-        return SupportChatResponse(
-            reply=reply,
-            intent="POLICY_QUERY",
-            suggested_actions=["रिफ़ंड स्थिति देखें", "सहायता टिकट बनाएं"] if is_hi else ["Refund Status", "Create Ticket"]
-        )
-
-    # 4. Human Support Escalation / Support Desk Ticket
-    elif any(k in q for k in ['callback', 'call back', 'call', 'care', 'human', 'agent', 'support desk', 'speak', 'talk', 'customer care', 'कस्टमर केयर', 'बात करनी है', 'कॉल करो', 'कॉल बैक', 'मदद चाहिए', 'सहायता']):
-        is_callback_kw = any(k in q for k in ['callback', 'call back', 'call', 'कॉल बैक', 'कॉल करो'])
-        cat = 'CUSTOMER_CARE_CALLBACK' if is_callback_kw else 'SUPPORT_DESK'
-        subj = 'Customer Care Callback Request' if is_callback_kw else 'Support Desk Assistance Request'
-        intent = 'CALLBACK_REQUESTED' if is_callback_kw else 'SUPPORT_TICKET_CREATED'
+    # Ticket creation when user explicitly requests human care / callback / escalation
+    if any(k in q for k in [
+        "callback", "call back", "call care", "customer care", "human", "agent",
+        "support desk", "escalate", "create ticket", "कस्टमर केयर", "बात करनी है",
+        "कॉल करो", "कॉल बैक", "मदद चाहिए", "सहायता टीम", "टिकट बनाओ",
+    ]):
+        is_callback_kw = any(k in q for k in ["callback", "call back", "कॉल बैक", "कॉल करो"])
+        cat = "CUSTOMER_CARE_CALLBACK" if is_callback_kw else "SUPPORT_DESK"
+        subj = "Customer Care Callback Request" if is_callback_kw else "Customer Support Assistance Request"
+        intent = "CALLBACK_REQUESTED" if is_callback_kw else "SUPPORT_TICKET_CREATED"
         ticket = SupportTicket(
             user_id=user_id,
             order_id=latest_order.id if latest_order else None,
             category=cat,
             subject=subj,
-            message=req.query,
-            status='OPEN'
+            message=raw_q,
+            status="OPEN",
+            created_at=now,
+            updated_at=now,
         )
         db.add(ticket)
         await db.commit()
         await db.refresh(ticket)
         if is_callback_kw:
             reply = (
-                f'आपकी कॉलबैक रिक्वेस्ट दर्ज कर ली गई है (टिकट #{ticket.id[-6:]})। जब कोई एजेंट उपलब्ध होगा, हमारी सपोर्ट टीम आपसे संपर्क करेगी।'
+                f"आपका कॉलबैक अनुरोध दर्ज कर लिया गया है (टिकट #{ticket.id[-6:]})। हमारी सहायता टीम टिकट थ्रेड या contact@apnagaonbazaar.in के माध्यम से समीक्षा करेगी।"
                 if is_hi else
-                f'Your callback request has been submitted (Ticket #{ticket.id[-6:]}). Our support team will contact you when an agent is available.'
+                f"Your callback request has been submitted (Ticket #{ticket.id[-6:]}). You can track replies in My Support Tickets or contact contact@apnagaonbazaar.in."
             )
         else:
             reply = (
-                f'आपकी समस्या सपोर्ट डेस्क को भेज दी गई है (टिकट #{ticket.id[-6:]})। हमारी सहायता टीम आपके टिकट थ्रेड में उत्तर देगी।'
+                f"आपकी सहायता टिकट दर्ज कर ली गई है (टिकट #{ticket.id[-6:]})। 'मेरे टिकट' में उत्तर देखें।"
                 if is_hi else
-                f'Your query has been forwarded to our Support Desk (Ticket #{ticket.id[-6:]}). Our support team will review and reply directly in your Support Tickets thread.'
+                f"Your support ticket has been created (Ticket #{ticket.id[-6:]}). Watch for updates in My Support Tickets."
             )
         return SupportChatResponse(
             reply=reply,
             intent=intent,
             ticket_id=ticket.id,
             order_id=latest_order.id if latest_order else None,
-            suggested_actions=['मेरी टिकटें देखें', 'ऑर्डर ट्रैक करें'] if is_hi else ['My Support Tickets', 'Track Order']
+            suggested_actions=["मेरे टिकट देखें", "ऑर्डर ट्रैक करें"] if is_hi else ["My Support Tickets", "Track Order"],
+            ai_provider="deterministic",
+        )
+
+    # Fetch addresses, nearby store coverage, replacements & open tickets for grounded replies
+    addr_res = await db.execute(select(Address).where(Address.user_id == user_id).order_by(Address.is_default.desc()))
+    addrs = addr_res.scalars().all()
+    lat = req.latitude if req.latitude is not None else (addrs[0].latitude if addrs else None)
+    lng = req.longitude if req.longitude is not None else (addrs[0].longitude if addrs else None)
+
+    nearby_online_count = None
+    if lat is not None and lng is not None:
+        st_res = await db.execute(select(Store).where(Store.is_approved == True, Store.is_online == True))
+        nearby_online_count = sum(
+            1
+            for s in st_res.scalars().all()
+            if s.latitude is not None and s.longitude is not None and is_within_service_radius(s.latitude, s.longitude, lat, lng)[0]
+        )
+
+    rep_res = await db.execute(select(Replacement).where(Replacement.customer_id == user_id).order_by(Replacement.created_at.desc()).limit(3))
+    recent_replacements = rep_res.scalars().all()
+
+    if settings.RESOLVED_GEMINI_API_KEY:
+        orders_ctx = [
+            {
+                "order_id": o.order_id or o.id,
+                "id": o.id,
+                "status": o.status,
+                "payment_method": o.payment_method,
+                "payment_status": o.payment_status,
+                "total_amount": o.total_amount,
+                "store_name": o.store.shop_name if o.store else None,
+                "can_cancel_within_180s": o.status in ("PLACED", "ACCEPTED") and o.cancel_until is not None and (o.cancel_until if o.cancel_until.tzinfo else o.cancel_until.replace(tzinfo=timezone.utc)) > now,
+                "refunds": [
+                    {"amount": rf.amount, "status": rf.status, "reason": rf.reason}
+                    for rf in (o.refunds or [])
+                ],
+            }
+            for o in recent_orders
+        ]
+        gem = await generate_structured_support_response(
+            query=raw_q,
+            preferred_language="hi" if is_hi else "en",
+            history=req.history,
+            context_payload={
+                "recent_orders": orders_ctx,
+                "recent_replacements": [
+                    {"status": rp.status, "reason": rp.reason}
+                    for rp in recent_replacements
+                ],
+                "nearby_online_stores_within_8km": nearby_online_count,
+                "saved_addresses_count": len(addrs),
+                "created_ticket_id": None,
+            },
+        )
+        if gem and gem.get("reply"):
+            return SupportChatResponse(
+                reply=str(gem["reply"]),
+                intent=str(gem.get("intent") or "GENERAL_HELP"),
+                order_id=latest_order.id if latest_order else None,
+                suggested_actions=[str(a) for a in (gem.get("suggested_actions") or [])[:4]],
+                ai_provider="gemini",
+            )
+
+    # 1. Payment failures & retry guidance
+    if any(k in q for k in ["payment", "paid", "upi", "failed", "debited", "भुगतान", "पेमेंट", "फेल", "पैसा कट"]):
+        if latest_order:
+            oid_short = (latest_order.order_id or latest_order.id)[-6:]
+            if latest_order.payment_status in ("FAILED", "PENDING") and latest_order.payment_method != "COD":
+                reply = (
+                    f"आपके ऑर्डर #{oid_short} (₹{latest_order.total_amount:.2f}) का ऑनलाइन भुगतान अभी {latest_order.payment_status} है। आप 'मेरे ऑर्डर' से सुरक्षित भुगतान पुनः प्रयास कर सकते हैं या नया ऑर्डर COD पर कर सकते हैं।"
+                    if is_hi else
+                    f"Payment for order #{oid_short} (Rs {latest_order.total_amount:.2f}) is currently {latest_order.payment_status}. You can safely retry online payment from My Orders or place a COD order."
+                )
+            else:
+                reply = (
+                    f"ऑर्डर #{oid_short} का भुगतान ({latest_order.payment_method}) स्थिति '{latest_order.payment_status}' पर है। यदि बैंक से राशि कटने के बाद ऑर्डर विफल दिखा तो 3-5 कार्यदिवसों में बैंक द्वारा स्वतः वापसी होती है, या टिकट दर्ज करें।"
+                    if is_hi else
+                    f"Order #{oid_short} ({latest_order.payment_method}) payment status is {latest_order.payment_status}. If money was debited for an unconfirmed attempt, banks normally auto-refund in 3-5 business days, or create a support ticket."
+                )
+        else:
+            reply = (
+                "कोई हालिया ऑर्डर नहीं मिला। यदि ऑनलाइन भुगतान विफल हुआ है तो दोबारा भुगतान प्रयास करें या चेकआउट पर कैश ऑन डिलीवरी चुनें।"
+                if is_hi else
+                "No recent orders found. If an online payment failed before order creation, retry at checkout or choose Cash on Delivery."
+            )
+        return SupportChatResponse(
+            reply=reply,
+            intent="PAYMENT_HELP",
+            order_id=latest_order.id if latest_order else None,
+            suggested_actions=["मेरे ऑर्डर देखें", "सहायता टिकट बनाएं"] if is_hi else ["My Orders", "Create Ticket"],
+            ai_provider="deterministic",
+        )
+
+    # 2. Where is my order / late delivery?
+    if any(k in q for k in ["where", "status", "track", "late", "delay", "eta", "कहाँ", "कब तक", "देर", "ट्रैक", "स्थिति"]):
+        if not latest_order:
+            reply = "आपके खाते में अभी कोई सक्रिय ऑर्डर नहीं मिला।" if is_hi else "No orders found in your account."
+            return SupportChatResponse(reply=reply, intent="ORDER_STATUS", ai_provider="deterministic")
+
+        status_map_hi = {
+            "PLACED": "दुकानदार द्वारा स्वीकार किए जाने की प्रतीक्षा में है",
+            "ACCEPTED": "दुकानदार ने स्वीकार कर लिया है और सामान तैयार कर रहे हैं",
+            "PACKED": "सामान पैक हो चुका है, डिलीवरी साथी को सौंपा जा रहा है",
+            "RUNNER_ASSIGNED": f"डिलीवरी साथी {latest_order.runner.full_name if latest_order.runner else ''} दुकान पहुँच रहे हैं",
+            "PICKED_UP": "डिलीवरी साथी सामान लेकर निकल चुके हैं",
+            "OUT_FOR_DELIVERY": "डिलीवरी साथी आपके पते के रास्ते में हैं",
+            "DELIVERED": "सफलतापूर्वक डिलीवर हो चुका है",
+            "CANCELLED": "ऑर्डर रद्द कर दिया गया है",
+        }
+        status_desc = status_map_hi.get(latest_order.status, latest_order.status) if is_hi else f"is currently {latest_order.status.replace('_', ' ').title()}"
+        oid_short = (latest_order.order_id or latest_order.id)[-6:]
+        reply = (
+            f"आपका ऑर्डर (#{oid_short}) {status_desc}। कुल राशि ₹{latest_order.total_amount:.2f} ({latest_order.payment_status}) है।"
+            if is_hi else
+            f"Your order (#{oid_short}) {status_desc}. Total is Rs {latest_order.total_amount:.2f} (Payment: {latest_order.payment_status})."
+        )
+        return SupportChatResponse(
+            reply=reply,
+            intent="ORDER_STATUS",
+            order_id=latest_order.id,
+            suggested_actions=["ऑर्डर ट्रैक करें", "समस्या दर्ज करें"] if is_hi else ["Track Order", "Report Issue"],
+            ai_provider="deterministic",
+        )
+
+    # 3. Missing / Damaged / Spoiled Item
+    if any(k in q for k in ["missing", "damaged", "spoiled", "rotten", "wrong", "गायब", "टूटा", "खराब", "गलत सामान", "सड़ा"]):
+        reply = (
+            "हमें असुविधा के लिए खेद है। कृपया नीचे 'समस्या दर्ज करें' पर जाकर ऑर्डर चुनें और यदि संभव हो तो फोटो अपलोड कर टिकट दर्ज करें—हमारी टीम रिप्लेसमेंट या रिफ़ंड की समीक्षा करेगी।"
+            if is_hi else
+            "We apologize for the inconvenience. Please tap 'Report Issue' to pick your order, upload a photo if available, and submit a ticket so our team can verify a replacement or refund."
+        )
+        return SupportChatResponse(
+            reply=reply,
+            intent="REPORT_ISSUE",
+            order_id=latest_order.id if latest_order else None,
+            suggested_actions=["समस्या दर्ज करें", "मेरे टिकट देखें"] if is_hi else ["Report Issue", "My Tickets"],
+            ai_provider="deterministic",
+        )
+
+    # 4. Cancellation (180s live check) / Real Refund status
+    if any(k in q for k in ["cancel", "refund", "180", "वापस", "रिफ़ंड", "रिफंड", "रद्द"]):
+        real_refunds = []
+        for o in recent_orders:
+            for rf in (o.refunds or []):
+                real_refunds.append((o, rf))
+
+        if "refund" in q or "रिफ़ंड" in q or "रिफंड" in q or "वापस" in q:
+            if real_refunds:
+                ord_ref, latest_rf = real_refunds[0]
+                oid_short = (ord_ref.order_id or ord_ref.id)[-6:]
+                reply = (
+                    f"ऑर्डर #{oid_short} पर ₹{latest_rf.amount:.2f} का रिफ़ंड रिकॉर्ड मिला है (स्थिति: {latest_rf.status})।"
+                    if is_hi else
+                    f"Refund for order #{oid_short} of Rs {latest_rf.amount:.2f} is currently {latest_rf.status}."
+                )
+            else:
+                reply = (
+                    "आपके हाल के ऑर्डर्स पर अभी कोई रिफ़ंड अनुरोध दर्ज नहीं है। खराब या कम सामान के लिए 'समस्या दर्ज करें' से टिकट बना सकते हैं।"
+                    if is_hi else
+                    "No refund record exists on your recent orders yet. If an item was missing or damaged, please report an issue with the order."
+                )
+            return SupportChatResponse(
+                reply=reply,
+                intent="REFUND_STATUS",
+                order_id=latest_order.id if latest_order else None,
+                suggested_actions=["रिफ़ंड स्थिति देखें", "समस्या दर्ज करें"] if is_hi else ["Refund Status", "Report Issue"],
+                ai_provider="deterministic",
+            )
+
+        if latest_order and latest_order.status in ("PLACED", "ACCEPTED") and cancel_secs_left > 0:
+            oid_short = (latest_order.order_id or latest_order.id)[-6:]
+            reply = (
+                f"ऑर्डर #{oid_short} अभी 180-सेकंड रद्दीकरण विंडो में है ({cancel_secs_left} सेकंड शेष)। आप ऑर्डर ट्रैकिंग स्क्रीन से तुरंत शून्य शुल्क पर रद्द कर सकते हैं।"
+                if is_hi else
+                f"Order #{oid_short} is still inside the 180-second free cancellation window ({cancel_secs_left}s remaining). You can cancel it immediately from Order Tracking."
+            )
+        else:
+            reply = (
+                "गाँव बाज़ार में ऑर्डर देने के 180 सेकंड के भीतर शून्य शुल्क पर रद्दीकरण उपलब्ध है। 180 सेकंड के बाद रद्दीकरण बंद हो जाता है।"
+                if is_hi else
+                "Orders can be cancelled with zero fee strictly within 180 seconds of placement. Once 180 seconds pass or packing starts, automatic cancellation is closed."
+            )
+        return SupportChatResponse(
+            reply=reply,
+            intent="CANCEL_POLICY",
+            order_id=latest_order.id if latest_order else None,
+            suggested_actions=["ऑर्डर ट्रैक करें", "टिकट बनाओ"] if is_hi else ["Track Order", "Create Ticket"],
+            ai_provider="deterministic",
+        )
+
+    # 5. Serviceability / 8 km delivery coverage
+    if any(k in q for k in ["address", "area", "deliver", "8 km", "radius", "पता", "डिलीवरी क्षेत्र", "दुकान"]):
+        if nearby_online_count is not None:
+            reply = (
+                f"आपके सहेजे गए पते के 8.0 किमी दायरे में अभी {nearby_online_count} सक्रिय दुकान(ें) उपलब्ध हैं।"
+                if is_hi else
+                f"There are currently {nearby_online_count} active approved store(s) delivering within 8.0 km of your address."
+            )
+        else:
+            reply = (
+                "अपना डिलीवरी पता जोड़ें या चुनें—हम नजदीकी स्वीकृत दुकानों से 8.0 किमी के भीतर डिलीवरी दिखाते हैं।"
+                if is_hi else
+                "Please add or select a delivery address so we can show approved online stores within 8.0 km."
+            )
+        return SupportChatResponse(
+            reply=reply,
+            intent="DELIVERY_AREA",
+            suggested_actions=["पता बदलें", "होम पर जाएं"] if is_hi else ["Change Address", "Browse Home"],
+            ai_provider="deterministic",
         )
 
     # Default general guidance
     reply = (
-        "नमस्ते! मैं गाँव बाज़ार सहायता सहायक हूँ। आप मुझसे ऑर्डर की स्थिति, गुम सामान, या रिफ़ंड नीति के बारे में पूछ सकते हैं।"
+        "नमस्ते! मैं अपना गाँव बाज़ार सहायता सहायक हूँ। ऑर्डर स्थिति, 180-सेकंड रद्दीकरण, विफल भुगतान, कम/खराब सामान, या रिफ़ंड के बारे में पूछें, या contact@apnagaonbazaar.in पर लिखें।"
         if is_hi else
-        "Hello! I am your GaonBazaar Support Assistant. You can ask me about order tracking, missing items, or delivery policies."
+        "Hello! I am your Apna GaonBazaar Support Assistant. Ask about order status, 180s cancellation, failed payments, missing/damaged items, or refunds, or email contact@apnagaonbazaar.in."
     )
     return SupportChatResponse(
         reply=reply,
         intent="GENERAL_HELP",
-        suggested_actions=["मेरा ऑर्डर कहाँ है?", "सामान खराब आया", "मदद चाहिए"] if is_hi else ["Where is my order?", "Damaged item", "Need Help"]
+        order_id=latest_order.id if latest_order else None,
+        suggested_actions=["मेरा ऑर्डर कहाँ है?", "भुगतान समस्या", "सामान खराब आया", "मदद चाहिए"] if is_hi else ["Where is my order?", "Payment failed", "Damaged item", "Need Help"],
+        ai_provider="deterministic",
     )

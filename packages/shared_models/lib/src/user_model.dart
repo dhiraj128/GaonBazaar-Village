@@ -8,6 +8,8 @@ class GBUser {
   final String? avatarUrl;
   final String? primaryVillage;
   final String? primaryPanchayat;
+  final String? preferredPaymentMethod;
+  final String? savedUpiId;
   final bool isActive;
 
   GBUser({
@@ -20,6 +22,8 @@ class GBUser {
     this.avatarUrl,
     this.primaryVillage,
     this.primaryPanchayat,
+    this.preferredPaymentMethod,
+    this.savedUpiId,
     this.isActive = true,
   });
 
@@ -34,6 +38,8 @@ class GBUser {
       avatarUrl: json['avatar_url'] as String?,
       primaryVillage: json['primary_village'] as String?,
       primaryPanchayat: json['primary_panchayat'] as String?,
+      preferredPaymentMethod: json['preferred_payment_method'] as String?,
+      savedUpiId: json['saved_upi_id'] as String?,
       isActive: json['is_active'] as bool? ?? true,
     );
   }
@@ -49,6 +55,8 @@ class GBUser {
       'avatar_url': avatarUrl,
       'primary_village': primaryVillage,
       'primary_panchayat': primaryPanchayat,
+      'preferred_payment_method': preferredPaymentMethod,
+      'saved_upi_id': savedUpiId,
       'is_active': isActive,
     };
   }
@@ -60,6 +68,8 @@ class GBUser {
     String? avatarUrl,
     String? primaryVillage,
     String? primaryPanchayat,
+    String? preferredPaymentMethod,
+    String? savedUpiId,
     bool? isActive,
   }) {
     return GBUser(
@@ -72,6 +82,8 @@ class GBUser {
       avatarUrl: avatarUrl ?? this.avatarUrl,
       primaryVillage: primaryVillage ?? this.primaryVillage,
       primaryPanchayat: primaryPanchayat ?? this.primaryPanchayat,
+      preferredPaymentMethod: preferredPaymentMethod ?? this.preferredPaymentMethod,
+      savedUpiId: savedUpiId ?? this.savedUpiId,
       isActive: isActive ?? this.isActive,
     );
   }

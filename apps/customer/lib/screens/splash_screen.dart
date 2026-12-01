@@ -91,7 +91,7 @@ class _SplashScreenState extends State<SplashScreen> {
                 borderRadius: BorderRadius.circular(20),
               ),
               child: const Text(
-                'गाँव का अपना डिलीवरी बाज़ार (Minapur Pilot)',
+                'गाँव का अपना डिलीवरी बाज़ार',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 12,

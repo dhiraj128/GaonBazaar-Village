@@ -205,7 +205,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     const Icon(Icons.verified, size: 14, color: GBColors.primary),
                     const SizedBox(width: 6),
                     Text(
-                      'GaonBazaar Village • Staging Build a9197f5',
+                      'Apna GaonBazaar Customer',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,

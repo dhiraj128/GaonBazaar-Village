@@ -77,13 +77,31 @@ ITEM_DICTIONARY = [
         "keywords": ["tea", "chai", "chaipatti", "chai patti", "चाय", "चायपत्ती"]
     },
     {
+        "id": "cat_rice",
+        "name_en": "Sonam Rice",
+        "name_hi": "सोनम चावल",
+        "unit": "5 kg",
+        "price": 270.0,
+        "image_url": "https://images.unsplash.com/photo-1586201375761-83865001e31c?w=400",
+        "keywords": ["rice", "chawal", "sonam rice", "चावल", "सोनम चावल"]
+    },
+    {
+        "id": "cat_dal",
+        "name_en": "Toor / Arhar Dal",
+        "name_hi": "अरहर / तूर दाल",
+        "unit": "1 kg",
+        "price": 145.0,
+        "image_url": "https://images.unsplash.com/photo-1585996949234-265571284e1c?w=400",
+        "keywords": ["dal", "arhar", "toor", "masoor", "moong", "दाल", "अरहर दाल"]
+    },
+    {
         "id": "cat_potato",
         "name_en": "Fresh Local Potato (Aloo)",
         "name_hi": "ताज़ा आलू",
         "unit": "1 kg",
         "price": 24.0,
         "image_url": "https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=400",
-        "keywords": ["potato", "aloo", "alu", "आलू"]
+        "keywords": ["potato", "potatoes", "aloo", "alu", "aalu", "आलू"]
     },
     {
         "id": "cat_onion",
@@ -160,16 +178,26 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
     raw_text = query.strip()
     lowered = raw_text.lower()
 
-    # 1. Cart View Intent (only if not an add/remove command)
-    is_add_or_remove = any(k in lowered for k in ["add", "daal", "dal", "जोड़", "डाल", "remove", "hata", "हटा"])
-    if not is_add_or_remove and any(k in lowered for k in ["cart dikhao", "show cart", "view cart", "mera cart", "open cart", "कार्ट दिखाओ", "कार्ट खोलो", "कार्ट देखें"]):
+    # 1. Cart View / Clear Intent (only if not an add/remove item command)
+    is_add_or_remove = any(k in lowered for k in ["add", "daal", "dal do", "daal do", "जोड़", "डाल", "remove", "hata", "हटा", "chahiye", "चाहिए"])
+    if any(k in lowered for k in ["clear cart", "empty cart", "cart khali", "कार्ट खाली"]):
+        return {
+            "intent": "CLEAR_CART",
+            "query": raw_text,
+            "quantity": 0,
+            "matched_product": None,
+            "reply_hi": "आपका कार्ट खाली कर दिया गया है।",
+            "reply_en": "Your cart has been cleared.",
+            "confidence": 0.96,
+        }
+    if not is_add_or_remove and any(k in lowered for k in ["cart dikhao", "show cart", "show my cart", "view cart", "mera cart", "my cart", "open cart", "in my cart", "कार्ट दिखाओ", "कार्ट खोलो", "कार्ट देखें"]):
         return {
             "intent": "SHOW_CART",
             "query": raw_text,
             "quantity": 0,
             "matched_product": None,
-            "reply_hi": "आपका शॉपिंग कार्ट खोला जा रहा है।",
-            "reply_en": "Opening your shopping cart.",
+            "reply_hi": "आपका शॉपिंग कार्ट और कुल विवरण यहाँ है।",
+            "reply_en": "Here is your shopping cart.",
             "confidence": 0.98
         }
 
@@ -179,7 +207,7 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
     ])
 
     # 3. Explicit Search Intent (e.g. "Surf Excel search karo", "search milk")
-    is_search_intent = any(k in lowered for k in ["search", "khojo", "dhundo", "सर्च करो", "खोजो", "ढूंढो"])
+    is_search_intent = any(k in lowered for k in ["search", "khojo", "dhundo", "find", "available", "सर्च करो", "खोजो", "ढूंढो"])
 
     # 4. Extract Quantity
     quantity = 1
@@ -193,40 +221,56 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
                 quantity = WORD_NUMBERS[token]
                 break
 
-    # 5. Extract Unit mention
+    # 5. Extract Unit mention cleanly using word boundaries (never match 'l' inside 'aloo' or 'salt')
     requested_unit = None
-    if any(u in lowered for u in ["litre", "liter", "लीटर", " l ", "l"]):
+    if re.search(r"(?:\b|\d)(?:litre|litres|liter|liters|ltr|l)\b|लीटर", lowered):
         requested_unit = "Litre"
-    elif any(u in lowered for u in ["kilo", "kg", "किलो"]):
+    elif re.search(r"(?:\b|\d)(?:kilo|kilos|kg|kgs)\b|किलो", lowered):
         requested_unit = "kg"
-    elif any(u in lowered for u in ["packet", "pkt", "pack", "पैकेट"]):
+    elif re.search(r"(?:\b|\d)(?:packet|packets|pkt|pkts|pack|packs)\b|पैकेट", lowered):
         requested_unit = "packet"
-    elif any(u in lowered for u in ["gram", "gm", "ग्राम"]):
+    elif re.search(r"(?:\b|\d)(?:gram|grams|gm|gms|g)\b|ग्राम", lowered):
         requested_unit = "g"
-    elif any(u in lowered for u in ["piece", "pc", "पीस"]):
+    elif re.search(r"(?:\b|\d)(?:piece|pieces|pc|pcs)\b|पीस", lowered):
         requested_unit = "piece"
 
-    # 6. Catalog Search
+    # 6. Catalog Search (word-aware scoring so plurals like 'potatoes' match 'potato' cleanly)
     items_to_search = store_products if store_products else ITEM_DICTIONARY
+    query_tokens = set(re.findall(r"[\w\u0900-\u097F]+", lowered))
     best_match = None
     best_score = 0
 
     for item in items_to_search:
         keywords = item.get("keywords", [])
-        name_en = item.get("name_en", "").lower()
-        name_hi = item.get("name_hi", "").lower()
+        name_en = (item.get("name_en") or "").lower()
+        name_hi = (item.get("name_hi") or "").lower()
+        name_tokens = set(re.findall(r"[\w\u0900-\u097F]+", f"{name_en} {name_hi}"))
+        stop_words = {"1", "2", "kg", "l", "fresh", "pure", "pack", "packet", "and", "of", "the", "with"}
+        candidate_phrases = [kw.strip().lower() for kw in (list(keywords) + [name_en, name_hi]) if kw and kw.strip()]
+        for tok in name_tokens:
+            if len(tok) >= 3 and tok not in stop_words:
+                candidate_phrases.append(tok)
 
-        # Prioritize exact multi-word phrase hits
-        for kw in keywords + [name_en, name_hi]:
-            kw_clean = kw.strip().lower()
-            if kw_clean and kw_clean in lowered:
+        for kw_clean in candidate_phrases:
+            if not kw_clean:
+                continue
+            matched = False
+            score = 0
+            if kw_clean in lowered:
+                matched = True
                 score = len(kw_clean)
-                # Boost if exact keyword match
-                if kw_clean in lowered.split():
-                    score += 10
-                if score > best_score:
-                    best_score = score
-                    best_match = item
+                if kw_clean in query_tokens:
+                    score += 12
+            elif kw_clean.endswith("o") and f"{kw_clean}es" in lowered:
+                matched = True
+                score = len(kw_clean) + 8
+            elif f"{kw_clean}s" in lowered or (kw_clean.endswith("s") and kw_clean[:-1] in query_tokens):
+                matched = True
+                score = len(kw_clean) + 6
+
+            if matched and score > best_score:
+                best_score = score
+                best_match = item
 
     if best_match:
         name_en = best_match.get("name_en")
@@ -260,7 +304,11 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
                 "name_hi": name_hi,
                 "unit": catalog_unit,
                 "price": price,
-                "image_url": best_match.get("image_url")
+                "image_url": best_match.get("image_url"),
+                "store_id": best_match.get("store_id"),
+                "store_name": best_match.get("store_name"),
+                "in_stock": best_match.get("in_stock", True),
+                "stock_quantity": best_match.get("stock_quantity", 0),
             },
             "reply_hi": reply_hi,
             "reply_en": reply_en,

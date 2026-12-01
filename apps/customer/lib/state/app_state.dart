@@ -15,22 +15,26 @@ class CustomerAppState extends ChangeNotifier {
   bool isInitialized = false;
   bool hasSavedLocale = false;
 
-  // Selected Address
-  GBAddress selectedAddress = GBAddress(
-    id: 'addr_default_1',
-    userId: 'usr_c1',
-    title: 'Home',
-    recipientName: '',
-    phone: '',
-    latitude: 26.2230,
-    longitude: 85.3520,
-    village: 'Chaturshi / Chatursi',
-    landmark: 'Near Gram Panchayat Bhavan',
-    block: 'Minapur',
-    district: 'Muzaffarpur',
-    state: 'Bihar',
-    isDefault: true,
-  );
+  static GBAddress _emptyAddress() => GBAddress(
+        id: 'addr_unset',
+        userId: '',
+        title: 'Home',
+        recipientName: '',
+        phone: '',
+        latitude: 0.0,
+        longitude: 0.0,
+        village: '',
+        landmark: null,
+        block: '',
+        district: '',
+        state: '',
+        isDefault: false,
+      );
+
+  // Selected Address (never defaults to fake demo location for new users)
+  GBAddress selectedAddress = _emptyAddress();
+  String? _preferredPaymentMethod;
+  String? _savedUpiId;
 
   List<GBAddress> savedAddresses = [];
 
@@ -51,7 +55,14 @@ class CustomerAppState extends ChangeNotifier {
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
 
   bool get isHindi => currentLocale == 'hi';
+  String get preferredLanguage => currentLocale;
   bool get isAuthenticated => authToken != null && currentUser != null;
+  bool get hasConfirmedAddress =>
+      selectedAddress.id != 'addr_unset' &&
+      selectedAddress.village.trim().isNotEmpty &&
+      (selectedAddress.latitude != 0.0 || selectedAddress.longitude != 0.0);
+  String? get preferredPaymentMethod => _preferredPaymentMethod ?? currentUser?.preferredPaymentMethod;
+  String? get savedUpiId => _savedUpiId ?? currentUser?.savedUpiId;
 
   List<GBCartItem> get cartItems => _cartItems.values.toList();
   int get cartCount => _cartItems.values.fold(0, (sum, i) => sum + i.quantity);
@@ -72,7 +83,7 @@ class CustomerAppState extends ChangeNotifier {
   }
 
   double get cartDistanceKm {
-    if (_cartStoreLat == null || _cartStoreLng == null) return 0.8;
+    if (_cartStoreLat == null || _cartStoreLng == null || !hasConfirmedAddress) return 0.8;
     return _haversineKm(
       _cartStoreLat!,
       _cartStoreLng!,
@@ -87,8 +98,7 @@ class CustomerAppState extends ChangeNotifier {
     if (dist <= 2.0) return 15.0;
     if (dist <= 4.0) return 20.0;
     if (dist <= 6.0) return 25.0;
-    if (dist <= 8.0) return 35.0;
-    return 40.0;
+    return 35.0;
   }
   double get cartPlatformFee => _cartItems.isEmpty ? 0.0 : 3.0; // Strict ₹3 fee
   double get cartTotal =>
@@ -169,6 +179,10 @@ class CustomerAppState extends ChangeNotifier {
   void setAuth(GBUser user, String token) async {
     currentUser = user;
     authToken = token;
+    _preferredPaymentMethod = user.preferredPaymentMethod;
+    _savedUpiId = user.savedUpiId;
+    selectedAddress = _emptyAddress();
+    savedAddresses.clear();
     apiClient.setAuthToken(token);
     notifyListeners();
 
@@ -176,16 +190,23 @@ class CustomerAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_auth_token', token);
       await prefs.setString('gb_user_data', jsonEncode(user.toJson()));
+      await prefs.remove('gb_selected_address');
+      _preferredPaymentMethod ??= prefs.getString('gb_pref_pay_${user.id}');
+      _savedUpiId ??= prefs.getString('gb_saved_upi_${user.id}');
     } catch (_) {}
 
     fetchProfile();
     fetchOrders();
     fetchAddresses();
+    fetchCustomerPaymentPreferences();
   }
 
   void logout() async {
     currentUser = null;
     authToken = null;
+    _preferredPaymentMethod = null;
+    _savedUpiId = null;
+    selectedAddress = _emptyAddress();
     apiClient.clearAuthToken();
     _cartItems.clear();
     currentCartStoreId = null;
@@ -198,6 +219,7 @@ class CustomerAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('gb_auth_token');
       await prefs.remove('gb_user_data');
+      await prefs.remove('gb_selected_address');
     } catch (_) {}
   }
 
@@ -305,9 +327,92 @@ class CustomerAppState extends ChangeNotifier {
           orElse: () => savedAddresses.first,
         );
         selectedAddress = defaultAddr;
+      } else {
+        selectedAddress = _emptyAddress();
       }
       notifyListeners();
     }
+  }
+
+  Future<Map<String, dynamic>?> fetchCustomerPaymentPreferences() async {
+    if (authToken == null) return null;
+    final res = await apiClient.getCustomerPaymentPreferences();
+    if (res.isSuccess && res.data != null) {
+      _preferredPaymentMethod = res.data!['preferred_payment_method'] as String?;
+      _savedUpiId = res.data!['saved_upi_id'] as String?;
+      if (currentUser != null) {
+        currentUser = currentUser!.copyWith(
+          preferredPaymentMethod: _preferredPaymentMethod,
+          savedUpiId: _savedUpiId,
+        );
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          if (_preferredPaymentMethod != null) {
+            await prefs.setString('gb_pref_pay_${currentUser!.id}', _preferredPaymentMethod!);
+          }
+          if (_savedUpiId != null) {
+            await prefs.setString('gb_saved_upi_${currentUser!.id}', _savedUpiId!);
+          }
+        } catch (_) {}
+      }
+      notifyListeners();
+      return res.data;
+    }
+    return null;
+  }
+
+  Future<bool> updateCustomerPaymentPreferences({
+    String? preferredMethod,
+    String? savedUpiId,
+  }) async {
+    if (preferredMethod != null) {
+      _preferredPaymentMethod = preferredMethod.isEmpty ? null : preferredMethod;
+    }
+    if (savedUpiId != null) {
+      _savedUpiId = savedUpiId.isEmpty ? null : savedUpiId;
+    }
+    notifyListeners();
+
+    if (currentUser != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (preferredMethod != null) {
+          if (preferredMethod.isEmpty) {
+            await prefs.remove('gb_pref_pay_${currentUser!.id}');
+          } else {
+            await prefs.setString('gb_pref_pay_${currentUser!.id}', preferredMethod);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (authToken == null) return false;
+    final res = await apiClient.updateCustomerPaymentPreferences(
+      preferredPaymentMethod: preferredMethod,
+      savedUpiId: savedUpiId,
+    );
+    if (res.isSuccess && res.data != null) {
+      _preferredPaymentMethod = res.data!['preferred_payment_method'] as String?;
+      _savedUpiId = res.data!['saved_upi_id'] as String?;
+      if (currentUser != null) {
+        currentUser = currentUser!.copyWith(
+          preferredPaymentMethod: _preferredPaymentMethod,
+          savedUpiId: _savedUpiId,
+        );
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_user_data', jsonEncode(currentUser!.toJson()));
+          if (_savedUpiId != null) {
+            await prefs.setString('gb_saved_upi_${currentUser!.id}', _savedUpiId!);
+          } else {
+            await prefs.remove('gb_saved_upi_${currentUser!.id}');
+          }
+        } catch (_) {}
+      }
+      notifyListeners();
+      return true;
+    }
+    return false;
   }
 
   Future<bool> saveAddress(GBAddress address) async {
@@ -423,20 +528,19 @@ class CustomerAppState extends ChangeNotifier {
       if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
         notifications = res.data!;
       } else {
-        // Authentic persistent welcome alerts for Minapur Pilot members
         notifications = [
           GBNotification(
             id: 'notif_welcome',
-            title: isHindi ? 'गाँव बाज़ार में आपका स्वागत है!' : 'Welcome to GaonBazaar!',
-            body: isHindi ? 'मीनापुर पायलट क्षेत्र में ताज़ा किराना व सब्जियाँ सीधे घर तक उपलब्ध हैं।' : 'Fresh village groceries and daily essentials directly to your doorstep in Minapur.',
+            title: isHindi ? 'अपना गाँव बाज़ार में आपका स्वागत है!' : 'Welcome to Apna GaonBazaar!',
+            body: isHindi ? 'नजदीकी स्वीकृत दुकानों से ताज़ा किराना व सब्जियाँ सीधे घर तक।' : 'Fresh groceries and daily essentials from approved stores near your location.',
             timestamp: DateTime.now().subtract(const Duration(minutes: 15)),
             isRead: false,
             type: 'system',
           ),
           GBNotification(
             id: 'notif_fast_delivery',
-            title: isHindi ? '8.0 किमी सुपरफ़ास्ट डिलीवरी सेवा' : '8.0 km Superfast Rural Delivery',
-            body: isHindi ? 'मीनापुर हब से निकटतम 8.0 किमी के गाँवों में 15-20 मिनट में होम डिलीवरी।' : 'Home delivery within 15-20 mins across Minapur villages within 8.0 km radius.',
+            title: isHindi ? '8.0 किमी स्थानीय डिलीवरी सेवा' : '8.0 km Local Store Delivery',
+            body: isHindi ? 'आपकी सक्रिय दुकान से 8.0 किमी के दायरे में तेज़ होम डिलीवरी उपलब्ध है।' : 'Doorstep delivery from approved online stores within 8.0 km of your address.',
             timestamp: DateTime.now().subtract(const Duration(hours: 2)),
             isRead: true,
             type: 'order',

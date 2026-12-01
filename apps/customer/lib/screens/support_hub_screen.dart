@@ -779,7 +779,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
 
             const SizedBox(height: 20),
 
-            // 5. Authentic Minapur Contact Support
+            // 5. Verified Customer Support Desk
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -792,10 +792,10 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.hub_outlined, color: GBColors.primary, size: 20),
+                      const Icon(Icons.support_agent_outlined, color: GBColors.primary, size: 20),
                       const SizedBox(width: 8),
                       Text(
-                        isHi ? 'मीनापुर परिचालन सहायता केंद्र' : 'Minapur Operational Support Hub',
+                        isHi ? 'अपना गाँव बाज़ार ग्राहक सहायता' : 'Apna GaonBazaar Customer Support',
                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                       ),
                     ],
@@ -803,16 +803,9 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                   const SizedBox(height: 8),
                   Text(
                     isHi
-                        ? 'पता: ग्राम पंचायत भवन के पास, चतुरसी, मीनापुर ब्लॉक, मुजफ्फरपुर, बिहार - 843128'
-                        : 'Location: Near Gram Panchayat Bhavan, Chaturshi, Minapur Block, Muzaffarpur, Bihar - 843128',
-                    style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.black87),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isHi
-                        ? 'ईमेल: support@gaonbazaar.in • कार्य समय: सोम-रवि, प्रातः 07:00 से रात्रि 09:00 बजे'
-                        : 'Email: support@gaonbazaar.in • Hours: Mon - Sun, 07:00 AM - 09:00 PM IST',
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        ? 'ईमेल: contact@apnagaonbazaar.in'
+                        : 'Email: contact@apnagaonbazaar.in',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.primary),
                   ),
                   const SizedBox(height: 10),
                   Container(
@@ -829,8 +822,8 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                         Expanded(
                           child: Text(
                             isHi
-                                ? 'फ़ोन हेल्पलाइन केवल दिन के कार्य समय (7:00 AM - 9:00 PM) में चालू रहती है। आपातकालीन सहायता हेतु ऊपर टिकट दर्ज करें।'
-                                : 'Phone helpline operates during cluster daytime hours (7:00 AM - 9:00 PM IST). For immediate tracking, use the in-app ticket above.',
+                                ? 'ऑर्डर, भुगतान या डिलीवरी सहायता के लिए ऊपर "नई शिकायत / समस्या दर्ज करें" से टिकट बनाएं या contact@apnagaonbazaar.in पर ईमेल करें।'
+                                : 'For order, payment, or delivery assistance, submit a ticket above or email contact@apnagaonbazaar.in.',
                             style: const TextStyle(fontSize: 11, color: Colors.blue),
                           ),
                         ),

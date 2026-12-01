@@ -1,10 +1,15 @@
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 
 class AIQueryRequest(BaseModel):
     query: str
     store_id: Optional[str] = None
     language_code: Optional[str] = "auto" # hi, en, hinglish
+    preferred_language: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    history: Optional[List[Dict[str, Any]]] = None
+    cart_items: Optional[List[Dict[str, Any]]] = None
 
 class MatchedProductInfo(BaseModel):
     id: str
@@ -13,12 +18,21 @@ class MatchedProductInfo(BaseModel):
     unit: str
     price: float
     image_url: str
+    store_id: Optional[str] = None
+    store_name: Optional[str] = None
+    in_stock: bool = True
+    stock_quantity: int = 0
 
 class AIQueryResponse(BaseModel):
-    intent: str # ADD_TO_CART, SEARCH, SHOW_CART, REMOVE_FROM_CART, CLARIFICATION, UNKNOWN
+    intent: str # ADD_TO_CART, SEARCH, SHOW_CART, REMOVE_FROM_CART, etc.
     query: str
     quantity: int = 1
     matched_product: Optional[MatchedProductInfo] = None
+    reply: Optional[str] = None
     reply_hi: str
     reply_en: str
     confidence: float
+    items: Optional[List[Dict[str, Any]]] = None
+    action_payload: Optional[Dict[str, Any]] = None
+    follow_up_suggestions: Optional[List[str]] = None
+    ai_provider: str = "deterministic"

@@ -105,6 +105,26 @@ async def list_user_ration_lists(
         for lst in lists
     ]
 
+def _deduplicate_ration_items(items: List[MonthlyRationItemCreate]) -> List[MonthlyRationItemCreate]:
+    merged: dict[tuple, MonthlyRationItemCreate] = {}
+    for it in items:
+        key_id = (it.product_id or "").strip().lower()
+        key_name = (it.product_name_en or "").strip().lower()
+        key_unit = (it.unit or "").strip().lower()
+        key = (key_id or key_name, key_unit)
+        if key in merged:
+            merged[key].quantity += max(1, int(it.quantity or 1))
+            if it.notes and not merged[key].notes:
+                merged[key].notes = it.notes
+        else:
+            copy_item = it.model_copy()
+            copy_item.quantity = max(1, int(copy_item.quantity or 1))
+            if not copy_item.product_name_en:
+                copy_item.product_name_en = "Grocery Item"
+            merged[key] = copy_item
+    return list(merged.values())
+
+
 @router.post("", response_model=MonthlyRationListResponse, status_code=status.HTTP_201_CREATED)
 async def create_ration_list(
     data: MonthlyRationListCreate,
@@ -113,34 +133,70 @@ async def create_ration_list(
 ):
     user_id = payload.get("sub")
     now = datetime.now(timezone.utc)
-    new_list = MonthlyRationList(
-        user_id=user_id,
-        name=data.name or "My Monthly Ration",
-        is_active=True,
-        created_at=now,
-        updated_at=now
+    clean_name = (data.name or "My Monthly Ration").strip()
+
+    # Reuse/avoid exact duplicate list name for the same customer if created twice rapidly
+    existing_res = await db.execute(
+        select(MonthlyRationList)
+        .options(selectinload(MonthlyRationList.items))
+        .where(MonthlyRationList.user_id == user_id)
     )
-    db.add(new_list)
-    await db.flush()
+    existing_same = next(
+        (lst for lst in existing_res.scalars().all() if (lst.name or "").strip().lower() == clean_name.lower()),
+        None,
+    )
 
-    items_to_add = data.items if (data.items is not None and len(data.items) > 0) else [
-        MonthlyRationItemCreate(**itm) for itm in DEFAULT_RATION_ITEMS
-    ]
+    items_to_add = _deduplicate_ration_items(
+        data.items if (data.items is not None and len(data.items) > 0) else [
+            MonthlyRationItemCreate(**itm) for itm in DEFAULT_RATION_ITEMS
+        ]
+    )
 
-    for item in items_to_add:
-        r_item = MonthlyRationItem(
-            list_id=new_list.id,
-            product_id=item.product_id,
-            product_name_en=item.product_name_en,
-            product_name_hi=item.product_name_hi,
-            unit=item.unit,
-            quantity=item.quantity,
-            notes=item.notes,
-            created_at=now
+    if existing_same is not None:
+        existing_same.updated_at = now
+        if data.items is not None and len(data.items) > 0:
+            existing_same.items.clear()
+            await db.flush()
+            for item in items_to_add:
+                existing_same.items.append(
+                    MonthlyRationItem(
+                        list_id=existing_same.id,
+                        product_id=item.product_id,
+                        product_name_en=item.product_name_en,
+                        product_name_hi=item.product_name_hi,
+                        unit=item.unit,
+                        quantity=item.quantity,
+                        notes=item.notes,
+                        created_at=now,
+                    )
+                )
+        await db.commit()
+        new_list = existing_same
+    else:
+        new_list = MonthlyRationList(
+            user_id=user_id,
+            name=clean_name,
+            is_active=True,
+            created_at=now,
+            updated_at=now
         )
-        db.add(r_item)
+        db.add(new_list)
+        await db.flush()
 
-    await db.commit()
+        for item in items_to_add:
+            r_item = MonthlyRationItem(
+                list_id=new_list.id,
+                product_id=item.product_id,
+                product_name_en=item.product_name_en,
+                product_name_hi=item.product_name_hi,
+                unit=item.unit,
+                quantity=item.quantity,
+                notes=item.notes,
+                created_at=now
+            )
+            db.add(r_item)
+
+        await db.commit()
 
     # Load with items
     query = (
@@ -241,7 +297,7 @@ async def update_ration_list(
         lst.items.clear()
         await db.flush()
 
-        for item in data.items:
+        for item in _deduplicate_ration_items(data.items):
             r_item = MonthlyRationItem(
                 list_id=lst.id,
                 product_id=item.product_id,
@@ -304,13 +360,18 @@ async def delete_ration_list(
 async def validate_ration_list_for_cart(
     list_id: str,
     store_id: Optional[str] = Query(None),
+    latitude: Optional[float] = Query(None),
+    longitude: Optional[float] = Query(None),
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Validates items in a monthly ration list against the selected or nearest store.
-    Checks actual availability, current prices, stock flags, and provides total estimated cost.
+    Validates items in a monthly ration list against online approved stores within 8.0 km.
+    Checks actual store inventory, live customer prices, stock flags, and marks unstocked items UNAVAILABLE.
     """
+    from app.models.base import Address
+    from app.services.geo_service import is_within_service_radius
+
     user_id = payload.get("sub")
     query = (
         select(MonthlyRationList)
@@ -322,61 +383,105 @@ async def validate_ration_list_for_cart(
     if not lst:
         raise HTTPException(status_code=404, detail="Monthly ration list not found")
 
-    # If store_id not provided, find the primary approved store
+    if latitude is None or longitude is None:
+        addr_res = await db.execute(
+            select(Address)
+            .where(Address.user_id == user_id)
+            .order_by(Address.is_default.desc(), Address.created_at.desc())
+        )
+        def_addr = addr_res.scalars().first()
+        if def_addr:
+            latitude = def_addr.latitude
+            longitude = def_addr.longitude
+
     target_store = None
+    candidate_stores = []
     if store_id:
-        st_res = await db.execute(select(Store).where(Store.id == store_id))
-        target_store = st_res.scalars().first()
+        st_res = await db.execute(select(Store).where(Store.id == store_id, Store.is_approved == True))
+        cand = st_res.scalars().first()
+        if cand and (latitude is None or longitude is None or is_within_service_radius(cand.latitude, cand.longitude, latitude, longitude)[0]):
+            target_store = cand
+            candidate_stores = [cand]
+    else:
+        st_res = await db.execute(select(Store).where(Store.is_approved == True, Store.is_online == True))
+        all_approved = st_res.scalars().all()
+        if latitude is not None and longitude is not None:
+            ranked = []
+            for s in all_approved:
+                if s.latitude is None or s.longitude is None:
+                    continue
+                ok, dist = is_within_service_radius(s.latitude, s.longitude, latitude, longitude)
+                if ok:
+                    ranked.append((dist, s))
+            ranked.sort(key=lambda pair: pair[0])
+            candidate_stores = [s for _, s in ranked]
+        else:
+            candidate_stores = list(all_approved)
 
-    if not target_store:
-        st_res = await db.execute(select(Store).where(Store.is_approved == True))
-        target_store = st_res.scalars().first()
-
-    # Load global catalog as reference
+    # Load global catalog for display name lookups only (NEVER fake availability)
     gc_res = await db.execute(select(GlobalCatalogItem))
     catalog_map = {item.id: item for item in gc_res.scalars().all()}
 
-    # Load store products if store exists
     store_products = {}
-    if target_store:
-        sp_res = await db.execute(select(StoreProduct).where(StoreProduct.store_id == target_store.id))
-        for sp in sp_res.scalars().all():
-            if sp.global_product_id:
-                store_products[sp.global_product_id] = sp
-            p_name = sp.custom_name_en or (catalog_map[sp.global_product_id].name_en if sp.global_product_id in catalog_map else "")
-            if p_name:
-                store_products[p_name.lower()] = sp
+    if candidate_stores:
+        cand_ids = [s.id for s in candidate_stores]
+        all_sp_res = await db.execute(select(StoreProduct).where(StoreProduct.store_id.in_(cand_ids)))
+        all_sps = all_sp_res.scalars().all()
+        if not target_store:
+            best_score = (-1, -999999)
+            for idx, cand in enumerate(candidate_stores):
+                cand_sps = [sp for sp in all_sps if sp.store_id == cand.id and sp.in_stock and (sp.stock_quantity is None or sp.stock_quantity > 0)]
+                hits = 0
+                for item in lst.items:
+                    pname = (item.product_name_en or "").lower()
+                    for sp in cand_sps:
+                        g_name = sp.custom_name_en or (catalog_map[sp.global_product_id].name_en if sp.global_product_id in catalog_map else "")
+                        if (item.product_id and (sp.id == item.product_id or sp.global_product_id == item.product_id)) or (pname and pname in g_name.lower()):
+                            hits += 1
+                            break
+                score = (hits, -idx)
+                if score > best_score:
+                    best_score = score
+                    target_store = cand
+        if target_store:
+            for sp in [s for s in all_sps if s.store_id == target_store.id]:
+                store_products[sp.id] = sp
+                if sp.global_product_id:
+                    store_products[sp.global_product_id] = sp
+                p_name = sp.custom_name_en or (catalog_map[sp.global_product_id].name_en if sp.global_product_id in catalog_map else "")
+                if p_name:
+                    store_products[p_name.lower()] = sp
 
     validated_items = []
     total_amount = 0.0
-    all_available = True
+    all_available = bool(target_store)
 
     for item in lst.items:
-        # Match by product_id or by name
+        # Match by store product id, global product id, or exact/substring name within target store
         sp = None
         if item.product_id and item.product_id in store_products:
             sp = store_products[item.product_id]
-        elif item.product_name_en.lower() in store_products:
-            sp = store_products[item.product_name_en.lower()]
+        elif (item.product_name_en or "").strip().lower() in store_products:
+            sp = store_products[(item.product_name_en or "").strip().lower()]
+        else:
+            pname_l = (item.product_name_en or "").strip().lower()
+            for key, cand_sp in store_products.items():
+                if pname_l and isinstance(key, str) and (pname_l in key or key in pname_l):
+                    sp = cand_sp
+                    break
 
         cat_item = catalog_map.get(item.product_id)
 
         if sp:
-            price = float(sp.price)
+            price = float(sp.customer_price if getattr(sp, "customer_price", None) is not None else sp.price)
             is_in_stock = bool(sp.in_stock and (sp.stock_quantity is None or sp.stock_quantity >= item.quantity))
             status_str = "IN_STOCK" if is_in_stock else "OUT_OF_STOCK"
             if is_in_stock:
                 total_amount += price * item.quantity
             else:
                 all_available = False
-        elif cat_item:
-            # Genuine catalog item carried in master catalog
-            price = float(cat_item.suggested_mrp) if (cat_item and cat_item.suggested_mrp) else 0.0
-            is_in_stock = True
-            status_str = "IN_STOCK"
-            total_amount += price * item.quantity
         else:
-            # Unverified / unknown item: do not invent fake price
+            # Never fake availability for items not stocked at a serviceable store within 8 km
             price = 0.0
             is_in_stock = False
             status_str = "UNAVAILABLE"

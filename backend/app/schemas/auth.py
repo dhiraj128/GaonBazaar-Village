@@ -60,6 +60,8 @@ class UserInfo(BaseModel):
     avatar_url: Optional[str] = None
     primary_village: Optional[str] = None
     primary_panchayat: Optional[str] = None
+    preferred_payment_method: Optional[str] = None
+    saved_upi_id: Optional[str] = None
     is_active: bool
 
 class UpdateProfileRequest(BaseModel):
@@ -69,6 +71,8 @@ class UpdateProfileRequest(BaseModel):
     avatar_url: Optional[str] = None
     primary_village: Optional[str] = None
     primary_panchayat: Optional[str] = None
+    preferred_payment_method: Optional[str] = None
+    saved_upi_id: Optional[str] = None
 
 class UploadAvatarRequest(BaseModel):
     avatar_data: str

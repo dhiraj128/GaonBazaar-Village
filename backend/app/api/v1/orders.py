@@ -80,9 +80,11 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
             
     totals = calculate_order_totals(subtotal, distance_km)
     
+    max_km = settings.MAX_DELIVERY_RADIUS_KM
+    max_km_label = int(max_km) if float(max_km).is_integer() else max_km
     warning = None
     if not is_serv:
-        warning = f"Delivery address is {distance_km} km away, exceeding maximum 9.0 km policy."
+        warning = f"Delivery address is {distance_km} km away, exceeding maximum {max_km} km policy."
         
     return CartPriceBreakdown(
         subtotal=totals["subtotal"],
@@ -122,12 +124,14 @@ async def create_order(
     if not address:
         raise HTTPException(status_code=404, detail="Delivery address not found")
         
-    # Check 9.0 km distance limit
+    # Check service radius distance limit (strictly store -> delivery address)
+    max_km = settings.MAX_DELIVERY_RADIUS_KM
+    max_km_label = int(max_km) if float(max_km).is_integer() else max_km
     is_serv, dist_km = is_within_service_radius(store.latitude, store.longitude, address.latitude, address.longitude)
-    if not is_serv or dist_km > 9.0:
+    if not is_serv or dist_km > max_km:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Out of delivery area. We currently deliver within 9 km of the store."
+            detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
         )
         
     # Calculate prices and items
@@ -695,13 +699,13 @@ async def list_runner_jobs(
     for oid in order_ids:
         resp = await _format_order_response(oid, db, current_user_id=user_id, role="runner")
         if resp:
-            # Enforce 9.0 km dispatch radius for unassigned jobs broadcast
+            # Enforce dispatch radius for unassigned jobs broadcast
             if runner and resp.runner_id is None and runner.current_latitude is not None and runner.current_longitude is not None:
                 s_res = await db.execute(select(Store).where(Store.id == resp.store_id))
                 st = s_res.scalars().first()
                 if st and st.latitude is not None and st.longitude is not None:
                     dist_to_store = calculate_haversine_distance(st.latitude, st.longitude, runner.current_latitude, runner.current_longitude)
-                    if dist_to_store > 9.0:
+                    if dist_to_store > settings.MAX_DELIVERY_RADIUS_KM:
                         continue
             out.append(resp)
     return out
@@ -1163,16 +1167,18 @@ async def runner_job_action(
     now = datetime.now(timezone.utc)
     
     if act == "ACCEPT":
-        # Enforce 9.0 km dispatch radius for runner job acceptance
+        # Enforce dispatch radius for runner job acceptance
         if not is_admin and runner and runner.current_latitude is not None and runner.current_longitude is not None:
             s_res = await db.execute(select(Store).where(Store.id == order.store_id))
             st = s_res.scalars().first()
             if st and st.latitude is not None and st.longitude is not None:
+                max_km = settings.MAX_DELIVERY_RADIUS_KM
+                max_km_label = int(max_km) if float(max_km).is_integer() else max_km
                 dist_to_store = calculate_haversine_distance(st.latitude, st.longitude, runner.current_latitude, runner.current_longitude)
-                if dist_to_store > 9.0:
+                if dist_to_store > max_km:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Out of dispatch radius. Runner must be within 9 km of the store to accept this order."
+                        detail=f"Out of dispatch radius. Runner must be within {max_km_label} km of the store to accept this order."
                     )
 
         # Atomic conditional update to prevent concurrent claiming race conditions

@@ -30,8 +30,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final state = AppStateProvider.of(context);
       _nameController.text = state.currentUser?.name ?? '';
       _emailController.text = state.currentUser?.email ?? '';
-      _villageController.text = state.currentUser?.primaryVillage ?? 'Chaturshi (Ward 4)';
-      _panchayatController.text = state.currentUser?.primaryPanchayat ?? 'Minapur Gram Panchayat';
+      _villageController.text = state.currentUser?.primaryVillage ?? '';
+      _panchayatController.text = state.currentUser?.primaryPanchayat ?? '';
     });
   }
 
@@ -317,7 +317,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               controller: _villageController,
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.holiday_village_outlined),
-                hintText: loc.isHindi ? 'उदा. चतुर्शी (वार्ड 4)' : 'e.g. Chaturshi (Ward 4)',
+                hintText: loc.isHindi ? 'अपना गाँव या मोहल्ला लिखें' : 'Enter your village or locality',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               ),
@@ -337,7 +337,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               controller: _panchayatController,
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.account_balance_outlined),
-                hintText: loc.isHindi ? 'उदा. मीनापुर ग्राम पंचायत' : 'e.g. Minapur Gram Panchayat',
+                hintText: loc.isHindi ? 'अपनी ग्राम पंचायत या क्षेत्र लिखें' : 'Enter your panchayat or area',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               ),

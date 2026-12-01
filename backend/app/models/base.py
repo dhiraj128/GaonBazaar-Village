@@ -69,6 +69,8 @@ class User(Base):
     avatar_url = Column(String(500), nullable=True)
     primary_village = Column(String(100), nullable=True)
     primary_panchayat = Column(String(100), nullable=True)
+    preferred_payment_method = Column(String(30), nullable=True)
+    saved_upi_id = Column(String(120), nullable=True)
     kyc_status = Column(String(50), default="unverified")
     pan_number = Column(String(20), nullable=True)
     pan_name = Column(String(150), nullable=True)

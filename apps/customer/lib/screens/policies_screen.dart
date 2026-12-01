@@ -138,7 +138,7 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
         'title': isHi ? '9. सेवा क्षेत्र व पता सटीकता (Service Area & Address Accuracy)' : '9. Service Area and Address Accuracy',
         'body': isHi
             ? 'गाँव बाज़ार मीनापुर हब से अधिकतम 8.0 किमी दायरे में सेवा प्रदान करता है। हैवर्सिन फॉर्मूला द्वारा दूरी की गणना होती है। 8.0 किमी से परे आर्डर स्वतः ब्लॉक होते हैं।'
-            : 'Service is strictly limited to an 8.0 km radius from Minapur Pilot Hub via Haversine geofence calculations. Orders outside 8.0 km are automatically rejected.',
+            : 'Delivery serviceability is strictly checked within an 8.0 km Haversine radius from each participating approved vendor store to your delivery address.',
         'bullets': isHi
             ? ['पायलट क्षेत्र: चतुरसी, तुबनाघरा/बेनाघरा, सिवाय पट्टी, तुलसी गंज/बनगांव', 'गलत पता दर्ज करने पर डिलीवरी रद्द हो सकती है']
             : ['Pilot villages: Chaturshi, Benaghara, Sivay Patti, Bangaon', 'Accurate landmark and village selection required at checkout'],
@@ -202,11 +202,11 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
         'icon': Icons.support_agent_outlined,
         'title': isHi ? '14. ग्राहक शिकायत प्रक्रिया (Customer Complaint Procedure)' : '14. Customer Complaint Procedure',
         'body': isHi
-            ? 'किसी भी समस्या के लिए ऐप के "सहायता केंद्र" में टिकट बनाएं या मीनापुर हब हेल्पलाइन +91 98000 00000 पर कॉल करें। सामान्य समाधान समय 30 मिनट है।'
-            : 'Submit an in-app ticket under Support Hub or call Minapur Hub Helpline (+91 98000 00000). Average first-response resolution time is under 30 minutes.',
+            ? 'किसी भी समस्या के लिए ऐप के "सहायता केंद्र" में टिकट बनाएं या आधिकारिक ईमेल contact@apnagaonbazaar.in पर संपर्क करें।'
+            : 'Submit an in-app ticket under Help & Support or email our official desk at contact@apnagaonbazaar.in.',
         'bullets': isHi
-            ? ['ऑर्डर-विशिष्ट चैट सहायता उपलब्ध है', 'प्रत्येक शिकायत का एक अद्वितीय टिकट नंबर जनरेट होता है']
-            : ['Order-specific chat with runner and customer support', 'Unique tracking ticket generated for every complaint'],
+            ? ['ऑर्डर-विशिष्ट सहायता और टिकट ट्रैकिंग उपलब्ध है', 'प्रत्येक शिकायत का एक अद्वितीय टिकट नंबर जनरेट होता है']
+            : ['Order-specific ticket and support assistant available', 'Unique tracking ticket generated for every complaint'],
       },
       {
         'num': 15,
@@ -293,8 +293,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
         'icon': Icons.attach_money_outlined,
         'title': isHi ? '21. सीओडी नकद संग्रह व जमा (COD Collection & Remittance)' : '21. COD Collection and Remittance',
         'body': isHi
-            ? 'डिलीवरी पार्टनर ग्राहकों से नकद राशि एकत्र करने के लिए अधिकृत हैं। एकत्र की गई पूरी राशि उसी कार्य दिवस पर मीनापुर हब में जमा या यूपीआई द्वारा सिस्टम में सेटल करनी होगी।'
-            : 'Runners collecting Cash on Delivery are strictly custodians of platform funds and must remit all cash to Minapur Hub or settle daily via UPI.',
+            ? 'डिलीवरी पार्टनर ग्राहकों से नकद राशि एकत्र करने के लिए अधिकृत हैं। एकत्र की गई पूरी राशि निर्धारित प्रक्रिया या यूपीआई द्वारा सिस्टम में सेटल करनी होगी।'
+            : 'Runners collecting Cash on Delivery are custodians of platform funds and must remit all cash or settle daily via verified UPI channels.',
         'bullets': isHi
             ? ['सीओडी राशि का गबन या रोक गैरकानूनी है और कानूनी कार्रवाई होगी', 'रनर ऐप में नकद दायित्व की वास्तविक समय ट्रैकिंग उपलब्ध है']
             : ['Diversion of cash is strictly prohibited and subject to legal action', 'Live cash-in-hand liability tracked in the Runner app'],
@@ -336,7 +336,7 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
             : 'Abusive language, harassment of delivery partners, fraudulent orders, price manipulation, or malicious cancellations are strictly banned.',
         'bullets': isHi
             ? ['दुर्व्यवहार करने वाले उपयोगकर्ताओं का फोन नंबर स्थायी रूप से ब्लॉक होगा', 'गंभीर मामलों में स्थानीय पुलिस में रिपोर्ट दर्ज कराई जाएगी']
-            : ['Perpetrators will face immediate and permanent phone banning', 'Serious offenses reported to local Minapur law enforcement'],
+            : ['Perpetrators will face immediate and permanent phone banning', 'Serious offenses reported to local law enforcement'],
       },
       {
         'num': 25,
@@ -382,10 +382,10 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
         'category': 'Partner',
         'badge': isHi ? 'शिकायत निवारण' : 'Redressal',
         'icon': Icons.supervisor_account_outlined,
-        'title': isHi ? '28. शिकायत निवारण अधिकारी (Grievance Redressal Officer)' : '28. Grievance Redressal',
+        'title': isHi ? '28. शिकायत निवारण (Grievance Redressal)' : '28. Grievance Redressal',
         'body': isHi
-            ? 'भारतीय उपभोक्ता संरक्षण (ई-कॉमर्स) नियम, 2020 के तहत नियुक्त शिकायत निवारण अधिकारी: श्री राजेश कुमार, ईमेल: grievance@gaonbazaar.in, संपर्क: +91 98000 00000।'
-            : 'Designated Grievance Redressal Officer under Consumer Protection (E-Commerce) Rules, 2020: Mr. Rajesh Kumar, Email: grievance@gaonbazaar.in, Ph: +91 98000 00000.',
+            ? 'भारतीय उपभोक्ता संरक्षण (ई-कॉमर्स) नियम, 2020 के तहत शिकायत सहायता: अपना गाँव बाज़ार शिकायत डेस्क, ईमेल: contact@apnagaonbazaar.in।'
+            : 'Designated Grievance Desk under Consumer Protection (E-Commerce) Rules, 2020: Apna GaonBazaar Grievance Desk, Email: contact@apnagaonbazaar.in.',
         'bullets': isHi
             ? ['शिकायत प्राप्ति की पावती 48 घंटों में दी जाएगी', 'समस्या का अंतिम समाधान अधिकतम 30 दिनों के भीतर अनिवार्य है']
             : ['Acknowledgement of grievance issued within 48 business hours', 'Complete disposal of grievance within 30 days maximum'],
@@ -395,13 +395,13 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
         'category': 'Partner',
         'badge': isHi ? 'संपर्क केंद्र' : 'Contacts',
         'icon': Icons.contact_mail_outlined,
-        'title': isHi ? '29. कानूनी एवं सहायता संपर्क (Legal & Support Contacts)' : '29. Legal and Support Contacts',
+        'title': isHi ? '29. ग्राहक सहायता एवं आधिकारिक संपर्क (Support Contacts)' : '29. Customer Support and Official Contacts',
         'body': isHi
-            ? 'मीनापुर परिचालन हब: ग्राम पंचायत भवन के पास, चतुरसी, मीनापुर ब्लॉक, मुजफ्फरपुर, बिहार - 843128। कस्टमर केयर: support@gaonbazaar.in, फ़ोन: +91 98000 00000।'
-            : 'Operational Hub: Near Gram Panchayat Bhavan, Chaturshi, Minapur Block, Muzaffarpur, Bihar - 843128. Customer Support: support@gaonbazaar.in, Tel: +91 98000 00000.',
+            ? 'अपना गाँव बाज़ार ग्राहक सहायता: ईमेल: contact@apnagaonbazaar.in। कृपया किसी भी सहायता या विधिक सूचना के लिए ऐप में टिकट दर्ज करें या आधिकारिक ईमेल पर लिखें।'
+            : 'Apna GaonBazaar Customer Support: contact@apnagaonbazaar.in. Please raise a support ticket in-app or write to our official email.',
         'bullets': isHi
-            ? ['कार्य दिवस: सोमवार से रविवार, प्रातः 7:00 बजे से रात्रि 9:00 बजे तक', 'विधिक सूचनाएं कानूनी विभाग: legal@gaonbazaar.in पर प्रेषित करें']
-            : ['Operating Hours: Mon - Sun, 07:00 AM - 09:00 PM IST', 'Official legal notices: legal@gaonbazaar.in'],
+            ? ['आधिकारिक सहायता एवं विधिक ईमेल: contact@apnagaonbazaar.in']
+            : ['Official customer support & grievance email: contact@apnagaonbazaar.in'],
       },
       {
         'num': 30,
@@ -530,8 +530,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
                                       const SizedBox(height: 2),
                                       Text(
                                         isHi
-                                            ? 'मीनापुर पायलट क्लस्टर (मुजफ्फरपुर, बिहार) — प्रभावी संस्करण 2.4'
-                                            : 'Minapur Pilot Cluster (Muzaffarpur, Bihar) — Version 2.4 Active',
+                                            ? 'अपना गाँव बाज़ार ग्रामीण वाणिज्य नीतियां — संस्करण 2.4'
+                                            : 'Apna GaonBazaar Marketplace Policies — Version 2.4 Active',
                                         style: TextStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
                                       ),
                                     ],

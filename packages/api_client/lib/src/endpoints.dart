@@ -69,12 +69,16 @@ class Endpoints {
   static const String runnerFinances = '/runner/finances';
   static String runnerJobAction(String id) => '/runner/jobs/$id/action';
 
-  // AI Assistant
+  // AI Assistant & Monthly Ration
   static const String aiQuery = '/ai/query';
+  static const String rationLists = '/ration-lists';
+  static String rationListDetails(String id) => '/ration-lists/$id';
+  static String rationValidateCart(String id) => '/ration-lists/$id/validate-cart';
 
   // Payments & Settlements
   static const String paymentStatus = '/payments/status';
   static const String merchantConfig = '/payments/merchant-config';
+  static const String customerPaymentPreferences = '/payments/customer-preferences';
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
   static const String verifyUpi = '/payments/verify-upi';
