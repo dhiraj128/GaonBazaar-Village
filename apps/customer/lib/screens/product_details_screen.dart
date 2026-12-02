@@ -41,31 +41,28 @@ class ProductDetailsScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(20),
                 children: [
                   // Product Photo
-                  Container(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.30,
-                      minHeight: 180,
-                    ),
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: isDark ? GBColors.cardDark : Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
-                    ),
-                    child: Center(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Image.network(
-                          product.imageUrl,
-                          fit: BoxFit.contain,
-                          errorBuilder: (ctx, err, stack) => const Icon(
-                            Icons.shopping_bag_outlined,
-                            size: 64,
-                            color: GBColors.primary,
-                          ),
+                  Builder(
+                    builder: (context) {
+                      final boxHeight = (MediaQuery.of(context).size.height * 0.28).clamp(170.0, 240.0);
+                      return Container(
+                        height: boxHeight,
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: isDark ? GBColors.cardDark : Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
                         ),
-                      ),
-                    ),
+                        child: GBProductImage(
+                          imageUrl: product.imageUrl,
+                          width: double.infinity,
+                          height: boxHeight - 24,
+                          borderRadius: 12,
+                          fit: BoxFit.contain,
+                          showMissingLabel: true,
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 20),
 
@@ -129,6 +126,40 @@ class ProductDetailsScreen extends StatelessWidget {
                     product.getLocalizedName(loc.isHindi),
                     style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
                   ),
+                  // Brand & Unit line
+                  if ((product.brand ?? '').isNotEmpty || (product.variant ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if ((product.brand ?? '').isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: GBColors.primary.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              product.brand!,
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: GBColors.primary),
+                            ),
+                          ),
+                        if ((product.variant ?? '').isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              product.variant!,
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   Text(
                     loc.isHindi
@@ -213,8 +244,27 @@ class ProductDetailsScreen extends StatelessWidget {
                   const Spacer(),
                   GBAddToCartButton(
                     quantity: qty,
-                    onAdd: () => state.addToCart(product, storeName),
-                    onIncrement: () => state.incrementItem(product.id),
+                    onAdd: () => state.addToCartWithValidation(
+                      context,
+                      product,
+                      storeName,
+                      isHindiOverride: loc.isHindi,
+                    ),
+                    onIncrement: () {
+                      if (qty >= product.stockQuantity) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              loc.isHindi
+                                  ? 'अधिकतम उपलब्ध स्टॉक (${product.stockQuantity}) कार्ट में है।'
+                                  : 'Maximum available stock (${product.stockQuantity}) reached.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      state.incrementItem(product.id);
+                    },
                     onDecrement: () => state.decrementItem(product.id),
                   ),
                 ],

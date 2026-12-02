@@ -32,15 +32,11 @@ def test_proposed_five_tier_delivery_pricing():
     assert calculate_runner_payout(5.0) == 20.0
     assert calculate_platform_delivery_share(5.0) == 5.0
 
-    # Tier 4: > 6.0 - 8.0 km -> ₹35.0 (3500 paise), Runner: ₹28.0 (80%), Platform: ₹7.0 (20%)
+    # Tier 4 (Max 8.0 km radius): > 6.0 - 8.0 km -> ₹35.0 (3500 paise), Runner: ₹28.0 (80%), Platform: ₹7.0 (20%)
     assert calculate_delivery_fee(7.5) == 35.0
     assert calculate_runner_payout(7.5) == 28.0
     assert calculate_platform_delivery_share(7.5) == 7.0
-
-    # Tier 5: > 8.0 - 9.0 km -> ₹40.0 (4000 paise), Runner: ₹32.0 (80%), Platform: ₹8.0 (20%)
-    assert calculate_delivery_fee(8.5) == 40.0
-    assert calculate_runner_payout(8.5) == 32.0
-    assert calculate_platform_delivery_share(8.5) == 8.0
+    assert calculate_delivery_fee(8.0) == 35.0
 
 def test_multi_order_batch_payout_algorithm():
     # Test batch of 3 orders over 4.5 km route

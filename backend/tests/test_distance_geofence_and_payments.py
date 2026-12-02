@@ -49,22 +49,14 @@ async def test_five_tier_delivery_matrix_and_80_20_split():
     assert calculate_runner_payout(8.0) == 28.0
     assert calculate_platform_delivery_share(8.0) == 7.0
 
-    # Tier 5: > 8.0 - 9.0 km -> Customer ₹40.00, Runner ₹32.00, Platform ₹8.00
-    assert calculate_delivery_fee(8.1) == 40.0
-    assert calculate_runner_payout(8.1) == 32.0
-    assert calculate_platform_delivery_share(8.1) == 8.0
-    assert calculate_delivery_fee(9.0) == 40.0
-    assert calculate_runner_payout(9.0) == 32.0
-    assert calculate_platform_delivery_share(9.0) == 8.0
-
-    # Strict 9.0 km geofence boundary check
-    assert is_distance_deliverable(9.0) is True
-    assert is_distance_deliverable(9.01) is False
+    # Strict 8.0 km geofence boundary check
+    assert is_distance_deliverable(8.0) is True
+    assert is_distance_deliverable(8.01) is False
     assert is_distance_deliverable(12.5) is False
 
 @pytest.mark.asyncio
 async def test_order_creation_geofence_rejection():
-    """PART 1: Verifies that creating an order beyond 9.0 km is rejected with HTTP 400."""
+    """PART 1: Verifies that creating an order beyond 8.0 km is rejected with HTTP 400."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Customer login
         login_res = await client.post("/api/v1/auth/otp/send", json={"phone": "9800000000", "role": "customer"})
@@ -102,7 +94,7 @@ async def test_order_creation_geofence_rejection():
         assert far_order_res.status_code == 400
         detail = far_order_res.json()["detail"]
         assert "Out of delivery area" in detail
-        assert "9 km" in detail
+        assert "8 km" in detail
 
 @pytest.mark.asyncio
 async def test_razorpay_create_order_and_verify_signature():

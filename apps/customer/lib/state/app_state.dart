@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:design_system/design_system.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:api_client/api_client.dart';
@@ -15,22 +16,27 @@ class CustomerAppState extends ChangeNotifier {
   bool isInitialized = false;
   bool hasSavedLocale = false;
 
-  // Selected Address
-  GBAddress selectedAddress = GBAddress(
-    id: 'addr_default_1',
-    userId: 'usr_c1',
-    title: 'Home',
-    recipientName: '',
-    phone: '',
-    latitude: 26.2230,
-    longitude: 85.3520,
-    village: 'Chaturshi / Chatursi',
-    landmark: 'Near Gram Panchayat Bhavan',
-    block: 'Minapur',
-    district: 'Muzaffarpur',
-    state: 'Bihar',
-    isDefault: true,
-  );
+  static GBAddress _emptyAddress() => GBAddress(
+        id: 'addr_unset',
+        userId: '',
+        title: 'Home',
+        recipientName: '',
+        phone: '',
+        latitude: 0.0,
+        longitude: 0.0,
+        village: '',
+        landmark: null,
+        block: '',
+        district: '',
+        state: '',
+        isDefault: false,
+      );
+
+  // Selected Address (never defaults to fake demo location for new users)
+  GBAddress selectedAddress = _emptyAddress();
+  String? _preferredPaymentMethod;
+  String? _savedUpiId;
+  List<SavedUpiEntry> _savedUpiIds = [];
 
   List<GBAddress> savedAddresses = [];
 
@@ -40,6 +46,9 @@ class CustomerAppState extends ChangeNotifier {
   String? currentCartStoreName;
   double? _cartStoreLat;
   double? _cartStoreLng;
+
+  // Categories (Data-driven from Admin/Backend)
+  List<GBCategory> categories = [];
 
   // Orders
   List<GBOrder> myOrders = [];
@@ -51,7 +60,16 @@ class CustomerAppState extends ChangeNotifier {
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
 
   bool get isHindi => currentLocale == 'hi';
+  String get preferredLanguage => currentLocale;
   bool get isAuthenticated => authToken != null && currentUser != null;
+  bool get hasConfirmedAddress =>
+      selectedAddress.id != 'addr_unset' &&
+      selectedAddress.village.trim().isNotEmpty &&
+      (selectedAddress.latitude != 0.0 || selectedAddress.longitude != 0.0);
+  String? get preferredPaymentMethod => _preferredPaymentMethod ?? currentUser?.preferredPaymentMethod;
+  String? get savedUpiId => _savedUpiId ?? currentUser?.savedUpiId;
+  List<SavedUpiEntry> get savedUpiIds =>
+      _savedUpiIds.isNotEmpty ? _savedUpiIds : (currentUser?.savedUpiIds ?? const []);
 
   List<GBCartItem> get cartItems => _cartItems.values.toList();
   int get cartCount => _cartItems.values.fold(0, (sum, i) => sum + i.quantity);
@@ -72,7 +90,7 @@ class CustomerAppState extends ChangeNotifier {
   }
 
   double get cartDistanceKm {
-    if (_cartStoreLat == null || _cartStoreLng == null) return 0.8;
+    if (_cartStoreLat == null || _cartStoreLng == null || !hasConfirmedAddress) return 0.8;
     return _haversineKm(
       _cartStoreLat!,
       _cartStoreLng!,
@@ -87,8 +105,7 @@ class CustomerAppState extends ChangeNotifier {
     if (dist <= 2.0) return 15.0;
     if (dist <= 4.0) return 20.0;
     if (dist <= 6.0) return 25.0;
-    if (dist <= 8.0) return 35.0;
-    return 40.0;
+    return 35.0;
   }
   double get cartPlatformFee => _cartItems.isEmpty ? 0.0 : 3.0; // Strict ₹3 fee
   double get cartTotal =>
@@ -98,20 +115,21 @@ class CustomerAppState extends ChangeNotifier {
     return _cartItems[productId]?.quantity ?? 0;
   }
 
-  /// Initialize state from persistent storage and probe backend host
+  /// Initialize local session/preferences immediately so SplashScreen sees saved login even when Render cold-starts,
+  /// then probe backend host & refresh remote profile/catalog in parallel.
   Future<void> init() async {
+    GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
     try {
-      await apiClient.probeAndSelectHost();
       final prefs = await SharedPreferences.getInstance();
-      
-      // Load Locale
+
+      // 1. Load Locale immediately
       final savedLang = prefs.getString('gb_app_locale');
       if (savedLang != null && (savedLang == 'hi' || savedLang == 'en')) {
         currentLocale = savedLang;
         hasSavedLocale = true;
       }
 
-      // Load Theme (Explicit Light or Dark)
+      // 2. Load Theme (Explicit Light or Dark)
       final savedTheme = prefs.getString('gb_app_theme');
       if (savedTheme == 'dark') {
         themeMode = ThemeMode.dark;
@@ -119,32 +137,52 @@ class CustomerAppState extends ChangeNotifier {
         themeMode = ThemeMode.light;
       }
 
-      // Load Auth Token
+      // 3. Load Auth Token & Cached User immediately
       final token = prefs.getString('gb_auth_token');
       final userJson = prefs.getString('gb_user_data');
       if (token != null && userJson != null) {
         authToken = token;
         apiClient.setAuthToken(token);
         currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
-        
-        // Fetch fresh profile and orders in background
-        fetchProfile();
-        fetchOrders();
-        fetchAddresses();
-        fetchNotifications();
+        _preferredPaymentMethod = currentUser?.preferredPaymentMethod ?? prefs.getString('gb_pref_pay_${currentUser!.id}');
+        _savedUpiId = currentUser?.savedUpiId ?? prefs.getString('gb_saved_upi_${currentUser!.id}');
+        _savedUpiIds = List<SavedUpiEntry>.from(currentUser?.savedUpiIds ?? const []);
       }
 
-      // Load Selected Address
+      // 4. Load Selected Address & Saved Cart immediately
       final addressJson = prefs.getString('gb_selected_address');
       if (addressJson != null) {
         selectedAddress = GBAddress.fromJson(jsonDecode(addressJson) as Map<String, dynamic>);
       }
+      final savedAddrsJson = prefs.getString('gb_saved_addresses');
+      if (savedAddrsJson != null) {
+        final decodedAddrs = (jsonDecode(savedAddrsJson) as List?) ?? [];
+        savedAddresses = decodedAddrs
+            .whereType<Map>()
+            .map((e) => GBAddress.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+      _restoreCartFromPrefs(prefs);
     } catch (_) {
       // Graceful fallback
     } finally {
       isInitialized = true;
       notifyListeners();
     }
+
+    // 5. Non-blocking network warm-up and remote sync
+    try {
+      await apiClient.probeAndSelectHost();
+      GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
+      fetchCategories();
+      if (authToken != null) {
+        fetchProfile();
+        fetchOrders();
+        fetchAddresses();
+        fetchCustomerPaymentPreferences();
+        fetchNotifications();
+      }
+    } catch (_) {}
   }
 
   void setLocale(String lang) async {
@@ -169,6 +207,11 @@ class CustomerAppState extends ChangeNotifier {
   void setAuth(GBUser user, String token) async {
     currentUser = user;
     authToken = token;
+    _preferredPaymentMethod = user.preferredPaymentMethod;
+    _savedUpiId = user.savedUpiId;
+    _savedUpiIds = List<SavedUpiEntry>.from(user.savedUpiIds);
+    selectedAddress = _emptyAddress();
+    savedAddresses.clear();
     apiClient.setAuthToken(token);
     notifyListeners();
 
@@ -176,16 +219,24 @@ class CustomerAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_auth_token', token);
       await prefs.setString('gb_user_data', jsonEncode(user.toJson()));
+      await prefs.remove('gb_selected_address');
+      _preferredPaymentMethod ??= prefs.getString('gb_pref_pay_${user.id}');
+      _savedUpiId ??= prefs.getString('gb_saved_upi_${user.id}');
     } catch (_) {}
 
     fetchProfile();
     fetchOrders();
     fetchAddresses();
+    fetchCustomerPaymentPreferences();
   }
 
   void logout() async {
     currentUser = null;
     authToken = null;
+    _preferredPaymentMethod = null;
+    _savedUpiId = null;
+    _savedUpiIds = [];
+    selectedAddress = _emptyAddress();
     apiClient.clearAuthToken();
     _cartItems.clear();
     currentCartStoreId = null;
@@ -198,6 +249,9 @@ class CustomerAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('gb_auth_token');
       await prefs.remove('gb_user_data');
+      await prefs.remove('gb_selected_address');
+      await prefs.remove('gb_saved_addresses');
+      await prefs.remove('gb_cart_v1');
     } catch (_) {}
   }
 
@@ -305,20 +359,160 @@ class CustomerAppState extends ChangeNotifier {
           orElse: () => savedAddresses.first,
         );
         selectedAddress = defaultAddr;
+      } else {
+        selectedAddress = _emptyAddress();
       }
       notifyListeners();
     }
   }
 
+  Future<Map<String, dynamic>?> fetchCustomerPaymentPreferences() async {
+    if (authToken == null) return null;
+    final res = await apiClient.getCustomerPaymentPreferences();
+    if (res.isSuccess && res.data != null) {
+      _preferredPaymentMethod = res.data!['preferred_payment_method'] as String?;
+      _savedUpiId = res.data!['saved_upi_id'] as String?;
+      final rawUpis = res.data!['saved_upi_ids'];
+      if (rawUpis is List) {
+        _savedUpiIds = rawUpis
+            .whereType<Map>()
+            .map((e) => SavedUpiEntry.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+      if (currentUser != null) {
+        currentUser = currentUser!.copyWith(
+          preferredPaymentMethod: _preferredPaymentMethod,
+          savedUpiId: _savedUpiId,
+          savedUpiIds: _savedUpiIds,
+        );
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          if (_preferredPaymentMethod != null) {
+            await prefs.setString('gb_pref_pay_${currentUser!.id}', _preferredPaymentMethod!);
+          }
+          if (_savedUpiId != null) {
+            await prefs.setString('gb_saved_upi_${currentUser!.id}', _savedUpiId!);
+          }
+        } catch (_) {}
+      }
+      notifyListeners();
+      return res.data;
+    }
+    return null;
+  }
+
+  Future<bool> updateCustomerPaymentPreferences({
+    String? preferredMethod,
+    String? savedUpiId,
+    List<Map<String, dynamic>>? savedUpiIds,
+  }) async {
+    if (preferredMethod != null) {
+      _preferredPaymentMethod = preferredMethod.isEmpty ? null : preferredMethod;
+    }
+    if (savedUpiId != null) {
+      _savedUpiId = savedUpiId.isEmpty ? null : savedUpiId;
+    }
+    notifyListeners();
+
+    if (currentUser != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (preferredMethod != null) {
+          if (preferredMethod.isEmpty) {
+            await prefs.remove('gb_pref_pay_${currentUser!.id}');
+          } else {
+            await prefs.setString('gb_pref_pay_${currentUser!.id}', preferredMethod);
+          }
+        }
+        if (savedUpiId != null) {
+          if (savedUpiId.isEmpty) {
+            await prefs.remove('gb_saved_upi_${currentUser!.id}');
+          } else {
+            await prefs.setString('gb_saved_upi_${currentUser!.id}', savedUpiId);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (authToken == null) return false;
+    final res = await apiClient.updateCustomerPaymentPreferences(
+      preferredPaymentMethod: preferredMethod,
+      savedUpiId: savedUpiId,
+      savedUpiIds: savedUpiIds,
+    );
+    if (res.isSuccess && res.data != null) {
+      _preferredPaymentMethod = res.data!['preferred_payment_method'] as String?;
+      _savedUpiId = res.data!['saved_upi_id'] as String?;
+      final rawUpis = res.data!['saved_upi_ids'];
+      if (rawUpis is List) {
+        _savedUpiIds = rawUpis
+            .whereType<Map>()
+            .map((e) => SavedUpiEntry.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+      if (currentUser != null) {
+        currentUser = currentUser!.copyWith(
+          preferredPaymentMethod: _preferredPaymentMethod,
+          savedUpiId: _savedUpiId,
+          savedUpiIds: _savedUpiIds,
+        );
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_user_data', jsonEncode(currentUser!.toJson()));
+          if (_savedUpiId != null) {
+            await prefs.setString('gb_saved_upi_${currentUser!.id}', _savedUpiId!);
+          } else {
+            await prefs.remove('gb_saved_upi_${currentUser!.id}');
+          }
+        } catch (_) {}
+      }
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
   Future<bool> saveAddress(GBAddress address) async {
     final res = await apiClient.createAddress(address);
     if (res.isSuccess && res.data != null) {
-      selectedAddress = res.data!;
+      final saved = res.data!;
+      selectedAddress = saved;
+      final idx = savedAddresses.indexWhere((a) => a.id == saved.id);
+      if (idx >= 0) {
+        savedAddresses[idx] = saved;
+      } else {
+        savedAddresses = [saved, ...savedAddresses];
+      }
       await fetchAddresses();
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('gb_selected_address', jsonEncode(selectedAddress.toJson()));
+        await prefs.setString('gb_saved_addresses', jsonEncode(savedAddresses.map((e) => e.toJson()).toList()));
       } catch (_) {}
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> updateExistingAddress(GBAddress address) async {
+    final res = await apiClient.updateAddress(address);
+    if (res.isSuccess && res.data != null) {
+      final updated = res.data!;
+      selectedAddress = updated;
+      final idx = savedAddresses.indexWhere((a) => a.id == updated.id);
+      if (idx >= 0) {
+        savedAddresses[idx] = updated;
+      } else {
+        savedAddresses = [updated, ...savedAddresses];
+      }
+      await fetchAddresses();
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('gb_selected_address', jsonEncode(selectedAddress.toJson()));
+        await prefs.setString('gb_saved_addresses', jsonEncode(savedAddresses.map((e) => e.toJson()).toList()));
+      } catch (_) {}
+      notifyListeners();
       return true;
     }
     return false;
@@ -342,13 +536,159 @@ class CustomerAppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  void addToCart(
+  Future<void> fetchCategories() async {
+    final res = await apiClient.getCategories();
+    if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+      categories = res.data!;
+      notifyListeners();
+    }
+  }
+
+  bool hasCartStoreConflict(String storeId) {
+    return currentCartStoreId != null &&
+        currentCartStoreId!.isNotEmpty &&
+        currentCartStoreId != storeId &&
+        _cartItems.isNotEmpty;
+  }
+
+  Future<bool> addToCartWithValidation(
+    BuildContext context,
+    GBProduct product,
+    String storeName, {
+    double? storeLatitude,
+    double? storeLongitude,
+    bool? isHindiOverride,
+  }) async {
+    final isHi = isHindiOverride ?? isHindi;
+    if (!product.inStock || product.stockQuantity <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isHi ? 'यह उत्पाद अभी स्टॉक में नहीं है।' : 'This product is currently out of stock.'),
+          backgroundColor: GBColors.error,
+        ),
+      );
+      return false;
+    }
+
+    if (hasCartStoreConflict(product.storeId)) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(isHi ? 'कार्ट में दूसरी दुकान का सामान है' : 'Replace Cart Items?'),
+          content: Text(
+            isHi
+                ? 'आपके कार्ट में "${currentCartStoreName ?? 'दूसरी दुकान'}" का सामान है। क्या आप इसे हटाकर "$storeName" से "${product.getLocalizedName(true)}" जोड़ना चाहते हैं?'
+                : 'Your cart contains items from "${currentCartStoreName ?? 'another store'}". Replace it with "${product.getLocalizedName(false)}" from "$storeName"?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(isHi ? 'पुराना रखें' : 'Keep Existing'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(isHi ? 'बदलें व जोड़ें' : 'Replace & Add'),
+            ),
+          ],
+        ),
+      );
+      if (replace != true) return false;
+      clearCart();
+    }
+
+    final currentQty = getItemQuantity(product.id);
+    if (currentQty >= product.stockQuantity) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isHi
+                  ? 'अधिकतम उपलब्ध स्टॉक (${product.stockQuantity}) कार्ट में पहले से है।'
+                  : 'Maximum available stock (${product.stockQuantity}) is already in your cart.',
+            ),
+            backgroundColor: Colors.orange.shade800,
+          ),
+        );
+      }
+      return false;
+    }
+
+    addToCart(
+      product,
+      storeName,
+      storeLatitude: storeLatitude,
+      storeLongitude: storeLongitude,
+    );
+    return true;
+  }
+
+  void _restoreCartFromPrefs(SharedPreferences prefs) {
+    final rawCart = prefs.getString('gb_cart_v1');
+    if (rawCart == null || rawCart.isEmpty) return;
+    try {
+      final data = jsonDecode(rawCart) as Map<String, dynamic>;
+      final items = (data['items'] as List? ?? []);
+      _cartItems.clear();
+      for (final rawItem in items) {
+        if (rawItem is! Map) continue;
+        final map = Map<String, dynamic>.from(rawItem);
+        final prodMap = map['product'];
+        if (prodMap is! Map) continue;
+        final prod = GBProduct.fromJson(Map<String, dynamic>.from(prodMap));
+        final qty = (map['quantity'] as num?)?.toInt() ?? 0;
+        if (prod.id.isNotEmpty && prod.storeId.isNotEmpty && qty > 0) {
+          _cartItems[prod.id] = GBCartItem(product: prod, quantity: qty);
+        }
+      }
+      if (_cartItems.isNotEmpty) {
+        currentCartStoreId = data['store_id'] as String? ?? _cartItems.values.first.product.storeId;
+        currentCartStoreName = data['store_name'] as String?;
+        _cartStoreLat = (data['store_lat'] as num?)?.toDouble();
+        _cartStoreLng = (data['store_lng'] as num?)?.toDouble();
+      } else {
+        currentCartStoreId = null;
+        currentCartStoreName = null;
+      }
+    } catch (_) {
+      _cartItems.clear();
+      currentCartStoreId = null;
+      currentCartStoreName = null;
+    }
+  }
+
+  Future<void> _persistCartState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_cartItems.isEmpty) {
+        await prefs.remove('gb_cart_v1');
+        return;
+      }
+      final payload = {
+        'store_id': currentCartStoreId,
+        'store_name': currentCartStoreName,
+        'store_lat': _cartStoreLat,
+        'store_lng': _cartStoreLng,
+        'items': _cartItems.values
+            .map((item) => {
+                  'product': item.product.toJson(),
+                  'quantity': item.quantity,
+                })
+            .toList(),
+      };
+      await prefs.setString('gb_cart_v1', jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  bool addToCart(
     GBProduct product,
     String storeName, {
     double? storeLatitude,
     double? storeLongitude,
   }) {
-    if (!product.inStock || product.stockQuantity <= 0) return;
+    if (product.storeId.trim().isEmpty || !product.inStock || product.stockQuantity <= 0) {
+      return false;
+    }
 
     if (currentCartStoreId != null && currentCartStoreId != product.storeId) {
       _cartItems.clear();
@@ -362,12 +702,14 @@ class CustomerAppState extends ChangeNotifier {
 
     if (_cartItems.containsKey(product.id)) {
       final item = _cartItems[product.id]!;
-      if (item.quantity >= product.stockQuantity) return;
+      if (item.quantity >= product.stockQuantity) return false;
       item.quantity += 1;
     } else {
       _cartItems[product.id] = GBCartItem(product: product, quantity: 1);
     }
     notifyListeners();
+    _persistCartState();
+    return true;
   }
 
   void incrementItem(String productId) {
@@ -378,6 +720,7 @@ class CustomerAppState extends ChangeNotifier {
       }
       item.quantity += 1;
       notifyListeners();
+      _persistCartState();
     }
   }
 
@@ -393,6 +736,7 @@ class CustomerAppState extends ChangeNotifier {
         }
       }
       notifyListeners();
+      _persistCartState();
     }
   }
 
@@ -401,6 +745,7 @@ class CustomerAppState extends ChangeNotifier {
     currentCartStoreId = null;
     currentCartStoreName = null;
     notifyListeners();
+    _persistCartState();
   }
 
   void addOrder(GBOrder order) {
@@ -423,20 +768,21 @@ class CustomerAppState extends ChangeNotifier {
       if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
         notifications = res.data!;
       } else {
-        // Authentic persistent welcome alerts for Minapur Pilot members
         notifications = [
           GBNotification(
             id: 'notif_welcome',
-            title: isHindi ? 'गाँव बाज़ार में आपका स्वागत है!' : 'Welcome to GaonBazaar!',
-            body: isHindi ? 'मीनापुर पायलट क्षेत्र में ताज़ा किराना व सब्जियाँ सीधे घर तक उपलब्ध हैं।' : 'Fresh village groceries and daily essentials directly to your doorstep in Minapur.',
+            title: isHindi ? 'अपना गाँव बाज़ार में आपका स्वागत है!' : 'Welcome to Apna GaonBazaar!',
+            body: isHindi ? 'नजदीकी स्वीकृत दुकानों से ताज़ा किराना व सब्जियाँ सीधे घर तक।' : 'Fresh groceries and daily essentials from approved stores near your location.',
             timestamp: DateTime.now().subtract(const Duration(minutes: 15)),
             isRead: false,
             type: 'system',
           ),
           GBNotification(
             id: 'notif_fast_delivery',
-            title: isHindi ? '8.0 किमी सुपरफ़ास्ट डिलीवरी सेवा' : '8.0 km Superfast Rural Delivery',
-            body: isHindi ? 'मीनापुर हब से निकटतम 8.0 किमी के गाँवों में 15-20 मिनट में होम डिलीवरी।' : 'Home delivery within 15-20 mins across Minapur villages within 8.0 km radius.',
+            title: isHindi ? 'स्थानीय दुकान डिलीवरी सेवा' : 'Local Store Delivery',
+            body: isHindi
+                ? 'आपके चुने गए पते पर उपलब्ध स्थानीय दुकानों से तेज़ होम डिलीवरी उपलब्ध है।'
+                : 'Doorstep delivery available from active stores serving your address.',
             timestamp: DateTime.now().subtract(const Duration(hours: 2)),
             isRead: true,
             type: 'order',

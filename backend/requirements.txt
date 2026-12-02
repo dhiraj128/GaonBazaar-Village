@@ -17,3 +17,4 @@ requests==2.32.3
 websockets==14.2
 pillow==11.1.0
 razorpay==2.0.1
+google-genai>=3.5.0

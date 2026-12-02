@@ -27,7 +27,11 @@
     SUPABASE_URL: env.SUPABASE_URL || "https://vxewgvrjhjpntfvsmuez.supabase.co",
     SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ4ZXdndnJqaGpwbnRmdnNtdWV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM1NDkwMzcsImV4cCI6MjEwOTEyNTAzN30.3jUR0U9RGcgc2q-zeWX7OeWaFqugSHOFdDieYoGFIwQ",
 
+    // Google Maps API key (optional runtime override via window.__ENV__.GOOGLE_MAPS_API_KEY)
+    GOOGLE_MAPS_API_KEY: env.GOOGLE_MAPS_API_KEY || "",
+
     // Backend API Base Endpoint (Production Render deployment)
+    BACKEND_URL: env.BACKEND_URL || "https://gaonbazaar-village.onrender.com",
     API_BASE_URL: env.API_BASE_URL || "https://gaonbazaar-village.onrender.com/api/v1"
   };
 })();

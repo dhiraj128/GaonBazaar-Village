@@ -106,19 +106,11 @@ class CartTab extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.network(
-                              p.imageUrl,
-                              width: 54,
-                              height: 54,
-                              fit: BoxFit.cover,
-                              errorBuilder: (ctx, err, stack) => const Icon(
-                                Icons.shopping_basket_outlined,
-                                size: 30,
-                                color: GBColors.primary,
-                              ),
-                            ),
+                          GBProductImage(
+                            imageUrl: p.imageUrl,
+                            width: 54,
+                            height: 54,
+                            borderRadius: 8,
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -214,7 +206,15 @@ class CartTab extends StatelessWidget {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '${state.selectedAddress.village}, ${state.selectedAddress.landmark != null ? "${loc.isHindi ? 'निकट ' : 'Near '}${state.selectedAddress.landmark!}, " : ""}${state.selectedAddress.block}, ${state.selectedAddress.district}',
+                          state.hasConfirmedAddress
+                              ? [
+                                  state.selectedAddress.village,
+                                  if (state.selectedAddress.landmark != null && state.selectedAddress.landmark!.trim().isNotEmpty)
+                                    '${loc.isHindi ? "निकट " : "Near "}${state.selectedAddress.landmark!}',
+                                  if (state.selectedAddress.block.trim().isNotEmpty) state.selectedAddress.block,
+                                  if (state.selectedAddress.district.trim().isNotEmpty) state.selectedAddress.district,
+                                ].where((s) => s.trim().isNotEmpty).join(', ')
+                              : (loc.isHindi ? 'अभी कोई पता सहेजा नहीं गया है — पता जोड़ें' : 'No delivery address saved — tap to add address'),
                           style: TextStyle(
                             fontSize: 13,
                             color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
@@ -316,8 +316,16 @@ class CartTab extends StatelessWidget {
                   const SizedBox(width: 20),
                   Expanded(
                     child: GBPrimaryButton(
-                      label: loc.tr('proceed_to_checkout'),
-                      onPressed: () {
+                      label: state.hasConfirmedAddress
+                          ? loc.tr('proceed_to_checkout')
+                          : (loc.isHindi ? 'डिलीवरी पता जोड़ें' : 'Add Delivery Address'),
+                      onPressed: () async {
+                        if (!state.hasConfirmedAddress) {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const MapPickerScreen()),
+                          );
+                          if (!context.mounted || !state.hasConfirmedAddress) return;
+                        }
                         Navigator.of(context).push(
                           MaterialPageRoute(builder: (_) => const CheckoutScreen()),
                         );

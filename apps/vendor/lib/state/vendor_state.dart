@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:design_system/design_system.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:api_client/api_client.dart';
@@ -22,6 +24,7 @@ class VendorAppState extends ChangeNotifier {
   GBStore? myStore;
 
   List<GBProduct> myProducts = [];
+  List<GBCategory> categories = [];
   List<GBOrder> storeOrders = [];
   Map<String, dynamic>? finances;
   List<GBNotification> notifications = [];
@@ -49,6 +52,8 @@ class VendorAppState extends ChangeNotifier {
   Future<void> init() async {
     try {
       await apiClient.probeAndSelectHost();
+      GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
+      fetchCategories();
       final prefs = await SharedPreferences.getInstance();
 
       final savedLang = prefs.getString('gb_vendor_locale');
@@ -229,12 +234,32 @@ class VendorAppState extends ChangeNotifier {
     isLoadingProducts = true;
     notifyListeners();
 
-    final res = await apiClient.getVendorProducts();
+    final res = await apiClient.getVendorProducts(myStore?.id);
     isLoadingProducts = false;
     if (res.isSuccess && res.data != null) {
       myProducts = res.data!;
     }
     notifyListeners();
+  }
+
+  Future<void> fetchCategories() async {
+    final res = await apiClient.getCategories();
+    if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+      categories = res.data!;
+      notifyListeners();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> searchMasterCatalog(String query, {String? category}) async {
+    final res = await apiClient.getGlobalCatalog(query: query, category: category);
+    if (res.isSuccess && res.data != null) {
+      return res.data!;
+    }
+    return [];
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> uploadProductImage(Uint8List bytes, String filename) {
+    return apiClient.uploadVendorProductImage(bytes, filename);
   }
 
   

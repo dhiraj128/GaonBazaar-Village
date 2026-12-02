@@ -7,6 +7,7 @@ class GBAddress {
   final double latitude;
   final double longitude;
   final String village;
+  final String? tola;
   final String? landmark;
   final String? houseNumber;
   final String? street;
@@ -27,27 +28,31 @@ class GBAddress {
     required this.latitude,
     required this.longitude,
     required this.village,
+    this.tola,
     this.landmark,
     this.houseNumber,
     this.street,
     this.panchayat,
     this.postOffice,
     this.pinCode,
-    this.block = 'Minapur',
-    this.district = 'Muzaffarpur',
-    this.state = 'Bihar',
+    this.block = '',
+    this.district = '',
+    this.state = '',
     this.isDefault = false,
   });
 
   String get readableAddress {
     final parts = <String>[];
     if (houseNumber != null && houseNumber!.isNotEmpty) parts.add(houseNumber!);
+    if (tola != null && tola!.isNotEmpty) parts.add(tola!);
     if (street != null && street!.isNotEmpty) parts.add(street!);
-    parts.add(village);
+    if (village.trim().isNotEmpty) parts.add(village);
     if (landmark != null && landmark!.isNotEmpty) parts.add('Near $landmark');
     if (panchayat != null && panchayat!.isNotEmpty) parts.add('Panchayat: $panchayat');
-    parts.add(block);
-    parts.add(district);
+    if (postOffice != null && postOffice!.isNotEmpty) parts.add('PO: $postOffice');
+    if (block.trim().isNotEmpty) parts.add(block);
+    if (district.trim().isNotEmpty) parts.add(district);
+    if (state.trim().isNotEmpty) parts.add(state);
     if (pinCode != null && pinCode!.isNotEmpty) parts.add(pinCode!);
     return parts.join(', ');
   }
@@ -57,20 +62,21 @@ class GBAddress {
       id: json['id'] as String? ?? 'addr_local',
       userId: json['user_id'] as String? ?? '',
       title: json['title'] as String? ?? 'Home',
-      recipientName: json['recipient_name'] as String? ?? 'Customer',
+      recipientName: json['recipient_name'] as String? ?? '',
       phone: json['phone'] as String? ?? '',
-      latitude: (json['latitude'] as num?)?.toDouble() ?? 26.2230,
-      longitude: (json['longitude'] as num?)?.toDouble() ?? 85.3520,
-      village: json['village'] as String? ?? 'Chaturshi',
+      latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
+      village: json['village'] as String? ?? '',
+      tola: json['tola'] as String?,
       landmark: json['landmark'] as String?,
       houseNumber: json['house_number'] as String?,
       street: json['street'] as String?,
       panchayat: json['panchayat'] as String?,
       postOffice: json['post_office'] as String?,
       pinCode: json['pin_code'] as String?,
-      block: json['block'] as String? ?? 'Minapur',
-      district: json['district'] as String? ?? 'Muzaffarpur',
-      state: json['state'] as String? ?? 'Bihar',
+      block: json['block'] as String? ?? '',
+      district: json['district'] as String? ?? '',
+      state: json['state'] as String? ?? '',
       isDefault: json['is_default'] as bool? ?? false,
     );
   }
@@ -85,6 +91,7 @@ class GBAddress {
       'latitude': latitude,
       'longitude': longitude,
       'village': village,
+      'tola': tola,
       'landmark': landmark,
       'house_number': houseNumber,
       'street': street,

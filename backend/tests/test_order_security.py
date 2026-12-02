@@ -45,7 +45,7 @@ async def test_eight_km_radius_enforcement_on_order_creation():
             "items": [{"product_id": prod_id, "quantity": 1}]
         })
         assert order_res.status_code == 400
-        assert "9 km" in order_res.json()["detail"]
+        assert "8 km" in order_res.json()["detail"]
 
 @pytest.mark.asyncio
 async def test_price_manipulation_protection():

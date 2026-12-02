@@ -12,6 +12,9 @@ import type {
   CodReconciliationItem,
   SettlementLedger,
   CatalogItem,
+  CategoryRecord,
+  PendingVendorProduct,
+  CatalogImageIssuesReport,
   PromoCodeItem,
   PlatformSettings,
   CustomerItem,
@@ -379,21 +382,84 @@ export const adminApi = {
     return res.blob();
   },
 
-  // Module 6: Catalog & Platform Settings
+  // Module 6: Catalog, Categories, Image Audit & Vendor Approvals
+  resolveMediaUrl(url?: string | null): string {
+    const raw = (url || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+    if (raw.startsWith('/')) {
+      const apiBase = getApiRoot().replace(/\/api\/v1$/, '');
+      return `${apiBase}${raw}`;
+    }
+    return '';
+  },
+
+  async getCategories(): Promise<CategoryRecord[]> {
+    return apiRequest<CategoryRecord[]>('/categories');
+  },
+
+  async createCategory(cat: Partial<CategoryRecord> & { id: string; name_en: string; name_hi: string }): Promise<CategoryRecord> {
+    return apiRequest<CategoryRecord>('/categories', {
+      method: 'POST',
+      body: JSON.stringify(cat),
+    });
+  },
+
+  async updateCategory(id: string, cat: Partial<CategoryRecord>): Promise<CategoryRecord> {
+    return apiRequest<CategoryRecord>(`/categories/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(cat),
+    });
+  },
+
+  async deleteCategory(id: string): Promise<any> {
+    return apiRequest(`/categories/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
   async getCatalog(): Promise<CatalogItem[]> {
     return apiRequest<CatalogItem[]>('/catalog');
+  },
+
+  async uploadCatalogImage(file: File): Promise<{ image_url: string; image_source: string; image_verified: boolean }> {
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error('Failed to read image file'));
+      reader.readAsDataURL(file);
+    });
+    return apiRequest('/catalog/upload-image', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: file.name || 'catalog.jpg',
+        content_base64: base64,
+      }),
+    });
   },
 
   async addCatalogItem(item: CatalogItem): Promise<CatalogItem> {
     return apiRequest<CatalogItem>('/catalog', {
       method: 'POST',
       body: JSON.stringify({
+        id: item.id,
         name_en: item.name_en,
         name_hi: item.name_hi,
         category: item.category,
+        subcategory: item.subcategory || null,
+        brand: item.brand || null,
+        variant: item.variant || null,
+        permitted_variants: item.permitted_variants || [],
+        sku_barcode: item.sku_barcode || null,
         standard_unit: item.standard_unit || item.default_unit || '1 kg',
         suggested_price: item.suggested_price || item.suggested_mrp || 50,
-        image_url: item.image_url,
+        image_url: item.image_url || '',
+        tags: item.tags || null,
+        aliases: item.aliases || null,
+        image_verified: item.image_verified ?? true,
+        is_active: item.is_active ?? true,
       }),
     });
   },
@@ -401,12 +467,42 @@ export const adminApi = {
   async updateCatalogItem(id: string, item: Partial<CatalogItem>): Promise<CatalogItem> {
     return apiRequest<CatalogItem>(`/catalog/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(item),
+      body: JSON.stringify({
+        ...item,
+        standard_unit: item.standard_unit || item.default_unit,
+        suggested_price: item.suggested_price ?? item.suggested_mrp,
+      }),
     });
   },
 
   async deleteCatalogItem(id: string): Promise<any> {
     return apiRequest(`/catalog/${id}`, { method: 'DELETE' });
+  },
+
+  async getCatalogImageIssues(): Promise<CatalogImageIssuesReport> {
+    return apiRequest<CatalogImageIssuesReport>('/catalog/image-issues');
+  },
+
+  async getPendingVendorProducts(statusFilter: string = 'PENDING_APPROVAL'): Promise<PendingVendorProduct[]> {
+    return apiRequest<PendingVendorProduct[]>(`/vendor-products/pending?status_filter=${encodeURIComponent(statusFilter)}`);
+  },
+
+  async reviewVendorProduct(
+    productId: string,
+    payload: {
+      status: 'APPROVED' | 'REJECTED' | 'PENDING_APPROVAL';
+      notes?: string;
+      image_url?: string;
+      image_verified?: boolean;
+      promote_to_catalog?: boolean;
+      category?: string;
+      brand?: string;
+    }
+  ): Promise<PendingVendorProduct> {
+    return apiRequest<PendingVendorProduct>(`/vendor-products/${encodeURIComponent(productId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   async getSettings(): Promise<PlatformSettings> {

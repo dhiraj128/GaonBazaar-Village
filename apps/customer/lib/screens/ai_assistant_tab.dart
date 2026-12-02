@@ -1,752 +1,545 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter/material.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../services/voice_service.dart';
 import '../state/app_state.dart';
+import 'support_chat_screen.dart';
 
 class AiAssistantTab extends StatefulWidget {
-  final Function(int) onTabChange;
-
+  final void Function(int) onTabChange;
   const AiAssistantTab({super.key, required this.onTabChange});
 
   @override
   State<AiAssistantTab> createState() => _AiAssistantTabState();
 }
 
-enum AiVoiceState {
-  idle,
-  listening,
-  processing,
-  matched,
-  error,
-}
-
-class _AiAssistantTabState extends State<AiAssistantTab> with SingleTickerProviderStateMixin {
+class _AiAssistantTabState extends State<AiAssistantTab>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  final List<Map<String, dynamic>> _messages = [];
+  late final AnimationController _pulseController;
 
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
-
-  AiVoiceState _voiceState = AiVoiceState.idle;
+  bool _isListening = false;
+  bool _isProcessing = false;
+  bool _voiceSubmittedForSession = false;
   String _liveTranscript = '';
-  String _statusMessage = '';
-  GBProduct? _lastMatchedProduct;
-  String? _lastActionType; // 'ADD', 'REMOVE', 'SHOW_CART', 'SEARCH'
+  String _voiceErrorHint = '';
+  String _selectedLocaleId = 'hi_IN';
 
-  // Client-side fallback catalog for zero-latency instant offline matching
-  static const List<Map<String, dynamic>> _catalogKnowledge = [
-    {
-      'id': 'cat_atta',
-      'name_en': 'Chakki Fresh Atta',
-      'name_hi': 'ताज़ा चक्की आटा',
-      'unit': '1 kg',
-      'price': 38.0,
-      'image_url': 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=500&q=80',
-      'keywords': ['atta', 'aata', 'flour', 'wheat', 'gehu', 'आटा', 'चक्की']
-    },
-    {
-      'id': 'cat_mustard_oil',
-      'name_en': 'Kachhi Ghani Mustard Oil',
-      'name_hi': 'कच्ची घानी सरसों तेल',
-      'unit': '1 L',
-      'price': 142.0,
-      'image_url': 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500&q=80',
-      'keywords': ['mustard', 'oil', 'tel', 'sarson', 'सरसों', 'तेल']
-    },
-    {
-      'id': 'cat_milk',
-      'name_en': 'Fresh Cow Milk',
-      'name_hi': 'ताज़ा गाय का दूध',
-      'unit': '1 L',
-      'price': 56.0,
-      'image_url': 'https://images.unsplash.com/photo-1550583724-b2692b85b150?w=400',
-      'keywords': ['milk', 'doodh', 'dudh', 'गाय', 'दूध']
-    },
-    {
-      'id': 'cat_potato',
-      'name_en': 'Fresh Local Potato (Aloo)',
-      'name_hi': 'ताज़ा देशी आलू',
-      'unit': '1 kg',
-      'price': 24.0,
-      'image_url': 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=400',
-      'keywords': ['potato', 'aloo', 'alu', 'आलू']
-    },
-    {
-      'id': 'cat_tomato',
-      'name_en': 'Desi Tomato (Tamatar)',
-      'name_hi': 'देशी लाल टमाटर',
-      'unit': '1 kg',
-      'price': 28.0,
-      'image_url': 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500&q=80',
-      'keywords': ['tomato', 'tamatar', 'टमाटर']
-    },
-    {
-      'id': 'cat_biscuits',
-      'name_en': 'Parle-G Glucose Biscuits',
-      'name_hi': 'पारले-जी ग्लूकोज बिस्कुट',
-      'unit': '1 pack',
-      'price': 10.0,
-      'image_url': 'https://images.unsplash.com/photo-1558961363-fa8fdf82db35?w=400',
-      'keywords': ['biscuit', 'biscuits', 'parle', 'बिस्कुट', 'बिस्किट']
-    },
-    {
-      'id': 'cat_detergent',
-      'name_en': 'Ghadi / Surf Washing Powder',
-      'name_hi': 'डिटर्जेंट पाउडर (घड़ी/सर्फ)',
-      'unit': '1 kg',
-      'price': 75.0,
-      'image_url': 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=400',
-      'keywords': ['surf', 'detergent', 'ghadi', 'powder', 'washing', 'सर्फ', 'घड़ी']
-    },
-    {
-      'id': 'cat_led_bulb',
-      'name_en': '9W LED Energy Saver Bulb',
-      'name_hi': '९ वॉट एलईडी बल्ब',
-      'unit': '1 piece',
-      'price': 85.0,
-      'image_url': 'https://images.unsplash.com/photo-1550985543-f47f38aeee65?w=500&q=80',
-      'keywords': ['bulb', 'led', 'light', 'बल्ब', 'बिजली']
-    },
-    {
-      'id': 'cat_bath_soap',
-      'name_en': 'Dettol / Lifebuoy Bath Soap',
-      'name_hi': 'नहाने का साबुन (डेटॉल/लाइफ़बॉय)',
-      'unit': '75 g',
-      'price': 36.0,
-      'image_url': 'https://images.unsplash.com/photo-1600857544200-b2f666a9a2ec?w=500&q=80',
-      'keywords': ['soap', 'bath', 'dettol', 'lifebuoy', 'साबुन', 'डेटॉल']
-    },
-    {
-      'id': 'cat_toothpaste',
-      'name_en': 'Colgate Dental Toothpaste',
-      'name_hi': 'कोलगेट टूथपेस्ट / मंजन',
-      'unit': '100 g',
-      'price': 58.0,
-      'image_url': 'https://images.unsplash.com/photo-1588776814546-1ffcf47267a5?w=500&q=80',
-      'keywords': ['paste', 'toothpaste', 'colgate', 'dant', 'कोलगेट', 'पेस्ट']
-    },
-    {
-      'id': 'cat_notebook',
-      'name_en': 'School Notebook Copy',
-      'name_hi': 'क्लासमेट कॉपी / नोटबुक',
-      'unit': '1 book',
-      'price': 45.0,
-      'image_url': 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=500&q=80',
-      'keywords': ['copy', 'notebook', 'book', 'stationery', 'कॉपी', 'किताब']
-    },
-  ];
+  final List<Map<String, dynamic>> _messages = [];
+  List<String> _followUpChips = const [];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
-    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.25).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
+      duration: const Duration(milliseconds: 1100),
     );
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final loc = GBLocalizations.of(context);
-      _messages.add({
-        'isUser': false,
-        'text': loc.tr('ai_welcome_msg'),
-        'product': null,
+      if (!mounted) return;
+      final state = AppStateProvider.of(context);
+      final isHi = state.isHindi;
+      _selectedLocaleId = isHi ? 'hi_IN' : 'en_IN';
+      setState(() {
+        _followUpChips = isHi
+            ? ['1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो', 'मुझे दो किलो चावल और एक लीटर तेल चाहिए', 'मेरा कार्ट दिखाओ']
+            : ['Add one litre milk and two packets of biscuits', '2 kg potatoes and 1 kg onion', 'Show my cart'];
       });
-      if (mounted) setState(() {});
     });
   }
 
   @override
-  void dispose() {
-    _pulseController.dispose();
-    _textController.dispose();
-    _scrollController.dispose();
-    VoiceService.instance.stopListening();
-    super.dispose();
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      if (_isListening) {
+        _stopPulse();
+        VoiceService.instance.stopListening();
+        if (mounted) setState(() => _isListening = false);
+      }
+    }
   }
 
-  List<String> _getSuggestions(bool isHindi) {
-    if (isHindi) {
-      return [
-        '2 किलो आटा जोड़ो',
-        '1 लीटर गाय का दूध जोड़ो',
-        '1 लीटर सरसों तेल जोड़ो',
-        'सर्फ एक्सेल खोजो',
-        'बिस्कुट हटाओ',
-        'मेरा कार्ट दिखाओ',
-      ];
+  void _startPulse() {
+    if (!_pulseController.isAnimating) {
+      _pulseController.repeat(reverse: true);
     }
-    return [
-      'Add 2 kg atta',
-      'Add 1 litre milk',
-      'Add 1L mustard oil',
-      'Search Surf Excel',
-      'Remove biscuits',
-      'Show my cart',
-    ];
+  }
+
+  void _stopPulse() {
+    if (_pulseController.isAnimating) {
+      _pulseController.stop();
+    }
+    _pulseController.reset();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopPulse();
+    _pulseController.dispose();
+    if (_isListening) {
+      VoiceService.instance.cancelListening();
+    }
+    _textController.dispose();
+    _scrollController.dispose();
+    super.dispose();
   }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
+          _scrollController.position.maxScrollExtent + 180,
+          duration: const Duration(milliseconds: 240),
           curve: Curves.easeOut,
         );
       }
     });
   }
 
-  // Parse quantity and product intent locally if backend is unavailable or for instant feedback
-  Map<String, dynamic> _parseLocalIntent(String text) {
-    final lower = text.toLowerCase();
+  List<Map<String, dynamic>> _buildHistoryPayload() {
+    return _messages.skip(_messages.length > 6 ? _messages.length - 6 : 0).map((m) {
+      return {
+        'role': m['sender'] == 'user' ? 'user' : 'assistant',
+        'text': m['text'] ?? '',
+      };
+    }).toList();
+  }
 
-    // Check show cart
-    if (lower.contains('cart') || lower.contains('कार्ट') || lower.contains('दिखाओ') || lower.contains('show')) {
-      if (lower.contains('show') || lower.contains('दिखा') || lower.contains('open') || lower.contains('view') || lower.contains('मेरा')) {
-        return {'intent': 'SHOW_CART', 'quantity': 1, 'product': null};
+  Future<bool> _confirmStoreReplaceIfNeeded(BuildContext context, String newStoreName, bool isHi) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isHi ? 'दूसरी दुकान का कार्ट?' : 'Replace Existing Cart?'),
+        content: Text(
+          isHi
+              ? 'आपके कार्ट में पहले से किसी और दुकान का सामान है। क्या आप इसे साफ करके "$newStoreName" का सामान जोड़ना चाहते हैं?'
+              : 'Your cart already has items from another store. Clear your current cart and add items from "$newStoreName"?',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(isHi ? 'नहीं' : 'Keep Existing')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(isHi ? 'कार्ट बदलें' : 'Replace Cart'),
+          ),
+        ],
+      ),
+    );
+    return res == true;
+  }
+
+  Future<void> _addSingleProductMap(Map<String, dynamic> p, int reqQty, bool isHi) async {
+    final state = AppStateProvider.of(context);
+    final pStoreId = (p['store_id'] ?? '').toString().trim();
+    final stockQty = (p['stock_quantity'] as num?)?.toInt() ?? 0;
+    final inStock = p['in_stock'] != false && stockQty > 0;
+    if (pStoreId.isEmpty || !inStock) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isHi
+                  ? '${p['name_hi'] ?? p['name_en'] ?? 'सामान'} अभी नजदीकी दुकान में स्टॉक में नहीं है।'
+                  : '${p['name_en'] ?? 'Item'} is currently out of stock.',
+            ),
+            backgroundColor: GBColors.warning,
+          ),
+        );
       }
+      return;
     }
 
-    // Check remove
-    final isRemove = lower.contains('remove') || lower.contains('हटा') || lower.contains('delete') || lower.contains('कम');
-
-    // Parse quantity
-    int qty = 1;
-    final numMatch = RegExp(r'\b(\d+)\b').firstMatch(lower);
-    if (numMatch != null) {
-      qty = int.tryParse(numMatch.group(1)!) ?? 1;
-    } else {
-      if (lower.contains('दो') || lower.contains('do') || lower.contains('two')) qty = 2;
-      if (lower.contains('तीन') || lower.contains('teen') || lower.contains('three')) qty = 3;
-      if (lower.contains('चार') || lower.contains('char') || lower.contains('four')) qty = 4;
-      if (lower.contains('पांच') || lower.contains('पाँच') || lower.contains('five')) qty = 5;
+    final pStoreName = (p['store_name'] ?? 'Nearby Store').toString();
+    if (state.hasCartStoreConflict(pStoreId) && state.cartItems.isNotEmpty) {
+      final replace = await _confirmStoreReplaceIfNeeded(context, pStoreName, isHi);
+      if (!mounted || !replace) return;
+      state.clearCart();
     }
 
-    // Match product from knowledge
-    Map<String, dynamic>? matched;
-    for (final p in _catalogKnowledge) {
-      final keywords = p['keywords'] as List<String>;
-      for (final kw in keywords) {
-        if (lower.contains(kw.toLowerCase())) {
-          matched = p;
-          break;
-        }
-      }
-      if (matched != null) break;
+    final prod = GBProduct(
+      id: p['id'].toString(),
+      storeId: pStoreId,
+      nameEn: p['name_en']?.toString() ?? 'Item',
+      nameHi: p['name_hi']?.toString() ?? (p['name_en']?.toString() ?? 'सामान'),
+      category: 'Grocery',
+      unit: p['unit']?.toString() ?? '1 unit',
+      price: (p['price'] as num?)?.toDouble() ?? 0.0,
+      mrp: (p['mrp'] as num?)?.toDouble() ?? ((p['price'] as num?)?.toDouble() ?? 0.0),
+      imageUrl: p['image_url']?.toString() ?? '',
+      inStock: true,
+      stockQuantity: stockQty,
+    );
+    final beforeQty = state.getItemQuantity(prod.id);
+    final addTimes = reqQty.clamp(1, stockQty);
+    for (int i = 0; i < addTimes; i++) {
+      if (!state.addToCart(prod, pStoreName)) break;
     }
+    final afterQty = state.getItemQuantity(prod.id);
+    final actualAdded = afterQty - beforeQty;
+    final verified = actualAdded > 0 && state.currentCartStoreId == pStoreId;
 
-    if (matched != null) {
-      if (isRemove) {
-        return {'intent': 'REMOVE_FROM_CART', 'quantity': qty, 'product': matched};
-      }
-      if (lower.contains('search') || lower.contains('खोज') || lower.contains('ढूंढ')) {
-        return {'intent': 'SEARCH_PRODUCT', 'quantity': qty, 'product': matched};
-      }
-      return {'intent': 'ADD_TO_CART', 'quantity': qty, 'product': matched};
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            verified
+                ? (isHi
+                    ? '${prod.nameHi} ($actualAdded) कार्ट में जोड़ा गया'
+                    : 'Added $actualAdded x ${prod.nameEn} to cart')
+                : (isHi
+                    ? '${prod.nameHi} की अधिकतम स्टॉक सीमा कार्ट में पहले से है।'
+                    : 'Could not add more ${prod.nameEn} (stock limit reached).'),
+          ),
+          backgroundColor: verified ? GBColors.success : GBColors.warning,
+        ),
+      );
     }
-
-    return {'intent': 'UNKNOWN', 'quantity': 1, 'product': null};
   }
 
   Future<void> _handleUserMessage(String query) async {
-    final text = query.trim();
-    if (text.isEmpty) return;
-
-    setState(() {
-      _messages.add({'isUser': true, 'text': text, 'product': null});
-      _voiceState = AiVoiceState.processing;
-      _liveTranscript = text;
-      _statusMessage = 'Analyzing query...';
-    });
-    _textController.clear();
-    _scrollToBottom();
+    final cleanQuery = query.trim();
+    if (cleanQuery.isEmpty) return;
 
     final state = AppStateProvider.of(context);
-
-    // Try backend AI API first
-    Map<String, dynamic>? aiData;
-    try {
-      final response = await state.apiClient.queryAI(
-        query: text,
-        storeId: state.currentCartStoreId,
-        language: state.isHindi ? 'hi' : 'en',
-      ).timeout(const Duration(seconds: 4));
-
-      if (response.isSuccess && response.data != null) {
-        aiData = response.data!;
-      }
-    } catch (_) {
-      // Fallback to client-side NLP
-    }
-
-    // If backend was empty/failed, use client NLP
-    aiData ??= _parseLocalIntent(text);
-
-    final intent = aiData['intent'] as String? ?? 'UNKNOWN';
-    final qty = (aiData['quantity'] as num?)?.toInt() ?? 1;
-    final matchedRaw = aiData['matched_product'] ?? aiData['product'];
-
-    GBProduct? matchedProduct;
-    if (matchedRaw != null && matchedRaw is Map<String, dynamic>) {
-      matchedProduct = GBProduct(
-        id: (matchedRaw['id'] as String?) ?? 'cat_item',
-        storeId: state.currentCartStoreId ?? 'str_01',
-        nameEn: (matchedRaw['name_en'] as String?) ?? 'Product',
-        nameHi: (matchedRaw['name_hi'] as String?) ?? 'उत्पाद',
-        category: (matchedRaw['category'] as String?) ?? 'Grocery',
-        unit: (matchedRaw['unit'] as String?) ?? '1 unit',
-        price: ((matchedRaw['price'] ?? matchedRaw['suggested_price'] ?? 40.0) as num).toDouble(),
-        imageUrl: (matchedRaw['image_url'] as String?) ?? 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=500&q=80',
-      );
-    }
-
-    String botReply;
-
-    if (intent == 'ADD_TO_CART' && matchedProduct != null) {
-      for (int i = 0; i < qty; i++) {
-        state.addToCart(matchedProduct, state.currentCartStoreName ?? 'माँ शारदा किराना स्टोर');
-      }
-      _lastMatchedProduct = matchedProduct;
-      _lastActionType = 'ADD';
-      _voiceState = AiVoiceState.matched;
-
-      botReply = state.isHindi
-          ? '✓ ${matchedProduct.nameHi} ($qty ${matchedProduct.unit}) कार्ट में जोड़ा गया।'
-          : '✓ Added $qty ${matchedProduct.unit} of ${matchedProduct.nameEn} to your cart.';
-      _statusMessage = botReply;
-    } else if (intent == 'SHOW_CART') {
-      _lastActionType = 'SHOW_CART';
-      _voiceState = AiVoiceState.matched;
-      botReply = state.isHindi
-          ? 'आपका कार्ट खोला जा रहा है...'
-          : 'Opening your cart...';
-      _statusMessage = botReply;
-      Future.delayed(const Duration(milliseconds: 600), () {
-        if (mounted) widget.onTabChange(2);
-      });
-    } else if (intent == 'REMOVE_FROM_CART' && matchedProduct != null) {
-      state.decrementItem(matchedProduct.id);
-      _lastMatchedProduct = matchedProduct;
-      _lastActionType = 'REMOVE';
-      _voiceState = AiVoiceState.matched;
-      botReply = state.isHindi
-          ? '✓ ${matchedProduct.nameHi} कार्ट से हटा दिया गया।'
-          : '✓ Removed ${matchedProduct.nameEn} from your cart.';
-      _statusMessage = botReply;
-    } else if (intent == 'SEARCH_PRODUCT' && matchedProduct != null) {
-      _lastMatchedProduct = matchedProduct;
-      _lastActionType = 'SEARCH';
-      _voiceState = AiVoiceState.matched;
-      botReply = state.isHindi
-          ? 'उत्पाद मिला: ${matchedProduct.nameHi} (₹${matchedProduct.price.toStringAsFixed(0)}/${matchedProduct.unit})'
-          : 'Found product: ${matchedProduct.nameEn} (₹${matchedProduct.price.toStringAsFixed(0)}/${matchedProduct.unit})';
-      _statusMessage = botReply;
-    } else {
-      _voiceState = AiVoiceState.error;
-      botReply = state.isHindi
-          ? 'क्षमा करें, मैं समझ नहीं पाया। कृपया नीचे दिए गए सुझावों में से चुनें या स्पष्ट बोलें।'
-          : 'Could not recognize product. Please choose a suggestion below or try again.';
-      _statusMessage = botReply;
-    }
+    final isHi = state.isHindi;
 
     setState(() {
       _messages.add({
-        'isUser': false,
-        'text': botReply,
-        'product': matchedProduct,
+        'sender': 'user',
+        'text': cleanQuery,
+        'type': 'text',
+        'time': DateTime.now(),
+      });
+      _textController.clear();
+      _liveTranscript = '';
+      _voiceErrorHint = '';
+      _isProcessing = true;
+    });
+    _scrollToBottom();
+
+    final cartSnapshot = state.cartItems
+        .map((c) => {
+              'product_id': c.product.id,
+              'name': isHi ? c.product.nameHi : c.product.nameEn,
+              'quantity': c.quantity,
+              'price': c.product.price,
+            })
+        .toList();
+
+    final res = await state.apiClient.querySmartAssistant(
+      query: cleanQuery,
+      storeId: state.currentCartStoreId,
+      preferredLanguage: isHi ? 'hi' : 'en',
+      latitude: state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
+      longitude: state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
+      history: _buildHistoryPayload(),
+      cartItems: cartSnapshot,
+    );
+
+    if (!mounted) return;
+
+    if (!res.isSuccess || res.data == null) {
+      setState(() {
+        _isProcessing = false;
+        _messages.add({
+          'sender': 'assistant',
+          'text': res.errorMessage ??
+              (isHi
+                  ? 'अभी शॉपिंग सहायक से संपर्क नहीं हो पा रहा है। कृपया नेटवर्क जांचकर पुनः प्रयास करें।'
+                  : 'Unable to reach Smart Shopping Assistant right now. Please check your internet and try again.'),
+          'type': 'text',
+          'time': DateTime.now(),
+        });
+      });
+      _scrollToBottom();
+      return;
+    }
+
+    final data = res.data!;
+    final intent = (data['intent']?.toString() ?? 'GENERAL_HELP').toUpperCase();
+    final replyText = (data['reply']?.toString() ??
+            (isHi ? data['reply_hi']?.toString() : data['reply_en']?.toString()) ??
+            '')
+        .trim();
+    final rawItems = (data['items'] as List? ?? []).cast<Map<String, dynamic>>();
+    final candidates = (data['candidate_products'] as List? ?? []).cast<Map<String, dynamic>>();
+    final suggestions = (data['follow_up_suggestions'] as List? ?? []).map((e) => e.toString()).toList();
+    final matchedProdMap = data['matched_product'] as Map<String, dynamic>?;
+    final singleQty = (data['quantity'] as num?)?.toInt() ?? 1;
+
+    final List<Map<String, dynamic>> addedItemsSummary = [];
+    String displayMessage = replyText;
+    String cardType = 'text';
+
+    if (intent == 'ADD_TO_CART') {
+      final List<Map<String, dynamic>> itemsToProcess = rawItems.isNotEmpty
+          ? rawItems
+          : (matchedProdMap != null
+              ? [
+                  {'product': matchedProdMap, 'quantity': singleQty}
+                ]
+              : <Map<String, dynamic>>[]);
+
+      final List<String> skippedReasons = [];
+
+      for (final entry in itemsToProcess) {
+        final p = (entry['product'] as Map?)?.cast<String, dynamic>();
+        if (p == null) continue;
+        final pName = (isHi ? (p['name_hi'] ?? p['name_en']) : (p['name_en'] ?? 'Item')).toString();
+        final pStoreId = (p['store_id'] ?? '').toString().trim();
+        final stockQty = (p['stock_quantity'] as num?)?.toInt() ?? 0;
+        final inStock = p['in_stock'] != false && stockQty > 0;
+
+        if (pStoreId.isEmpty || !inStock) {
+          skippedReasons.add(
+            isHi ? '$pName अभी उपलब्ध नहीं है' : '$pName is currently out of stock',
+          );
+          continue;
+        }
+
+        final pStoreName = (p['store_name'] ?? 'Nearby Store').toString();
+        if (state.hasCartStoreConflict(pStoreId) && state.cartItems.isNotEmpty) {
+          final replace = await _confirmStoreReplaceIfNeeded(context, pStoreName, isHi);
+          if (!mounted) return;
+          if (!replace) {
+            skippedReasons.add(
+              isHi
+                  ? '$pName (${state.currentCartStoreName ?? "मौजूदा दुकान"} के कार्ट को सुरक्षित रखा गया)'
+                  : '$pName skipped (kept existing store cart)',
+            );
+            continue;
+          }
+          state.clearCart();
+        }
+
+        final reqQty = ((entry['quantity'] as num?)?.toInt() ?? 1).clamp(1, stockQty);
+        final prod = GBProduct(
+          id: p['id'].toString(),
+          storeId: pStoreId,
+          nameEn: p['name_en']?.toString() ?? 'Item',
+          nameHi: p['name_hi']?.toString() ?? (p['name_en']?.toString() ?? 'सामान'),
+          category: 'Grocery',
+          unit: p['unit']?.toString() ?? '1 unit',
+          price: (p['price'] as num?)?.toDouble() ?? 0.0,
+          mrp: (p['mrp'] as num?)?.toDouble() ?? ((p['price'] as num?)?.toDouble() ?? 0.0),
+          imageUrl: p['image_url']?.toString() ?? '',
+          inStock: true,
+          stockQuantity: stockQty,
+        );
+
+        final int beforeQty = state.getItemQuantity(prod.id);
+        for (int i = 0; i < reqQty; i++) {
+          if (!state.addToCart(prod, pStoreName)) break;
+        }
+        final int afterQty = state.getItemQuantity(prod.id);
+        final int actualAdded = afterQty - beforeQty;
+
+        if (actualAdded > 0 && state.currentCartStoreId == pStoreId) {
+          addedItemsSummary.add({
+            'name': isHi ? prod.nameHi : prod.nameEn,
+            'qty': actualAdded,
+            'total_in_cart': afterQty,
+            'unit': prod.unit,
+            'price': prod.price,
+            'store_name': pStoreName,
+          });
+          if (actualAdded < reqQty) {
+            skippedReasons.add(
+              isHi
+                  ? '$pName की केवल $stockQty इकाई स्टॉक में है (कुल कार्ट: $afterQty)'
+                  : '$pName capped at available stock ($afterQty in cart)',
+            );
+          }
+        } else {
+          skippedReasons.add(
+            isHi
+                ? '$pName कार्ट में नहीं जोड़ा जा सका (स्टॉक सीमा या स्टोर मेल नहीं)'
+                : 'Could not add $pName (stock limit reached)',
+          );
+        }
+      }
+
+      if (addedItemsSummary.isNotEmpty) {
+        cardType = 'added_items';
+        final verifiedList = addedItemsSummary
+            .map((a) => '${a['qty']} x ${a['name']} (${a['unit']})')
+            .join(', ');
+        displayMessage = isHi
+            ? 'कार्ट में जोड़ा गया: $verifiedList'
+            : 'Added to cart: $verifiedList';
+        if (skippedReasons.isNotEmpty) {
+          displayMessage = '$displayMessage\n${skippedReasons.join('. ')}';
+        }
+      } else {
+        cardType = 'text';
+        displayMessage = skippedReasons.isNotEmpty
+            ? skippedReasons.join('. ')
+            : (isHi
+                ? 'कोई भी सामान कार्ट में नहीं जोड़ा जा सका। कृपया उपलब्ध सामान चुनें।'
+                : 'No items were added to your cart. Please choose an available item.');
+      }
+    } else if (intent == 'REMOVE_FROM_CART' && matchedProdMap != null) {
+      final targetId = matchedProdMap['id']?.toString() ?? '';
+      final targetName = (matchedProdMap['name_en'] ?? '').toString().toLowerCase();
+      final matchInCart = state.cartItems.cast<GBCartItem?>().firstWhere(
+            (c) =>
+                c?.product.id == targetId ||
+                (targetName.isNotEmpty && (c?.product.nameEn.toLowerCase().contains(targetName) ?? false)),
+            orElse: () => null,
+          );
+      if (matchInCart != null) {
+        final count = matchInCart.quantity;
+        for (int i = 0; i < count; i++) {
+          state.decrementItem(matchInCart.product.id);
+        }
+      }
+    } else if (intent == 'CLEAR_CART') {
+      state.clearCart();
+    } else if (intent == 'SHOW_CART') {
+      cardType = 'cart_summary';
+    } else if ((intent == 'NEEDS_CLARIFICATION' || intent == 'SEARCH') && candidates.isNotEmpty) {
+      cardType = 'candidates';
+    } else if (intent == 'REDIRECT_SUPPORT') {
+      cardType = 'redirect_support';
+    }
+
+    setState(() {
+      _isProcessing = false;
+      if (suggestions.isNotEmpty) _followUpChips = suggestions;
+      _messages.add({
+        'sender': 'assistant',
+        'text': displayMessage,
+        'type': cardType,
+        'intent': intent,
+        if (addedItemsSummary.isNotEmpty) 'added_items': addedItemsSummary,
+        if (candidates.isNotEmpty) 'candidates': candidates,
+        'time': DateTime.now(),
       });
     });
     _scrollToBottom();
   }
 
-  Future<void> _startVoiceRecognition() async {
+  Future<void> _toggleVoiceRecognition() async {
+    if (_isListening) {
+      await _stopVoiceRecognition();
+      return;
+    }
+
     final state = AppStateProvider.of(context);
-    final voice = VoiceService.instance;
+    final isHi = state.isHindi;
+    _voiceSubmittedForSession = false;
 
     setState(() {
-      _voiceState = AiVoiceState.processing;
+      _isListening = true;
       _liveTranscript = '';
-      _statusMessage = state.isHindi ? 'माइक्रोफ़ोन प्रारंभ हो रहा है...' : 'Initializing microphone...';
+      _voiceErrorHint = '';
     });
+    _startPulse();
 
-    try {
-      final available = await voice.initialize();
-      if (!available) {
-        if (mounted) {
-          setState(() {
-            _voiceState = AiVoiceState.error;
-            _statusMessage = state.isHindi
-                ? 'माइक्रोफ़ोन की अनुमति आवश्यक है या वेब स्पीच समर्थित नहीं है। कृपया नीचे लिखकर पूछें।'
-                : 'Microphone permission required or Web Speech API not supported. Please type your query.';
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_statusMessage),
-              backgroundColor: GBColors.warning,
-            ),
-          );
-        }
-        return;
-      }
-
-      if (mounted) {
+    final started = await VoiceService.instance.startListening(
+      localeId: _selectedLocaleId,
+      listenMode: stt.ListenMode.dictation,
+      listenFor: const Duration(seconds: 25),
+      pauseFor: const Duration(seconds: 3),
+      onResult: (text, isFinal) {
+        if (!mounted) return;
+        final clean = text.trim();
         setState(() {
-          _voiceState = AiVoiceState.listening;
-          _statusMessage = state.isHindi ? 'सुन रहे हैं... बोलिए' : 'Listening... speak now';
-        });
-      }
-
-      await voice.startListening(
-        localeId: state.isHindi ? 'hi_IN' : 'en_IN',
-        onResult: (text, isFinal) {
-          if (mounted) {
-            setState(() {
-              _liveTranscript = text;
-              _statusMessage = '"$text"';
-            });
-            if (isFinal && text.trim().isNotEmpty) {
-              voice.stopListening();
-              _handleUserMessage(text.trim());
-            }
+          if (clean.isNotEmpty) {
+            _liveTranscript = clean;
+            _textController.text = clean;
+            _textController.selection = TextSelection.collapsed(offset: clean.length);
           }
-        },
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _voiceState = AiVoiceState.error;
-          _statusMessage = 'Speech error: $e';
         });
-      }
-    }
-  }
-
-  void _stopVoiceRecognition() {
-    VoiceService.instance.stopListening();
-    if (_voiceState == AiVoiceState.listening) {
-      if (_liveTranscript.trim().isNotEmpty) {
-        _handleUserMessage(_liveTranscript.trim());
-      } else {
-        setState(() {
-          _voiceState = AiVoiceState.idle;
-          _statusMessage = '';
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final state = AppStateProvider.of(context);
-    final loc = GBLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final suggestions = _getSuggestions(state.isHindi);
-
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          widget.onTabChange(0); // Return to Home tab
+        if (isFinal) {
+          _stopPulse();
+          setState(() => _isListening = false);
+          if (clean.isNotEmpty && !_voiceSubmittedForSession) {
+            _voiceSubmittedForSession = true;
+            _handleUserMessage(clean);
+          }
         }
       },
-      child: Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back),
-            tooltip: loc.isHindi ? 'होम पर वापस जाएं' : 'Back to Home',
-            onPressed: () => widget.onTabChange(0),
-          ),
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: GBColors.primary,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(Icons.auto_awesome, color: Colors.white, size: 18),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      loc.tr('ai_assistant_title'),
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                    ),
-                    Text(
-                      loc.isHindi ? 'आवाज से स्मार्ट खरीदारी' : 'Voice Shopping & Ordering',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.delete_sweep_outlined),
-              tooltip: loc.isHindi ? 'चैट साफ़ करें' : 'Clear Chat',
-              onPressed: () {
-                setState(() {
-                  _messages.clear();
-                  _voiceState = AiVoiceState.idle;
-                  _statusMessage = '';
-                  _liveTranscript = '';
-                  _lastMatchedProduct = null;
-                  _messages.add({
-                    'isUser': false,
-                    'text': loc.tr('ai_welcome_msg'),
-                    'product': null,
-                  });
-                });
-              },
-            ),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            children: [
-              // Visibly Centered Prominent Pulsing Microphone Section
-              _buildCenteredMicrophoneHero(loc, isDark),
-
-              // Conversation Chat Stream
-              Expanded(
-                child: ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  itemCount: _messages.length,
-                  itemBuilder: (context, index) {
-                    final msg = _messages[index];
-                    final isUser = msg['isUser'] as bool;
-                    final prod = msg['product'] as GBProduct?;
-
-                    return Align(
-                      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.82,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isUser
-                              ? GBColors.primary
-                              : (isDark ? GBColors.cardDark : Colors.white),
-                          borderRadius: BorderRadius.only(
-                            topLeft: const Radius.circular(16),
-                            topRight: const Radius.circular(16),
-                            bottomLeft: Radius.circular(isUser ? 16 : 4),
-                            bottomRight: Radius.circular(isUser ? 4 : 16),
-                          ),
-                          border: isUser
-                              ? null
-                              : Border.all(
-                                  color: isDark ? GBColors.borderDark : GBColors.borderLight,
-                                ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(isDark ? 0.2 : 0.06),
-                              blurRadius: 4,
-                              offset: const Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              msg['text'] as String,
-                              style: TextStyle(
-                                color: isUser
-                                    ? Colors.white
-                                    : (isDark ? GBColors.textPrimaryDark : GBColors.textPrimaryLight),
-                                fontSize: 13.5,
-                                height: 1.4,
-                              ),
-                            ),
-                            // Show product action card if available
-                            if (prod != null) ...[
-                              const SizedBox(height: 8),
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: isDark ? GBColors.surfaceDark : Colors.grey.shade50,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: Colors.grey.shade300),
-                                ),
-                                child: Row(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: Image.network(
-                                        prod.imageUrl,
-                                        width: 44,
-                                        height: 44,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => const Icon(Icons.shopping_bag, size: 28),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            state.isHindi ? prod.nameHi : prod.nameEn,
-                                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                                          ),
-                                          Text(
-                                            '₹${prod.price.toStringAsFixed(0)} / ${prod.unit}',
-                                            style: const TextStyle(fontSize: 11, color: GBColors.primary, fontWeight: FontWeight.bold),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.add_shopping_cart, size: 20, color: GBColors.primary),
-                                      onPressed: () {
-                                        state.addToCart(prod, state.currentCartStoreName ?? 'माँ शारदा किराना स्टोर');
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(
-                                            content: Text('Added ${prod.nameEn} to Cart'),
-                                            duration: const Duration(seconds: 1),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-
-              // Horizontal Voice Action Suggestions
-              Container(
-                height: 42,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  itemCount: suggestions.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 6),
-                  itemBuilder: (context, idx) {
-                    final phrase = suggestions[idx];
-                    return ActionChip(
-                      avatar: const Icon(Icons.mic, size: 14, color: GBColors.primary),
-                      label: Text(
-                        phrase,
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                      ),
-                      backgroundColor: isDark ? GBColors.cardDark : Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(
-                          color: isDark ? GBColors.borderDark : GBColors.borderLight,
-                        ),
-                      ),
-                      onPressed: () => _handleUserMessage(phrase),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 6),
-
-              // Bottom Text Input Bar
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isDark ? GBColors.surfaceDark : Colors.white,
-                  border: Border(
-                    top: BorderSide(
-                      color: isDark ? GBColors.borderDark : GBColors.borderLight,
-                    ),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        decoration: BoxDecoration(
-                          color: isDark ? GBColors.cardDark : GBColors.surfaceLight,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(
-                            color: isDark ? GBColors.borderDark : GBColors.borderLight,
-                          ),
-                        ),
-                        child: TextField(
-                          controller: _textController,
-                          onSubmitted: _handleUserMessage,
-                          decoration: InputDecoration(
-                            hintText: loc.isHindi
-                                ? 'यहाँ टाइप करें (उदा. "2 किलो आटा")...'
-                                : 'Type query (e.g. "Add 2 kg atta")...',
-                            hintStyle: TextStyle(
-                              fontSize: 12.5,
-                              color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-                            ),
-                            border: InputBorder.none,
-                            contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      icon: const Icon(Icons.send_rounded, color: GBColors.primary),
-                      onPressed: () => _handleUserMessage(_textController.text),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      onStatus: (status) {
+        if (!mounted) return;
+        if (status == 'done' || status == 'notListening') {
+          _stopPulse();
+          setState(() => _isListening = false);
+        }
+      },
+      onError: (err) {
+        if (!mounted) return;
+        _stopPulse();
+        final lower = err.toLowerCase();
+        final msg = (lower.contains('permission') || lower.contains('audio'))
+            ? (isHi
+                ? 'माइक्रोफ़ोन अनुमति अस्वीकृत है। फ़ोन सेटिंग्स में माइक अनुमति चालू करें या नीचे टाइप करें।'
+                : 'Microphone permission denied. Please enable Microphone permission in Android Settings or type below.')
+            : (isHi
+                ? 'आवाज़ स्पष्ट नहीं मिली ($err)। कृपया दोबारा बोलें या नीचे लिखें।'
+                : 'Voice recognition unavailable ($err). Tap mic to try again or type below.');
+        setState(() {
+          _isListening = false;
+          _voiceErrorHint = msg;
+        });
+      },
     );
+
+    if (!started && mounted) {
+      _stopPulse();
+      setState(() {
+        _isListening = false;
+        _voiceErrorHint = isHi
+            ? 'इस डिवाइस पर स्पीच सेवा उपलब्ध नहीं है या माइक अनुमति बंद है।'
+            : 'Speech recognition unavailable or microphone permission denied on this device.';
+      });
+    }
   }
 
-  // Centered Pulsing Microphone Hero Card
-  Widget _buildCenteredMicrophoneHero(GBLocalizations loc, bool isDark) {
-    final state = AppStateProvider.of(context);
-    final isListening = _voiceState == AiVoiceState.listening;
+  Future<void> _stopVoiceRecognition() async {
+    _stopPulse();
+    final captured = await VoiceService.instance.stopListening();
+    if (!mounted) return;
+    setState(() {
+      _isListening = false;
+    });
+    final candidate = _textController.text.trim().isNotEmpty
+        ? _textController.text.trim()
+        : (_liveTranscript.trim().isNotEmpty ? _liveTranscript.trim() : captured);
+    if (candidate.isNotEmpty && !_voiceSubmittedForSession) {
+      _voiceSubmittedForSession = true;
+      await _handleUserMessage(candidate);
+    }
+  }
+
+  Widget _buildCenteredMicHero(bool isHi, bool isDark) {
+    final String statusLabel;
+    if (_isProcessing) {
+      statusLabel = isHi ? 'उत्पाद खोजे जा रहे हैं...' : 'Finding items...';
+    } else if (_isListening) {
+      statusLabel = isHi ? 'सुन रहे हैं... अभी बोलिए (रोकने के लिए टैप करें)' : 'Listening... Speak now (Tap to Stop)';
+    } else {
+      statusLabel = isHi ? 'बोलने के लिए माइक टैप करें' : 'Tap to Speak';
+    }
 
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
       decoration: BoxDecoration(
         color: isDark ? GBColors.cardDark : Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isListening ? GBColors.primary : (isDark ? GBColors.borderDark : GBColors.borderLight),
-          width: isListening ? 2 : 1,
+        border: Border(
+          bottom: BorderSide(color: isDark ? GBColors.borderDark : GBColors.borderLight),
         ),
         boxShadow: [
           BoxShadow(
-            color: isListening
-                ? GBColors.primary.withOpacity(0.18)
-                : Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-            blurRadius: isListening ? 14 : 6,
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 8,
             offset: const Offset(0, 2),
           ),
         ],
@@ -754,109 +547,444 @@ class _AiAssistantTabState extends State<AiAssistantTab> with SingleTickerProvid
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Centered Animated Microphone Button
-          GestureDetector(
-            onTap: isListening ? _stopVoiceRecognition : _startVoiceRecognition,
-            child: AnimatedBuilder(
-              animation: _pulseAnimation,
-              builder: (context, child) {
-                final scale = isListening ? _pulseAnimation.value : 1.0;
-                return Transform.scale(
-                  scale: scale,
-                  child: Container(
-                    width: 76,
-                    height: 76,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: isListening
-                            ? [GBColors.primary, const Color(0xFF1B8A44)]
-                            : [GBColors.primary.withOpacity(0.15), GBColors.primary.withOpacity(0.08)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      border: Border.all(
-                        color: GBColors.primary,
-                        width: isListening ? 3 : 2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: GBColors.primary.withOpacity(isListening ? 0.4 : 0.1),
-                          blurRadius: isListening ? 18 : 6,
-                          spreadRadius: isListening ? 3 : 0,
+          Center(
+            child: GestureDetector(
+              onTap: _isProcessing ? null : _toggleVoiceRecognition,
+              child: AnimatedBuilder(
+                animation: _pulseController,
+                builder: (context, child) {
+                  final scale = _isListening ? 1.0 + (_pulseController.value * 0.16) : 1.0;
+                  final ringAlpha = _isListening ? (0.32 - (_pulseController.value * 0.16)) : 0.0;
+                  return SizedBox(
+                    width: 108,
+                    height: 108,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        if (_isListening)
+                          Transform.scale(
+                            scale: scale,
+                            child: Container(
+                              width: 96,
+                              height: 96,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: GBColors.error.withValues(alpha: ringAlpha),
+                              ),
+                            ),
+                          ),
+                        Container(
+                          width: 82,
+                          height: 82,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: _isListening ? GBColors.error : GBColors.primary,
+                            boxShadow: [
+                              BoxShadow(
+                                color: (_isListening ? GBColors.error : GBColors.primary).withValues(alpha: 0.3),
+                                blurRadius: 14,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            _isListening ? Icons.stop_rounded : Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 40,
+                          ),
                         ),
                       ],
                     ),
-                    child: Center(
-                      child: Icon(
-                        isListening ? Icons.mic : Icons.mic_none,
-                        size: 38,
-                        color: isListening ? Colors.white : GBColors.primary,
-                      ),
-                    ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
-          const SizedBox(height: 10),
-
-          // Voice Status Label
+          const SizedBox(height: 6),
           Text(
-            isListening
-                ? (state.isHindi ? 'सुन रहे हैं... बोलिए' : 'Listening... Speak now')
-                : (state.isHindi ? 'माइक दबाकर आवाज से ऑर्डर करें' : 'Tap Microphone to Voice Order'),
+            statusLabel,
+            textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w800,
-              color: isListening ? GBColors.primary : null,
+              color: _isListening ? GBColors.error : GBColors.primary,
             ),
           ),
-
-          if (_statusMessage.isNotEmpty && !isListening) ...[
-            const SizedBox(height: 4),
-            Text(
-              _statusMessage,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: _voiceState == AiVoiceState.error ? GBColors.error : GBColors.primary,
+          if (_liveTranscript.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: GBColors.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: GBColors.primary.withValues(alpha: 0.25)),
+              ),
+              child: Text(
+                '"$_liveTranscript"',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
               ),
             ),
           ],
-
-          if (_lastMatchedProduct != null && _lastActionType == 'ADD') ...[
+          if (_voiceErrorHint.isNotEmpty) ...[
             const SizedBox(height: 8),
-            InkWell(
-              onTap: () => widget.onTabChange(2), // Jump to cart
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: GBColors.warning.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _voiceErrorHint,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11.5, color: Colors.orange.shade900, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          // Product Search Input + Send Button immediately below Tap-to-Speak Microphone
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _textController,
+                  onSubmitted: _handleUserMessage,
+                  decoration: InputDecoration(
+                    hintText: isHi
+                        ? 'लिखें (जैसे "2 kilo chawal aur 1 litre tel")...'
+                        : 'Type items (e.g. "1L milk and 2 biscuits")...',
+                    hintStyle: const TextStyle(fontSize: 12.5),
+                    prefixIcon: const Icon(Icons.search, size: 19),
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              CircleAvatar(
+                backgroundColor: GBColors.primary,
+                child: IconButton(
+                  icon: const Icon(Icons.send_rounded, color: Colors.white, size: 19),
+                  onPressed: () => _handleUserMessage(_textController.text),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAssistantBubble(Map<String, dynamic> msg, CustomerAppState state, bool isDark, bool isHi) {
+    final type = msg['type']?.toString() ?? 'text';
+    final addedList = (msg['added_items'] as List? ?? []).cast<Map<String, dynamic>>();
+    final candidates = (msg['candidates'] as List? ?? []).cast<Map<String, dynamic>>();
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? GBColors.cardDark : Colors.white,
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(16),
+          topRight: Radius.circular(16),
+          bottomRight: Radius.circular(16),
+          bottomLeft: Radius.circular(4),
+        ),
+        border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            msg['text']?.toString() ?? '',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.38),
+          ),
+          if (type == 'added_items' && addedList.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: GBColors.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: GBColors.primary.withValues(alpha: 0.3)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final added in addedList)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.check_circle, color: GBColors.primary, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${added['name']} (${added['qty']} x ${added['unit']}) • ₹${added['price']}',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: GBColors.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                      ),
+                      onPressed: () => widget.onTabChange(2),
+                      child: Text(isHi ? 'कार्ट खोलें' : 'Go to Cart', style: const TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (type == 'candidates' && candidates.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (final c in candidates)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(
-                  color: GBColors.primary.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: GBColors.primary),
+                  color: isDark ? GBColors.surfaceDark : GBColors.surfaceLight,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
                 ),
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.shopping_cart_checkout, size: 16, color: GBColors.primary),
-                    const SizedBox(width: 6),
-                    Text(
-                      loc.isHindi
-                          ? 'कार्ट देखें (${state.cartCount} सामान)'
-                          : 'View Cart (${state.cartCount} items)',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: GBColors.primary,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isHi ? (c['name_hi'] ?? c['name_en']).toString() : (c['name_en'] ?? '').toString(),
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                          ),
+                          Text(
+                            '${c['unit'] ?? ''} • ₹${c['price'] ?? 0}${c['store_name'] != null ? ' • ${c['store_name']}' : ''}',
+                            style: const TextStyle(fontSize: 11, color: GBColors.textSecondaryLight),
+                          ),
+                        ],
                       ),
+                    ),
+                    TextButton(
+                      onPressed: () => _addSingleProductMap(c, 1, isHi),
+                      child: Text(isHi ? '+ जोड़ें' : '+ Add'),
                     ),
                   ],
                 ),
               ),
+          ],
+          if (type == 'cart_summary') ...[
+            const SizedBox(height: 10),
+            if (state.cartItems.isEmpty)
+              Text(isHi ? 'कार्ट अभी खाली है।' : 'Cart is currently empty.', style: const TextStyle(fontSize: 12))
+            else ...[
+              ...state.cartItems.map(
+                (it) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(child: Text('${it.quantity}x ${isHi ? it.product.nameHi : it.product.nameEn}', style: const TextStyle(fontSize: 12.5))),
+                      Text('₹${(it.product.price * it.quantity).toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(isHi ? 'कुल राशि:' : 'Cart Total:', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                  Text('₹${state.cartTotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: GBColors.primary)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+                  onPressed: () => widget.onTabChange(2),
+                  child: Text(isHi ? 'कार्ट व चेकआउट खोलें' : 'Go to Cart & Checkout'),
+                ),
+              ),
+            ],
+          ],
+          if (type == 'redirect_support') ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SupportChatScreen()),
+                );
+              },
+              icon: const Icon(Icons.support_agent_outlined, size: 17),
+              label: Text(isHi ? 'सपोर्ट चैट खोलें' : 'Open Support Chat'),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = GBLocalizations.of(context);
+    final state = AppStateProvider.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isHi = state.isHindi;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(loc.tr('ai_assistant_title'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        actions: [
+          if (state.cartCount > 0)
+            TextButton.icon(
+              onPressed: () => widget.onTabChange(2),
+              icon: const Icon(Icons.shopping_cart_outlined, size: 17),
+              label: Text(
+                '${state.cartCount} • ₹${state.cartSubtotal.toStringAsFixed(0)}',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+              ),
+            ),
+          PopupMenuButton<String>(
+            initialValue: _selectedLocaleId,
+            icon: const Icon(Icons.translate),
+            tooltip: isHi ? 'आवाज़ भाषा चुनें' : 'Voice Language',
+            onSelected: (val) => setState(() => _selectedLocaleId = val),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'hi_IN', child: Text('हिंदी / Hinglish (hi-IN)')),
+              PopupMenuItem(value: 'en_IN', child: Text('English / Hinglish (en-IN)')),
+            ],
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Upper-Central Voice Microphone Hero + Product Search Input & Send immediately below
+          _buildCenteredMicHero(isHi, isDark),
+
+          // Quick Shopping Suggestions
+          if (_followUpChips.isNotEmpty)
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              color: isDark ? GBColors.surfaceDark : Colors.white,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _followUpChips.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, i) => ActionChip(
+                  label: Text(_followUpChips[i], style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                  onPressed: () => _handleUserMessage(_followUpChips[i]),
+                ),
+              ),
+            ),
+
+          // Conversation & Verified Results Area
+          Expanded(
+            child: _messages.isEmpty && !_isProcessing
+                ? SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: GBColors.primary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: GBColors.primary.withValues(alpha: 0.22)),
+                          ),
+                          child: Column(
+                            children: [
+                              const Icon(Icons.shopping_bag_outlined, color: GBColors.primary, size: 28),
+                              const SizedBox(height: 8),
+                              Text(
+                                isHi
+                                    ? 'बोलकर या लिखकर किराना सामान कार्ट में जोड़ें'
+                                    : 'Speak or Type to Add Items to Cart',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                isHi
+                                    ? 'उदाहरण: "1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो" या "2 किलो आटा"'
+                                    : 'Try: "Add 1 litre milk and 2 biscuits" or "5 kg atta"',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.all(16),
+                    itemCount: _messages.length + (_isProcessing ? 1 : 0),
+                    itemBuilder: (_, idx) {
+                      if (_isProcessing && idx == _messages.length) {
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: isDark ? GBColors.cardDark : Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            children: [
+                              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                              const SizedBox(width: 10),
+                              Text(isHi ? 'सामान खोजा जा रहा है...' : 'Searching stores & updating cart...'),
+                            ],
+                          ),
+                        );
+                      }
+
+                      final msg = _messages[idx];
+                      final isUser = msg['sender'] == 'user';
+                      if (!isUser) {
+                        return _buildAssistantBubble(msg, state, isDark, isHi);
+                      }
+
+                      return Align(
+                        alignment: Alignment.centerRight,
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: const BoxDecoration(
+                            color: GBColors.primary,
+                            borderRadius: BorderRadius.only(
+                              topLeft: Radius.circular(16),
+                              topRight: Radius.circular(16),
+                              bottomLeft: Radius.circular(16),
+                              bottomRight: Radius.circular(4),
+                            ),
+                          ),
+                          child: Text(
+                            msg['text']?.toString() ?? '',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
         ],
       ),
     );

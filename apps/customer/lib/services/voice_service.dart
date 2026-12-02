@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 class VoiceService {
@@ -7,47 +9,192 @@ class VoiceService {
 
   final stt.SpeechToText _speech = stt.SpeechToText();
   bool _isInitialized = false;
+  bool _isStarting = false;
+  int _activeSessionId = 0;
+  String _latestTranscript = '';
+  bool _finalDelivered = false;
+  String? _lastError;
 
-  bool get isAvailable => _isInitialized;
+  void Function(String text, bool isFinal)? _activeOnResult;
+  void Function(String status)? _activeOnStatus;
+  void Function(String error)? _activeOnError;
+
   bool get isListening => _speech.isListening;
+  bool get isInitialized => _isInitialized;
+  String get lastTranscript => _latestTranscript;
+  String? get lastError => _lastError;
 
   Future<bool> initialize() async {
     if (_isInitialized) return true;
     try {
       _isInitialized = await _speech.initialize(
-        onStatus: (status) => debugPrint('Speech status: $status'),
-        onError: (errorNotification) => debugPrint('Speech error: $errorNotification'),
+        onStatus: _handleStatus,
+        onError: _handleError,
       );
+      if (!_isInitialized) {
+        _lastError = 'speech_unavailable';
+      }
       return _isInitialized;
     } catch (e) {
-      debugPrint('Speech initialize exception: $e');
+      _lastError = e.toString();
       _isInitialized = false;
       return false;
     }
   }
 
-  Future<void> startListening({
-    required Function(String recognizedText, bool isFinal) onResult,
-    String? localeId,
-  }) async {
-    final available = await initialize();
-    if (!available) return;
-
-    await _speech.listen(
-      onResult: (result) {
-        onResult(result.recognizedWords, result.finalResult);
-      },
-      localeId: localeId ?? 'hi_IN',
-      listenFor: const Duration(seconds: 15),
-      pauseFor: const Duration(seconds: 3),
-      cancelOnError: true,
-      listenMode: stt.ListenMode.confirmation,
-    );
+  Future<String?> _resolveLocaleId(String preferredLocale) async {
+    try {
+      final locales = await _speech.locales();
+      if (locales.isEmpty) return preferredLocale;
+      final normalizedPref = preferredLocale.toLowerCase().replaceAll('-', '_');
+      for (final loc in locales) {
+        if (loc.localeId.toLowerCase().replaceAll('-', '_') == normalizedPref) {
+          return loc.localeId;
+        }
+      }
+      final langPrefix = normalizedPref.split('_').first;
+      for (final loc in locales) {
+        if (loc.localeId.toLowerCase().startsWith(langPrefix)) {
+          return loc.localeId;
+        }
+      }
+      final system = await _speech.systemLocale();
+      return system?.localeId ?? preferredLocale;
+    } catch (_) {
+      return preferredLocale;
+    }
   }
 
-  Future<void> stopListening() async {
-    if (_speech.isListening) {
-      await _speech.stop();
+  void _handleStatus(String status) {
+    _activeOnStatus?.call(status);
+    if ((status == 'done' || status == 'notListening') && !_finalDelivered) {
+      final trimmed = _latestTranscript.trim();
+      if (trimmed.isNotEmpty) {
+        _finalDelivered = true;
+        _activeOnResult?.call(trimmed, true);
+      }
     }
+  }
+
+  void _handleError(SpeechRecognitionError error) {
+    _lastError = error.errorMsg;
+    _activeOnError?.call(error.errorMsg);
+    if (!_finalDelivered && _latestTranscript.trim().isNotEmpty) {
+      _finalDelivered = true;
+      _activeOnResult?.call(_latestTranscript.trim(), true);
+    }
+  }
+
+  Future<bool> startListening({
+    required Function(String text, bool isFinal) onResult,
+    String localeId = 'hi_IN',
+    void Function(String status)? onStatus,
+    void Function(String error)? onError,
+    stt.ListenMode listenMode = stt.ListenMode.dictation,
+    Duration listenFor = const Duration(seconds: 25),
+    Duration pauseFor = const Duration(seconds: 3),
+  }) async {
+    if (_isStarting) return false;
+    _isStarting = true;
+    try {
+      _activeSessionId += 1;
+      final sessionId = _activeSessionId;
+
+      _activeOnResult = null;
+      _activeOnStatus = null;
+      _activeOnError = null;
+      _latestTranscript = '';
+      _finalDelivered = false;
+      _lastError = null;
+
+      if (_speech.isListening) {
+        try {
+          await _speech.stop();
+          await Future.delayed(const Duration(milliseconds: 120));
+        } catch (_) {}
+      }
+
+      if (sessionId != _activeSessionId) return false;
+
+      final available = await initialize();
+      if (!available) {
+        onError?.call(_lastError ?? 'microphone_permission_or_speech_unavailable');
+        return false;
+      }
+
+      if (sessionId != _activeSessionId) return false;
+
+      _activeOnResult = onResult;
+      _activeOnStatus = onStatus;
+      _activeOnError = onError;
+
+      final resolvedLocale = await _resolveLocaleId(localeId);
+      if (sessionId != _activeSessionId) return false;
+
+      await _speech.listen(
+        onResult: (SpeechRecognitionResult result) {
+          if (sessionId != _activeSessionId) return;
+          final recognized = result.recognizedWords.trim();
+          if (recognized.isNotEmpty) {
+            _latestTranscript = recognized;
+          }
+          if (result.finalResult) {
+            _finalDelivered = true;
+          }
+          _activeOnResult?.call(
+            recognized.isNotEmpty ? recognized : _latestTranscript,
+            result.finalResult,
+          );
+        },
+        listenOptions: stt.SpeechListenOptions(
+          listenMode: listenMode,
+          partialResults: true,
+          cancelOnError: false,
+          localeId: resolvedLocale,
+          listenFor: listenFor,
+          pauseFor: pauseFor,
+        ),
+      );
+      return true;
+    } catch (e) {
+      debugPrint('VoiceService startListening error: $e');
+      _lastError = e.toString();
+      onError?.call(e.toString());
+      return false;
+    } finally {
+      _isStarting = false;
+    }
+  }
+
+  Future<String> stopListening() async {
+    _activeSessionId += 1;
+    final captured = _latestTranscript.trim();
+    try {
+      if (_speech.isListening) {
+        await _speech.stop();
+      }
+    } catch (_) {}
+    if (!_finalDelivered && captured.isNotEmpty) {
+      _finalDelivered = true;
+      _activeOnResult?.call(captured, true);
+    }
+    _activeOnResult = null;
+    _activeOnStatus = null;
+    _activeOnError = null;
+    return captured;
+  }
+
+  Future<void> cancelListening() async {
+    _activeSessionId += 1;
+    _activeOnResult = null;
+    _activeOnStatus = null;
+    _activeOnError = null;
+    _latestTranscript = '';
+    _finalDelivered = true;
+    try {
+      if (_speech.isListening) {
+        await _speech.cancel();
+      }
+    } catch (_) {}
   }
 }

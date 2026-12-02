@@ -7,3 +7,4 @@ export 'src/buttons.dart';
 export 'src/cards.dart';
 export 'src/states.dart';
 export 'src/notifications.dart';
+export 'src/product_image.dart';

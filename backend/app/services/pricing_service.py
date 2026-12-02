@@ -10,7 +10,7 @@ VENDOR_PROCESSING_GST_PCT = Decimal("0.18")
 def _round_inr(amount: Decimal) -> float:
     return float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
-# 5-tier delivery pricing matrix (up to 9.0 km) with exact 80% Runner / 20% Platform split
+# 4-tier delivery pricing matrix (up to 8.0 km) with exact 80% Runner / 20% Platform split
 # Rates in INR Rupees and deterministic Integer-Paise
 DEFAULT_PRICING_TIERS = [
     {
@@ -53,30 +53,24 @@ DEFAULT_PRICING_TIERS = [
         "platform_share": 7.0,
         "platform_share_paise": 700,
     },
-    {
-        "min_km": 8.0,
-        "max_km": 9.0,
-        "customer_fee": 40.0,
-        "customer_fee_paise": 4000,
-        "runner_payout": 32.0,
-        "runner_payout_paise": 3200,
-        "platform_share": 8.0,
-        "platform_share_paise": 800,
-    },
 ]
 
 # Configurable in-memory active pricing policy (can be updated via Admin API)
 ACTIVE_PRICING_POLICY = {
-    "version": "v3_rural_9km_5tier",
+    "version": "v4_rural_8km_4tier",
     "platform_fee": 3.0,
     "platform_fee_paise": 300,
-    "max_geofence_km": 9.0,
+    "max_geofence_km": 8.0,
     "tiers": DEFAULT_PRICING_TIERS
 }
 
 def is_distance_deliverable(distance_km: float) -> bool:
-    """Checks whether the distance is strictly within the 9.0 km geofence limit."""
-    return distance_km <= ACTIVE_PRICING_POLICY["max_geofence_km"]
+    """Checks whether the distance is strictly within the 8.0 km geofence limit."""
+    effective_max = min(
+        float(ACTIVE_PRICING_POLICY.get("max_geofence_km", settings.MAX_DELIVERY_RADIUS_KM)),
+        float(settings.MAX_DELIVERY_RADIUS_KM),
+    )
+    return distance_km <= effective_max
 
 def get_tier_for_distance(distance_km: float) -> Dict[str, Any]:
     """Find the applicable pricing tier for a given distance in km."""

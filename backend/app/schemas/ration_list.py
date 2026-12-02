@@ -80,6 +80,7 @@ class RationValidateCartItem(BaseModel):
     current_price: float = 0.0
     stock_status: str = "IN_STOCK"
     price_changed: bool = False
+    image_url: Optional[str] = None
 
 class RationValidateCartResponse(BaseModel):
     list_id: str

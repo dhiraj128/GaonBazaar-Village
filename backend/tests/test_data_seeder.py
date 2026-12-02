@@ -97,7 +97,7 @@ async def seed_test_database():
             session.add(u_v2)
             await session.flush()
             
-            # Store 2: Featured 2 (Tubanaghara / Benaghara)
+            # Store 2: Featured 2 (Benaghara)
             st2 = Store(
                 id="str_02",
                 owner_id=u_v2.id,
@@ -106,7 +106,7 @@ async def seed_test_database():
                 category="Dairy & Grocery",
                 latitude=26.2080,
                 longitude=85.3370,
-                village="Tubanaghara / Benaghara",
+                village="Benaghara",
                 landmark="Near Middle School Chowk",
                 block="Minapur",
                 district="Muzaffarpur",

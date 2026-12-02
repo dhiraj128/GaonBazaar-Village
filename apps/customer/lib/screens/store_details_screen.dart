@@ -17,6 +17,7 @@ class StoreDetailsScreen extends StatefulWidget {
 class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
   List<GBProduct> _products = [];
   bool _isLoading = true;
+  String _selectedCategory = 'All';
 
   @override
   void initState() {
@@ -31,31 +32,7 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
     if (res.isSuccess && res.data != null) {
       _products = res.data!;
     } else {
-      // Fallback local products
-      _products = [
-        GBProduct(
-          id: 'prd_01',
-          storeId: widget.store.id,
-          nameEn: 'Chakki Fresh Atta',
-          nameHi: 'ताज़ा चक्की आटा',
-          category: 'Grocery',
-          unit: '1 kg',
-          price: 38.0,
-          mrp: 45.0,
-          imageUrl: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=500&q=80',
-        ),
-        GBProduct(
-          id: 'prd_02',
-          storeId: widget.store.id,
-          nameEn: 'Kachhi Ghani Mustard Oil',
-          nameHi: 'कच्ची घानी सरसों तेल',
-          category: 'Grocery',
-          unit: '1 L',
-          price: 142.0,
-          mrp: 155.0,
-          imageUrl: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500&q=80',
-        ),
-      ];
+      _products = [];
     }
     if (mounted) {
       setState(() => _isLoading = false);
@@ -117,48 +94,102 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
               ),
             ),
 
+            // Category filter pills within store
+            if (!_isLoading && _products.isNotEmpty) ...[
+              Builder(
+                builder: (context) {
+                  final cats = <String>{'All', ..._products.map((e) => e.category)}.toList();
+                  if (cats.length <= 2) return const SizedBox.shrink();
+                  return SizedBox(
+                    height: 46,
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      itemCount: cats.length,
+                      itemBuilder: (ctx, i) {
+                        final cat = cats[i];
+                        final selected = _selectedCategory == cat;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: ChoiceChip(
+                            label: Text(
+                              cat == 'All' ? (loc.isHindi ? 'सभी' : 'All') : cat,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            selected: selected,
+                            selectedColor: GBColors.primary.withValues(alpha: 0.16),
+                            onSelected: (_) => setState(() => _selectedCategory = cat),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+            ],
+
             // Products Grid
             Expanded(
               child: _isLoading
                   ? const Center(child: GBLoadingState())
-                  : GridView.builder(
-                      padding: const EdgeInsets.all(16),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        mainAxisSpacing: 12,
-                        crossAxisSpacing: 12,
-                        childAspectRatio: 0.68,
-                      ),
-                      itemCount: _products.length,
-                      itemBuilder: (context, index) {
-                        final product = _products[index];
-                        final qty = state.getItemQuantity(product.id);
+                  : Builder(
+                      builder: (context) {
+                        final filtered = _selectedCategory == 'All'
+                            ? _products
+                            : _products.where((p) => p.category.toLowerCase() == _selectedCategory.toLowerCase()).toList();
+                        if (filtered.isEmpty) {
+                          return Center(
+                            child: GBEmptyState(
+                              title: loc.tr('no_products_found'),
+                              message: loc.isHindi
+                                  ? 'इस श्रेणी में कोई उपलब्ध उत्पाद नहीं है।'
+                                  : 'No approved in-stock items in this category yet.',
+                              actionLabel: loc.isHindi ? 'सभी देखें' : 'Show All',
+                              onAction: () => setState(() => _selectedCategory = 'All'),
+                            ),
+                          );
+                        }
+                        return GridView.builder(
+                          padding: const EdgeInsets.all(16),
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 12,
+                            crossAxisSpacing: 12,
+                            childAspectRatio: 0.68,
+                          ),
+                          itemCount: filtered.length,
+                          itemBuilder: (context, index) {
+                            final product = filtered[index];
+                            final qty = state.getItemQuantity(product.id);
 
-                        return GBProductCard(
-                          name: product.getLocalizedName(loc.isHindi),
-                          unit: product.unit,
-                          price: product.price,
-                          mrp: product.mrp,
-                          imageUrl: product.imageUrl,
-                          quantityInCart: qty,
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => ProductDetailsScreen(
-                                  product: product,
-                                  storeName: widget.store.shopName,
-                                ),
+                            return GBProductCard(
+                              name: product.getLocalizedName(loc.isHindi),
+                              unit: product.unit,
+                              price: product.price,
+                              mrp: product.mrp,
+                              imageUrl: product.imageUrl,
+                              quantityInCart: qty,
+                              onTap: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => ProductDetailsScreen(
+                                      product: product,
+                                      storeName: widget.store.shopName,
+                                    ),
+                                  ),
+                                );
+                              },
+                              onAdd: () => state.addToCartWithValidation(
+                                context,
+                                product,
+                                widget.store.shopName,
+                                storeLatitude: widget.store.latitude,
+                                storeLongitude: widget.store.longitude,
                               ),
+                              onIncrement: () => state.incrementItem(product.id),
+                              onDecrement: () => state.decrementItem(product.id),
                             );
                           },
-                          onAdd: () => state.addToCart(
-                            product,
-                            widget.store.shopName,
-                            storeLatitude: widget.store.latitude,
-                            storeLongitude: widget.store.longitude,
-                          ),
-                          onIncrement: () => state.incrementItem(product.id),
-                          onDecrement: () => state.decrementItem(product.id),
                         );
                       },
                     ),

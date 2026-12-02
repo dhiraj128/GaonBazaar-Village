@@ -1,11 +1,12 @@
+import base64
 import io
 import csv
 import json
 import secrets
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
-from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, status, WebSocket, WebSocketDisconnect, Query, Response
+from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -14,6 +15,7 @@ from sqlalchemy import or_, and_, func
 
 from app.db.session import get_db, AsyncSessionLocal
 from app.models.base import (
+    Category,
     Store,
     Runner,
     Order,
@@ -31,6 +33,22 @@ from app.models.base import (
     PayoutAccount,
     PartnerPayout,
     CodCashDeposit,
+    generate_uuid,
+)
+from app.schemas.store import (
+    CategoryCreate,
+    CategoryUpdate,
+    CategoryResponse,
+    GlobalCatalogResponse,
+    VendorImageUploadJsonRequest,
+    VendorProductReviewRequest,
+)
+from app.services.catalog_service import (
+    is_legacy_bad_image_url,
+    serialize_category,
+    serialize_global_catalog_item,
+    serialize_store_product,
+    validate_and_store_product_image,
 )
 from app.core.config import settings
 from app.services.pricing_service import calculate_vendor_order_earnings
@@ -132,20 +150,39 @@ class AssignRunnerRequest(BaseModel):
     notes: Optional[str] = None
 
 class CatalogItemCreate(BaseModel):
+    id: Optional[str] = None
     name_en: str
     name_hi: str
     category: str
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
+    variant: Optional[str] = None
+    permitted_variants: Optional[List[str]] = None
+    sku_barcode: Optional[str] = None
     standard_unit: str = "1 kg"
     suggested_price: float
-    image_url: str
+    image_url: str = ""
+    tags: Optional[str] = None
+    aliases: Optional[str] = None
+    image_verified: bool = True
+    is_active: bool = True
 
 class CatalogItemUpdate(BaseModel):
     name_en: Optional[str] = None
     name_hi: Optional[str] = None
     category: Optional[str] = None
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
+    variant: Optional[str] = None
+    permitted_variants: Optional[List[str]] = None
+    sku_barcode: Optional[str] = None
     standard_unit: Optional[str] = None
     suggested_price: Optional[float] = None
     image_url: Optional[str] = None
+    tags: Optional[str] = None
+    aliases: Optional[str] = None
+    image_verified: Optional[bool] = None
+    is_active: Optional[bool] = None
 
 class OrderStatusUpdate(BaseModel):
     status: str
@@ -2825,6 +2862,136 @@ async def export_runner_payouts_csv(
 # ---------------------------------------------------------
 # Module 6: Catalog & Platform Settings (Pricing Engine)
 # ---------------------------------------------------------
+@router.get("/categories", response_model=List[CategoryResponse])
+async def admin_list_categories(
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin)
+):
+    res = await db.execute(select(Category).order_by(Category.sort_order.asc(), Category.name_en.asc()))
+    return [CategoryResponse(**serialize_category(c)) for c in res.scalars().all()]
+
+
+@router.post("/categories", response_model=CategoryResponse)
+async def admin_create_category(
+    req: CategoryCreate,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin)
+):
+    cid = req.id.strip().replace(" ", "")
+    if not cid:
+        raise HTTPException(status_code=400, detail="Category id/slug is required")
+    existing = await db.execute(select(Category).where(Category.id == cid))
+    if existing.scalars().first():
+        raise HTTPException(status_code=409, detail=f"Category '{cid}' already exists")
+
+    new_cat = Category(
+        id=cid,
+        name_en=req.name_en.strip(),
+        name_hi=req.name_hi.strip(),
+        icon_key=req.icon_key.strip() or "category",
+        image_url=(req.image_url or "").strip() or None,
+        subcategories=json.dumps(req.subcategories, ensure_ascii=False),
+        sort_order=req.sort_order,
+        is_active=req.is_active,
+    )
+    db.add(new_cat)
+    db.add(AuditLog(
+        action="CATEGORY_CREATED",
+        target_type="CATEGORY",
+        target_id=cid,
+        details=f"Added category {new_cat.name_en} ({new_cat.name_hi})"
+    ))
+    await db.commit()
+    await db.refresh(new_cat)
+    return CategoryResponse(**serialize_category(new_cat))
+
+
+@router.put("/categories/{category_id}", response_model=CategoryResponse)
+async def admin_update_category(
+    category_id: str,
+    req: CategoryUpdate,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin)
+):
+    res = await db.execute(select(Category).where(Category.id == category_id))
+    cat = res.scalars().first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+
+    if req.name_en is not None:
+        cat.name_en = req.name_en.strip()
+    if req.name_hi is not None:
+        cat.name_hi = req.name_hi.strip()
+    if req.icon_key is not None:
+        cat.icon_key = req.icon_key.strip() or "category"
+    if req.image_url is not None:
+        cat.image_url = req.image_url.strip() or None
+    if req.subcategories is not None:
+        cat.subcategories = json.dumps(req.subcategories, ensure_ascii=False)
+    if req.sort_order is not None:
+        cat.sort_order = req.sort_order
+    if req.is_active is not None:
+        cat.is_active = req.is_active
+
+    await db.commit()
+    await db.refresh(cat)
+    return CategoryResponse(**serialize_category(cat))
+
+
+@router.delete("/categories/{category_id}")
+async def admin_delete_category(
+    category_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin)
+):
+    res = await db.execute(select(Category).where(Category.id == category_id))
+    cat = res.scalars().first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    await db.delete(cat)
+    await db.commit()
+    return {"message": f"Category {category_id} deleted successfully"}
+
+
+@router.post("/catalog/upload-image")
+async def admin_upload_catalog_image(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    _admin: dict = Depends(require_super_admin),
+):
+    raw_bytes: bytes = b""
+    filename_hint = "catalog.jpg"
+    if file is not None:
+        raw_bytes = await file.read()
+        filename_hint = file.filename or "catalog.jpg"
+    else:
+        content_type = (request.headers.get("content-type") or "").lower()
+        if "application/json" in content_type:
+            body_data = await request.json()
+            parsed = VendorImageUploadJsonRequest(**body_data)
+            b64 = parsed.content_base64.strip()
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            try:
+                raw_bytes = base64.b64decode(b64, validate=True)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid base64 image payload") from exc
+            filename_hint = parsed.filename
+        else:
+            raise HTTPException(status_code=400, detail="Provide multipart 'file' or JSON 'content_base64'")
+
+    try:
+        image_url, image_source = await validate_and_store_product_image(
+            raw_bytes=raw_bytes,
+            folder="catalog",
+            filename_hint=filename_hint,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {"image_url": image_url, "image_source": image_source, "image_verified": True}
+
+
 @router.get("/catalog")
 async def get_master_catalog(
     db: AsyncSession = Depends(get_db),
@@ -2834,8 +3001,8 @@ async def get_master_catalog(
     Global Catalog: Add/Edit master list of products, images, and standard MRPs.
     Vendors select from this list.
     """
-    res = await db.execute(select(GlobalCatalogItem))
-    return res.scalars().all()
+    res = await db.execute(select(GlobalCatalogItem).order_by(GlobalCatalogItem.category.asc(), GlobalCatalogItem.name_en.asc()))
+    return [serialize_global_catalog_item(i) for i in res.scalars().all()]
 
 
 @router.post("/catalog")
@@ -2847,13 +3014,28 @@ async def add_master_catalog_item(
     """
     Add product to Global Master Catalog. Super Admin required.
     """
+    item_id = (item.id or "").strip() or f"cat_{generate_uuid()[:10]}"
+    clean_img = (item.image_url or "").strip()
+    if is_legacy_bad_image_url(clean_img):
+        clean_img = "" if clean_img == "" else clean_img
     new_item = GlobalCatalogItem(
-        name_en=item.name_en,
-        name_hi=item.name_hi,
-        category=item.category,
-        default_unit=item.standard_unit,
+        id=item_id,
+        name_en=item.name_en.strip(),
+        name_hi=item.name_hi.strip(),
+        category=item.category.strip(),
+        subcategory=(item.subcategory or "").strip() or None,
+        brand=(item.brand or "").strip() or None,
+        variant=(item.variant or "").strip() or item.standard_unit,
+        permitted_variants=json.dumps(item.permitted_variants or [item.standard_unit], ensure_ascii=False),
+        sku_barcode=(item.sku_barcode or "").strip() or None,
+        default_unit=item.standard_unit.strip(),
         suggested_mrp=item.suggested_price,
-        image_url=item.image_url
+        image_url=clean_img,
+        tags=(item.tags or "").strip() or None,
+        aliases=(item.aliases or "").strip() or None,
+        image_verified=bool(item.image_verified and clean_img and not is_legacy_bad_image_url(clean_img)),
+        image_source="admin_catalog",
+        is_active=item.is_active,
     )
     db.add(new_item)
     await db.commit()
@@ -2868,7 +3050,7 @@ async def add_master_catalog_item(
     db.add(audit)
     await db.commit()
 
-    return new_item
+    return serialize_global_catalog_item(new_item)
 
 
 @router.put("/catalog/{item_id}")
@@ -2884,20 +3066,192 @@ async def update_master_catalog_item(
         raise HTTPException(status_code=404, detail="Catalog item not found")
 
     if item.name_en is not None:
-        cat_item.name_en = item.name_en
+        cat_item.name_en = item.name_en.strip()
     if item.name_hi is not None:
-        cat_item.name_hi = item.name_hi
+        cat_item.name_hi = item.name_hi.strip()
     if item.category is not None:
-        cat_item.category = item.category
+        cat_item.category = item.category.strip()
+    if item.subcategory is not None:
+        cat_item.subcategory = item.subcategory.strip() or None
+    if item.brand is not None:
+        cat_item.brand = item.brand.strip() or None
+    if item.variant is not None:
+        cat_item.variant = item.variant.strip() or None
+    if item.permitted_variants is not None:
+        cat_item.permitted_variants = json.dumps(item.permitted_variants, ensure_ascii=False)
+    if item.sku_barcode is not None:
+        cat_item.sku_barcode = item.sku_barcode.strip() or None
     if item.standard_unit is not None:
-        cat_item.default_unit = item.standard_unit
+        cat_item.default_unit = item.standard_unit.strip()
     if item.suggested_price is not None:
         cat_item.suggested_mrp = item.suggested_price
     if item.image_url is not None:
-        cat_item.image_url = item.image_url
+        cat_item.image_url = item.image_url.strip()
+        # Synchronize approved master-linked store products only when their URL is broken/empty or old master
+        sp_res = await db.execute(select(StoreProduct).where(StoreProduct.global_product_id == item_id))
+        for sp in sp_res.scalars().all():
+            if sp.is_master_linked or is_legacy_bad_image_url(sp.image_url):
+                sp.image_url = cat_item.image_url
+                sp.image_status = "VERIFIED" if cat_item.image_url else "MISSING_IMAGE"
+    if item.tags is not None:
+        cat_item.tags = item.tags
+    if item.aliases is not None:
+        cat_item.aliases = item.aliases
+    if item.image_verified is not None:
+        cat_item.image_verified = item.image_verified and bool((cat_item.image_url or "").strip())
+    if item.is_active is not None:
+        cat_item.is_active = item.is_active
 
     await db.commit()
-    return cat_item
+    await db.refresh(cat_item)
+    return serialize_global_catalog_item(cat_item)
+
+
+@router.get("/catalog/image-issues")
+async def get_catalog_image_issues(
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin)
+):
+    """Lists master catalog items and store products needing image verification or replacement."""
+    gc_res = await db.execute(select(GlobalCatalogItem))
+    master_issues = []
+    for g in gc_res.scalars().all():
+        if not (g.image_url or "").strip() or is_legacy_bad_image_url(g.image_url) or not getattr(g, "image_verified", True):
+            row = serialize_global_catalog_item(g)
+            row["issue_type"] = "MISSING_IMAGE" if not (g.image_url or "").strip() else "UNVERIFIED_OR_BROKEN"
+            master_issues.append(row)
+
+    sp_res = await db.execute(
+        select(StoreProduct, Store)
+        .join(Store, StoreProduct.store_id == Store.id)
+        .options(selectinload(StoreProduct.global_item))
+    )
+    store_issues = []
+    for sp, st in sp_res.all():
+        img_st = getattr(sp, "image_status", "VERIFIED")
+        if not (sp.image_url or "").strip() or is_legacy_bad_image_url(sp.image_url) or img_st in ("MISSING_IMAGE", "BROKEN_IMAGE", "PENDING_REVIEW"):
+            row = serialize_store_product(sp)
+            row["shop_name"] = st.shop_name
+            store_issues.append(row)
+
+    return {
+        "master_issues": master_issues,
+        "store_issues": store_issues,
+        "total_issues": len(master_issues) + len(store_issues),
+    }
+
+
+@router.get("/vendor-products/pending")
+async def get_pending_vendor_products(
+    status_filter: str = Query("PENDING_APPROVAL", description="PENDING_APPROVAL, REJECTED, APPROVED, or ALL"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin)
+):
+    stmt = (
+        select(StoreProduct, Store)
+        .join(Store, StoreProduct.store_id == Store.id)
+        .options(selectinload(StoreProduct.global_item))
+    )
+    flt = (status_filter or "PENDING_APPROVAL").upper()
+    if flt != "ALL":
+        stmt = stmt.where(StoreProduct.approval_status == flt)
+
+    res = await db.execute(stmt)
+    rows = []
+    for sp, st in res.all():
+        item = serialize_store_product(sp)
+        item["shop_name"] = st.shop_name
+        item["owner_name"] = st.owner_name
+        rows.append(item)
+    return rows
+
+
+@router.post("/vendor-products/{product_id}/review")
+async def review_vendor_product(
+    product_id: str,
+    req: VendorProductReviewRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin)
+):
+    res = await db.execute(
+        select(StoreProduct).options(selectinload(StoreProduct.global_item)).where(StoreProduct.id == product_id)
+    )
+    sp = res.scalars().first()
+    if not sp:
+        raise HTTPException(status_code=404, detail="Vendor product not found")
+
+    target_status = req.status.strip().upper()
+    if target_status not in ("APPROVED", "REJECTED", "PENDING_APPROVAL"):
+        raise HTTPException(status_code=400, detail="status must be APPROVED, REJECTED, or PENDING_APPROVAL")
+
+    # Never alter vendor_price or stock_quantity unintentionally
+    if req.name_en is not None:
+        sp.custom_name_en = req.name_en.strip()
+    if req.name_hi is not None:
+        sp.custom_name_hi = req.name_hi.strip()
+    if req.category is not None:
+        sp.category = req.category.strip()
+    if req.subcategory is not None:
+        sp.subcategory = req.subcategory.strip() or None
+    if req.brand is not None:
+        sp.brand = req.brand.strip() or None
+    if req.variant is not None:
+        sp.variant = req.variant.strip() or None
+    if req.sku_barcode is not None:
+        sp.sku_barcode = req.sku_barcode.strip() or None
+    if req.image_url is not None:
+        sp.image_url = req.image_url.strip()
+        sp.image_source = "admin_verified"
+
+    sp.approval_status = target_status
+    sp.admin_review_notes = (req.notes or "").strip() or None
+
+    if target_status == "APPROVED":
+        has_img = bool((sp.image_url or "").strip()) and not is_legacy_bad_image_url(sp.image_url)
+        if req.image_verified is False:
+            sp.image_status = "MISSING_IMAGE" if not (sp.image_url or "").strip() else "PENDING_REVIEW"
+        else:
+            sp.image_status = "VERIFIED" if has_img else "MISSING_IMAGE"
+    elif target_status == "REJECTED":
+        sp.image_status = "MISSING_IMAGE" if not (sp.image_url or "").strip() else sp.image_status
+
+    promoted_catalog_id = None
+    if target_status == "APPROVED" and req.promote_to_catalog and not sp.global_product_id:
+        new_cat_id = f"cat_{generate_uuid()[:10]}"
+        new_master = GlobalCatalogItem(
+            id=new_cat_id,
+            name_en=sp.custom_name_en or "Product",
+            name_hi=sp.custom_name_hi or sp.custom_name_en or "उत्पाद",
+            category=sp.category,
+            subcategory=sp.subcategory,
+            brand=sp.brand,
+            variant=sp.variant or sp.unit,
+            permitted_variants=json.dumps([req.default_unit or sp.unit], ensure_ascii=False),
+            sku_barcode=sp.sku_barcode,
+            default_unit=(req.default_unit or sp.unit),
+            suggested_mrp=req.suggested_mrp or sp.mrp or sp.customer_price or sp.price,
+            image_url=sp.image_url or "",
+            image_verified=sp.image_status == "VERIFIED",
+            image_source=sp.image_source or "admin_promoted",
+            is_active=True,
+        )
+        db.add(new_master)
+        sp.global_product_id = new_cat_id
+        sp.is_master_linked = True
+        promoted_catalog_id = new_cat_id
+
+    db.add(AuditLog(
+        action=f"VENDOR_PRODUCT_{target_status}",
+        target_type="STORE_PRODUCT",
+        target_id=sp.id,
+        details=f"Product '{sp.custom_name_en}' set to {target_status} (promoted={promoted_catalog_id})"
+    ))
+    await db.commit()
+    await db.refresh(sp)
+
+    out = serialize_store_product(sp)
+    out["promoted_catalog_id"] = promoted_catalog_id
+    return out
 
 
 @router.delete("/catalog/{item_id}")

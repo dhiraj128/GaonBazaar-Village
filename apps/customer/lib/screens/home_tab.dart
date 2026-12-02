@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../state/app_state.dart';
 import '../services/voice_service.dart';
 import 'store_details_screen.dart';
@@ -22,23 +24,109 @@ class _HomeTabState extends State<HomeTab> {
   List<GBStore> _stores = [];
   List<GBProduct> _products = [];
   bool _isLoading = true;
+  bool _locationRequired = false;
   String _selectedCategory = 'All';
   bool _isSearchListening = false;
 
-  final List<Map<String, dynamic>> _categories = [
-    {'id': 'All', 'name_hi': 'सभी', 'name_en': 'All', 'icon': Icons.grid_view_rounded},
-    {'id': 'Grocery', 'name_hi': 'किराना', 'name_en': 'Grocery', 'icon': Icons.shopping_basket_rounded},
-    {'id': 'General', 'name_hi': 'जनरल स्टोर', 'name_en': 'General Store', 'icon': Icons.storefront_rounded},
-    {'id': 'Vegetables', 'name_hi': 'ताज़ी सब्ज़ी', 'name_en': 'Vegetables', 'icon': Icons.eco_rounded},
-    {'id': 'Dairy', 'name_hi': 'दूध व डेयरी', 'name_en': 'Dairy', 'icon': Icons.water_drop_rounded},
-    {'id': 'Snacks', 'name_hi': 'नाश्ता व स्नैक्स', 'name_en': 'Snacks', 'icon': Icons.cookie_rounded},
-    {'id': 'Household', 'name_hi': 'घरेलू सामान', 'name_en': 'Household', 'icon': Icons.cleaning_services_rounded},
-    {'id': 'PersonalCare', 'name_hi': 'पर्सनल केयर', 'name_en': 'Personal Care', 'icon': Icons.face_retouching_natural_rounded},
-    {'id': 'Kitchen', 'name_hi': 'रसोई का सामान', 'name_en': 'Kitchen', 'icon': Icons.kitchen_rounded},
-    {'id': 'Stationery', 'name_hi': 'स्टेशनरी व पढ़ाई', 'name_en': 'Stationery', 'icon': Icons.menu_book_rounded},
-    {'id': 'Electrical', 'name_hi': 'बिजली सामान', 'name_en': 'Electrical', 'icon': Icons.lightbulb_rounded},
-    {'id': 'Pooja', 'name_hi': 'पूजा सामग्री', 'name_en': 'Pooja', 'icon': Icons.wb_sunny_rounded},
+  static const List<List<String>> _hinglishSynonyms = [
+    ['salt', 'namak', 'tata salt', 'नमक', 'टाटा नमक'],
+    ['potato', 'potatoes', 'aloo', 'alu', 'aalu', 'आलू'],
+    ['onion', 'onions', 'pyaz', 'pyaaz', 'kanda', 'प्याज', 'प्याज़'],
+    ['tomato', 'tomatoes', 'tamatar', 'टमाटर'],
+    ['chili', 'chilli', 'hari mirch', 'mirch', 'mirchi', 'dhaniya', 'हरी मिर्च'],
+    ['ginger', 'adrak', 'अदरक'],
+    ['banana', 'kela', 'keela', 'केला'],
+    ['apple', 'apples', 'seb', 'sev', 'सेब'],
+    ['milk', 'doodh', 'dudh', 'amul', 'sudha', 'दूध'],
+    ['paneer', 'panir', 'पनीर'],
+    ['curd', 'dahi', 'yogurt', 'दही'],
+    ['atta', 'aata', 'wheat', 'flour', 'gehu', 'aashirvaad', 'आटा', 'गेहूं'],
+    ['rice', 'chawal', 'sonam', 'basmati', 'चावल', 'सोनम'],
+    ['sugar', 'cheeni', 'chini', 'shakkar', 'चीनी', 'शक्कर'],
+    ['mustard', 'oil', 'tel', 'sarson', 'सरसों', 'तेल'],
+    ['dal', 'arhar', 'toor', 'masoor', 'moong', 'दाल', 'अरहर'],
+    ['tea', 'chai', 'chaipatti', 'चाय', 'चायपत्ती'],
+    ['turmeric', 'haldi', 'हल्दी'],
+    ['cumin', 'jeera', 'jira', 'जीरा'],
+    ['soap', 'sabun', 'dettol', 'साबुन'],
+    ['detergent', 'surf', 'surf excel', 'ghadi', 'सर्फ', 'डिटर्जेंट'],
+    ['dishwash', 'vim', 'bartan', 'बर्तन'],
+    ['broom', 'jhadu', 'jhaadu', 'gala', 'झाड़ू'],
+    ['biscuit', 'biscuits', 'parle', 'बिस्कुट'],
+    ['noodles', 'maggi', 'maggie', 'मैगी'],
+    ['namkeen', 'bhujia', 'haldiram', 'नमकीन'],
+    ['colgate', 'toothpaste', 'paste', 'brush', 'manjan', 'कोलगेट', 'टूथपेस्ट'],
+    ['bulb', 'led', 'philips', '9w', '12w', 'बल्ब'],
+    ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'चार्जर', 'केबल'],
+    ['agarbatti', 'diya', 'deepak', 'pooja', 'puja', 'अगरबत्ती', 'दीपक', 'पूजा'],
+    ['notebook', 'copy', 'kopi', 'classmate', 'कॉपी'],
   ];
+
+  static const List<Map<String, dynamic>> _defaultCategories = [
+    {'id': 'All', 'name_hi': 'सभी', 'name_en': 'All', 'icon': Icons.grid_view_rounded, 'image_url': ''},
+    {'id': 'Vegetables', 'name_hi': 'ताज़ी सब्ज़ी', 'name_en': 'Fresh Vegetables', 'icon': Icons.eco_rounded, 'image_url': ''},
+    {'id': 'Fruits', 'name_hi': 'ताज़े फल', 'name_en': 'Fresh Fruits', 'icon': Icons.apple_rounded, 'image_url': ''},
+    {'id': 'Grocery', 'name_hi': 'किराना व राशन', 'name_en': 'Grocery & Ration', 'icon': Icons.shopping_basket_rounded, 'image_url': ''},
+    {'id': 'Dairy', 'name_hi': 'दूध व डेयरी', 'name_en': 'Dairy & Milk', 'icon': Icons.water_drop_rounded, 'image_url': ''},
+    {'id': 'Snacks', 'name_hi': 'नाश्ता व स्नैक्स', 'name_en': 'Food & Snacks', 'icon': Icons.cookie_rounded, 'image_url': ''},
+    {'id': 'Pooja', 'name_hi': 'पूजा सामग्री', 'name_en': 'Puja Items', 'icon': Icons.wb_sunny_rounded, 'image_url': ''},
+    {'id': 'Electrical', 'name_hi': 'बिजली सामान', 'name_en': 'Electrical', 'icon': Icons.lightbulb_rounded, 'image_url': ''},
+    {'id': 'MobileAccessories', 'name_hi': 'मोबाइल एक्सेसरीज़', 'name_en': 'Mobile Acc.', 'icon': Icons.cable_rounded, 'image_url': ''},
+    {'id': 'PersonalCare', 'name_hi': 'पर्सनल केयर', 'name_en': 'Personal Care', 'icon': Icons.face_retouching_natural_rounded, 'image_url': ''},
+    {'id': 'Cleaning', 'name_hi': 'सफ़ाई सामग्री', 'name_en': 'Cleaning', 'icon': Icons.cleaning_services_rounded, 'image_url': ''},
+    {'id': 'Household', 'name_hi': 'घरेलू सामान', 'name_en': 'Household', 'icon': Icons.home_rounded, 'image_url': ''},
+    {'id': 'Kitchen', 'name_hi': 'घर व रसोई', 'name_en': 'Home & Kitchen', 'icon': Icons.kitchen_rounded, 'image_url': ''},
+    {'id': 'Stationery', 'name_hi': 'स्टेशनरी व पढ़ाई', 'name_en': 'Stationery', 'icon': Icons.menu_book_rounded, 'image_url': ''},
+  ];
+
+  static IconData _iconFromKey(String key) {
+    switch (key) {
+      case 'eco':
+        return Icons.eco_rounded;
+      case 'apple':
+        return Icons.apple_rounded;
+      case 'shopping_basket':
+        return Icons.shopping_basket_rounded;
+      case 'water_drop':
+        return Icons.water_drop_rounded;
+      case 'cookie':
+        return Icons.cookie_rounded;
+      case 'wb_sunny':
+        return Icons.wb_sunny_rounded;
+      case 'lightbulb':
+        return Icons.lightbulb_rounded;
+      case 'cable':
+        return Icons.cable_rounded;
+      case 'face':
+        return Icons.face_retouching_natural_rounded;
+      case 'cleaning_services':
+        return Icons.cleaning_services_rounded;
+      case 'home':
+        return Icons.home_rounded;
+      case 'kitchen':
+        return Icons.kitchen_rounded;
+      case 'menu_book':
+        return Icons.menu_book_rounded;
+      default:
+        return Icons.category_rounded;
+    }
+  }
+
+  List<Map<String, dynamic>> _resolvedCategories(CustomerAppState state) {
+    if (state.categories.isEmpty) {
+      return _defaultCategories;
+    }
+    return [
+      _defaultCategories.first,
+      ...state.categories.where((c) => c.isActive).map((c) => {
+            'id': c.id,
+            'name_hi': c.nameHi,
+            'name_en': c.nameEn,
+            'icon': _iconFromKey(c.iconKey),
+            'image_url': c.imageUrl ?? '',
+          }),
+    ];
+  }
 
   @override
   void initState() {
@@ -48,504 +136,133 @@ class _HomeTabState extends State<HomeTab> {
     });
   }
 
-  Future<void> _loadHomeData() async {
-    setState(() => _isLoading = true);
-    final state = AppStateProvider.of(context);
-    final addr = state.selectedAddress;
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
-    // 1. Fetch nearby stores within 8km
+  Future<void> _loadHomeData() async {
+    setState(() {
+      _isLoading = true;
+      _locationRequired = false;
+    });
+    final state = AppStateProvider.of(context);
+    double? lat;
+    double? lng;
+
+    if (state.hasConfirmedAddress) {
+      lat = state.selectedAddress.latitude;
+      lng = state.selectedAddress.longitude;
+    } else {
+      try {
+        final perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.whileInUse || perm == LocationPermission.always) {
+          final pos = await Geolocator.getCurrentPosition(
+            desiredAccuracy: LocationAccuracy.medium,
+            timeLimit: const Duration(seconds: 5),
+          );
+          lat = pos.latitude;
+          lng = pos.longitude;
+        }
+      } catch (_) {}
+    }
+
+    if (lat == null || lng == null || (lat == 0.0 && lng == 0.0)) {
+      if (mounted) {
+        setState(() {
+          _stores = [];
+          _products = [];
+          _locationRequired = true;
+          _isLoading = false;
+        });
+      }
+      return;
+    }
+
+    // Refresh data-driven categories & nearby approved stores within 8.0 km
+    state.fetchCategories();
     final storesRes = await state.apiClient.getNearbyStores(
-      latitude: addr.latitude,
-      longitude: addr.longitude,
+      latitude: lat,
+      longitude: lng,
       radiusKm: 8.0,
-      featuredOnly: true,
+      featuredOnly: false,
     );
 
+    if (!mounted) return;
     if (storesRes.isSuccess && storesRes.data != null && storesRes.data!.isNotEmpty) {
-      _stores = storesRes.data!;
-      // Fetch products across nearby featured stores (up to 2 stores)
+      final onlineStores = storesRes.data!.where((s) => s.isApproved && s.isOnline).toList();
       final List<GBProduct> merged = [];
-      for (final st in _stores.take(2)) {
+      for (final st in onlineStores.take(10)) {
         final prodsRes = await state.apiClient.getStoreProducts(st.id);
         if (prodsRes.isSuccess && prodsRes.data != null && prodsRes.data!.isNotEmpty) {
           merged.addAll(prodsRes.data!);
         }
       }
-      _products = merged.isNotEmpty ? merged : _getFallbackProducts();
+      if (!mounted) return;
+      setState(() {
+        _stores = onlineStores;
+        _products = merged;
+        _isLoading = false;
+      });
     } else {
-      // Verified baseline stores in Minapur pilot block
-      _stores = [
-        GBStore(
-          id: 'str_01',
-          ownerId: 'usr_v1',
-          shopName: 'माँ शारदा किराना स्टोर',
-          ownerName: 'Raju Sharma',
-          category: 'Grocery',
-          latitude: 26.2230,
-          longitude: 85.3520,
-          village: 'Chaturshi / Chatursi',
-          isOnline: true,
-          isApproved: true,
-          isFeatured: true,
-          rating: 4.9,
-          distanceKm: 0.8,
-          bannerUrl: 'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=500',
-        ),
-        GBStore(
-          id: 'str_02',
-          ownerId: 'usr_v2',
-          shopName: 'बजरंग जनरल एवं डेयरी',
-          ownerName: 'Mukesh Prasad',
-          category: 'Dairy & Grocery',
-          latitude: 26.2080,
-          longitude: 85.3370,
-          village: 'Tubanaghara / Benaghara',
-          isOnline: true,
-          isApproved: true,
-          isFeatured: true,
-          rating: 4.8,
-          distanceKm: 2.1,
-          bannerUrl: 'https://images.unsplash.com/photo-1578916171728-46686eac8d58?w=500',
-        ),
-      ];
-      _products = _getFallbackProducts();
-    }
-
-    if (mounted) {
-      setState(() => _isLoading = false);
+      setState(() {
+        _stores = [];
+        _products = [];
+        _isLoading = false;
+      });
     }
   }
 
-  List<GBProduct> _getFallbackProducts() {
-    return [
-      GBProduct(
-        id: 'prd_01',
-        storeId: 'str_01',
-        nameEn: 'Fresh Chakki Atta',
-        nameHi: 'ताज़ा चक्की आटा',
-        category: 'Grocery',
-        unit: '1 kg',
-        price: 38.0,
-        mrp: 45.0,
-        imageUrl: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_02',
-        storeId: 'str_01',
-        nameEn: 'Kachhi Ghani Mustard Oil',
-        nameHi: 'कच्ची घानी सरसों तेल',
-        category: 'Grocery',
-        unit: '1 L',
-        price: 142.0,
-        mrp: 155.0,
-        imageUrl: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_03',
-        storeId: 'str_01',
-        nameEn: 'Fresh Cow Milk',
-        nameHi: 'ताज़ा गाय का दूध',
-        category: 'Dairy',
-        unit: '1 L',
-        price: 56.0,
-        mrp: 60.0,
-        imageUrl: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_04',
-        storeId: 'str_01',
-        nameEn: 'Fresh Local Potato (Aloo)',
-        nameHi: 'ताज़ा देशी आलू',
-        category: 'Vegetables',
-        unit: '1 kg',
-        price: 24.0,
-        mrp: 30.0,
-        imageUrl: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_05',
-        storeId: 'str_01',
-        nameEn: 'Chandan Agarbatti Incense',
-        nameHi: 'चंदन अगरबत्ती',
-        category: 'Pooja',
-        unit: '1 pack',
-        price: 20.0,
-        mrp: 25.0,
-        imageUrl: 'https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_06',
-        storeId: 'str_01',
-        nameEn: '9W LED Energy Saver Bulb',
-        nameHi: '9W एलईडी बल्ब (सिसका/फिलिप्स)',
-        category: 'Electrical',
-        unit: '1 piece',
-        price: 85.0,
-        mrp: 99.0,
-        imageUrl: 'https://images.unsplash.com/photo-1550985543-f47f38aeee65?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_07',
-        storeId: 'str_01',
-        nameEn: 'Fresh Desi Tomato',
-        nameHi: 'ताज़ा देशी टमाटर',
-        category: 'Vegetables',
-        unit: '1 kg',
-        price: 28.0,
-        mrp: 35.0,
-        imageUrl: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_08',
-        storeId: 'str_01',
-        nameEn: 'Fresh Red Onion',
-        nameHi: 'लाल प्याज',
-        category: 'Vegetables',
-        unit: '1 kg',
-        price: 32.0,
-        mrp: 40.0,
-        imageUrl: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_09',
-        storeId: 'str_01',
-        nameEn: 'Premium Basmati Rice',
-        nameHi: 'बासमती कतरनी चावल',
-        category: 'Grocery',
-        unit: '1 kg',
-        price: 95.0,
-        mrp: 110.0,
-        imageUrl: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_10',
-        storeId: 'str_01',
-        nameEn: 'Pure Refined White Sugar',
-        nameHi: 'सफ़ेद चीनी (शक्कर)',
-        category: 'Grocery',
-        unit: '1 kg',
-        price: 46.0,
-        mrp: 50.0,
-        imageUrl: 'https://images.unsplash.com/photo-1622484212850-eb596d769edc?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_11',
-        storeId: 'str_01',
-        nameEn: 'Tata Iodized Salt',
-        nameHi: 'टाटा नमक',
-        category: 'Grocery',
-        unit: '1 kg',
-        price: 28.0,
-        mrp: 30.0,
-        imageUrl: 'https://images.unsplash.com/photo-1626082896492-766af4eb6501?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_12',
-        storeId: 'str_01',
-        nameEn: 'Parle-G Glucose Biscuits',
-        nameHi: 'पारले-जी बिस्कुट',
-        category: 'Snacks',
-        unit: '1 pack',
-        price: 10.0,
-        mrp: 10.0,
-        imageUrl: 'https://images.unsplash.com/photo-1558961363-fa8fdf82db35?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_13',
-        storeId: 'str_01',
-        nameEn: 'Fresh Green Chili & Coriander',
-        nameHi: 'ताज़ी हरी मिर्च व धनिया',
-        category: 'Vegetables',
-        unit: '250 g',
-        price: 20.0,
-        mrp: 25.0,
-        imageUrl: 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_14',
-        storeId: 'str_01',
-        nameEn: 'Desi Toor / Arhar Dal',
-        nameHi: 'देशी अरहर (तूर) दाल',
-        category: 'Grocery',
-        unit: '1 kg',
-        price: 140.0,
-        mrp: 155.0,
-        imageUrl: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?w=500&q=80',
-      ),
-      // General Store / Household / Stationery / Personal Care multi-category items
-      GBProduct(
-        id: 'prd_15',
-        storeId: 'str_01',
-        nameEn: 'Dettol Antiseptic Bath Soap',
-        nameHi: 'डेटॉल बाथ साबुन',
-        category: 'PersonalCare',
-        unit: '75 g',
-        price: 36.0,
-        mrp: 40.0,
-        imageUrl: 'https://images.unsplash.com/photo-1600857544200-b2f666a9a2ec?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_16',
-        storeId: 'str_01',
-        nameEn: 'Surf Excel Detergent Powder',
-        nameHi: 'सर्फ एक्सेल डिटर्जेंट पाउडर',
-        category: 'Household',
-        unit: '500 g',
-        price: 68.0,
-        mrp: 75.0,
-        imageUrl: 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_17',
-        storeId: 'str_01',
-        nameEn: 'Colgate Strong Teeth Toothpaste',
-        nameHi: 'कोलगेट टूथपेस्ट',
-        category: 'PersonalCare',
-        unit: '100 g',
-        price: 58.0,
-        mrp: 65.0,
-        imageUrl: 'https://images.unsplash.com/photo-1588776814546-1ffcf47267a5?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_18',
-        storeId: 'str_01',
-        nameEn: 'Dabur Amla Hair Oil',
-        nameHi: 'डाबर आंवला हेयर ऑयल',
-        category: 'PersonalCare',
-        unit: '100 ml',
-        price: 48.0,
-        mrp: 55.0,
-        imageUrl: 'https://images.unsplash.com/photo-1526947425960-945c6e72858f?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_19',
-        storeId: 'str_01',
-        nameEn: 'Classmate Ruled Notebook',
-        nameHi: 'क्लासमेट कॉपी (120 पेज)',
-        category: 'Stationery',
-        unit: '1 book',
-        price: 45.0,
-        mrp: 50.0,
-        imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_20',
-        storeId: 'str_01',
-        nameEn: 'Blue Ball Point Pens (Pack of 5)',
-        nameHi: 'बॉल पेन सेट (5 पीस)',
-        category: 'Stationery',
-        unit: '5 pens',
-        price: 25.0,
-        mrp: 30.0,
-        imageUrl: 'https://images.unsplash.com/photo-1583485088034-697b5bc54ccd?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_21',
-        storeId: 'str_01',
-        nameEn: 'Safety Matchbox Bundle (Pack of 10)',
-        nameHi: 'माचिस बंडल (10 डिब्बी)',
-        category: 'Household',
-        unit: '1 pack',
-        price: 20.0,
-        mrp: 20.0,
-        imageUrl: 'https://images.unsplash.com/photo-1517420704952-d9f39e95b43e?w=500&q=80',
-      ),
-      GBProduct(
-        id: 'prd_22',
-        storeId: 'str_01',
-        nameEn: 'Stainless Steel Dish Scrubber',
-        nameHi: 'स्टील जूना / स्क्रबर',
-        category: 'Kitchen',
-        unit: '2 pack',
-        price: 30.0,
-        mrp: 35.0,
-        imageUrl: 'https://images.unsplash.com/photo-1584820927498-cfe5211fd8bf?w=500&q=80',
-      ),
-    ];
-  }
-
-  /// Opens in-place voice search on Home. Populates Home search input WITHOUT navigating to AI or Cart.
-  void _openHomeSearchMicDialog() async {
-    final loc = GBLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final voice = VoiceService.instance;
-
-    final available = await voice.initialize();
-    if (!available) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              loc.isHindi
-                  ? 'माइक्रोफ़ोन की अनुमति आवश्यक है या वेब स्पीच समर्थित नहीं है। कृपया सर्च बार में लिखें।'
-                  : 'Microphone permission required or Web Speech API not supported. Please type in search bar.',
-            ),
-            backgroundColor: GBColors.warning,
-          ),
-        );
-      }
-      return;
-    }
-
+  Future<void> _openHomeSearchMicDialog() async {
     if (!mounted) return;
     setState(() => _isSearchListening = true);
-
-    showModalBottomSheet(
+    final loc = GBLocalizations.of(context);
+    final recognized = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        String liveTranscript = '';
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            // Initiate live speech recognition
-            voice.startListening(
-              localeId: loc.isHindi ? 'hi_IN' : 'en_IN',
-              onResult: (recognizedText, isFinal) {
-                if (ctx.mounted) {
-                  setSheetState(() => liveTranscript = recognizedText);
-                  if (isFinal && recognizedText.trim().isNotEmpty) {
-                    _applySearchText(recognizedText.trim());
-                    if (Navigator.of(ctx).canPop()) {
-                      Navigator.of(ctx).pop();
-                    }
-                  }
-                }
-              },
-            );
-
-            return Container(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.surfaceDark : Colors.white,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.grey.withAlpha(80),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    loc.tr('listening_search'),
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    loc.tr('listening_prompt'),
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  // Animated Pulsing Mic
-                  Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: GBColors.primary.withAlpha(30),
-                      border: Border.all(color: GBColors.primary, width: 2),
-                    ),
-                    child: const Center(
-                      child: Icon(Icons.mic, color: GBColors.primary, size: 36),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  if (liveTranscript.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: GBColors.primary.withAlpha(20),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '"$liveTranscript"',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  const SizedBox(height: 16),
-                  // Spoken Voice Suggestion Chips (Real Voice Shopping Queries)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      _buildVoiceChip(ctx, loc.isHindi ? '2 किलो आलू' : '2 kg potato', setSheetState, (val) {
-                        _applySearchText(val);
-                      }),
-                      _buildVoiceChip(ctx, loc.isHindi ? '1 लीटर गाय का दूध' : '1 litre milk', setSheetState, (val) {
-                        _applySearchText(val);
-                      }),
-                      _buildVoiceChip(ctx, loc.isHindi ? 'चक्की आटा' : 'Chakki atta', setSheetState, (val) {
-                        _applySearchText(val);
-                      }),
-                      _buildVoiceChip(ctx, loc.isHindi ? 'कच्ची घानी सरसों तेल' : 'Mustard oil', setSheetState, (val) {
-                        _applySearchText(val);
-                      }),
-                      _buildVoiceChip(ctx, loc.isHindi ? 'ताज़ा प्याज' : 'Fresh onion', setSheetState, (val) {
-                        _applySearchText(val);
-                      }),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  TextButton(
-                    onPressed: () {
-                      voice.stopListening();
-                      Navigator.of(ctx).pop();
-                    },
-                    child: Text(
-                      loc.tr('cancel'),
-                      style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.grey),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    ).whenComplete(() {
-      voice.stopListening();
-      if (mounted) {
-        setState(() => _isSearchListening = false);
-      }
-    });
-  }
-
-  Widget _buildVoiceChip(
-    BuildContext ctx,
-    String phrase,
-    StateSetter setSheetState,
-    Function(String) onSelected,
-  ) {
-    return ActionChip(
-      avatar: const Icon(Icons.mic_none, size: 16, color: GBColors.primary),
-      label: Text(phrase, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-      backgroundColor: GBColors.primary.withAlpha(15),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: GBColors.primary.withAlpha(50)),
+      builder: (_) => _HomeVoiceSearchSheet(
+        initialLocaleId: loc.isHindi ? 'hi_IN' : 'en_IN',
+        isHindiUi: loc.isHindi,
       ),
-      onPressed: () {
-        setSheetState(() {});
-        Navigator.of(ctx).pop();
-        onSelected(phrase);
-      },
     );
+    if (!mounted) return;
+    setState(() => _isSearchListening = false);
+    if (recognized != null && recognized.trim().isNotEmpty) {
+      _applySearchText(recognized.trim());
+    }
   }
 
   void _applySearchText(String text) {
+    final trimmed = text.trim();
     setState(() {
-      _searchController.text = text;
+      _searchController.text = trimmed;
+      _searchController.selection = TextSelection.collapsed(offset: trimmed.length);
     });
+  }
+
+  bool _matchesSearchQuery(GBProduct p, String rawQuery) {
+    final q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+
+    final hay = '${p.nameEn} ${p.nameHi} ${p.category} ${p.subcategory ?? ''} ${p.brand ?? ''} ${p.variant ?? ''} ${p.unit}'.toLowerCase();
+    if (hay.contains(q)) return true;
+
+    final noise = {'add', 'search', 'buy', 'show', 'kg', 'kilo', 'g', 'gm', 'gram', 'l', 'litre', 'liter', 'pack', 'packet', 'pcs', 'piece', 'karo', 'chahiye', 'do', 'ek', '1', '2', '3', '4', '5'};
+    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty && !noise.contains(t)).toList();
+    if (tokens.isEmpty) return hay.contains(q);
+
+    for (final tok in tokens) {
+      if (hay.contains(tok)) return true;
+      for (final group in _hinglishSynonyms) {
+        final inGroup = group.any((alias) => alias == tok || tok.contains(alias) || alias.contains(tok));
+        if (inGroup && group.any((alias) => hay.contains(alias))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   @override
@@ -554,24 +271,50 @@ class _HomeTabState extends State<HomeTab> {
     final loc = GBLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final query = _searchController.text.trim().toLowerCase();
+    final query = _searchController.text.trim();
+    final categoriesList = _resolvedCategories(state);
     final filteredProducts = _products.where((p) {
       if (_selectedCategory != 'All') {
         final catMatches = p.category.toLowerCase() == _selectedCategory.toLowerCase();
         final generalMatches = _selectedCategory == 'General' &&
-            ['household', 'personalcare', 'stationery', 'kitchen', 'general'].contains(p.category.toLowerCase());
+            ['household', 'personalcare', 'stationery', 'kitchen', 'cleaning', 'general']
+                .contains(p.category.toLowerCase());
         if (!catMatches && !generalMatches) {
           return false;
         }
       }
-      if (query.isNotEmpty) {
-        final nameEn = p.nameEn.toLowerCase();
-        final nameHi = p.nameHi.toLowerCase();
-        final cat = p.category.toLowerCase();
-        return nameEn.contains(query) || nameHi.contains(query) || cat.contains(query);
-      }
-      return true;
+      return _matchesSearchQuery(p, query);
     }).toList();
+
+    final isFilteredByCategory = _selectedCategory != 'All';
+    final Map<String, List<GBProduct>> productsByStore = {};
+    for (final p in filteredProducts) {
+      productsByStore.putIfAbsent(p.storeId, () => []).add(p);
+    }
+
+    final List<GBStore> availableStores = _stores.where((store) {
+      if (!isFilteredByCategory && query.isEmpty) return true;
+      if ((productsByStore[store.id]?.isNotEmpty ?? false)) return true;
+      if (isFilteredByCategory &&
+          query.isEmpty &&
+          store.category.toLowerCase() == _selectedCategory.toLowerCase()) {
+        return true;
+      }
+      return false;
+    }).toList();
+
+    final List<MapEntry<GBStore?, List<GBProduct>>> storeProductSections = [];
+    for (final s in _stores) {
+      final list = productsByStore[s.id];
+      if (list != null && list.isNotEmpty) {
+        storeProductSections.add(MapEntry(s, list));
+      }
+    }
+    for (final entry in productsByStore.entries) {
+      if (!_stores.any((s) => s.id == entry.key)) {
+        storeProductSections.add(MapEntry(null, entry.value));
+      }
+    }
 
     return Scaffold(
       body: SafeArea(
@@ -602,38 +345,27 @@ class _HomeTabState extends State<HomeTab> {
                       Expanded(
                         child: InkWell(
                           onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const MapPickerScreen(),
-                              ),
-                            ).then((_) {
-                              if (mounted) setState(() {});
+                            Navigator.of(context)
+                                .push(MaterialPageRoute(builder: (_) => const MapPickerScreen()))
+                                .then((_) {
+                              if (mounted) _loadHomeData();
                             });
                           },
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    loc.tr('deliver_to'),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark
-                                          ? GBColors.textMutedDark
-                                          : GBColors.textMutedLight,
-                                    ),
-                                  ),
-                                  const Icon(
-                                    Icons.keyboard_arrow_down,
-                                    size: 16,
-                                    color: GBColors.primary,
-                                  ),
-                                ],
+                              Text(
+                                loc.tr('deliver_to'),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                                ),
                               ),
                               Text(
-                                '${state.selectedAddress.village}, ${state.selectedAddress.block}',
+                                state.hasConfirmedAddress
+                                    ? '${state.selectedAddress.village}${state.selectedAddress.block.isNotEmpty ? ", ${state.selectedAddress.block}" : ""}'
+                                    : (loc.isHindi ? 'डिलीवरी पता चुनें' : 'Select delivery address'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -663,7 +395,6 @@ class _HomeTabState extends State<HomeTab> {
                         ),
                       ),
                       const SizedBox(width: 4),
-                      // Top-Right Notification Bell (Part 1 & Part 2.2)
                       GBNotificationBell(
                         unreadCount: state.unreadNotificationCount,
                         onTap: () {
@@ -693,7 +424,7 @@ class _HomeTabState extends State<HomeTab> {
                 ),
               ),
 
-              // Search Bar with In-Place Voice Search
+              // Search Bar with Fixed In-Place Voice Search
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -720,7 +451,7 @@ class _HomeTabState extends State<HomeTab> {
                         Expanded(
                           child: TextField(
                             controller: _searchController,
-                            onChanged: (v) => setState(() {}),
+                            onChanged: (_) => setState(() {}),
                             decoration: InputDecoration(
                               hintText: loc.tr('search_placeholder'),
                               border: InputBorder.none,
@@ -739,7 +470,6 @@ class _HomeTabState extends State<HomeTab> {
                               });
                             },
                           ),
-                        // Dedicated Home Voice Mic -> populates search input WITHOUT navigating away
                         Padding(
                           padding: const EdgeInsets.only(right: 4),
                           child: GBVoiceMicButton(
@@ -755,85 +485,89 @@ class _HomeTabState extends State<HomeTab> {
                 ),
               ),
 
-              // Categories
+              // Categories (Data-driven scrollable single-line shopping strip)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 14, bottom: 8),
+                  padding: const EdgeInsets.only(top: 12, bottom: 6),
                   child: SizedBox(
-                    height: 82,
-                    child: ListView.builder(
+                    height: 98,
+                    child: ListView.separated(
                       scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      itemCount: _categories.length,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      itemCount: categoriesList.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
                       itemBuilder: (context, index) {
-                        final cat = _categories[index];
+                        final cat = categoriesList[index];
                         final isSelected = _selectedCategory == cat['id'];
-                        final name = loc.isHindi ? cat['name_hi'] : cat['name_en'];
+                        final name = loc.isHindi ? cat['name_hi'] as String : cat['name_en'] as String;
+                        final catImg = (cat['image_url'] ?? '').toString();
 
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: InkWell(
-                            onTap: () {
-                              setState(() {
-                                _selectedCategory = cat['id'] as String;
-                              });
-                            },
-                            borderRadius: BorderRadius.circular(12),
+                        return InkWell(
+                          onTap: () {
+                            setState(() {
+                              _selectedCategory = cat['id'] as String;
+                            });
+                          },
+                          borderRadius: BorderRadius.circular(14),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minWidth: 88),
                             child: Container(
-                              width: 76,
-                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               decoration: BoxDecoration(
-                                color: isSelected
-                                    ? GBColors.primary.withAlpha(30)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(12),
+                                color: isSelected ? GBColors.primary.withValues(alpha: 0.12) : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color: isSelected
-                                      ? GBColors.primary
-                                      : Colors.transparent,
+                                  color: isSelected ? GBColors.primary : Colors.transparent,
                                   width: 1.5,
                                 ),
                               ),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Container(
-                                    padding: const EdgeInsets.all(8),
+                                    width: 44,
+                                    height: 44,
                                     decoration: BoxDecoration(
                                       color: isSelected
                                           ? GBColors.primary
-                                          : (isDark
-                                              ? GBColors.surfaceDark
-                                              : Colors.white),
+                                          : (isDark ? GBColors.surfaceDark : Colors.white),
                                       shape: BoxShape.circle,
                                       border: Border.all(
-                                        color: isDark
-                                            ? GBColors.borderDark
-                                            : GBColors.borderLight,
+                                        color: isSelected
+                                            ? GBColors.primary
+                                            : (isDark ? GBColors.borderDark : GBColors.borderLight),
                                       ),
                                     ),
-                                    child: Icon(
-                                      cat['icon'] as IconData,
-                                      size: 20,
-                                      color: isSelected
-                                          ? Colors.white
-                                          : GBColors.primary,
-                                    ),
+                                    child: catImg.isNotEmpty && !isSelected
+                                        ? ClipOval(
+                                            child: GBProductImage(
+                                              imageUrl: catImg,
+                                              width: 44,
+                                              height: 44,
+                                              borderRadius: 22,
+                                              fit: BoxFit.cover,
+                                              fallbackIcon: cat['icon'] as IconData,
+                                            ),
+                                          )
+                                        : Icon(
+                                            cat['icon'] as IconData,
+                                            size: 21,
+                                            color: isSelected ? Colors.white : GBColors.primary,
+                                          ),
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
                                     name,
                                     maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    softWrap: false,
+                                    overflow: TextOverflow.visible,
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: isSelected
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                      color: isSelected
-                                          ? GBColors.primary
-                                          : null,
+                                      fontSize: 11.5,
+                                      height: 1.15,
+                                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                      color: isSelected ? GBColors.primary : null,
                                     ),
                                   ),
                                 ],
@@ -847,106 +581,138 @@ class _HomeTabState extends State<HomeTab> {
                 ),
               ),
 
-              // Exactly TWO Featured Stores
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              loc.tr('featured_stores'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: GBTypography.titleMedium(context),
-                            ),
+              // Available Stores Section (Backend-driven delivery availability for chosen location)
+              if (_locationRequired && _stores.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: GBEmptyState(
+                      title: loc.isHindi ? 'अपना डिलीवरी स्थान चुनें' : 'Set Your Delivery Location',
+                      message: loc.isHindi
+                          ? 'आपके पते पर डिलीवरी करने वाली दुकानें और ताज़ा उत्पाद देखने के लिए पता चुनें या GPS चालू करें।'
+                          : 'Choose a delivery address or allow GPS to view stores currently delivering to your area.',
+                      actionLabel: loc.isHindi ? 'पता चुनें' : 'Select Address',
+                      onAction: () {
+                        Navigator.of(context)
+                            .push(MaterialPageRoute(builder: (_) => const MapPickerScreen()))
+                            .then((_) {
+                          if (mounted) _loadHomeData();
+                        });
+                      },
+                    ),
+                  ),
+                )
+              else if (!_isLoading && _stores.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: GBEmptyState(
+                      title: loc.isHindi
+                          ? 'इस स्थान पर अभी कोई दुकान डिलीवरी नहीं कर रही है'
+                          : 'No stores currently delivering to this location',
+                      message: loc.isHindi
+                          ? 'आपके चुने गए पते पर अभी कोई ऑनलाइन स्वीकृत दुकान उपलब्ध नहीं मिली। आप दूसरा पता चुन सकते हैं।'
+                          : 'No approved online stores are currently delivering to your selected address. Try choosing another address or pull to refresh.',
+                      actionLabel: loc.isHindi ? 'पता बदलें' : 'Change Location',
+                      onAction: () {
+                        Navigator.of(context)
+                            .push(MaterialPageRoute(builder: (_) => const MapPickerScreen()))
+                            .then((_) {
+                          if (mounted) _loadHomeData();
+                        });
+                      },
+                    ),
+                  ),
+                )
+              else if (availableStores.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  loc.isHindi ? 'उपलब्ध दुकानें (${availableStores.length})' : 'Available Stores (${availableStores.length})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GBTypography.titleMedium(context),
+                                ),
+                              ),
+                              if (isFilteredByCategory)
+                                TextButton(
+                                  onPressed: () => setState(() => _selectedCategory = 'All'),
+                                  child: Text(
+                                    loc.isHindi ? 'सभी दिखाएं' : 'View All',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: GBColors.primary.withAlpha(25),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              loc.isHindi ? '8.0 किमी दायरा' : '8.0 km radius',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                color: GBColors.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 186,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            itemCount: availableStores.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 12),
+                            itemBuilder: (context, idx) {
+                              final store = availableStores[idx];
+                              return SizedBox(
+                                width: 176,
+                                child: GBStoreCard(
+                                  name: store.shopName,
+                                  category: store.category,
+                                  village: store.village,
+                                  rating: store.rating,
+                                  distanceKm: store.distanceKm,
+                                  bannerUrl: store.bannerUrl,
+                                  isOnline: store.isOnline,
+                                  onTap: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => StoreDetailsScreen(store: store),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              );
+                            },
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          if (_stores.isNotEmpty)
-                            Expanded(
-                              child: GBStoreCard(
-                                name: _stores[0].shopName,
-                                category: _stores[0].category,
-                                village: _stores[0].village,
-                                rating: _stores[0].rating,
-                                distanceKm: _stores[0].distanceKm ?? 0.8,
-                                bannerUrl: _stores[0].bannerUrl,
-                                isOnline: _stores[0].isOnline,
-                                onTap: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => StoreDetailsScreen(
-                                        store: _stores[0],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          const SizedBox(width: 10),
-                          if (_stores.length > 1)
-                            Expanded(
-                              child: GBStoreCard(
-                                name: _stores[1].shopName,
-                                category: _stores[1].category,
-                                village: _stores[1].village,
-                                rating: _stores[1].rating,
-                                distanceKm: _stores[1].distanceKm ?? 2.1,
-                                bannerUrl: _stores[1].bannerUrl,
-                                isOnline: _stores[1].isOnline,
-                                onTap: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => StoreDetailsScreen(
-                                        store: _stores[1],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
 
-              // Product Grid
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  child: Text(
-                    loc.tr('popular_products'),
-                    style: GBTypography.titleMedium(context),
+              // Selected Category Header when products exist or loading
+              if (_products.isNotEmpty || _isLoading)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _selectedCategory == 'All'
+                                ? loc.tr('popular_products')
+                                : '${categoriesList.firstWhere((c) => c['id'] == _selectedCategory, orElse: () => {'name_en': _selectedCategory, 'name_hi': _selectedCategory})[loc.isHindi ? 'name_hi' : 'name_en']} (${filteredProducts.length})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GBTypography.titleMedium(context),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
 
               if (_isLoading)
                 const SliverToBoxAdapter(
@@ -955,7 +721,7 @@ class _HomeTabState extends State<HomeTab> {
                     child: GBLoadingState(),
                   ),
                 )
-              else if (filteredProducts.isEmpty)
+              else if (_stores.isNotEmpty && filteredProducts.isEmpty)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.all(32),
@@ -975,62 +741,369 @@ class _HomeTabState extends State<HomeTab> {
                   ),
                 )
               else
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  sliver: SliverGrid(
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 0.68,
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final product = filteredProducts[index];
-                        final qty = state.getItemQuantity(product.id);
-                        final store = _stores.isNotEmpty
-                            ? _stores.firstWhere(
-                                (s) => s.id == product.storeId,
-                                orElse: () => _stores[0],
-                              )
-                            : null;
-                        final storeName = store?.shopName ?? 'GaonBazaar Store';
-
-                        return GBProductCard(
-                          name: product.getLocalizedName(loc.isHindi),
-                          unit: product.unit,
-                          price: product.price,
-                          mrp: product.mrp,
-                          imageUrl: product.imageUrl,
-                          quantityInCart: qty,
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => ProductDetailsScreen(
-                                  product: product,
-                                  storeName: storeName,
-                                ),
-                              ),
-                            );
-                          },
-                          onAdd: () => state.addToCart(
-                            product,
-                            storeName,
-                            storeLatitude: store?.latitude,
-                            storeLongitude: store?.longitude,
+                for (final section in storeProductSections) ...[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: GBColors.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Icon(Icons.storefront_rounded, size: 16, color: GBColors.primary),
                           ),
-                          onIncrement: () => state.incrementItem(product.id),
-                          onDecrement: () => state.decrementItem(product.id),
-                        );
-                      },
-                      childCount: filteredProducts.length,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              loc.isHindi
+                                  ? '${section.key?.shopName ?? "दुकान"} के उत्पाद'
+                                  : 'Products from ${section.key?.shopName ?? "Store"}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          if (section.key != null)
+                            TextButton(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => StoreDetailsScreen(store: section.key!),
+                                  ),
+                                );
+                              },
+                              child: Text(
+                                loc.isHindi ? 'दुकान खोलें' : 'View Store',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    sliver: SliverGrid(
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        mainAxisSpacing: 12,
+                        crossAxisSpacing: 12,
+                        childAspectRatio: 0.68,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final product = section.value[index];
+                          final qty = state.getItemQuantity(product.id);
+                          final store = section.key;
+                          final storeName = store?.shopName ?? 'Nearby Store';
+
+                          return GBProductCard(
+                            name: product.getLocalizedName(loc.isHindi),
+                            unit: product.unit,
+                            price: product.price,
+                            mrp: product.mrp,
+                            imageUrl: product.imageUrl,
+                            quantityInCart: qty,
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => ProductDetailsScreen(
+                                    product: product,
+                                    storeName: storeName,
+                                  ),
+                                ),
+                              );
+                            },
+                            onAdd: () => state.addToCartWithValidation(
+                              context,
+                              product,
+                              storeName,
+                              storeLatitude: store?.latitude,
+                              storeLongitude: store?.longitude,
+                            ),
+                            onIncrement: () {
+                              if (qty >= product.stockQuantity) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      loc.isHindi
+                                          ? 'अधिकतम उपलब्ध स्टॉक (${product.stockQuantity}) कार्ट में है।'
+                                          : 'Maximum available stock (${product.stockQuantity}) reached.',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              state.incrementItem(product.id);
+                            },
+                            onDecrement: () => state.decrementItem(product.id),
+                          );
+                        },
+                        childCount: section.value.length,
+                      ),
+                    ),
+                  ),
+                ],
               const SliverToBoxAdapter(child: SizedBox(height: 80)),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeVoiceSearchSheet extends StatefulWidget {
+  final String initialLocaleId;
+  final bool isHindiUi;
+
+  const _HomeVoiceSearchSheet({
+    required this.initialLocaleId,
+    required this.isHindiUi,
+  });
+
+  @override
+  State<_HomeVoiceSearchSheet> createState() => _HomeVoiceSearchSheetState();
+}
+
+class _HomeVoiceSearchSheetState extends State<_HomeVoiceSearchSheet> with WidgetsBindingObserver {
+  String _localeId = 'hi_IN';
+  String _liveTranscript = '';
+  String? _errorMsg;
+  bool _listening = false;
+  bool _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _localeId = widget.initialLocaleId;
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _beginListeningOnce();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      VoiceService.instance.stopListening();
+      if (mounted) setState(() => _listening = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    VoiceService.instance.cancelListening();
+    super.dispose();
+  }
+
+  Future<void> _beginListeningOnce() async {
+    if (!mounted || _closed) return;
+    setState(() {
+      _listening = true;
+      _errorMsg = null;
+    });
+
+    final ok = await VoiceService.instance.startListening(
+      localeId: _localeId,
+      listenMode: stt.ListenMode.search,
+      listenFor: const Duration(seconds: 20),
+      pauseFor: const Duration(seconds: 3),
+      onResult: (text, isFinal) {
+        if (!mounted || _closed) return;
+        final clean = text.trim();
+        setState(() {
+          if (clean.isNotEmpty) _liveTranscript = clean;
+          if (isFinal) _listening = false;
+        });
+        if (isFinal && clean.isNotEmpty && !_closed) {
+          _closed = true;
+          Navigator.of(context).pop(clean);
+        }
+      },
+      onStatus: (status) {
+        if (!mounted || _closed) return;
+        if (status == 'done' || status == 'notListening') {
+          setState(() => _listening = false);
+        }
+      },
+      onError: (err) {
+        if (!mounted || _closed) return;
+        setState(() {
+          _listening = false;
+          _errorMsg = err;
+        });
+      },
+    );
+
+    if (!ok && mounted && !_closed) {
+      setState(() {
+        _listening = false;
+        _errorMsg ??= 'speech_unavailable';
+      });
+    }
+  }
+
+  Future<void> _stopAndApply() async {
+    final captured = await VoiceService.instance.stopListening();
+    if (!mounted || _closed) return;
+    final finalText = _liveTranscript.trim().isNotEmpty ? _liveTranscript.trim() : captured;
+    _closed = true;
+    Navigator.of(context).pop(finalText);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isHi = widget.isHindiUi;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+      decoration: BoxDecoration(
+        color: isDark ? GBColors.surfaceDark : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(color: Colors.grey.withAlpha(80), borderRadius: BorderRadius.circular(2)),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ChoiceChip(
+                  label: const Text('हिंदी', style: TextStyle(fontSize: 12)),
+                  selected: _localeId == 'hi_IN',
+                  onSelected: (_) {
+                    if (_localeId == 'hi_IN') return;
+                    setState(() => _localeId = 'hi_IN');
+                    _beginListeningOnce();
+                  },
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('English', style: TextStyle(fontSize: 12)),
+                  selected: _localeId == 'en_IN',
+                  onSelected: (_) {
+                    if (_localeId == 'en_IN') return;
+                    setState(() => _localeId = 'en_IN');
+                    _beginListeningOnce();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              _listening
+                  ? (isHi ? 'सुन रहे हैं... उत्पाद का नाम बोलें' : 'Listening... Speak product name')
+                  : (_errorMsg != null
+                      ? (isHi ? 'माइक या स्पीच पहचान उपलब्ध नहीं हुई' : 'Could not capture audio')
+                      : (isHi ? 'बोलने के लिए माइक दबाएं' : 'Tap microphone to speak')),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            InkWell(
+              borderRadius: BorderRadius.circular(40),
+              onTap: _listening ? _stopAndApply : _beginListeningOnce,
+              child: Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: (_listening ? GBColors.primary : Colors.grey).withAlpha(30),
+                  border: Border.all(color: _listening ? GBColors.primary : Colors.grey, width: 2),
+                ),
+                child: Icon(
+                  _listening ? Icons.mic : Icons.mic_none,
+                  color: _listening ? GBColors.primary : Colors.grey,
+                  size: 34,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (_liveTranscript.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: GBColors.primary.withAlpha(20),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '"$_liveTranscript"',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            if (_errorMsg != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                isHi
+                    ? 'माइक्रोफ़ोन अनुमति जांचें या नीचे शब्दों में से चुनें।'
+                    : 'Check microphone permission, tap Retry, or pick a quick suggestion.',
+                style: const TextStyle(fontSize: 12, color: GBColors.warning),
+                textAlign: TextAlign.center,
+              ),
+            ],
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                'Tata Salt',
+                isHi ? 'आलू' : 'Potato',
+                isHi ? 'सरसों तेल' : 'Mustard Oil',
+                isHi ? 'चक्की आटा' : 'Chakki Atta',
+              ].map((phrase) {
+                return ActionChip(
+                  label: Text(phrase, style: const TextStyle(fontSize: 12)),
+                  onPressed: () {
+                    if (_closed) return;
+                    _closed = true;
+                    Navigator.of(context).pop(phrase);
+                  },
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextButton(
+                  onPressed: () {
+                    _closed = true;
+                    Navigator.of(context).pop(null);
+                  },
+                  child: Text(isHi ? 'रद्द करें' : 'Cancel'),
+                ),
+                const SizedBox(width: 12),
+                if (_liveTranscript.isNotEmpty)
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+                    onPressed: _stopAndApply,
+                    child: Text(isHi ? 'खोजें' : 'Search'),
+                  )
+                else if (!_listening)
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+                    onPressed: _beginListeningOnce,
+                    child: Text(isHi ? 'फिर से सुनें' : 'Retry'),
+                  ),
+              ],
+            ),
+          ],
         ),
       ),
     );

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import '../state/app_state.dart';
@@ -17,23 +16,33 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(milliseconds: 1800), () {
+    _navigateAfterInit();
+  }
+
+  Future<void> _navigateAfterInit() async {
+    await Future.delayed(const Duration(milliseconds: 1400));
+    if (!mounted) return;
+    final state = AppStateProvider.of(context);
+    var waitedMs = 0;
+    while (!state.isInitialized && waitedMs < 3000) {
+      await Future.delayed(const Duration(milliseconds: 50));
+      waitedMs += 50;
       if (!mounted) return;
-      final state = AppStateProvider.of(context);
-      if (state.currentUser != null) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const MainNavScreen()),
-        );
-      } else if (state.hasSavedLocale) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const PhoneAuthScreen()),
-        );
-      } else {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const LanguageSelectionScreen()),
-        );
-      }
-    });
+    }
+    if (!mounted) return;
+    if (state.currentUser != null) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const MainNavScreen()),
+      );
+    } else if (state.hasSavedLocale) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const PhoneAuthScreen()),
+      );
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const LanguageSelectionScreen()),
+      );
+    }
   }
 
   @override
@@ -91,7 +100,7 @@ class _SplashScreenState extends State<SplashScreen> {
                 borderRadius: BorderRadius.circular(20),
               ),
               child: const Text(
-                'गाँव का अपना डिलीवरी बाज़ार (Minapur Pilot)',
+                'गाँव का अपना डिलीवरी बाज़ार',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 12,

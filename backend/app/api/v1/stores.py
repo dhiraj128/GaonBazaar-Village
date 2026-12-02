@@ -1,20 +1,39 @@
+import base64
+import json
+from datetime import datetime, timezone
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy import or_
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
+
+from app.core.config import settings
+from app.core.security import get_current_user_payload
 from app.db.session import get_db
-from datetime import datetime, timezone
-import json
-from app.models.base import Store, StoreProduct, GlobalCatalogItem, User, PayoutAccount
+from app.models.base import Category, GlobalCatalogItem, PayoutAccount, Store, StoreProduct, User
 from app.schemas.store import (
-    StoreResponse, StoreProductResponse, GlobalCatalogResponse, AddProductToStoreRequest, StoreRegistrationRequest,
-    StoreStatusUpdate, ProductStockUpdate
+    AddProductToStoreRequest,
+    CategoryResponse,
+    GlobalCatalogResponse,
+    ProductStockUpdate,
+    StoreProductResponse,
+    StoreRegistrationRequest,
+    StoreResponse,
+    StoreStatusUpdate,
+    VendorImageUploadJsonRequest,
+)
+from app.services.catalog_service import (
+    is_legacy_bad_image_url,
+    score_catalog_match,
+    serialize_category,
+    serialize_global_catalog_item,
+    serialize_store_product,
+    validate_and_store_product_image,
 )
 from app.services.geo_service import calculate_haversine_distance, is_within_service_radius
 from app.services.pricing_service import compute_item_pricing
-from app.core.security import get_current_user_payload
 
 router = APIRouter(tags=["Stores & Products"])
 
@@ -152,17 +171,21 @@ async def onboard_store(
 async def get_nearby_stores(
     latitude: float = Query(...),
     longitude: float = Query(...),
-    radius_km: float = Query(9.0),
+    radius_km: Optional[float] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
+    effective_radius_km = min(
+        float(radius_km) if radius_km is not None else settings.MAX_DELIVERY_RADIUS_KM,
+        settings.MAX_DELIVERY_RADIUS_KM,
+    )
     result = await db.execute(select(Store).where(Store.is_approved == True))
     all_stores = result.scalars().all()
     
     nearby = []
     for store in all_stores:
         is_serv, dist = is_within_service_radius(store.latitude, store.longitude, latitude, longitude)
-        if dist <= radius_km:
-            nearby.append((store, dist, is_serv and dist <= 9.0))
+        if dist <= effective_radius_km and store.is_online:
+            nearby.append((store, dist, is_serv and dist <= settings.MAX_DELIVERY_RADIUS_KM))
             
     # Sort by distance
     nearby.sort(key=lambda x: x[1])
@@ -264,74 +287,142 @@ async def get_store_details(store_id: str, db: AsyncSession = Depends(get_db)):
         banner_url=st.banner_url
     )
 
+@router.get("/categories", response_model=List[CategoryResponse])
+async def get_public_categories(
+    include_inactive: bool = False,
+    db: AsyncSession = Depends(get_db)
+):
+    stmt = select(Category)
+    if not include_inactive:
+        stmt = stmt.where(Category.is_active == True)
+    stmt = stmt.order_by(Category.sort_order.asc(), Category.name_en.asc())
+    res = await db.execute(stmt)
+    return [CategoryResponse(**serialize_category(c)) for c in res.scalars().all()]
+
+
 @router.get("/stores/{store_id}/products", response_model=List[StoreProductResponse])
 async def get_store_products(
     store_id: str,
     category: Optional[str] = None,
+    subcategory: Optional[str] = None,
     db: AsyncSession = Depends(get_db)
 ):
-    query = select(StoreProduct).options(selectinload(StoreProduct.global_item)).where(StoreProduct.store_id == store_id, StoreProduct.in_stock == True)
-    if category:
-        query = query.where(StoreProduct.category == category)
-        
+    query = (
+        select(StoreProduct)
+        .options(selectinload(StoreProduct.global_item))
+        .where(
+            StoreProduct.store_id == store_id,
+            StoreProduct.in_stock == True,
+            or_(StoreProduct.approval_status == "APPROVED", StoreProduct.approval_status.is_(None)),
+        )
+    )
+    if category and category.lower() != "all":
+        query = query.where(StoreProduct.category.ilike(category.strip()))
+    if subcategory and subcategory.strip():
+        query = query.where(StoreProduct.subcategory.ilike(f"%{subcategory.strip()}%"))
+
     result = await db.execute(query)
     products = result.scalars().all()
-    
-    output = []
-    for p in products:
-        name_en = p.custom_name_en or (p.global_item.name_en if p.global_item else "Product")
-        name_hi = p.custom_name_hi or (p.global_item.name_hi if p.global_item else "उत्पाद")
-        output.append(StoreProductResponse(
-            id=p.id,
-            store_id=p.store_id,
-            global_product_id=p.global_product_id,
-            name_en=name_en,
-            name_hi=name_hi,
-            category=p.category,
-            unit=p.unit,
-            price=p.customer_price or p.price,
-            mrp=p.mrp,
-            vendor_price=p.vendor_price or p.price,
-            customer_price=p.customer_price or p.price,
-            item_margin=p.item_margin or 0.0,
-            image_url=p.image_url,
-            in_stock=p.in_stock,
-            stock_quantity=p.stock_quantity
-        ))
-    return output
+    return [StoreProductResponse(**serialize_store_product(p)) for p in products]
+
+
+@router.get("/vendor/products", response_model=List[StoreProductResponse])
+async def get_vendor_own_products(
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    user_id = payload.get("sub")
+    res = await db.execute(select(Store).where(Store.owner_id == user_id))
+    store = res.scalars().first()
+    if not store:
+        return []
+    pres = await db.execute(
+        select(StoreProduct)
+        .options(selectinload(StoreProduct.global_item))
+        .where(StoreProduct.store_id == store.id)
+    )
+    products = pres.scalars().all()
+    return [StoreProductResponse(**serialize_store_product(p)) for p in products]
+
 
 @router.get("/catalog/global", response_model=List[GlobalCatalogResponse])
 async def get_global_catalog(
-    query: Optional[str] = Query(None, description="Optional search query for dynamic FMCG catalog filtering"),
+    query: Optional[str] = Query(None, description="Search English, Hindi, Hinglish, brand, category or SKU/barcode"),
+    category: Optional[str] = Query(None, description="Optional category filter"),
+    include_inactive: bool = False,
     db: AsyncSession = Depends(get_db)
 ):
     stmt = select(GlobalCatalogItem)
-    if query and query.strip():
-        q_term = f"%{query.strip()}%"
-        stmt = stmt.where(
-            or_(
-                GlobalCatalogItem.name_en.ilike(q_term),
-                GlobalCatalogItem.name_hi.ilike(q_term),
-                GlobalCatalogItem.category.ilike(q_term),
-                GlobalCatalogItem.tags.ilike(q_term),
-                GlobalCatalogItem.id.ilike(q_term)
-            )
-        )
+    if not include_inactive:
+        stmt = stmt.where(or_(GlobalCatalogItem.is_active == True, GlobalCatalogItem.is_active.is_(None)))
+    if category and category.strip() and category.strip().lower() != "all":
+        stmt = stmt.where(GlobalCatalogItem.category.ilike(category.strip()))
+
     result = await db.execute(stmt)
     items = result.scalars().all()
-    return [
-        GlobalCatalogResponse(
-            id=i.id,
-            name_en=i.name_en,
-            name_hi=i.name_hi,
-            category=i.category,
-            default_unit=i.default_unit,
-            suggested_mrp=i.suggested_mrp,
-            image_url=i.image_url,
-            tags=i.tags
+
+    if query and query.strip():
+        scored = []
+        for item in items:
+            sc = score_catalog_match(item, query)
+            if sc > 0:
+                scored.append((sc, item.name_en.lower(), item))
+        scored.sort(key=lambda pair: (-pair[0], pair[1]))
+        items = [pair[2] for pair in scored]
+
+    return [GlobalCatalogResponse(**serialize_global_catalog_item(i)) for i in items]
+
+
+@router.post("/vendor/products/upload-image")
+async def upload_vendor_product_image(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    user_id = payload.get("sub")
+    res = await db.execute(select(Store).where(Store.owner_id == user_id))
+    store = res.scalars().first()
+    if not store:
+        raise HTTPException(status_code=403, detail="Only registered vendors can upload product images")
+
+    raw_bytes: bytes = b""
+    filename_hint = "product.jpg"
+
+    if file is not None:
+        raw_bytes = await file.read()
+        filename_hint = file.filename or "product.jpg"
+    else:
+        content_type = (request.headers.get("content-type") or "").lower()
+        if "application/json" in content_type:
+            body_data = await request.json()
+            parsed = VendorImageUploadJsonRequest(**body_data)
+            b64 = parsed.content_base64.strip()
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            try:
+                raw_bytes = base64.b64decode(b64, validate=True)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid base64 image payload") from exc
+            filename_hint = parsed.filename
+        else:
+            raise HTTPException(status_code=400, detail="Provide multipart 'file' or JSON 'content_base64'")
+
+    try:
+        image_url, image_source = await validate_and_store_product_image(
+            raw_bytes=raw_bytes,
+            folder=f"vendor_{store.id}",
+            filename_hint=filename_hint,
         )
-        for i in items
-    ]
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        "image_url": image_url,
+        "image_source": image_source,
+        "image_status": "PENDING_REVIEW",
+    }
+
 
 @router.post("/vendor/products", response_model=StoreProductResponse)
 async def add_vendor_product(
@@ -344,22 +435,68 @@ async def add_vendor_product(
     store = res.scalars().first()
     if not store:
         raise HTTPException(status_code=403, detail="Only verified vendors can add products")
-        
-    image_url = data.image_url
-    name_en = data.custom_name_en
-    name_hi = data.custom_name_hi
-    
+
+    image_url = (data.image_url or "").strip()
+    if image_url.upper() in ("MISSING", "NONE", "NULL"):
+        image_url = ""
+    name_en = (data.custom_name_en or data.name_en or "").strip() or None
+    name_hi = (data.custom_name_hi or data.name_hi or "").strip() or None
+    category = (data.category or "Grocery").strip()
+    subcategory = (data.subcategory or "").strip() or None
+    brand = (data.brand or "").strip() or None
+    variant = (data.variant or "").strip() or None
+    sku_barcode = (data.sku_barcode or "").strip() or None
+
+    matched_global = None
     if data.global_product_id:
         gres = await db.execute(select(GlobalCatalogItem).where(GlobalCatalogItem.id == data.global_product_id))
-        gitem = gres.scalars().first()
-        if gitem:
-            if not image_url:
-                image_url = gitem.image_url
-            if not name_en:
-                name_en = gitem.name_en
-            if not name_hi:
-                name_hi = gitem.name_hi
-                
+        matched_global = gres.scalars().first()
+    elif sku_barcode:
+        sres = await db.execute(select(GlobalCatalogItem).where(GlobalCatalogItem.sku_barcode == sku_barcode))
+        matched_global = sres.scalars().first()
+
+    if matched_global:
+        # Preserve vendor's chosen unit/variant/price while auto-populating canonical verified fields
+        if not name_en:
+            name_en = matched_global.name_en
+        if not name_hi:
+            name_hi = matched_global.name_hi
+        if not subcategory:
+            subcategory = matched_global.subcategory
+        if not brand:
+            brand = matched_global.brand
+        if not variant:
+            variant = matched_global.variant or data.unit
+        if not sku_barcode:
+            sku_barcode = matched_global.sku_barcode
+        if not image_url or is_legacy_bad_image_url(image_url):
+            image_url = (matched_global.image_url or "").strip()
+
+        approval_status = "APPROVED"
+        is_master_linked = True
+        if image_url and not is_legacy_bad_image_url(image_url):
+            image_status = "VERIFIED" if getattr(matched_global, "image_verified", True) else "PENDING_REVIEW"
+            image_source = getattr(matched_global, "image_source", None) or "master_catalog"
+        else:
+            image_url = ""
+            image_status = "MISSING_IMAGE"
+            image_source = "none"
+    else:
+        if not name_en and not name_hi:
+            raise HTTPException(status_code=400, detail="Product name in English or Hindi is required")
+        name_en = name_en or name_hi
+        name_hi = name_hi or name_en
+
+        # Custom uncataloged vendor item: never inject fake placeholder URL
+        if is_legacy_bad_image_url(image_url):
+            image_url = ""
+        has_valid_image = bool(image_url)
+        image_status = "PENDING_REVIEW" if has_valid_image else "MISSING_IMAGE"
+        is_proposal = bool(data.is_new_product or data.submit_for_review)
+        image_source = "proposal" if is_proposal else ("vendor_upload" if has_valid_image else "none")
+        approval_status = "PENDING_APPROVAL"
+        is_master_linked = False
+
     vendor_price = data.vendor_price if data.vendor_price is not None else data.price
     if vendor_price is None or vendor_price <= 0:
         raise HTTPException(status_code=400, detail="Vendor selling price must be greater than 0")
@@ -371,41 +508,34 @@ async def add_vendor_product(
 
     product = StoreProduct(
         store_id=store.id,
-        global_product_id=data.global_product_id,
+        global_product_id=matched_global.id if matched_global else data.global_product_id,
         custom_name_en=name_en,
         custom_name_hi=name_hi,
-        category=data.category,
+        category=category,
+        subcategory=subcategory,
+        brand=brand,
+        variant=variant or data.unit,
+        sku_barcode=sku_barcode,
         unit=data.unit,
         price=pricing["customer_price"],
         mrp=pricing["mrp"],
         vendor_price=pricing["vendor_price"],
         customer_price=pricing["customer_price"],
         item_margin=pricing["item_margin"],
-        image_url=image_url or "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400",
+        image_url=image_url,
         stock_quantity=data.stock_quantity,
-        in_stock=data.in_stock
+        in_stock=data.in_stock,
+        approval_status=approval_status,
+        submitted_by_vendor_id=None if is_master_linked else store.id,
+        image_status=image_status,
+        image_source=image_source,
+        is_master_linked=is_master_linked,
     )
     db.add(product)
     await db.commit()
     await db.refresh(product)
-    
-    return StoreProductResponse(
-        id=product.id,
-        store_id=product.store_id,
-        global_product_id=product.global_product_id,
-        name_en=name_en or "Product",
-        name_hi=name_hi or "उत्पाद",
-        category=product.category,
-        unit=product.unit,
-        price=product.price,
-        mrp=product.mrp,
-        vendor_price=product.vendor_price,
-        customer_price=product.customer_price,
-        item_margin=product.item_margin,
-        image_url=product.image_url,
-        in_stock=product.in_stock,
-        stock_quantity=product.stock_quantity
-    )
+
+    return StoreProductResponse(**serialize_store_product(product))
 
 @router.patch("/stores/products/{product_id}/stock")
 async def update_product_stock(

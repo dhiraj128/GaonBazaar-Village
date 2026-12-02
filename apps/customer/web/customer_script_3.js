@@ -10,7 +10,7 @@ function safeCreateIcons() {
 }
 if (typeof window !== 'undefined') window.safeCreateIcons = safeCreateIcons;
 
-var GMAPS_API_KEY = "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc";
+var GMAPS_API_KEY = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY) || "";
     window.GMAPS_API_KEY = GMAPS_API_KEY;
 
     // ---------------------------------------------------------------------------
@@ -435,7 +435,8 @@ var GMAPS_API_KEY = "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc";
         const token = localStorage.getItem('gb_auth_token');
         if (token) {
           try {
-            const apiBase = (window.APP_CONFIG && window.APP_CONFIG.BACKEND_URL) || '';
+            const rawBase = (window.APP_CONFIG && (window.APP_CONFIG.BACKEND_URL || window.APP_CONFIG.API_BASE_URL)) || '';
+            const apiBase = rawBase.replace(/\/api\/v1\/?$/, '');
             await fetch(`${apiBase}/api/v1/auth/avatar`, {
               method: 'POST',
               headers: {
@@ -1427,8 +1428,12 @@ var GMAPS_API_KEY = "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc";
 
     function proceedFromLanguage() {
       pushView('page-login');
-      document.getElementById('page-language').classList.add('hidden');
-      document.getElementById('page-login').classList.remove('hidden');
+      const pageLang = document.getElementById('page-language');
+      if (pageLang) {
+        pageLang.classList.remove('initial-active');
+        pageLang.classList.add('hidden');
+      }
+      document.getElementById('page-login')?.classList.remove('hidden');
       safeCreateIcons();
     }
 
@@ -1457,20 +1462,30 @@ var GMAPS_API_KEY = "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc";
     });
 
     function handleViewTransition(view) {
+      const pageLang = document.getElementById('page-language');
       if (view === 'page-language') {
-        document.getElementById('page-login').classList.add('hidden');
+        document.getElementById('page-login')?.classList.add('hidden');
         document.getElementById('page-kyc')?.classList.add('hidden');
-        document.getElementById('dashboard-container').classList.add('hidden');
-        document.getElementById('page-language').classList.remove('hidden');
+        document.getElementById('dashboard-container')?.classList.add('hidden');
+        if (pageLang) {
+          pageLang.classList.add('initial-active');
+          pageLang.classList.remove('hidden');
+        }
       } else if (view === 'page-login') {
-        document.getElementById('page-language').classList.add('hidden');
+        if (pageLang) {
+          pageLang.classList.remove('initial-active');
+          pageLang.classList.add('hidden');
+        }
         document.getElementById('page-kyc')?.classList.add('hidden');
-        document.getElementById('dashboard-container').classList.add('hidden');
-        document.getElementById('page-login').classList.remove('hidden');
+        document.getElementById('dashboard-container')?.classList.add('hidden');
+        document.getElementById('page-login')?.classList.remove('hidden');
       } else if (view === 'page-kyc') {
-        document.getElementById('page-language').classList.add('hidden');
-        document.getElementById('page-login').classList.add('hidden');
-        document.getElementById('dashboard-container').classList.add('hidden');
+        if (pageLang) {
+          pageLang.classList.remove('initial-active');
+          pageLang.classList.add('hidden');
+        }
+        document.getElementById('page-login')?.classList.add('hidden');
+        document.getElementById('dashboard-container')?.classList.add('hidden');
         document.getElementById('page-kyc')?.classList.remove('hidden');
       } else if (view.startsWith('tab-')) {
         const tabName = view.replace('tab-', '');
@@ -1510,9 +1525,14 @@ var GMAPS_API_KEY = "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc";
         }
       });
 
-      if (tabName === 'cart') renderCartItems();
-      if (tabName === 'account') loadUserProfile();
+      if (tabName === 'cart') {
+        renderCartItems();
         checkPaymentGatewayStatus();
+      }
+      if (tabName === 'account') {
+        loadUserProfile();
+        checkPaymentGatewayStatus();
+      }
       if (tabName === 'orders') { syncActiveOrderUI(); renderPastOrdersList(); checkCancellationState(); if (orderLeafletMap) setTimeout(() => orderLeafletMap.invalidateSize(), 200); }
 
       window.scrollTo(0, 0);
@@ -1634,7 +1654,8 @@ var GMAPS_API_KEY = "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc";
       // Dispatch in parallel background
       (async () => {
         try {
-          const apiBase = (window.APP_CONFIG && window.APP_CONFIG.BACKEND_URL) || '';
+          const rawBase = (window.APP_CONFIG && (window.APP_CONFIG.BACKEND_URL || window.APP_CONFIG.API_BASE_URL)) || '';
+          const apiBase = rawBase.replace(/\/api\/v1\/?$/, '');
           let res = await fetch(`${apiBase}/api/v1/auth/otp/send`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -5064,9 +5085,58 @@ function createProductCardElement(p) {
       selectedPickerLat = initLat;
       selectedPickerLng = initLng;
 
-      if (typeof google === 'undefined' || !google.maps || !google.maps.Map) {
-        console.warn("Google Maps SDK loading, waiting for initialization...");
-        setTimeout(initLocationMapPicker, 150);
+      const hasGoogleMaps = Boolean(
+        ((window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY) || window.GMAPS_API_KEY) &&
+        typeof google !== 'undefined' && google.maps && google.maps.Map
+      );
+
+      if (!hasGoogleMaps) {
+        if (typeof L !== 'undefined' && typeof L.map === 'function') {
+          if (!locationPickerMap || typeof locationPickerMap.setView !== 'function') {
+            container.innerHTML = '';
+            locationPickerMap = L.map(container, { zoomControl: true }).setView([initLat, initLng], 17);
+            window.locationPickerMap = locationPickerMap;
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+              maxZoom: 19,
+              attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(locationPickerMap);
+
+            locationPickerMarker = L.marker([initLat, initLng], { draggable: true }).addTo(locationPickerMap);
+            locationPickerMarker.on('dragend', function () {
+              const pos = locationPickerMarker.getLatLng();
+              selectedPickerLat = pos.lat;
+              selectedPickerLng = pos.lng;
+              updatePickerGeofence(pos.lat, pos.lng);
+            });
+            locationPickerMap.on('click', function (e) {
+              selectedPickerLat = e.latlng.lat;
+              selectedPickerLng = e.latlng.lng;
+              if (locationPickerMarker) locationPickerMarker.setLatLng(e.latlng);
+              updatePickerGeofence(e.latlng.lat, e.latlng.lng);
+            });
+            if (window.ResizeObserver && !window._pickerResizeObs) {
+              window._pickerResizeObs = new ResizeObserver(() => {
+                if (locationPickerMap && typeof locationPickerMap.invalidateSize === 'function') {
+                  locationPickerMap.invalidateSize();
+                }
+              });
+              window._pickerResizeObs.observe(container);
+            }
+          } else {
+            locationPickerMap.invalidateSize();
+            locationPickerMap.setView([initLat, initLng], 17);
+            if (locationPickerMarker) locationPickerMarker.setLatLng([initLat, initLng]);
+          }
+          setTimeout(() => {
+            if (locationPickerMap && typeof locationPickerMap.invalidateSize === 'function') {
+              locationPickerMap.invalidateSize();
+            }
+          }, 180);
+          updatePickerGeofence(initLat, initLng);
+        } else {
+          container.innerHTML = `<div class="h-full w-full flex flex-col items-center justify-center bg-emerald-50 text-emerald-900 p-4 text-center text-xs"><p class="font-bold">📍 ${initLat.toFixed(5)}, ${initLng.toFixed(5)}</p><p class="text-[11px] text-emerald-700 mt-1">Use Current GPS or fill your village details below.</p></div>`;
+          updatePickerGeofence(initLat, initLng);
+        }
         return;
       }
 
@@ -5390,13 +5460,16 @@ function createProductCardElement(p) {
         if (m.message_type === 'LOCATION_PIN') {
           const lat = Number(m.latitude) || 26.2315;
           const lng = Number(m.longitude) || 85.3610;
-          let readableAddress = m.location_title || m.content || 'Near Primary School, Chaturshi';
+          let readableAddress = m.location_title || m.content || 'Delivery Pin Shared';
           if (readableAddress.startsWith('Exact delivery location pin confirmed') || readableAddress.startsWith('Exact delivery location:')) {
-            readableAddress = (activeCustomerAddress && (activeCustomerAddress.landmark || activeCustomerAddress.village))
-              ? `${activeCustomerAddress.landmark ? activeCustomerAddress.landmark + ', ' : ''}${activeCustomerAddress.village || 'Chaturshi'}`
-              : 'Near Primary School, Chaturshi';
+            readableAddress = (activeCustomerAddress && (activeCustomerAddress.landmark || activeCustomerAddress.tola || activeCustomerAddress.village))
+              ? [activeCustomerAddress.landmark, activeCustomerAddress.tola, activeCustomerAddress.village].filter(Boolean).join(', ')
+              : 'Delivery Pin Shared';
           }
-          const mapImgUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${lat},${lng}&zoom=15&size=300x150&markers=color:red%7C${lat},${lng}&key=AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc`;
+          const gKey = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY) || window.GMAPS_API_KEY || '';
+          const mapPreviewHtml = gKey
+            ? `<img src="https://maps.googleapis.com/maps/api/staticmap?center=${lat},${lng}&zoom=15&size=300x150&markers=color:red%7C${lat},${lng}&key=${encodeURIComponent(gKey)}" alt="Location Map" class="rounded-md w-full h-auto block object-cover" loading="lazy" />`
+            : `<div class="rounded-md w-full h-24 bg-emerald-100/70 flex flex-col items-center justify-center text-emerald-900 px-3 py-2 text-center"><span class="text-xs font-bold">📍 ${lat.toFixed(4)}, ${lng.toFixed(4)}</span><span class="text-[10px] text-emerald-700 mt-0.5">Tap to open turn-by-turn navigation</span></div>`;
           const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving&dir_action=navigate`;
 
           const bubble = document.createElement('div');
@@ -5414,7 +5487,7 @@ function createProductCardElement(p) {
                 </span>
               </div>
               <div class="relative overflow-hidden rounded-md border border-slate-200/80 mb-2">
-                <img src="${mapImgUrl}" alt="Google Map Location" class="rounded-md w-full h-auto block object-cover" loading="lazy" />
+                ${mapPreviewHtml}
               </div>
               <p class="text-xs font-semibold ${isMe ? 'text-emerald-950' : 'text-slate-900'} leading-tight">${readableAddress}</p>
               <div class="flex items-center justify-between pt-1 mt-1 text-[9px] ${isMe ? 'text-emerald-700' : 'text-slate-400'}">
@@ -5540,23 +5613,22 @@ function createProductCardElement(p) {
         }
       }
 
-      let readableAddress = "Near Primary School, Chaturshi";
-      if (activeCustomerAddress && (activeCustomerAddress.landmark || activeCustomerAddress.village)) {
-        readableAddress = `${activeCustomerAddress.landmark ? activeCustomerAddress.landmark + ', ' : ''}${activeCustomerAddress.village || 'Chaturshi'}`;
-      } else if (window.activeCustomerAddress && (window.activeCustomerAddress.landmark || window.activeCustomerAddress.village)) {
-        readableAddress = `${window.activeCustomerAddress.landmark ? window.activeCustomerAddress.landmark + ', ' : ''}${window.activeCustomerAddress.village || 'Chaturshi'}`;
+      let readableAddress = "Delivery Pin Shared";
+      if (activeCustomerAddress && (activeCustomerAddress.landmark || activeCustomerAddress.tola || activeCustomerAddress.village)) {
+        readableAddress = [activeCustomerAddress.landmark, activeCustomerAddress.tola, activeCustomerAddress.village].filter(Boolean).join(', ');
+      } else if (window.activeCustomerAddress && (window.activeCustomerAddress.landmark || window.activeCustomerAddress.tola || window.activeCustomerAddress.village)) {
+        readableAddress = [window.activeCustomerAddress.landmark, window.activeCustomerAddress.tola, window.activeCustomerAddress.village].filter(Boolean).join(', ');
       }
 
       try {
-        const geoResp = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc`);
+        const rawBase = (window.APP_CONFIG && (window.APP_CONFIG.BACKEND_URL || window.APP_CONFIG.API_BASE_URL)) || '';
+        const apiBase = rawBase.replace(/\/api\/v1\/?$/, '');
+        const geoResp = await fetch(`${apiBase}/api/v1/addresses/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`);
         if (geoResp.ok) {
           const geoData = await geoResp.json();
-          if (geoData.results && geoData.results.length > 0) {
-            const formatted = geoData.results[0].formatted_address;
-            if (formatted) {
-              const cleaned = formatted.replace(/, India$/, '').replace(/[0-9]{6},?/, '').trim();
-              if (cleaned.length > 5) readableAddress = cleaned;
-            }
+          const formatted = geoData.formatted_address || [geoData.tola, geoData.village, geoData.block, geoData.district].filter(Boolean).join(', ');
+          if (formatted && formatted.length > 3) {
+            readableAddress = formatted;
           }
         }
       } catch (geoErr) {
@@ -6278,21 +6350,6 @@ function createProductCardElement(p) {
     async function submitUtrVerification() {
       toastError("Manual UTR bypass is disabled; payments verify automatically via Razorpay.");
     }
-          handleUpiPaymentConfirmed(utrVal);
-        } else {
-          toastSuccess(currentLang === 'hi' ? "UTR दर्ज हुआ। बैंक सत्यापन जारी है।" : "UTR submitted. Bank verification in progress.");
-          closeUpiVerificationModal();
-          switchTab('orders');
-        }
-      } catch (err) {
-        toastError(err.message || (currentLang === 'hi' ? "सत्यापन विफल। कृपया पुनः प्रयास करें।" : "Verification failed. Please retry."));
-      } finally {
-        if (btn) {
-          btn.innerHTML = origHtml;
-          btn.disabled = false;
-        }
-      }
-    }
     window.submitUtrVerification = submitUtrVerification;
 
     function handleUpiPaymentConfirmed(txnRef) {
@@ -6984,15 +7041,17 @@ function createProductCardElement(p) {
           const nameInp = document.getElementById('modal-recipient-input');
           const phoneInp = document.getElementById('modal-phone-input');
           const villageInp = document.getElementById('modal-village-input');
+          const tolaInp = document.getElementById('modal-tola-input');
           const landmarkInp = document.getElementById('modal-landmark-input');
           const distInp = document.getElementById('modal-district-input');
           const pincodeInp = document.getElementById('modal-pincode-input');
           if (nameInp) nameInp.value = addr.recipient_name || '';
           if (phoneInp) phoneInp.value = addr.phone || '';
           if (villageInp) villageInp.value = addr.village || '';
+          if (tolaInp) tolaInp.value = addr.tola || '';
           if (landmarkInp) landmarkInp.value = addr.landmark || '';
-          if (distInp) distInp.value = `${addr.district || 'Muzaffarpur'}, ${addr.state || 'Bihar'}`;
-          if (pincodeInp) pincodeInp.value = addr.pincode || '843128';
+          if (distInp) distInp.value = [addr.district, addr.state].filter(Boolean).join(', ');
+          if (pincodeInp) pincodeInp.value = addr.pin_code || addr.pincode || '';
           activeCustomerAddress.latitude = addr.latitude;
           activeCustomerAddress.longitude = addr.longitude;
         }
@@ -7003,11 +7062,17 @@ function createProductCardElement(p) {
         const nameInp = document.getElementById('modal-recipient-input');
         const phoneInp = document.getElementById('modal-phone-input');
         const villageInp = document.getElementById('modal-village-input');
+        const tolaInp = document.getElementById('modal-tola-input');
         const landmarkInp = document.getElementById('modal-landmark-input');
+        const distInp = document.getElementById('modal-district-input');
+        const pincodeInp = document.getElementById('modal-pincode-input');
         if (nameInp) nameInp.value = localStorage.getItem('gb_customer_name') || '';
         if (phoneInp) phoneInp.value = localStorage.getItem('gb_customer_phone') || '';
         if (villageInp) villageInp.value = '';
+        if (tolaInp) tolaInp.value = '';
         if (landmarkInp) landmarkInp.value = '';
+        if (distInp) distInp.value = '';
+        if (pincodeInp) pincodeInp.value = '';
       }
 
       openModal('modal-rural-address');
@@ -7017,8 +7082,10 @@ function createProductCardElement(p) {
       const recipient = (document.getElementById('modal-recipient-input')?.value || '').trim();
       const phone = (document.getElementById('modal-phone-input')?.value || '').trim();
       const village = (document.getElementById('modal-village-input')?.value || '').trim();
+      const tola = (document.getElementById('modal-tola-input')?.value || '').trim();
       const landmark = (document.getElementById('modal-landmark-input')?.value || '').trim();
-      const districtStr = (document.getElementById('modal-district-input')?.value || 'Muzaffarpur, Bihar').trim();
+      const districtStr = (document.getElementById('modal-district-input')?.value || '').trim();
+      const pinCode = (document.getElementById('modal-pincode-input')?.value || '').trim();
 
       if (!recipient || !phone || !village || !landmark) {
         toastError(currentLang === 'hi' ? "कृपया सभी आवश्यक फ़ील्ड भरें" : "Please fill in recipient, phone, village, and landmark.");
@@ -7044,13 +7111,14 @@ function createProductCardElement(p) {
         recipient_name: recipient,
         phone: phone,
         village: village,
+        tola: tola || null,
         landmark: landmark,
         latitude: lat,
         longitude: lng,
-        block: "Minapur",
-        district: districtStr.split(',')[0]?.trim() || "Muzaffarpur",
-        state: districtStr.split(',')[1]?.trim() || "Bihar",
-        pincode: (document.getElementById('modal-pincode-input')?.value || '843128').trim(),
+        block: "",
+        district: districtStr.split(',')[0]?.trim() || "",
+        state: districtStr.split(',')[1]?.trim() || "",
+        pin_code: pinCode || null,
         is_default: userSavedAddresses.length === 0 || !editingAddressId
       };
 

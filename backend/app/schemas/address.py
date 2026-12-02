@@ -8,10 +8,16 @@ class AddressCreate(BaseModel):
     latitude: float
     longitude: float
     village: str
+    tola: Optional[str] = None
+    house_number: Optional[str] = None
+    street: Optional[str] = None
+    panchayat: Optional[str] = None
+    post_office: Optional[str] = None
     landmark: Optional[str] = None
-    block: str = "Minapur"
-    district: str = "Muzaffarpur"
-    state: str = "Bihar"
+    block: str = ""
+    district: str = ""
+    state: str = ""
+    pin_code: Optional[str] = None
     is_default: bool = False
 
 class AddressUpdate(BaseModel):
@@ -21,10 +27,16 @@ class AddressUpdate(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     village: Optional[str] = None
+    tola: Optional[str] = None
+    house_number: Optional[str] = None
+    street: Optional[str] = None
+    panchayat: Optional[str] = None
+    post_office: Optional[str] = None
     landmark: Optional[str] = None
     block: Optional[str] = None
     district: Optional[str] = None
     state: Optional[str] = None
+    pin_code: Optional[str] = None
     is_default: Optional[bool] = None
 
 class AddressResponse(BaseModel):
@@ -36,10 +48,16 @@ class AddressResponse(BaseModel):
     latitude: float
     longitude: float
     village: str
-    landmark: Optional[str]
+    tola: Optional[str] = None
+    house_number: Optional[str] = None
+    street: Optional[str] = None
+    panchayat: Optional[str] = None
+    post_office: Optional[str] = None
+    landmark: Optional[str] = None
     block: str
     district: str
     state: str
+    pin_code: Optional[str] = None
     is_default: bool
 
 class ServiceabilityCheckRequest(BaseModel):
@@ -52,5 +70,7 @@ class ServiceabilityCheckResponse(BaseModel):
     distance_km: float
     max_allowed_km: float
     estimated_delivery_minutes: int
+    nearby_store_count: int = 0
+    nearest_store_name: Optional[str] = None
     village_hint: Optional[str] = None
     message: str

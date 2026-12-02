@@ -4,7 +4,7 @@ logger = logging.getLogger(__name__)
 import re
 import hmac
 import hashlib
-from typing import Optional
+from typing import Any, Dict, List, Optional
 import httpx
 try:
     import razorpay
@@ -232,6 +232,48 @@ async def get_payment_gateway_diagnostic(
         "settlements_api_status": settlements_api_status,
     }
 
+async def _ensure_razorpay_customer_id(user: User, db: AsyncSession) -> tuple[Optional[str], Optional[str]]:
+    """Create or fetch a Razorpay Customer ID so tokenization/Vault API can be probed cleanly."""
+    existing_id = getattr(user, "razorpay_customer_id", None)
+    if existing_id:
+        return existing_id, None
+
+    if not is_razorpay_configured():
+        return None, "gateway_unconfigured"
+
+    phone_digits = re.sub(r"\D", "", user.phone or "")[-10:]
+    payload = {
+        "name": (user.name or "Customer").strip() or "Customer",
+        "contact": f"+91{phone_digits}" if phone_digits else "",
+        "fail_existing": "0",
+    }
+    if getattr(user, "email", None):
+        payload["email"] = user.email
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                "https://api.razorpay.com/v1/customers",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                json=payload,
+            )
+        if resp.status_code in (200, 201):
+            cust_id = resp.json().get("id")
+            if cust_id:
+                user.razorpay_customer_id = str(cust_id)
+                await db.commit()
+                return str(cust_id), None
+        err_desc = ""
+        try:
+            err_body = resp.json()
+            err_desc = str(((err_body.get("error") or {}).get("description")) or "")
+        except Exception:
+            err_desc = ""
+        return None, f"HTTP {resp.status_code}{(': ' + err_desc) if err_desc else ''}"
+    except Exception as exc:
+        return None, f"network_error: {type(exc).__name__}"
+
+
 @router.post("/create-order", response_model=RazorpayOrderResponse)
 @router.post("/razorpay/order", response_model=RazorpayOrderResponse)
 async def create_razorpay_order(
@@ -276,11 +318,13 @@ async def create_razorpay_order(
     addr_lon = order.delivery_address.longitude if order.delivery_address else None
 
     if store_lat is not None and store_lon is not None and addr_lat is not None and addr_lon is not None:
+        max_km = settings.MAX_DELIVERY_RADIUS_KM
+        max_km_label = int(max_km) if float(max_km).is_integer() else max_km
         dist_km = calculate_haversine_distance(store_lat, store_lon, addr_lat, addr_lon)
-        if dist_km > 9.0:
+        if dist_km > max_km:
             raise HTTPException(
                 status_code=400,
-                detail="Out of delivery area. We currently deliver within 9 km of the store."
+                detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
             )
         # Recalculate subtotal, delivery fee, platform fee, and total amount
         subtotal = sum((itm.customer_price if itm.customer_price is not None else itm.unit_price) * itm.quantity for itm in order.items) if order.items else order.subtotal
@@ -328,6 +372,11 @@ async def create_razorpay_order(
         except Exception:
             pass
 
+    rzp_cust_id, _ = await _ensure_razorpay_customer_id(
+        (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first(),
+        db,
+    ) if order.customer_id else (None, None)
+
     rzp_order_id = None
     order_payload = {
         "amount": amount_paise,
@@ -336,6 +385,8 @@ async def create_razorpay_order(
         "payment_capture": 1,
         "notes": {"order_id": order.id},
     }
+    if rzp_cust_id:
+        order_payload["customer_id"] = rzp_cust_id
 
     if razorpay:
         try:
@@ -1777,3 +1828,247 @@ async def verify_payout_destination(
             reference_id=ref_id,
             similarity_score=score
         )
+
+
+class CustomerPaymentPreferenceRequest(BaseModel):
+    preferred_payment_method: Optional[str] = None
+    saved_upi_id: Optional[str] = None
+    saved_upi_ids: Optional[List[Dict[str, Any]]] = None
+
+
+class CustomerPaymentPreferenceResponse(BaseModel):
+    preferred_payment_method: Optional[str] = None
+    saved_upi_id: Optional[str] = None
+    saved_upi_ids: List[Dict[str, Any]] = []
+    online_gateway_configured: bool = False
+    supported_methods: list[str] = []
+
+
+class SavedCardTokenItem(BaseModel):
+    token_id: str
+    network: str
+    last4: str
+    expiry_month: Optional[int] = None
+    expiry_year: Optional[int] = None
+    issuer: Optional[str] = None
+    card_type: Optional[str] = None
+
+
+class SavedCardsResponse(BaseModel):
+    cards: List[SavedCardTokenItem] = []
+    tokenized_cards_supported: bool = True
+    note: Optional[str] = None
+
+
+@router.get("/customer-preferences", response_model=CustomerPaymentPreferenceResponse)
+async def get_customer_payment_preferences(
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.api.v1.auth import parse_saved_upi_ids
+
+    user_id = payload.get("sub")
+    res = await db.execute(select(User).where(User.id == user_id))
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    online_ok = is_razorpay_configured()
+    supported = ["UPI_GPAY", "UPI_PHONEPE", "UPI_PAYTM", "UPI_OTHER", "CARD", "NETBANKING", "COD"] if online_ok else ["COD"]
+    return CustomerPaymentPreferenceResponse(
+        preferred_payment_method=getattr(user, "preferred_payment_method", None),
+        saved_upi_id=getattr(user, "saved_upi_id", None),
+        saved_upi_ids=parse_saved_upi_ids(user),
+        online_gateway_configured=online_ok,
+        supported_methods=supported,
+    )
+
+
+@router.put("/customer-preferences", response_model=CustomerPaymentPreferenceResponse)
+async def update_customer_payment_preferences(
+    req: CustomerPaymentPreferenceRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.api.v1.auth import (
+        _ALLOWED_PREF_METHODS,
+        _UPI_VPA_RE,
+        mask_upi_vpa,
+        normalize_saved_upi_entries,
+        parse_saved_upi_ids,
+    )
+
+    user_id = payload.get("sub")
+    res = await db.execute(select(User).where(User.id == user_id))
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if req.preferred_payment_method is not None:
+        pref = req.preferred_payment_method.strip().upper()
+        if pref == "":
+            user.preferred_payment_method = None
+        elif pref in _ALLOWED_PREF_METHODS:
+            user.preferred_payment_method = pref
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported payment preference")
+
+    if req.saved_upi_ids is not None:
+        existing_entries = parse_saved_upi_ids(user)
+        normalized_list, primary_masked = normalize_saved_upi_entries(req.saved_upi_ids, existing_entries)
+        user.saved_upi_ids = json.dumps(normalized_list)
+        user.saved_upi_id = primary_masked
+    elif req.saved_upi_id is not None:
+        raw_upi = req.saved_upi_id.strip().lower()
+        if raw_upi == "":
+            user.saved_upi_id = None
+            user.saved_upi_ids = json.dumps([])
+        else:
+            if not _UPI_VPA_RE.fullmatch(raw_upi):
+                raise HTTPException(status_code=400, detail="Invalid UPI ID (VPA) format. Example: name@okaxis")
+            masked = mask_upi_vpa(raw_upi)
+            user.saved_upi_id = masked
+            existing_entries = [e for e in parse_saved_upi_ids(user) if not e.get("is_default")]
+            for e in existing_entries:
+                e["is_default"] = False
+            existing_entries.insert(
+                0,
+                {
+                    "id": "upi_primary",
+                    "masked_vpa": masked,
+                    "label": None,
+                    "verified": False,
+                    "is_default": True,
+                },
+            )
+            user.saved_upi_ids = json.dumps(existing_entries[:10])
+
+    await db.commit()
+    await db.refresh(user)
+
+    online_ok = is_razorpay_configured()
+    supported = ["UPI_GPAY", "UPI_PHONEPE", "UPI_PAYTM", "UPI_OTHER", "CARD", "NETBANKING", "COD"] if online_ok else ["COD"]
+    return CustomerPaymentPreferenceResponse(
+        preferred_payment_method=user.preferred_payment_method,
+        saved_upi_id=user.saved_upi_id,
+        saved_upi_ids=parse_saved_upi_ids(user),
+        online_gateway_configured=online_ok,
+        supported_methods=supported,
+    )
+
+
+@router.get("/saved-cards", response_model=SavedCardsResponse)
+async def get_customer_saved_cards(
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns Razorpay-tokenized saved cards (masked metadata only; zero raw PAN/CVV storage)."""
+    user_id = payload.get("sub")
+    res = await db.execute(select(User).where(User.id == user_id))
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if not is_razorpay_configured():
+        return SavedCardsResponse(
+            cards=[],
+            tokenized_cards_supported=False,
+            note="Saved cards are unavailable because online payment credentials are not configured.",
+        )
+
+    cust_id, cust_err = await _ensure_razorpay_customer_id(user, db)
+    if not cust_id:
+        return SavedCardsResponse(
+            cards=[],
+            tokenized_cards_supported=False,
+            note=(
+                "Card tokenization / customer vault is not enabled on the current Razorpay merchant account"
+                + (f" ({cust_err})." if cust_err else ".")
+            ),
+        )
+
+    cards: List[SavedCardTokenItem] = []
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                f"https://api.razorpay.com/v1/customers/{cust_id}/tokens",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+            )
+        if resp.status_code == 200:
+            items = resp.json().get("items") or []
+            for tk in items:
+                if tk.get("method") != "card":
+                    continue
+                c = tk.get("card") or {}
+                cards.append(
+                    SavedCardTokenItem(
+                        token_id=str(tk.get("id") or ""),
+                        network=str(c.get("network") or "Card"),
+                        last4=str(c.get("last4") or "****"),
+                        expiry_month=int(c["expiry_month"]) if c.get("expiry_month") else None,
+                        expiry_year=int(c["expiry_year"]) if c.get("expiry_year") else None,
+                        issuer=c.get("issuer"),
+                        card_type=c.get("type"),
+                    )
+                )
+            return SavedCardsResponse(
+                cards=cards,
+                tokenized_cards_supported=True,
+                note=None if cards else "No tokenized cards saved yet. Cards saved during Razorpay checkout will appear here.",
+            )
+
+        err_desc = ""
+        try:
+            err_body = resp.json()
+            err_desc = str(((err_body.get("error") or {}).get("description")) or "")
+        except Exception:
+            err_desc = ""
+        return SavedCardsResponse(
+            cards=[],
+            tokenized_cards_supported=False,
+            note=(
+                "Card tokenization is currently disabled or unsupported on the Razorpay merchant account"
+                + (f" (HTTP {resp.status_code}: {err_desc})." if err_desc else f" (HTTP {resp.status_code}).")
+            ),
+        )
+    except Exception as exc:
+        logger.warning("Failed fetching Razorpay customer tokens: %s", exc)
+        return SavedCardsResponse(
+            cards=[],
+            tokenized_cards_supported=False,
+            note="Could not verify saved card tokenization status right now. Try again shortly.",
+        )
+
+
+@router.delete("/saved-cards/{token_id}")
+async def delete_customer_saved_card(
+    token_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    user_id = payload.get("sub")
+    res = await db.execute(select(User).where(User.id == user_id))
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    cust_id = getattr(user, "razorpay_customer_id", None)
+    if not cust_id or not is_razorpay_configured():
+        raise HTTPException(status_code=404, detail="Saved card not found")
+
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.delete(
+                f"https://api.razorpay.com/v1/customers/{cust_id}/tokens/{token_id}",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+            )
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=404, detail="Could not remove saved card")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Error deleting Razorpay token %s: %s", token_id, exc)
+        raise HTTPException(status_code=502, detail="Could not remove saved card right now")
+
+    return {"status": "deleted", "token_id": token_id}
+

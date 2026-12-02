@@ -29,6 +29,9 @@ import type {
   CodReconciliationItem,
   SettlementLedger,
   CatalogItem,
+  CategoryRecord,
+  PendingVendorProduct,
+  CatalogImageIssuesReport,
   PromoCodeItem,
   PlatformSettings,
   SupportTicketItem,
@@ -70,6 +73,9 @@ export function AdminApp() {
   const [codReconciliation, setCodReconciliation] = useState<CodReconciliationItem[]>([]);
   const [settlements, setSettlements] = useState<SettlementLedger | null>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const [pendingVendorProducts, setPendingVendorProducts] = useState<PendingVendorProduct[]>([]);
+  const [imageIssues, setImageIssues] = useState<CatalogImageIssuesReport | null>(null);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [promos, setPromos] = useState<PromoCodeItem[]>([]);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
@@ -121,6 +127,9 @@ export function AdminApp() {
         prm,
         tck,
         logs,
+        cats,
+        pendProds,
+        imgIss,
       ] = await Promise.allSettled([
         adminApi.getOverview(),
         adminApi.getCriticalAlerts(),
@@ -137,6 +146,9 @@ export function AdminApp() {
         adminApi.getPromos(),
         adminApi.getTickets(),
         adminApi.getAuditLogs(),
+        adminApi.getCategories(),
+        adminApi.getPendingVendorProducts('ALL'),
+        adminApi.getCatalogImageIssues(),
       ]);
 
       if (ov.status === 'fulfilled') setOverview(ov.value);
@@ -154,6 +166,9 @@ export function AdminApp() {
       if (prm.status === 'fulfilled') setPromos(prm.value);
       if (tck.status === 'fulfilled') setTickets(tck.value);
       if (logs.status === 'fulfilled') setAuditLogs(logs.value);
+      if (cats.status === 'fulfilled') setCategories(cats.value);
+      if (pendProds.status === 'fulfilled') setPendingVendorProducts(pendProds.value);
+      if (imgIss.status === 'fulfilled') setImageIssues(imgIss.value);
     } catch (err) {
       console.error('Failed to sync admin data', err);
     } finally {
@@ -335,8 +350,44 @@ export function AdminApp() {
     await fetchAllData();
   };
 
+  const handleUpdateCatalogItem = async (id: string, item: Partial<CatalogItem>) => {
+    await adminApi.updateCatalogItem(id, item);
+    await fetchAllData();
+  };
+
   const handleDeleteCatalogItem = async (id: string) => {
     await adminApi.deleteCatalogItem(id);
+    await fetchAllData();
+  };
+
+  const handleCreateCategory = async (cat: Partial<CategoryRecord> & { id: string; name_en: string; name_hi: string }) => {
+    await adminApi.createCategory(cat);
+    await fetchAllData();
+  };
+
+  const handleUpdateCategory = async (id: string, cat: Partial<CategoryRecord>) => {
+    await adminApi.updateCategory(id, cat);
+    await fetchAllData();
+  };
+
+  const handleDeleteCategory = async (id: string) => {
+    await adminApi.deleteCategory(id);
+    await fetchAllData();
+  };
+
+  const handleReviewVendorProduct = async (
+    productId: string,
+    payload: {
+      status: 'APPROVED' | 'REJECTED' | 'PENDING_APPROVAL';
+      notes?: string;
+      image_url?: string;
+      image_verified?: boolean;
+      promote_to_catalog?: boolean;
+      category?: string;
+      brand?: string;
+    }
+  ) => {
+    await adminApi.reviewVendorProduct(productId, payload);
     await fetchAllData();
   };
 
@@ -488,10 +539,18 @@ export function AdminApp() {
             {currentTab === 'catalog' && (
               <CatalogSettingsView
                 catalog={catalog}
+                categories={categories}
+                pendingVendorProducts={pendingVendorProducts}
+                imageIssues={imageIssues}
                 settings={settings}
                 promos={promos}
                 onAddCatalogItem={handleAddCatalogItem}
+                onUpdateCatalogItem={handleUpdateCatalogItem}
                 onDeleteCatalogItem={handleDeleteCatalogItem}
+                onCreateCategory={handleCreateCategory}
+                onUpdateCategory={handleUpdateCategory}
+                onDeleteCategory={handleDeleteCategory}
+                onReviewVendorProduct={handleReviewVendorProduct}
                 onUpdateSettings={handleUpdateSettings}
                 onCreatePromo={handleCreatePromo}
               />

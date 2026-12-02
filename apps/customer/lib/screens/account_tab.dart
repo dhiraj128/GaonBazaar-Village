@@ -8,7 +8,7 @@ import 'payment_settings_screen.dart';
 import 'app_settings_screen.dart';
 import 'support_hub_screen.dart';
 import 'policies_screen.dart';
-import 'language_selection_screen.dart';
+import 'privacy_security_screen.dart';
 
 class AccountTab extends StatelessWidget {
   final Function(int)? onTabChange;
@@ -168,7 +168,9 @@ class AccountTab extends StatelessWidget {
                     context: context,
                     icon: Icons.location_on_outlined,
                     title: loc.tr('menu_addresses'),
-                    subtitle: '${state.selectedAddress.village}, ${state.selectedAddress.block}',
+                    subtitle: state.hasConfirmedAddress
+                        ? '${state.selectedAddress.village}${state.selectedAddress.block.isNotEmpty ? ", ${state.selectedAddress.block}" : ""}'
+                        : (loc.isHindi ? 'अपना डिलीवरी पता जोड़ें' : 'Add your delivery address'),
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const MapPickerScreen()),
@@ -177,14 +179,14 @@ class AccountTab extends StatelessWidget {
                   ),
                   const Divider(height: 1, indent: 56),
 
-                  // 3. Payment Settings
+                  // 3. Saved Payment Methods
                   _buildMenuItem(
                     context: context,
                     icon: Icons.account_balance_wallet_outlined,
-                    title: loc.tr('menu_payments'),
-                    subtitle: loc.isHindi
-                        ? 'कैश ऑन डिलीवरी (COD) व यूपीआई'
-                        : 'Cash on Delivery (COD) & Online UPI',
+                    title: loc.isHindi ? 'सहेजे गए भुगतान तरीके' : 'Saved Payment Methods',
+                    subtitle: state.savedUpiId != null
+                        ? (loc.isHindi ? 'सहेजी गई UPI: ${state.savedUpiId}' : 'Saved UPI: ${state.savedUpiId}')
+                        : (loc.isHindi ? 'UPI, कार्ड, नेटबैंकिंग व COD प्राथमिकताएं' : 'UPI, Card, NetBanking & COD preferences'),
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const PaymentSettingsScreen()),
@@ -193,7 +195,37 @@ class AccountTab extends StatelessWidget {
                   ),
                   const Divider(height: 1, indent: 56),
 
-                  // 4. App Settings (Theme, Language, Notifications)
+                  // 4. My Orders
+                  _buildMenuItem(
+                    context: context,
+                    icon: Icons.receipt_long_outlined,
+                    title: loc.isHindi ? 'मेरे ऑर्डर' : 'My Orders',
+                    subtitle: loc.isHindi ? 'सक्रिय व पुराने ऑर्डर और ट्रैकिंग' : 'Track current & past orders',
+                    onTap: () {
+                      if (onTabChange != null) {
+                        onTabChange!(3);
+                      }
+                    },
+                  ),
+                  const Divider(height: 1, indent: 56),
+
+                  // 5. Help & Support
+                  _buildMenuItem(
+                    context: context,
+                    icon: Icons.headset_mic_outlined,
+                    title: loc.tr('menu_help'),
+                    subtitle: loc.isHindi
+                        ? 'सपोर्ट चैट, टिकट व ग्राहक सेवा'
+                        : 'Support Chat, tickets & assistance',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const SupportHubScreen()),
+                      );
+                    },
+                  ),
+                  const Divider(height: 1, indent: 56),
+
+                  // 6. App Settings
                   _buildMenuItem(
                     context: context,
                     icon: Icons.settings_outlined,
@@ -209,30 +241,14 @@ class AccountTab extends StatelessWidget {
                   ),
                   const Divider(height: 1, indent: 56),
 
-                  // 5. Help & Support Hub
-                  _buildMenuItem(
-                    context: context,
-                    icon: Icons.headset_mic_outlined,
-                    title: loc.tr('menu_help'),
-                    subtitle: loc.isHindi
-                        ? 'एआई सहायता, शिकायतें व हेल्पलाइन'
-                        : 'AI assistant, support tickets & helpline',
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const SupportHubScreen()),
-                      );
-                    },
-                  ),
-                  const Divider(height: 1, indent: 56),
-
-                  // 6. Policies & Legal
+                  // 7. Policies & Terms
                   _buildMenuItem(
                     context: context,
                     icon: Icons.policy_outlined,
                     title: loc.tr('menu_policies'),
                     subtitle: loc.isHindi
-                        ? '8.0 किमी दायरा, ₹3.00 शुल्क व 180s रद्दीकरण'
-                        : '8.0 km radius, 3.00 fee & 180s cancellation',
+                        ? 'डिलीवरी नियम, ₹3.00 शुल्क व 180s रद्दीकरण'
+                        : 'Delivery, ₹3.00 fee & 180s cancellation terms',
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const PoliciesScreen()),
@@ -241,27 +257,19 @@ class AccountTab extends StatelessWidget {
                   ),
                   const Divider(height: 1, indent: 56),
 
-                  // 7. Logout
+                  // 8. Privacy & Security
                   _buildMenuItem(
                     context: context,
-                    icon: Icons.logout_rounded,
-                    title: loc.tr('menu_logout'),
-                    subtitle: loc.isHindi ? 'खाते से बाहर निकलें' : 'Sign out from this device',
-                    textColor: GBColors.error,
-                    iconColor: GBColors.error,
-                    onTap: () => _confirmLogout(context, state, loc),
-                  ),
-                  const Divider(height: 1, indent: 56),
-
-                  // 8. Delete Account
-                  _buildMenuItem(
-                    context: context,
-                    icon: Icons.delete_forever_outlined,
-                    title: loc.isHindi ? 'खाता और डेटा हटाएं' : 'Delete Account & Data',
-                    subtitle: loc.isHindi ? 'स्थायी रूप से प्रोफ़ाइल और डेटा हटाएं' : 'Permanently delete profile & data',
-                    textColor: Colors.red.shade800,
-                    iconColor: Colors.red.shade800,
-                    onTap: () => _confirmDeleteAccount(context, state, loc),
+                    icon: Icons.security_outlined,
+                    title: loc.tr('menu_privacy'),
+                    subtitle: loc.isHindi
+                        ? 'गोपनीयता जानकारी, सत्र लॉग आउट व खाता सुरक्षा'
+                        : 'Privacy info, login security, logout & account deletion',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const PrivacySecurityScreen()),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -269,88 +277,6 @@ class AccountTab extends StatelessWidget {
             const SizedBox(height: 24),
           ],
         ),
-      ),
-    );
-  }
-
-  void _confirmLogout(BuildContext context, CustomerAppState state, GBLocalizations loc) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(loc.tr('menu_logout')),
-        content: Text(loc.tr('logout_confirm')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(loc.tr('cancel')),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: GBColors.error,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              state.logout();
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const LanguageSelectionScreen()),
-                (r) => false,
-              );
-            },
-            child: Text(loc.tr('confirm')),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _confirmDeleteAccount(BuildContext context, CustomerAppState state, GBLocalizations loc) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(loc.isHindi ? 'खाता और डेटा हटाने की पुष्टि' : 'Delete Account & Data'),
-        content: Text(
-          loc.isHindi
-              ? 'क्या आप वाकई अपना खाता और सारा व्यक्तिगत डेटा स्थायी रूप से हटाना चाहते हैं? यह क्रिया पूर्ववत नहीं की जा सकती।'
-              : 'Are you sure you want to permanently delete your account and personal data? This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(loc.tr('cancel')),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red.shade800,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(loc.isHindi ? 'खाता हटाने की प्रक्रिया जारी है...' : 'Processing account deletion...'),
-                  duration: const Duration(seconds: 2),
-                ),
-              );
-              final result = await state.deleteAccount();
-              if (!context.mounted) return;
-              if (result['success'] == true) {
-                Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (_) => const LanguageSelectionScreen()),
-                  (r) => false,
-                );
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(result['message'] as String? ?? 'Error deleting account'),
-                    backgroundColor: GBColors.error,
-                  ),
-                );
-              }
-            },
-            child: Text(loc.isHindi ? 'स्थायी रूप से हटाएं' : 'Delete Permanently'),
-          ),
-        ],
       ),
     );
   }

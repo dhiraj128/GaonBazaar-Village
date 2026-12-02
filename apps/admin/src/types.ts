@@ -305,16 +305,72 @@ export interface SettlementLedger {
   net_platform_profit?: number;
 }
 
+export interface CategoryRecord {
+  id: string;
+  name_en: string;
+  name_hi: string;
+  icon_key: string;
+  image_url?: string | null;
+  subcategories: string[];
+  sort_order: number;
+  is_active: boolean;
+}
+
 export interface CatalogItem {
   id?: string;
   name_en: string;
   name_hi: string;
   category: string;
+  subcategory?: string | null;
+  brand?: string | null;
+  variant?: string | null;
+  permitted_variants?: string[];
+  sku_barcode?: string | null;
   standard_unit?: string;
   default_unit?: string;
   suggested_price?: number;
   suggested_mrp?: number;
   image_url: string;
+  tags?: string | null;
+  aliases?: string | null;
+  image_verified?: boolean;
+  image_source?: string | null;
+  is_active?: boolean;
+  issue_type?: string;
+}
+
+export interface PendingVendorProduct {
+  id: string;
+  store_id: string;
+  shop_name?: string;
+  owner_name?: string;
+  global_product_id?: string | null;
+  name_en: string;
+  name_hi: string;
+  category: string;
+  subcategory?: string | null;
+  brand?: string | null;
+  variant?: string | null;
+  sku_barcode?: string | null;
+  unit: string;
+  price: number;
+  mrp?: number | null;
+  vendor_price?: number | null;
+  customer_price?: number | null;
+  stock_quantity: number;
+  in_stock: boolean;
+  image_url: string;
+  approval_status: string;
+  image_status: string;
+  image_source?: string | null;
+  is_master_linked?: boolean;
+  admin_review_notes?: string | null;
+}
+
+export interface CatalogImageIssuesReport {
+  master_issues: CatalogItem[];
+  store_issues: PendingVendorProduct[];
+  total_issues: number;
 }
 
 export interface PromoCodeItem {

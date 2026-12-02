@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import secrets
 import logging
@@ -469,18 +470,7 @@ async def verify_otp(
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
-        user=UserInfo(
-            id=user.id,
-            phone=user.phone,
-            name=user.name,
-            email=user.email,
-            role=user.role,
-            preferred_language=user.preferred_language or "hi",
-            avatar_url=getattr(user, "avatar_url", None),
-            primary_village=getattr(user, "primary_village", None),
-            primary_panchayat=getattr(user, "primary_panchayat", None),
-            is_active=user.is_active,
-        ),
+        user=_build_user_info(user),
     )
 
 @router.get("/me", response_model=UserInfo)
@@ -494,6 +484,138 @@ async def get_current_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    return _build_user_info(user)
+
+_UPI_VPA_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$")
+_ALLOWED_PREF_METHODS = {
+    "UPI_GPAY",
+    "UPI_PHONEPE",
+    "UPI_PAYTM",
+    "UPI_OTHER",
+    "CARD",
+    "NETBANKING",
+    "COD",
+}
+
+
+def mask_upi_vpa(vpa: Optional[str]) -> Optional[str]:
+    if not vpa:
+        return None
+    clean = vpa.strip().lower()
+    if "@" not in clean:
+        return None
+    local, domain = clean.split("@", 1)
+    if len(local) <= 2:
+        masked_local = local[0] + "*" * max(1, len(local) - 1)
+    elif len(local) <= 4:
+        masked_local = local[:1] + "*" * (len(local) - 2) + local[-1:]
+    else:
+        masked_local = local[:2] + "*" * min(5, len(local) - 4) + local[-2:]
+    return f"{masked_local}@{domain}"
+
+
+def parse_saved_upi_ids(user: User) -> list[dict]:
+    """Reads structured saved UPI entries from JSON column with legacy single-VPA fallback."""
+    raw = getattr(user, "saved_upi_ids", None)
+    entries: list[dict] = []
+    if raw:
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+            if isinstance(parsed, list):
+                for idx, item in enumerate(parsed):
+                    if not isinstance(item, dict):
+                        continue
+                    mvpa = str(item.get("masked_vpa") or "").strip().lower()
+                    if not mvpa or "@" not in mvpa:
+                        continue
+                    entries.append(
+                        {
+                            "id": str(item.get("id") or f"upi_{idx + 1}"),
+                            "masked_vpa": mvpa,
+                            "label": (str(item.get("label")).strip()[:40] if item.get("label") else None),
+                            "verified": False,  # Never report user-added VPA as verified unless server-verified
+                            "is_default": bool(item.get("is_default", False)),
+                        }
+                    )
+        except Exception:
+            entries = []
+    if not entries and getattr(user, "saved_upi_id", None):
+        entries = [
+            {
+                "id": "upi_primary",
+                "masked_vpa": user.saved_upi_id,
+                "label": None,
+                "verified": False,
+                "is_default": True,
+            }
+        ]
+    if entries and not any(e["is_default"] for e in entries):
+        entries[0]["is_default"] = True
+    return entries
+
+
+def normalize_saved_upi_entries(raw_entries: list[dict], existing_entries: list[dict]) -> tuple[list[dict], Optional[str]]:
+    """Validates and masks added/edited UPI IDs while preserving unchanged existing entries."""
+    if len(raw_entries) > 10:
+        raise HTTPException(status_code=400, detail="You can save up to 10 UPI IDs.")
+    existing_by_id = {e["id"]: e for e in existing_entries if e.get("id")}
+    normalized: list[dict] = []
+    seen_ids: set[str] = set()
+
+    for idx, item in enumerate(raw_entries):
+        if not isinstance(item, dict):
+            continue
+        eid = str(item.get("id") or "").strip() or f"upi_{secrets.token_hex(4)}"
+        if eid in seen_ids:
+            eid = f"{eid}_{idx}"
+        seen_ids.add(eid)
+
+        raw_vpa = str(item.get("vpa") or item.get("upi_id") or "").strip().lower()
+        existing = existing_by_id.get(eid)
+
+        if raw_vpa:
+            if not _UPI_VPA_RE.fullmatch(raw_vpa):
+                raise HTTPException(status_code=400, detail="Invalid UPI ID (VPA) format. Example: name@okaxis")
+            masked_vpa = mask_upi_vpa(raw_vpa)
+        elif existing:
+            masked_vpa = existing["masked_vpa"]
+        else:
+            candidate_masked = str(item.get("masked_vpa") or "").strip().lower()
+            if not candidate_masked or "@" not in candidate_masked:
+                raise HTTPException(status_code=400, detail="Please enter a valid UPI ID (e.g., name@okaxis).")
+            if "*" not in candidate_masked:
+                if not _UPI_VPA_RE.fullmatch(candidate_masked):
+                    raise HTTPException(status_code=400, detail="Invalid UPI ID (VPA) format. Example: name@okaxis")
+                masked_vpa = mask_upi_vpa(candidate_masked)
+            else:
+                raise HTTPException(status_code=400, detail="Please enter the full UPI ID when adding a new entry.")
+
+        label_raw = str(item.get("label") or "").strip()
+        normalized.append(
+            {
+                "id": eid,
+                "masked_vpa": masked_vpa,
+                "label": label_raw[:40] if label_raw else None,
+                "verified": False,
+                "is_default": bool(item.get("is_default", False)),
+            }
+        )
+
+    if normalized:
+        default_found = False
+        for entry in normalized:
+            if entry["is_default"] and not default_found:
+                default_found = True
+            else:
+                entry["is_default"] = False
+        if not default_found:
+            normalized[0]["is_default"] = True
+        default_entry = next((e for e in normalized if e["is_default"]), normalized[0])
+        return normalized, default_entry["masked_vpa"]
+    return [], None
+
+
+def _build_user_info(user: User) -> UserInfo:
     return UserInfo(
         id=user.id,
         phone=user.phone,
@@ -504,8 +626,12 @@ async def get_current_user(
         avatar_url=getattr(user, "avatar_url", None),
         primary_village=getattr(user, "primary_village", None),
         primary_panchayat=getattr(user, "primary_panchayat", None),
-        is_active=user.is_active
+        preferred_payment_method=getattr(user, "preferred_payment_method", None),
+        saved_upi_id=getattr(user, "saved_upi_id", None),
+        saved_upi_ids=parse_saved_upi_ids(user),
+        is_active=user.is_active,
     )
+
 
 @router.patch("/me", response_model=UserInfo)
 async def update_current_user(
@@ -531,22 +657,44 @@ async def update_current_user(
         user.primary_village = req.primary_village.strip()
     if req.primary_panchayat is not None:
         user.primary_panchayat = req.primary_panchayat.strip()
+    if req.preferred_payment_method is not None:
+        pref = req.preferred_payment_method.strip().upper()
+        if pref == "":
+            user.preferred_payment_method = None
+        elif pref in _ALLOWED_PREF_METHODS:
+            user.preferred_payment_method = pref
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported payment preference")
+    if req.saved_upi_id is not None:
+        raw_upi = req.saved_upi_id.strip().lower()
+        if raw_upi == "":
+            user.saved_upi_id = None
+            user.saved_upi_ids = json.dumps([])
+        else:
+            if not _UPI_VPA_RE.fullmatch(raw_upi):
+                raise HTTPException(status_code=400, detail="Invalid UPI ID (VPA) format. Example: name@okaxis")
+            masked = mask_upi_vpa(raw_upi)
+            user.saved_upi_id = masked
+            existing = parse_saved_upi_ids(user)
+            updated_list = [e for e in existing if not e.get("is_default")]
+            for e in updated_list:
+                e["is_default"] = False
+            updated_list.insert(
+                0,
+                {
+                    "id": f"upi_{secrets.token_hex(4)}",
+                    "masked_vpa": masked,
+                    "label": None,
+                    "verified": False,
+                    "is_default": True,
+                },
+            )
+            user.saved_upi_ids = json.dumps(updated_list[:10])
 
     await db.commit()
     await db.refresh(user)
 
-    return UserInfo(
-        id=user.id,
-        phone=user.phone,
-        name=user.name,
-        email=user.email,
-        role=user.role,
-        preferred_language=user.preferred_language or "hi",
-        avatar_url=getattr(user, "avatar_url", None),
-        primary_village=getattr(user, "primary_village", None),
-        primary_panchayat=getattr(user, "primary_panchayat", None),
-        is_active=user.is_active
-    )
+    return _build_user_info(user)
 
 @router.post("/avatar", response_model=UserInfo)
 async def upload_user_avatar(
@@ -564,18 +712,7 @@ async def upload_user_avatar(
     await db.commit()
     await db.refresh(user)
 
-    return UserInfo(
-        id=user.id,
-        phone=user.phone,
-        name=user.name,
-        email=user.email,
-        role=user.role,
-        preferred_language=user.preferred_language or "hi",
-        avatar_url=user.avatar_url,
-        primary_village=user.primary_village,
-        primary_panchayat=user.primary_panchayat,
-        is_active=user.is_active
-    )
+    return _build_user_info(user)
 
 class PennyDropVerificationRequest(BaseModel):
     account_number: Optional[str] = None
@@ -759,6 +896,10 @@ async def delete_user_account(
     user.pan_number = None
     user.pan_name = None
     user.kyc_photo_url = None
+    user.preferred_payment_method = None
+    user.saved_upi_id = None
+    user.saved_upi_ids = None
+    user.razorpay_customer_id = None
     user.is_active = False
 
     # 6. Delete saved delivery addresses

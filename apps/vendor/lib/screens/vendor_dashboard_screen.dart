@@ -7,7 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../state/vendor_state.dart';
 import 'vendor_auth_screen.dart';
 import 'account_subpages.dart';
-import 'product_library_screen.dart';
+import 'add_product_sheet.dart';
 
 class VendorDashboardScreen extends StatefulWidget {
   const VendorDashboardScreen({super.key});
@@ -783,11 +783,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
               TextButton.icon(
                 icon: const Icon(Icons.add, size: 18),
                 label: Text(isHi ? 'नया उत्पाद जोड़ें' : 'Add Product'),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ProductLibraryScreen(isTab: false)),
-                  );
-                },
+                onPressed: () => showVendorAddProductSheet(context, state),
               ),
             ],
           ),
@@ -809,19 +805,36 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                       margin: const EdgeInsets.only(bottom: 10),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       child: ListTile(
-                        leading: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.network(
-                            p.imageUrl,
-                            width: 50,
-                            height: 50,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(Icons.image, size: 40),
-                          ),
+                        leading: GBProductImage(
+                          imageUrl: p.imageUrl,
+                          width: 50,
+                          height: 50,
+                          borderRadius: 8,
                         ),
-                        title: Text(
-                          isHi ? p.nameHi : p.nameEn,
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                isHi ? p.nameHi : p.nameEn,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                              ),
+                            ),
+                            if (p.isPendingApproval)
+                              Container(
+                                margin: const EdgeInsets.only(left: 6),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.amber.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  isHi ? 'समीक्षाधीन' : 'Pending',
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.amber.shade900),
+                                ),
+                              ),
+                          ],
                         ),
                         subtitle: Text('₹${p.price.toStringAsFixed(0)} • ${p.unit} • स्टॉक: ${p.stockQuantity}'),
                         trailing: Row(

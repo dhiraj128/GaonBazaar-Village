@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'colors.dart';
 import 'buttons.dart';
+import 'product_image.dart';
 
 class GBStoreCard extends StatelessWidget {
   final String name;
@@ -226,19 +227,13 @@ class GBProductCard extends StatelessWidget {
           children: [
             // Product image
             Expanded(
-              child: Center(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.network(
-                    imageUrl,
-                    fit: BoxFit.contain,
-                    errorBuilder: (ctx, err, stack) => const Icon(
-                      Icons.shopping_bag_outlined,
-                      size: 40,
-                      color: GBColors.primary,
-                    ),
-                  ),
-                ),
+              child: GBProductImage(
+                imageUrl: imageUrl,
+                width: double.infinity,
+                height: double.infinity,
+                borderRadius: 8,
+                fit: BoxFit.contain,
+                showMissingLabel: true,
               ),
             ),
             const SizedBox(height: 6),

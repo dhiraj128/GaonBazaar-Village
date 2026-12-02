@@ -4,6 +4,7 @@ import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
 import '../services/razorpay_checkout_helper.dart';
 import '../state/app_state.dart';
+import 'map_picker_screen.dart';
 import 'order_tracking_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
@@ -14,8 +15,13 @@ class CheckoutScreen extends StatefulWidget {
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  // Payment Options: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'COD'
-  String _selectedPaymentOption = 'UPI_GPAY';
+  // Payment Options: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'CARD', 'NETBANKING', 'COD'
+  String _selectedPaymentOption = 'COD';
+  bool _saveAsPreferred = false;
+  bool _prefLoaded = false;
+  bool _loadingUpiApps = true;
+  List<DetectedUpiApp> _detectedUpiApps = const [];
+  String? _selectedOtherPackage;
   bool _isSubmitting = false;
   bool _isCheckingStatus = false;
   bool _isSwitchingToCod = false;
@@ -24,7 +30,86 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String? _pendingStatusNote;
   final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
 
-  bool get _isOnlinePayment => _selectedPaymentOption.startsWith('UPI_');
+  bool get _isOnlinePayment => _selectedPaymentOption != 'COD';
+
+  bool _hasInstalledOption(String optionKey) {
+    return _detectedUpiApps.any((a) => a.optionKey == optionKey);
+  }
+
+  DetectedUpiApp? _findAppByOption(String optionKey) {
+    for (final a in _detectedUpiApps) {
+      if (a.optionKey == optionKey) return a;
+    }
+    return null;
+  }
+
+  List<DetectedUpiApp> _otherInstalledApps() {
+    return _detectedUpiApps.where((a) => a.optionKey == null).toList();
+  }
+
+  String? _resolvedTargetPackage() {
+    if (!_selectedPaymentOption.startsWith('UPI_')) return null;
+    if (_selectedPaymentOption == 'UPI_OTHER') {
+      final others = _otherInstalledApps();
+      if (_selectedOtherPackage != null && others.any((a) => a.packageName == _selectedOtherPackage)) {
+        return _selectedOtherPackage;
+      }
+      return others.isNotEmpty ? others.first.packageName : null;
+    }
+    for (final app in _detectedUpiApps) {
+      if (app.optionKey == _selectedPaymentOption) {
+        return app.packageName;
+      }
+    }
+    return UpiAppAvailability.knownPackages[_selectedPaymentOption];
+  }
+
+  Future<void> _detectUpiApps(CustomerAppState state) async {
+    final apps = await UpiAppAvailability.getInstalledUpiApps();
+    if (!mounted) return;
+    final preferred = state.preferredPaymentMethod;
+    setState(() {
+      _detectedUpiApps = apps;
+      _loadingUpiApps = false;
+      final others = _otherInstalledApps();
+      if (_selectedOtherPackage == null && others.isNotEmpty) {
+        _selectedOtherPackage = others.first.packageName;
+      }
+
+      if (preferred != null && preferred.isNotEmpty) {
+        if (!preferred.startsWith('UPI_') ||
+            _hasInstalledOption(preferred) ||
+            (preferred == 'UPI_OTHER' && others.isNotEmpty)) {
+          _selectedPaymentOption = preferred;
+          return;
+        }
+      }
+      if (apps.isNotEmpty) {
+        _selectedPaymentOption = apps.first.optionKey ?? 'UPI_OTHER';
+      } else {
+        _selectedPaymentOption = 'COD';
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_prefLoaded) {
+      _prefLoaded = true;
+      final state = AppStateProvider.of(context);
+      final savedPref = state.preferredPaymentMethod;
+      if (savedPref != null && savedPref.isNotEmpty) {
+        _selectedPaymentOption = savedPref;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          state.fetchCustomerPaymentPreferences();
+          _detectUpiApps(state);
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -46,7 +131,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Future<bool> _ensureSelectedUpiAppOrAlternative(BuildContext context) async {
-    if (_selectedPaymentOption == 'UPI_OTHER' || !_isOnlinePayment) {
+    if (!_selectedPaymentOption.startsWith('UPI_') || _selectedPaymentOption == 'UPI_OTHER') {
       return true;
     }
     final isInstalled = await UpiAppAvailability.isSelectedAppInstalled(_selectedPaymentOption);
@@ -122,6 +207,45 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final isHi = loc.isHindi;
     final state = AppStateProvider.of(context);
 
+    // Require a valid saved delivery address (first-time customers route cleanly to MapPickerScreen)
+    if (!state.hasConfirmedAddress) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const MapPickerScreen()),
+      );
+      if (!mounted || !state.hasConfirmedAddress) return;
+    }
+
+    final storeId = state.currentCartStoreId;
+    if (storeId == null || storeId.isEmpty) {
+      setState(() {
+        _errorMessage = isHi
+            ? 'दुकान की जानकारी उपलब्ध नहीं है। कृपया होम से सामान पुनः जोड़ें।'
+            : 'Store information missing. Please re-add items from the store.';
+      });
+      return;
+    }
+
+    // Enforce 8.0 km store delivery radius at checkout (while allowing saving any address)
+    try {
+      final servCheck = await state.apiClient.checkAddressServiceability(
+        latitude: state.selectedAddress.latitude,
+        longitude: state.selectedAddress.longitude,
+        storeId: storeId,
+      );
+      if (!mounted) return;
+      if (servCheck.isSuccess &&
+          servCheck.data != null &&
+          servCheck.data!.containsKey('is_serviceable') &&
+          servCheck.data!['is_serviceable'] == false) {
+        setState(() {
+          _errorMessage = isHi
+              ? 'इस पते पर डिलीवरी उपलब्ध नहीं है। कृपया दूसरा स्टोर या डिलीवरी पता चुनें।'
+              : 'Delivery unavailable at this address. Please choose another store or delivery location.';
+        });
+        return;
+      }
+    } catch (_) {}
+
     // Prevent ordering again cleanly if an online order is already pending retry and user chose COD
     if (_pendingOnlineOrder != null && !_isOnlinePayment) {
       await _switchPendingOrderToCod();
@@ -132,6 +256,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       final proceed = await _ensureSelectedUpiAppOrAlternative(context);
       if (!proceed || !mounted) return;
       if (!_isOnlinePayment) return;
+    }
+
+    if (_saveAsPreferred) {
+      state.updateCustomerPaymentPreferences(preferredMethod: _selectedPaymentOption);
     }
 
     setState(() {
@@ -149,7 +277,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       final backendMethod = _isOnlinePayment ? 'ONLINE' : 'COD';
 
       final response = await state.apiClient.createOrder(
-        storeId: state.currentCartStoreId ?? 'str_01',
+        storeId: storeId,
         deliveryAddressId: state.selectedAddress.id,
         paymentMethod: backendMethod,
         items: itemsPayload,
@@ -158,9 +286,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
       if (!response.isSuccess || response.data == null) {
         if (mounted) {
+          final rawErr = response.errorMessage ?? '';
+          final lowErr = rawErr.toLowerCase();
+          final isGeoErr = lowErr.contains('8 km') ||
+              lowErr.contains('8.0') ||
+              lowErr.contains('radius') ||
+              lowErr.contains('distance') ||
+              lowErr.contains('outside') ||
+              lowErr.contains('दायरे') ||
+              lowErr.contains('किमी');
           setState(() {
             _isSubmitting = false;
-            _errorMessage = response.errorMessage ?? loc.tr('order_failed');
+            _errorMessage = isGeoErr
+                ? (isHi
+                    ? 'इस पते पर डिलीवरी उपलब्ध नहीं है। कृपया दूसरा स्टोर या डिलीवरी पता चुनें।'
+                    : 'Delivery unavailable at this address. Please choose another store or delivery location.')
+                : (rawErr.isNotEmpty ? rawErr : loc.tr('order_failed'));
           });
         }
         return;
@@ -180,17 +321,45 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    // Online payment path via official Razorpay UPI integration
+    // Direct UPI App Intent via Razorpay Custom UI (or Standard Checkout for Card / NetBanking)
     setState(() => _pendingOnlineOrder = targetOrder);
 
-    final outcome = await _razorpayHelper.payForOrder(
+    var outcome = await _razorpayHelper.payForOrder(
       apiClient: state.apiClient,
       order: targetOrder,
       customerName: state.currentUser?.name ?? state.selectedAddress.recipientName,
       customerPhone: state.currentUser?.phone ?? state.selectedAddress.phone,
+      customerEmail: state.currentUser?.email,
+      preferredMethod: _selectedPaymentOption,
+      targetUpiPackageName: _resolvedTargetPackage(),
     );
 
     if (!mounted) return;
+
+    if (!outcome.paid && outcome.customUiUnsupported) {
+      final fallbackAction = await _showDirectUpiUnavailableDialog(context, outcome.message, isHi);
+      if (!mounted) return;
+      if (fallbackAction == 'USE_COD') {
+        setState(() {
+          _isSubmitting = false;
+          _selectedPaymentOption = 'COD';
+        });
+        await _switchPendingOrderToCod();
+        return;
+      }
+      if (fallbackAction == 'USE_STANDARD') {
+        outcome = await _razorpayHelper.payForOrder(
+          apiClient: state.apiClient,
+          order: targetOrder,
+          customerName: state.currentUser?.name ?? state.selectedAddress.recipientName,
+          customerPhone: state.currentUser?.phone ?? state.selectedAddress.phone,
+          customerEmail: state.currentUser?.email,
+          preferredMethod: _selectedPaymentOption,
+          forceStandardFallback: true,
+        );
+        if (!mounted) return;
+      }
+    }
 
     if (outcome.paid) {
       final finalOrder = outcome.updatedOrder ??
@@ -225,6 +394,41 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 : 'Payment not completed yet. Your order is saved safely — retry UPI payment or switch to Cash on Delivery.');
       });
     }
+  }
+
+  Future<String?> _showDirectUpiUnavailableDialog(BuildContext context, String? providerMsg, bool isHi) {
+    final appName = _selectedAppDisplayName(isHi);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          isHi ? '$appName डायरेक्ट पेमेंट उपलब्ध नहीं' : 'Direct $appName Launch Unavailable',
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+        ),
+        content: Text(
+          isHi
+              ? 'इस खाते पर डायरेक्ट $appName हैंडऑफ़ पूरा नहीं हो सका (${providerMsg ?? "Razorpay Custom UI अस्वीकृत"})। आप सुरक्षित रूप से Cash on Delivery (COD) पर बदल सकते हैं या Razorpay स्टैंडर्ड चेकआउट खोल सकते हैं।'
+              : 'Direct $appName launch could not be completed (${providerMsg ?? "Custom UI intent unsupported on merchant key"}). You can switch this order cleanly to Cash on Delivery (COD) or open Razorpay Standard Checkout.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('CANCEL'),
+            child: Text(isHi ? 'रद्द करें' : 'Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop('USE_COD'),
+            child: Text(isHi ? 'COD में बदलें' : 'Switch to COD'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+            onPressed: () => Navigator.of(ctx).pop('USE_STANDARD'),
+            child: Text(isHi ? 'Razorpay चेकआउट' : 'Razorpay Checkout'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _refreshPendingPaymentStatus() async {
@@ -530,29 +734,51 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                         ),
                       ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const MapPickerScreen()),
+                          );
+                        },
+                        child: Text(
+                          state.hasConfirmedAddress
+                              ? (isHi ? 'बदलें' : 'Change')
+                              : (isHi ? 'पता जोड़ें' : 'Add Address'),
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  if (state.selectedAddress.recipientName.trim().isNotEmpty ||
-                      state.selectedAddress.phone.trim().isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  if (!state.hasConfirmedAddress)
                     Text(
-                      [
-                        if (state.selectedAddress.recipientName.trim().isNotEmpty)
-                          state.selectedAddress.recipientName.trim(),
-                        if (state.selectedAddress.phone.trim().isNotEmpty)
-                          '+91 ${state.selectedAddress.phone.trim()}',
-                      ].join(' • '),
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                      isHi
+                          ? 'ऑर्डर देने के लिए कृपया पहले अपना डिलीवरी पता चुनें या सहेजें।'
+                          : 'No saved delivery address yet. Tap Add Address to continue checkout.',
+                      style: const TextStyle(fontSize: 12, color: GBColors.warning, fontWeight: FontWeight.w600),
+                    )
+                  else ...[
+                    if (state.selectedAddress.recipientName.trim().isNotEmpty ||
+                        state.selectedAddress.phone.trim().isNotEmpty) ...[
+                      Text(
+                        [
+                          if (state.selectedAddress.recipientName.trim().isNotEmpty)
+                            state.selectedAddress.recipientName.trim(),
+                          if (state.selectedAddress.phone.trim().isNotEmpty)
+                            '+91 ${state.selectedAddress.phone.trim()}',
+                        ].join(' • '),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
+                    Text(
+                      state.selectedAddress.readableAddress,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                      ),
                     ),
-                    const SizedBox(height: 2),
                   ],
-                  Text(
-                    '${state.selectedAddress.village}, ${state.selectedAddress.landmark != null ? (isHi ? "निकट " : "Near ") + state.selectedAddress.landmark! + ", " : ""}${state.selectedAddress.block}, ${state.selectedAddress.district}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -598,90 +824,143 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   ),
                   const SizedBox(height: 14),
 
-                  // 1. Google Pay
-                  _buildPaymentOptionTile(
-                    value: 'UPI_GPAY',
-                    title: 'Google Pay',
-                    subtitle: isHi ? 'GPay ऐप से तुरंत भुगतान करें' : 'Pay instantly via Google Pay UPI',
-                    leadingIcon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: Colors.blue.shade50,
-                        borderRadius: BorderRadius.circular(8),
+                  if (_loadingUpiApps)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isHi ? 'इंस्टॉल किए गए UPI ऐप जांचें जा रहे हैं...' : 'Checking installed UPI apps...',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
                       ),
-                      child: const Center(
-                        child: Text(
-                          'G',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Colors.blue),
+                    ),
+
+                  // 1. Google Pay (only when installed on device)
+                  if (_hasInstalledOption('UPI_GPAY'))
+                    _buildPaymentOptionTile(
+                      value: 'UPI_GPAY',
+                      title: 'Google Pay',
+                      subtitle: isHi ? 'सीधे Google Pay ऐप से UPI भुगतान' : 'Launch Google Pay directly for UPI',
+                      leadingIcon: UpiAppLogoBadge(
+                        optionKey: 'UPI_GPAY',
+                        iconBytes: _findAppByOption('UPI_GPAY')?.iconBytes,
+                      ),
+                      isDark: isDark,
+                    ),
+
+                  // 2. PhonePe (only when installed on device)
+                  if (_hasInstalledOption('UPI_PHONEPE'))
+                    _buildPaymentOptionTile(
+                      value: 'UPI_PHONEPE',
+                      title: 'PhonePe',
+                      subtitle: isHi ? 'सीधे PhonePe ऐप से UPI भुगतान' : 'Launch PhonePe directly for UPI',
+                      leadingIcon: UpiAppLogoBadge(
+                        optionKey: 'UPI_PHONEPE',
+                        iconBytes: _findAppByOption('UPI_PHONEPE')?.iconBytes,
+                      ),
+                      isDark: isDark,
+                    ),
+
+                  // 3. Paytm (only when installed on device)
+                  if (_hasInstalledOption('UPI_PAYTM'))
+                    _buildPaymentOptionTile(
+                      value: 'UPI_PAYTM',
+                      title: 'Paytm UPI',
+                      subtitle: isHi ? 'सीधे Paytm ऐप से UPI भुगतान' : 'Launch Paytm directly for UPI',
+                      leadingIcon: UpiAppLogoBadge(
+                        optionKey: 'UPI_PAYTM',
+                        iconBytes: _findAppByOption('UPI_PAYTM')?.iconBytes,
+                      ),
+                      isDark: isDark,
+                    ),
+
+                  // 4. Other UPI Apps (strictly detected on phone)
+                  if (_otherInstalledApps().isNotEmpty) ...[
+                    _buildPaymentOptionTile(
+                      value: 'UPI_OTHER',
+                      title: isHi ? 'अन्य UPI ऐप्स' : 'Other UPI Apps',
+                      subtitle: _otherInstalledApps().map((a) => a.appName).take(4).join(', '),
+                      leadingIcon: UpiAppLogoBadge(
+                        optionKey: 'UPI_OTHER',
+                        iconBytes: _otherInstalledApps().first.iconBytes,
+                      ),
+                      isDark: isDark,
+                    ),
+                    if (_selectedPaymentOption == 'UPI_OTHER')
+                      Padding(
+                        padding: const EdgeInsets.only(left: 12, right: 8, bottom: 10),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: _otherInstalledApps().map((app) {
+                            final picked = _selectedOtherPackage == app.packageName;
+                            return ChoiceChip(
+                              avatar: UpiAppLogoBadge(
+                                optionKey: app.optionKey ?? 'UPI_OTHER',
+                                iconBytes: app.iconBytes,
+                                size: 20,
+                              ),
+                              label: Text(app.appName, style: const TextStyle(fontSize: 11.5)),
+                              selected: picked,
+                              onSelected: (_) => setState(() => _selectedOtherPackage = app.packageName),
+                            );
+                          }).toList(),
                         ),
                       ),
-                    ),
-                    isDark: isDark,
-                  ),
+                  ],
 
-                  // 2. PhonePe
+                  if (!_loadingUpiApps && _detectedUpiApps.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        isHi
+                            ? 'इस फ़ोन पर कोई UPI ऐप नहीं मिला। आप कार्ड, नेटबैंकिंग या कैश ऑन डिलीवरी चुन सकते हैं।'
+                            : 'No UPI apps detected on this phone. Please use Card, NetBanking, or Cash on Delivery.',
+                        style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.black54),
+                      ),
+                    ),
+
+                  // 5. Debit / Credit Cards
                   _buildPaymentOptionTile(
-                    value: 'UPI_PHONEPE',
-                    title: 'PhonePe',
-                    subtitle: isHi ? 'PhonePe ऐप से UPI भुगतान' : 'Pay directly via PhonePe UPI',
+                    value: 'CARD',
+                    title: isHi ? 'डेबिट / क्रेडिट कार्ड' : 'Debit / Credit Card',
+                    subtitle: isHi ? 'Visa, Mastercard, RuPay (Razorpay सुरक्षित)' : 'Visa, Mastercard, RuPay via Razorpay',
                     leadingIcon: Container(
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        color: Colors.purple.shade50,
+                        color: Colors.indigo.shade50,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Center(
-                        child: Text(
-                          'पे',
-                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Colors.purple),
-                        ),
-                      ),
+                      child: const Icon(Icons.credit_card, size: 20, color: Colors.indigo),
                     ),
                     isDark: isDark,
                   ),
 
-                  // 3. Paytm
+                  // 6. NetBanking
                   _buildPaymentOptionTile(
-                    value: 'UPI_PAYTM',
-                    title: 'Paytm UPI',
-                    subtitle: isHi ? 'Paytm वॉलेट या बैंक UPI' : 'Pay via Paytm UPI or Wallet',
+                    value: 'NETBANKING',
+                    title: isHi ? 'नेटबैंकिंग' : 'NetBanking',
+                    subtitle: isHi ? 'SBI, HDFC, ICICI व प्रमुख बैंक' : 'Major Indian banks supported via Razorpay',
                     leadingIcon: Container(
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        color: Colors.cyan.shade50,
+                        color: Colors.teal.shade50,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Center(
-                        child: Text(
-                          'Py',
-                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Colors.cyan),
-                        ),
-                      ),
+                      child: const Icon(Icons.account_balance, size: 20, color: Colors.teal),
                     ),
                     isDark: isDark,
                   ),
 
-                  // 4. Other UPI Apps
-                  _buildPaymentOptionTile(
-                    value: 'UPI_OTHER',
-                    title: isHi ? 'अन्य UPI ऐप' : 'Other UPI Apps',
-                    subtitle: isHi ? 'BHIM, Cred, Amazon Pay या अन्य' : 'BHIM, Cred, Amazon Pay or any bank UPI',
-                    leadingIcon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: Colors.amber.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.qr_code_2, size: 20, color: Colors.orange),
-                    ),
-                    isDark: isDark,
-                  ),
-
-                  // 5. Cash on Delivery (COD)
+                  // 7. Cash on Delivery (COD)
                   _buildPaymentOptionTile(
                     value: 'COD',
                     title: isHi ? 'कैश ऑन डिलीवरी (COD)' : 'Cash on Delivery (COD)',
@@ -696,6 +975,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       child: const Icon(Icons.payments_outlined, size: 20, color: GBColors.primary),
                     ),
                     isDark: isDark,
+                  ),
+
+                  Material(
+                    color: Colors.transparent,
+                    child: CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: _saveAsPreferred,
+                      activeColor: GBColors.primary,
+                      onChanged: (val) => setState(() => _saveAsPreferred = val ?? false),
+                      title: Text(
+                        isHi ? 'इसे मेरा पसंदीदा भुगतान तरीका बनाएं' : 'Save as my preferred payment method',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -723,16 +1017,31 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   ),
                   const SizedBox(height: 10),
                   ...state.cartItems.map((item) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        padding: const EdgeInsets.symmetric(vertical: 5),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
+                            GBProductImage(
+                              imageUrl: item.product.imageUrl,
+                              width: 36,
+                              height: 36,
+                              borderRadius: 6,
+                            ),
+                            const SizedBox(width: 10),
                             Expanded(
-                              child: Text(
-                                '${item.product.getLocalizedName(isHi)} x ${item.quantity}',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${item.product.getLocalizedName(isHi)} x ${item.quantity}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                  ),
+                                  Text(
+                                    item.product.unit,
+                                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                  ),
+                                ],
                               ),
                             ),
                             const SizedBox(width: 10),

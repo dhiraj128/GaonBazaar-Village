@@ -1,57 +1,444 @@
-from fastapi import APIRouter, Depends
+from datetime import datetime, timezone
+import re
+import secrets
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy.orm import selectinload
+
+from app.core.config import settings
+from app.core.security import decode_access_token, security_bearer, HTTPAuthorizationCredentials
 from app.db.session import get_db
-from app.models.base import StoreProduct
+from app.models.base import Address, MonthlyRationList, Order, Store, StoreProduct
 from app.schemas.ai import AIQueryRequest, AIQueryResponse, MatchedProductInfo
-from app.services.ai_service import parse_ai_shopping_query
+from app.services.ai_service import (
+    is_support_or_out_of_scope_query,
+    parse_ai_shopping_query,
+)
+from app.services.catalog_service import is_legacy_bad_image_url
+from app.services.gemini_service import (
+    generate_structured_shopping_response,
+    get_gemini_diagnostic,
+)
+from app.services.geo_service import is_within_service_radius
 
 router = APIRouter(prefix="/ai", tags=["AI Voice Assistant"])
 
+
+@router.get("/diagnostic")
+async def gemini_ai_diagnostic(
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+):
+    is_authorized = False
+    if x_admin_key and secrets.compare_digest(x_admin_key.strip(), settings.ADMIN_API_KEY.strip()):
+        is_authorized = True
+    elif credentials and credentials.credentials:
+        payload = decode_access_token(credentials.credentials)
+        if payload and payload.get("role") == "admin":
+            is_authorized = True
+    if not is_authorized:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Administrative access required",
+        )
+    return get_gemini_diagnostic()
+
+
+def _tokenize_product_keywords(p: StoreProduct) -> List[str]:
+    parts: List[str] = []
+    for raw in [
+        p.custom_name_en,
+        p.custom_name_hi,
+        p.global_item.name_en if p.global_item else None,
+        p.global_item.name_hi if p.global_item else None,
+        p.global_item.tags if p.global_item else None,
+        p.category,
+    ]:
+        if raw:
+            parts.append(raw.lower())
+            parts.extend(tok for tok in re.split(r"[,;/|\s()]+", raw.lower()) if len(tok) >= 2)
+    return list(dict.fromkeys(parts))
+
+
+def _serialize_store_product(p: StoreProduct, store_name_map: Dict[str, str]) -> Dict[str, Any]:
+    cust_price = float(p.customer_price if getattr(p, "customer_price", None) is not None else p.price)
+    img = (p.image_url or "").strip()
+    if is_legacy_bad_image_url(img) and p.global_item and (p.global_item.image_url or "").strip():
+        if not is_legacy_bad_image_url(p.global_item.image_url):
+            img = p.global_item.image_url.strip()
+    if is_legacy_bad_image_url(img):
+        img = ""
+    return {
+        "id": p.id,
+        "global_product_id": p.global_product_id,
+        "store_id": p.store_id,
+        "store_name": store_name_map.get(p.store_id, ""),
+        "name_en": p.custom_name_en or (p.global_item.name_en if p.global_item else "Product"),
+        "name_hi": p.custom_name_hi or (p.global_item.name_hi if p.global_item else "उत्पाद"),
+        "unit": p.unit or (p.global_item.default_unit if p.global_item else "1 unit"),
+        "price": cust_price,
+        "mrp": float(p.mrp or cust_price),
+        "image_url": img,
+        "in_stock": bool(p.in_stock and (p.stock_quantity is None or p.stock_quantity > 0)),
+        "stock_quantity": int(p.stock_quantity or 0),
+        "keywords": _tokenize_product_keywords(p),
+    }
+
+
+def _to_matched_info(m: Dict[str, Any]) -> MatchedProductInfo:
+    return MatchedProductInfo(
+        id=str(m["id"]),
+        name_en=str(m.get("name_en") or "Product"),
+        name_hi=str(m.get("name_hi") or "उत्पाद"),
+        unit=str(m.get("unit") or ""),
+        price=float(m.get("price") or 0.0),
+        image_url=str(m.get("image_url") or ""),
+        store_id=m.get("store_id"),
+        store_name=m.get("store_name"),
+        in_stock=bool(m.get("in_stock", True)),
+        stock_quantity=int(m.get("stock_quantity") or 0),
+    )
+
+
 @router.post("/query", response_model=AIQueryResponse)
-async def process_ai_query(data: AIQueryRequest, db: AsyncSession = Depends(get_db)):
-    store_products = None
+async def process_ai_query(
+    data: AIQueryRequest,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+    db: AsyncSession = Depends(get_db),
+):
+    raw_query = (data.query or "").strip()
+    lowered = raw_query.lower()
+    lang = (data.preferred_language or data.language_code or "hi").lower()
+    if lang == "auto":
+        lang = "hi" if any("\u0900" <= ch <= "\u097f" for ch in raw_query) else "en"
+    is_hi = lang == "hi"
+
+    user_id: Optional[str] = None
+    if credentials and credentials.credentials:
+        payload = decode_access_token(credentials.credentials)
+        if payload:
+            user_id = payload.get("sub")
+
+    lat = data.latitude
+    lng = data.longitude
+    saved_addresses: List[Dict[str, Any]] = []
+    recent_orders: List[Dict[str, Any]] = []
+    ration_summary: List[Dict[str, Any]] = []
+
+    if user_id:
+        addr_res = await db.execute(
+            select(Address)
+            .where(Address.user_id == user_id)
+            .order_by(Address.is_default.desc(), Address.created_at.desc())
+        )
+        addrs = addr_res.scalars().all()
+        for a in addrs:
+            saved_addresses.append(
+                {
+                    "id": a.id,
+                    "title": a.title,
+                    "village": a.village,
+                    "is_default": a.is_default,
+                }
+            )
+            if (lat is None or lng is None) and a.is_default:
+                lat = a.latitude
+                lng = a.longitude
+        if (lat is None or lng is None) and addrs:
+            lat = addrs[0].latitude
+            lng = addrs[0].longitude
+
+        ord_res = await db.execute(
+            select(Order)
+            .options(selectinload(Order.store))
+            .where(Order.customer_id == user_id)
+            .order_by(Order.placed_at.desc())
+            .limit(3)
+        )
+        now = datetime.now(timezone.utc)
+        for o in ord_res.scalars().all():
+            rem_sec = 0
+            if o.cancel_until:
+                cu = o.cancel_until if o.cancel_until.tzinfo else o.cancel_until.replace(tzinfo=timezone.utc)
+                rem_sec = max(0, int((cu - now).total_seconds()))
+            recent_orders.append(
+                {
+                    "order_id": o.order_id or o.id,
+                    "id": o.id,
+                    "status": o.status,
+                    "payment_method": o.payment_method,
+                    "payment_status": o.payment_status,
+                    "total_amount": o.total_amount,
+                    "store_name": o.store.shop_name if o.store else None,
+                    "cancel_seconds_remaining": rem_sec,
+                }
+            )
+
+        rl_res = await db.execute(
+            select(MonthlyRationList)
+            .options(selectinload(MonthlyRationList.items))
+            .where(MonthlyRationList.user_id == user_id)
+        )
+        for rl in rl_res.scalars().all():
+            ration_summary.append({"id": rl.id, "name": rl.name, "item_count": len(rl.items)})
+
+    # Determine serviceable online stores strictly within MAX_DELIVERY_RADIUS_KM (8.0 km)
+    store_query = select(Store).where(Store.is_approved == True)
+    all_stores = (await db.execute(store_query)).scalars().all()
+    nearby_stores: List[Dict[str, Any]] = []
+    store_name_map: Dict[str, str] = {s.id: s.shop_name for s in all_stores}
+    candidate_store_ids: List[str] = []
+
     if data.store_id:
-        res = await db.execute(
-            select(StoreProduct).where(StoreProduct.store_id == data.store_id, StoreProduct.in_stock == True)
+        candidate_store_ids = [data.store_id]
+        for s in all_stores:
+            if s.id == data.store_id:
+                dist = (
+                    is_within_service_radius(s.latitude, s.longitude, lat, lng)[1]
+                    if lat is not None and lng is not None
+                    else 0.0
+                )
+                nearby_stores.append({"id": s.id, "shop_name": s.shop_name, "is_online": s.is_online, "distance_km": dist})
+    elif lat is not None and lng is not None:
+        ranked = []
+        for s in all_stores:
+            if not s.is_online:
+                continue
+            ok, dist = is_within_service_radius(s.latitude, s.longitude, lat, lng)
+            if ok:
+                ranked.append((dist, s))
+        ranked.sort(key=lambda pair: pair[0])
+        for dist, s in ranked:
+            candidate_store_ids.append(s.id)
+            nearby_stores.append({"id": s.id, "shop_name": s.shop_name, "is_online": True, "distance_km": dist})
+    else:
+        for s in all_stores:
+            if s.is_online:
+                candidate_store_ids.append(s.id)
+                nearby_stores.append({"id": s.id, "shop_name": s.shop_name, "is_online": True, "distance_km": None})
+
+    serialized_products: List[Dict[str, Any]] = []
+    product_by_id: Dict[str, Dict[str, Any]] = {}
+    if candidate_store_ids:
+        sp_res = await db.execute(
+            select(StoreProduct)
+            .options(selectinload(StoreProduct.global_item))
+            .where(
+                StoreProduct.store_id.in_(candidate_store_ids),
+                or_(StoreProduct.approval_status == "APPROVED", StoreProduct.approval_status.is_(None)),
+            )
         )
-        prods = res.scalars().all()
-        store_products = [
-            {
-                "id": p.id,
-                "name_en": p.custom_name_en or (p.global_item.name_en if p.global_item else "Product"),
-                "name_hi": p.custom_name_hi or (p.global_item.name_hi if p.global_item else "उत्पाद"),
-                "unit": p.unit,
-                "price": p.price,
-                "image_url": p.image_url,
-                "keywords": [
-                    (p.custom_name_en or "").lower(),
-                    (p.custom_name_hi or "").lower(),
-                ]
-            }
-            for p in prods
-        ]
-        
-    result = parse_ai_shopping_query(data.query, store_products)
-    
-    matched = None
-    if result.get("matched_product"):
-        m = result["matched_product"]
-        matched = MatchedProductInfo(
-            id=m["id"],
-            name_en=m["name_en"],
-            name_hi=m["name_hi"],
-            unit=m["unit"],
-            price=m["price"],
-            image_url=m["image_url"]
+        for sp in sp_res.scalars().all():
+            item_dict = _serialize_store_product(sp, store_name_map)
+            product_by_id[sp.id] = item_dict
+            if item_dict["in_stock"]:
+                serialized_products.append(item_dict)
+
+    cart_snapshot = data.cart_items or []
+
+    # Strict separation: Shopping Assistant handles ONLY product discovery and cart actions.
+    # Order tracking, payment deductions, refunds, complaints, OTP/login, and order placement belong in Support Chat.
+    if is_support_or_out_of_scope_query(lowered):
+        reply_en = (
+            "I am your Smart Shopping Assistant and only help find products or manage your cart. "
+            "For order tracking, payment issues, refunds, login/OTP, address, or placing orders, "
+            "please open Account → Help & Support → Support Chat."
         )
-        
+        reply_hi = (
+            "मैं आपका स्मार्ट शॉपिंग सहायक हूँ और केवल सामान खोजने व कार्ट में जोड़ने में मदद कर सकता हूँ। "
+            "ऑर्डर, भुगतान, रिफंड, लॉगिन या अन्य सहायता के लिए कृपया अकाउंट → सहायता और समर्थन → सपोर्ट चैट खोलें।"
+        )
+        return AIQueryResponse(
+            intent="REDIRECT_SUPPORT",
+            query=raw_query,
+            quantity=0,
+            reply=reply_hi if is_hi else reply_en,
+            reply_hi=reply_hi,
+            reply_en=reply_en,
+            confidence=0.98,
+            items=[],
+            action_payload={"open_support_chat": True},
+            follow_up_suggestions=["Add 1 litre milk", "2 kg aloo and 1 kg onion", "Show my cart"],
+            ai_provider="deterministic",
+        )
+
+    # Try Gemini Interactions API when configured (strictly validated against real DB inventory)
+    if settings.RESOLVED_GEMINI_API_KEY:
+        gem_res = await generate_structured_shopping_response(
+            query=raw_query,
+            preferred_language="hi" if is_hi else "en",
+            history=data.history,
+            context_payload={
+                "location_known": lat is not None and lng is not None,
+                "nearby_stores": nearby_stores[:8],
+                "available_products": [
+                    {
+                        "product_id": p["id"],
+                        "store_id": p["store_id"],
+                        "store_name": p["store_name"],
+                        "name_en": p["name_en"],
+                        "name_hi": p["name_hi"],
+                        "unit": p["unit"],
+                        "price": p["price"],
+                        "stock_quantity": p["stock_quantity"],
+                    }
+                    for p in serialized_products[:45]
+                ],
+                "cart_items": cart_snapshot,
+            },
+        )
+        if gem_res:
+            gem_intent = str(gem_res.get("intent") or "GENERAL_HELP").upper()
+            if gem_intent in ("REDIRECT_SUPPORT", "CHECK_ORDER_STATUS", "CHECK_PAYMENT_STATUS"):
+                reply_en = (
+                    "I only assist with shopping search and cart management. "
+                    "Please open Account → Help & Support → Support Chat for order or payment support."
+                )
+                reply_hi = (
+                    "मैं केवल सामान खोजने और कार्ट प्रबंधन में मदद करता हूँ। "
+                    "ऑर्डर या भुगतान सहायता के लिए कृपया अकाउंट → सहायता और समर्थन → सपोर्ट चैट खोलें।"
+                )
+                return AIQueryResponse(
+                    intent="REDIRECT_SUPPORT",
+                    query=raw_query,
+                    quantity=0,
+                    reply=reply_hi if is_hi else reply_en,
+                    reply_hi=reply_hi,
+                    reply_en=reply_en,
+                    confidence=0.96,
+                    items=[],
+                    action_payload={"open_support_chat": True},
+                    follow_up_suggestions=["Add 1 litre milk", "Show my cart"],
+                    ai_provider="gemini",
+                )
+
+            valid_items: List[Dict[str, Any]] = []
+            first_matched: Optional[MatchedProductInfo] = None
+            first_qty = 1
+            for req_item in gem_res.get("items") or []:
+                pid = str(req_item.get("product_id") or "")
+                db_prod = product_by_id.get(pid)
+                if not db_prod or not db_prod.get("in_stock"):
+                    continue
+                qty = max(1, min(int(req_item.get("quantity") or 1), max(1, int(db_prod.get("stock_quantity") or 20))))
+                if first_matched is None:
+                    first_matched = _to_matched_info(db_prod)
+                    first_qty = qty
+                valid_items.append(
+                    {
+                        "product": db_prod,
+                        "quantity": qty,
+                    }
+                )
+
+            if gem_intent in ("ADD_TO_CART", "UPDATE_QUANTITY") and not valid_items:
+                reply_en = "That item is currently not available or out of stock at nearby stores."
+                reply_hi = "यह सामान नजदीकी दुकानों में अभी उपलब्ध नहीं है।"
+                gem_intent = "UNAVAILABLE_ITEM"
+            else:
+                reply_en = str(gem_res.get("reply_en") or "").strip()
+                reply_hi = str(gem_res.get("reply_hi") or reply_en).strip()
+
+            return AIQueryResponse(
+                intent=gem_intent,
+                query=raw_query,
+                quantity=first_qty,
+                matched_product=first_matched,
+                reply=reply_hi if is_hi else reply_en,
+                reply_hi=reply_hi,
+                reply_en=reply_en,
+                confidence=0.96,
+                items=valid_items,
+                action_payload={"cart_count": len(cart_snapshot)},
+                follow_up_suggestions=[str(s) for s in (gem_res.get("follow_up_suggestions") or [])[:4]],
+                ai_provider="gemini",
+            )
+
+    # Grounded deterministic resolver fallback
+    if lat is not None and lng is not None and not candidate_store_ids:
+        reply_en = "No active stores are currently delivering to your selected address. Please choose another address."
+        reply_hi = "आपके चुने गए पते पर अभी कोई सक्रिय दुकान डिलीवरी के लिए उपलब्ध नहीं है। कृपया दूसरा पता चुनें।"
+        return AIQueryResponse(
+            intent="UNAVAILABLE_ITEM",
+            query=raw_query,
+            quantity=0,
+            matched_product=None,
+            reply=reply_hi if is_hi else reply_en,
+            reply_hi=reply_hi,
+            reply_en=reply_en,
+            confidence=0.90,
+            follow_up_suggestions=["Add 1 litre milk", "Show my cart"],
+            ai_provider="deterministic",
+        )
+
+    result = parse_ai_shopping_query(raw_query, serialized_products)
+
+    if result["intent"] == "SHOW_CART":
+        if cart_snapshot:
+            total_qty = sum(int(it.get("quantity") or 1) for it in cart_snapshot)
+            total_val = sum(float(it.get("price") or 0.0) * int(it.get("quantity") or 1) for it in cart_snapshot)
+            reply_en = f"You have {total_qty} item(s) in your cart worth Rs {total_val:.2f}."
+            reply_hi = f"आपके कार्ट में {total_qty} सामान हैं जिनका कुल मूल्य ₹{total_val:.2f} है।"
+        else:
+            reply_en = "Your shopping cart is currently empty."
+            reply_hi = "आपका शॉपिंग कार्ट अभी खाली है।"
+        result["reply_en"] = reply_en
+        result["reply_hi"] = reply_hi
+
+    raw_items = list(result.get("items") or [])
+    final_items: List[Dict[str, Any]] = []
+    unavailable_items = list(result.get("unavailable_items") or [])
+
+    if raw_items and result["intent"] in ("ADD_TO_CART", "REMOVE_FROM_CART", "SEARCH", "NEEDS_CLARIFICATION"):
+        for entry in raw_items:
+            prod = entry.get("product") or {}
+            qty = int(entry.get("quantity") or 1)
+            if result["intent"] == "ADD_TO_CART":
+                store_id_val = str(prod.get("store_id") or "").strip()
+                max_avail = int(prod.get("stock_quantity") or 0)
+                if not store_id_val or not prod.get("in_stock", True) or max_avail <= 0:
+                    unavailable_items.append(str(prod.get("name_en") or "Item"))
+                    continue
+                if qty > max_avail:
+                    qty = max_avail
+            final_items.append({"product": prod, "quantity": qty})
+
+    if result["intent"] == "ADD_TO_CART" and raw_items and not final_items:
+        result["intent"] = "UNAVAILABLE_ITEM"
+        result["matched_product"] = None
+        first_name_en = (raw_items[0].get("product") or {}).get("name_en", "Requested item")
+        first_name_hi = (raw_items[0].get("product") or {}).get("name_hi", first_name_en)
+        result["reply_en"] = f"{first_name_en} is currently out of stock at nearby stores."
+        result["reply_hi"] = f"{first_name_hi} अभी नजदीकी दुकान में स्टॉक में नहीं है।"
+        result["quantity"] = 0
+    elif final_items:
+        result["matched_product"] = final_items[0]["product"]
+        result["quantity"] = final_items[0]["quantity"]
+
+    matched = _to_matched_info(result["matched_product"]) if result.get("matched_product") else None
+    candidates = [
+        _to_matched_info(cand)
+        for cand in (result.get("candidate_products") or [])
+        if isinstance(cand, dict) and cand.get("id")
+    ]
+
+    reply_text = result["reply_hi"] if is_hi else result["reply_en"]
     return AIQueryResponse(
         intent=result["intent"],
         query=result["query"],
         quantity=result["quantity"],
         matched_product=matched,
+        reply=reply_text,
         reply_hi=result["reply_hi"],
         reply_en=result["reply_en"],
-        confidence=result["confidence"]
+        confidence=result["confidence"],
+        items=final_items if result["intent"] == "ADD_TO_CART" else [],
+        candidate_products=candidates,
+        unavailable_items=unavailable_items,
+        follow_up_suggestions=["Add 1 litre milk", "2 kg aloo and 1 kg onion", "Show my cart"],
+        ai_provider="deterministic",
     )

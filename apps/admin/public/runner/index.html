@@ -1057,11 +1057,11 @@
             <span id="step-1-status-badge" class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200" data-i18n="badge_in_progress">IN PROGRESS</span>
           </div>
 
-          <!-- Phase 1: Static Google Map of Vendor Coordinates -->
-          <div class="relative rounded-2xl overflow-hidden border border-emerald-200/80 shadow-2xs bg-slate-100">
+          <!-- Phase 1: Map Preview of Vendor Coordinates -->
+          <div class="relative rounded-2xl overflow-hidden border border-emerald-200/80 shadow-2xs bg-emerald-50/70">
             <img id="vendor-static-map-img" 
-                 src="https://maps.googleapis.com/maps/api/staticmap?center=26.2230,85.3520&zoom=16&size=600x260&scale=2&maptype=roadmap&markers=color:green%7Clabel:V%7C26.2230,85.3520&key=AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc" 
-                 alt="Vendor Pickup Google Map" 
+                 src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 220'%3E%3Crect width='600' height='220' fill='%23ecfdf5'/%3E%3Cpath d='M0 110 H600 M300 0 V220' stroke='%23a7f3d0' stroke-width='2' stroke-dasharray='8 6'/%3E%3Ccircle cx='300' cy='100' r='22' fill='%23059669'/%3E%3Ctext x='300' y='107' font-family='sans-serif' font-size='18' font-weight='bold' fill='white' text-anchor='middle'%3EV%3C/text%3E%3Ctext x='300' y='152' font-family='sans-serif' font-size='14' font-weight='600' fill='%23065f46' text-anchor='middle'%3EVendor Pickup Point (Tap Navigate Below)%3C/text%3E%3C/svg%3E" 
+                 alt="Vendor Pickup Location" 
                  class="w-full h-44 object-cover">
             <div class="absolute bottom-2.5 left-2.5 bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-lg border border-slate-200 text-[10px] font-bold text-slate-800 flex items-center space-x-1.5 shadow-xs">
               <i data-lucide="store" class="w-3.5 h-3.5 text-emerald-600"></i>
@@ -1127,11 +1127,11 @@
             <span id="step-2-status-badge" class="text-[10px] font-bold text-slate-400 bg-slate-100 px-2.5 py-1 rounded-full">WAITING PICKUP</span>
           </div>
 
-          <!-- Phase 2: Static Google Map Centered on Customer Coordinates -->
-          <div id="customer-map-container" class="relative rounded-2xl overflow-hidden border border-blue-200 shadow-2xs bg-slate-100">
+          <!-- Phase 2: Map Preview Centered on Customer Coordinates -->
+          <div id="customer-map-container" class="relative rounded-2xl overflow-hidden border border-blue-200 shadow-2xs bg-blue-50/70">
             <img id="customer-static-map-img" 
-                 src="https://maps.googleapis.com/maps/api/staticmap?center=26.2315,85.3610&zoom=16&size=600x260&scale=2&maptype=roadmap&markers=color:blue%7Clabel:C%7C26.2315,85.3610&key=AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc" 
-                 alt="Customer Drop-off Google Map" 
+                 src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 220'%3E%3Crect width='600' height='220' fill='%23eff6ff'/%3E%3Cpath d='M0 110 H600 M300 0 V220' stroke='%23bfdbfe' stroke-width='2' stroke-dasharray='8 6'/%3E%3Ccircle cx='300' cy='100' r='22' fill='%232563eb'/%3E%3Ctext x='300' y='107' font-family='sans-serif' font-size='18' font-weight='bold' fill='white' text-anchor='middle'%3EC%3C/text%3E%3Ctext x='300' y='152' font-family='sans-serif' font-size='14' font-weight='600' fill='%231e40af' text-anchor='middle'%3ECustomer Drop-off Point (Tap Navigate Below)%3C/text%3E%3C/svg%3E" 
+                 alt="Customer Drop-off Location" 
                  class="w-full h-44 object-cover">
             <div class="absolute bottom-2.5 left-2.5 bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-lg border border-slate-200 text-[10px] font-bold text-slate-800 flex items-center space-x-1.5 shadow-xs">
               <i data-lucide="map-pin" class="w-3.5 h-3.5 text-blue-600"></i>

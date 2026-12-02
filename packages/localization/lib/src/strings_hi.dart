@@ -39,7 +39,7 @@ const Map<String, String> stringsHi = {
   'listening_prompt': 'जैसे बोलें: "2 किलो आलू" या "1 लीटर दूध"',
   'categories': 'श्रेणियाँ',
   'featured_stores': 'गाँव की प्रमुख दुकानें',
-  'minapur_stores': 'मीनापुर ब्लॉक की प्रमाणित किराना दुकानें',
+  'minapur_stores': 'आपके पास की प्रमाणित किराना दुकानें',
   'popular_products': 'रोज़मर्रा का सामान और उत्पाद',
   'view_all': 'सभी देखें',
   'add': 'जोड़ें',
@@ -47,7 +47,7 @@ const Map<String, String> stringsHi = {
   'out_of_stock': 'समाप्त',
   'store_delivery_time': '15-25 मिनट',
   'verified_store': 'प्रमाणित दुकान',
-  'no_stores_found': '8.0 किमी दायरे में कोई सक्रिय दुकान नहीं मिली',
+  'no_stores_found': 'इस पते पर अभी कोई दुकान डिलीवरी के लिए उपलब्ध नहीं है',
   'no_products_found': 'आपकी खोज के अनुसार कोई सामान नहीं मिला',
   
   // Categories
@@ -59,7 +59,7 @@ const Map<String, String> stringsHi = {
   'cat_general': 'जनरल स्टोर',
   
   // Voice & AI Shopping Assistant
-  'ai_assistant_title': 'गाँव बाज़ार एआई सहायक',
+  'ai_assistant_title': 'स्मार्ट शॉपिंग सहायक',
   'ai_subtitle': 'हिंदी, अंग्रेज़ी या हिंग्लिश में बोलकर ऑर्डर करें',
   'ai_welcome_msg': 'नमस्ते! मैं आपका गाँव बाज़ार वॉयस असिस्टेंट हूँ। आप हिंदी, हिंग्लिश या अंग्रेज़ी में बोलकर सामान कार्ट में जोड़ सकते हैं, दाम पूछ सकते हैं या कार्ट देख सकते हैं।',
   'ai_listening': 'सुन रहे हैं... कृपया बोलिए',
@@ -95,7 +95,7 @@ const Map<String, String> stringsHi = {
   'pay_online_desc': 'फोनपे, गूगल पे, पेटीएम या कार्ड द्वारा सुरक्षित भुगतान',
   'place_order': 'ऑर्डर दें',
   'order_success': 'ऑर्डर सफलतापूर्वक दर्ज हुआ!',
-  'order_failed': 'ऑर्डर दर्ज नहीं हो सका। कृपया जांचें कि पता 8.0 किमी दायरे में है।',
+  'order_failed': 'इस पते पर डिलीवरी उपलब्ध नहीं है। कृपया दूसरा स्टोर या डिलीवरी पता चुनें।',
   
   // Order Tracking & Lifecycle
   'order_tracking': 'लाइव ऑर्डर ट्रैकिंग',
@@ -128,10 +128,12 @@ const Map<String, String> stringsHi = {
   // Account Tab
   'menu_profile': 'मेरी प्रोफ़ाइल',
   'menu_addresses': 'मेरे पते',
-  'menu_payments': 'भुगतान सेटिंग्स',
+  'menu_payments': 'सहेजे गए भुगतान तरीके',
+  'menu_orders': 'मेरे ऑर्डर',
   'menu_app_settings': 'ऐप सेटिंग्स',
-  'menu_help': 'सहायता और सहायता केंद्र',
+  'menu_help': 'सहायता और समर्थन',
   'menu_policies': 'नियम व शर्तें',
+  'menu_privacy': 'गोपनीयता और सुरक्षा',
   'menu_logout': 'लॉग आउट',
   'logout_confirm': 'क्या आप अपने खाते से लॉग आउट करना चाहते हैं?',
   'cancel': 'रद्द करें',
@@ -176,11 +178,11 @@ const Map<String, String> stringsHi = {
   'set_default_address': 'मुख्य पता बनाएं',
   'delete_address': 'पता हटाएं',
   'address_saved_success': 'पता सफलतापूर्वक सहेजा गया',
-  'distance_check_pass': 'सेवा क्षेत्र के भीतर (8.0 किमी दायरा)',
-  'distance_check_fail': 'सेवा क्षेत्र से बाहर: दुकान 8.0 किमी से अधिक दूर है',
+  'distance_check_pass': 'इस पते पर डिलीवरी उपलब्ध है',
+  'distance_check_fail': 'इस पते पर डिलीवरी उपलब्ध नहीं है। कृपया दूसरा स्टोर या डिलीवरी पता चुनें।',
   
   // Payment Settings Screen
-  'payments_title': 'भुगतान सेटिंग्स',
+  'payments_title': 'सहेजे गए भुगतान तरीके',
   'cod_status': 'कैश ऑन डिलीवरी (COD)',
   'cod_desc': 'सक्रिय: सामान मिलने पर नकद या यूपीआई द्वारा डिलीवरी साथी को भुगतान करें',
   'online_status': 'ऑनलाइन भुगतान (यूपीआई, कार्ड, नेटबैंकिंग)',
@@ -212,12 +214,12 @@ const Map<String, String> stringsHi = {
   'ticket_message': 'अपनी समस्या विस्तार से लिखें',
   'submit_ticket': 'शिकायत दर्ज करें',
   'ticket_created_success': 'सहायता शिकायत दर्ज हो गई। हमारी टीम 30 मिनट में समाधान करेगी।',
-  'call_emergency_support': 'सहायता ईमेल: support@apnagaonbazaar.in',
+  'call_emergency_support': 'सहायता ईमेल: contact@apnagaonbazaar.in',
   
   // Policies & Legal
   'policies_title': 'नियम व कानूनी शर्तें',
   'policy_delivery_title': '1. 8.0 किमी डिलीवरी दायरा नीति',
-  'policy_delivery_body': 'गाँव बाज़ार मीनापुर ब्लॉक की भागीदार दुकानों से केवल 8.0 किमी के दायरे में काम करता है। ताज़गी और तेज़ डिलीवरी सुनिश्चित करने के लिए 8.0 किमी से अधिक दूरी के ऑर्डर स्वतः रोक दिए जाते हैं।',
+  'policy_delivery_body': 'अपना गाँव बाज़ार आपके डिलीवरी पते के पास स्थित भागीदार दुकानों से केवल 8.0 किमी के दायरे में डिलीवरी करता है। ताज़गी और समय पर डिलीवरी सुनिश्चित करने के लिए 8.0 किमी से अधिक दूरी के ऑर्डर रोके जाते हैं।',
   'policy_fee_title': '2. निश्चित ₹3.00 प्लेटफ़ॉर्म शुल्क',
   'policy_fee_body': 'प्रत्येक ऑर्डर पर केवल ₹3.00 का ग्रामीण प्लेटफ़ॉर्म शुल्क लिया जाता है। यह नाममात्र शुल्क स्थानीय डिलीवरी साथियों के बीमा और तकनीकी नेटवर्क के रख-रखाव के लिए है।',
   'policy_cancel_title': '3. 180 सेकंड का निःशुल्क रद्दीकरण',
