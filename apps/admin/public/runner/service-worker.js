@@ -1,6 +1,6 @@
 // GaonBazaar Rural Hyperlocal PWA Service Worker: Runner
 // Offline-capable caching with network-first navigation for instant updates
-const CACHE_NAME = 'gaonbazaar-runner-v1.2.0';
+const CACHE_NAME = 'gaonbazaar-runner-v1.3.0';
 
 const PRECACHE_ASSETS = [
   './',
@@ -92,7 +92,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-While-Revalidate for UI assets
+  // Network-first for JS and CSS so deployed fixes apply immediately
+  if (req.destination === 'script' || req.destination === 'style' || url.pathname.endsWith('.js') || url.pathname.endsWith('.css')) {
+    event.respondWith(
+      fetch(req)
+        .then((networkResp) => {
+          if (networkResp && (networkResp.status === 200 || networkResp.type === 'opaque')) {
+            const respToCache = networkResp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, respToCache));
+          }
+          return networkResp;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // Stale-While-Revalidate for remaining UI assets
   event.respondWith(
     caches.match(req).then((cachedResp) => {
       const fetchPromise = fetch(req).then((networkResp) => {
