@@ -391,14 +391,35 @@ async def lifespan(app: FastAPI):
         if not init_task.done():
             init_task.cancel()
 
-is_prod = settings.ENVIRONMENT.lower() == "production"
-if is_prod:
-    if not settings.SECRET_KEY or settings.SECRET_KEY.startswith("dev-insecure-"):
+def validate_production_configuration(cfg) -> None:
+    """Enforce fail-closed security and PostgreSQL requirements in production."""
+    if str(getattr(cfg, "ENVIRONMENT", "")).lower() != "production":
+        return
+    if not cfg.SECRET_KEY or cfg.SECRET_KEY.startswith("dev-insecure-"):
         raise RuntimeError("Production JWT signing key is not configured securely")
-    if not settings.ADMIN_API_KEY or settings.ADMIN_API_KEY.startswith("dev-insecure-"):
+    if not cfg.ADMIN_API_KEY or cfg.ADMIN_API_KEY.startswith("dev-insecure-"):
         raise RuntimeError("Production administrative API key is not configured securely")
-    if getattr(settings, "TESTING", False):
+    if getattr(cfg, "TESTING", False):
         raise RuntimeError("TESTING mode must not be enabled in production")
+
+    raw_db_url = str(getattr(cfg, "DATABASE_URL", "") or "").strip()
+    async_db_url = str(getattr(cfg, "ASYNC_DATABASE_URL", "") or "").strip()
+    sync_db_url = str(getattr(cfg, "RESOLVED_SYNC_DATABASE_URL", "") or "").strip()
+    if (
+        not raw_db_url
+        or "sqlite" in raw_db_url.lower()
+        or "sqlite" in async_db_url.lower()
+        or "sqlite" in sync_db_url.lower()
+        or not async_db_url.startswith("postgresql")
+        or not sync_db_url.startswith("postgresql")
+    ):
+        raise RuntimeError(
+            "Production DATABASE_URL must point to PostgreSQL (Supabase); SQLite fallback is forbidden in production"
+        )
+
+
+is_prod = settings.ENVIRONMENT.lower() == "production"
+validate_production_configuration(settings)
 
 app = FastAPI(
     title=settings.PROJECT_NAME,

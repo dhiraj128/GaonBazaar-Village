@@ -19,34 +19,44 @@ class _VendorSplashScreenState extends State<VendorSplashScreen> {
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(milliseconds: 1800), () {
+    _navigateAfterInit();
+  }
+
+  Future<void> _navigateAfterInit() async {
+    await Future.delayed(const Duration(milliseconds: 1900));
+    if (!mounted) return;
+    final state = VendorStateProvider.of(context);
+    var waitedMs = 0;
+    while (!state.isInitialized && waitedMs < 3500) {
+      await Future.delayed(const Duration(milliseconds: 50));
       if (!mounted) return;
-      final state = VendorStateProvider.of(context);
-// Strict security routing: Local navigation preferences must not override authentication or backend approval
-      if (state.currentUser != null) {
-        if (state.myStore == null) {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const VendorOnboardingWizard()),
-          );
-        } else if (!state.isStoreApproved) {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const VendorPendingApprovalScreen()),
-          );
-        } else {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const VendorDashboardScreen()),
-          );
-        }
-      } else if (state.hasSavedLocale) {
+      waitedMs += 50;
+    }
+
+    // Strict security routing: Local navigation preferences must not override authentication or backend approval
+    if (state.currentUser != null && state.authToken != null) {
+      if (state.myStore == null) {
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
+          MaterialPageRoute(builder: (_) => const VendorOnboardingWizard()),
+        );
+      } else if (!state.isStoreApproved) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const VendorPendingApprovalScreen()),
         );
       } else {
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const VendorLanguageSelectionScreen()),
+          MaterialPageRoute(builder: (_) => const VendorDashboardScreen()),
         );
       }
-    });
+    } else if (state.hasSavedLocale) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
+      );
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const VendorLanguageSelectionScreen()),
+      );
+    }
   }
 
   @override
