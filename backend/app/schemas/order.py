@@ -27,6 +27,7 @@ class CreateOrderRequest(BaseModel):
     payment_method: str = "COD" # COD or ONLINE
     items: List[OrderItemInput] = Field(..., min_length=1, description="Order items cannot be empty")
     customer_notes: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
 
 class OrderItemDetail(BaseModel):
     id: str

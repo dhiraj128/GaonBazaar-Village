@@ -174,7 +174,10 @@ async def test_direct_upi_intent_flow_and_secure_verification():
         assert verify_res.status_code == 200
         assert verify_res.json()["status"] == "SUCCESS"
 
-        final_poll = await client.get(f"/api/v1/payments/upi-status/{order_id}")
+        final_poll = await client.get(
+            f"/api/v1/payments/upi-status/{order_id}",
+            headers={"Authorization": f"Bearer {cust_token}"},
+        )
         assert final_poll.status_code == 200
         assert final_poll.json()["payment_status"] == "PAID"
         assert final_poll.json()["transaction_id"] == pay_id
@@ -254,7 +257,10 @@ async def test_duplicate_collection_prevention_on_cod_switch():
         assert switch_data["payment_status"] == "PENDING"
 
         # Verify transaction ID was cleared in DB
-        status_check = await client.get(f"/api/v1/payments/upi-status/{order_id}")
+        status_check = await client.get(
+            f"/api/v1/payments/upi-status/{order_id}",
+            headers={"Authorization": f"Bearer {cust_token}"},
+        )
         assert status_check.status_code == 200
         assert status_check.json()["payment_method"] == "COD"
         assert status_check.json()["transaction_id"] is None

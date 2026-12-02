@@ -72,5 +72,7 @@ async def get_db():
     async with AsyncSessionLocal() as session:
         try:
             yield session
-        finally:
-            await session.close()
+        except Exception:
+            if session.in_transaction():
+                await session.rollback()
+            raise

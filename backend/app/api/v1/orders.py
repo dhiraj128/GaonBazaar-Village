@@ -1,9 +1,11 @@
+import asyncio
 import json
 import random
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import and_
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy import and_, case, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -12,7 +14,7 @@ from pydantic import BaseModel
 from app.models.base import (
     Replacement,
     Order, OrderItem, OrderTimeline, Store, StoreProduct, Address, User, Runner, SupportTicket, OrderMessage,
-    PartnerPayout, CodCashDeposit, PayoutAccount, OtpChallenge
+    PartnerPayout, CodCashDeposit, PayoutAccount, OtpChallenge, OrderIdempotencyKey, generate_uuid
 )
 
 class CreateTicketRequest(BaseModel):
@@ -99,10 +101,25 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
 @router.post("/orders", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
 async def create_order(
     data: CreateOrderRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     customer_id = payload.get("sub")
+    idem_key = (x_idempotency_key or getattr(data, "idempotency_key", None) or "").strip() or None
+    if idem_key:
+        existing_idem = (
+            await db.execute(
+                select(OrderIdempotencyKey).where(
+                    OrderIdempotencyKey.customer_id == customer_id,
+                    OrderIdempotencyKey.idempotency_key == idem_key,
+                )
+            )
+        ).scalars().first()
+        if existing_idem:
+            existing_resp = await _format_order_response(existing_idem.order_id, db, current_user_id=customer_id, role="customer")
+            if existing_resp:
+                return existing_resp
 
     if not data.items or len(data.items) == 0:
         raise HTTPException(
@@ -159,8 +176,8 @@ async def create_order(
         line_total = prod.price * itm.quantity
         subtotal += line_total
         
+        prod_label = prod.custom_name_en or prod.id
         # Atomic inventory decrement to prevent concurrent overselling race conditions
-        from sqlalchemy import update, case
         stmt_stock = (
             update(StoreProduct)
             .where(
@@ -183,9 +200,24 @@ async def create_order(
         )
         res_stock = await db.execute(stmt_stock)
         if res_stock.rowcount == 0:
+            await db.rollback()
+            if idem_key:
+                await asyncio.sleep(0.05)
+                winner = (
+                    await db.execute(
+                        select(OrderIdempotencyKey).where(
+                            OrderIdempotencyKey.customer_id == customer_id,
+                            OrderIdempotencyKey.idempotency_key == idem_key,
+                        )
+                    )
+                ).scalars().first()
+                if winner:
+                    winner_resp = await _format_order_response(winner.order_id, db, current_user_id=customer_id, role="customer")
+                    if winner_resp:
+                        return winner_resp
             raise HTTPException(
                 status_code=400,
-                detail=f"Insufficient stock for '{prod.custom_name_en or prod.id}'. The product has just sold out or does not have {itm.quantity} units remaining."
+                detail=f"Insufficient stock for '{prod_label}'. The product has just sold out or does not have {itm.quantity} units remaining."
             )
         
         name_en = prod.custom_name_en or (prod.global_item.name_en if prod.global_item else "Product")
@@ -228,7 +260,10 @@ async def create_order(
     # Legacy 3% column remains 0.0; Razorpay vendor deduction applies only upon confirmed payment capture
     online_gw_fee = 0.0
 
+    new_order_uuid = generate_uuid()
     order = Order(
+        id=new_order_uuid,
+        order_id=new_order_uuid,
         customer_id=customer_id,
         vendor_id=store.owner_id if store else None,
         delivery_village=address.village if address else None,
@@ -254,14 +289,12 @@ async def create_order(
     )
     db.add(order)
     await db.flush()
-    if not order.order_id:
-        order.order_id = order.id
-    
+
     # Attach order items
     for oi in order_items_to_create:
         oi.order_id = order.id
         db.add(oi)
-        
+
     # Initial timeline entry
     timeline_entry = OrderTimeline(
         order_id=order.id,
@@ -271,8 +304,34 @@ async def create_order(
         timestamp=now
     )
     db.add(timeline_entry)
-    
-    await db.commit()
+
+    if idem_key:
+        db.add(OrderIdempotencyKey(
+            customer_id=customer_id,
+            idempotency_key=idem_key,
+            order_id=order.id,
+            created_at=now,
+        ))
+
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if idem_key:
+            winner = (
+                await db.execute(
+                    select(OrderIdempotencyKey).where(
+                        OrderIdempotencyKey.customer_id == customer_id,
+                        OrderIdempotencyKey.idempotency_key == idem_key,
+                    )
+                )
+            ).scalars().first()
+            if winner:
+                winner_resp = await _format_order_response(winner.order_id, db, current_user_id=customer_id, role="customer")
+                if winner_resp:
+                    return winner_resp
+        raise HTTPException(status_code=409, detail="Duplicate order submission detected")
+
     await db.refresh(order)
 
     try:
@@ -505,23 +564,45 @@ async def cancel_order(
             detail=f"रद्द करने की 180 सेकंड की समय सीमा समाप्त हो चुकी है ({diff}s ago). दुकान तैयारी शुरू कर चुकी है।"
         )
         
-    order.status = "CANCELLED"
-    if order.payment_status == "PAID":
-        order.payment_status = "REFUNDED"
+    if order.status == "CANCELLED":
+        return {"message": "Order successfully cancelled within 180s window", "status": "CANCELLED"}
+    if order.status == "DELIVERED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Delivered orders cannot be cancelled."
+        )
 
-    # Restore inventory upon cancellation
+    next_payment_status = "REFUNDED" if order.payment_status == "PAID" else order.payment_status
+    res_cancel = await db.execute(
+        update(Order)
+        .where(
+            Order.id == order.id,
+            Order.status != "CANCELLED",
+            Order.status != "DELIVERED",
+        )
+        .values(
+            status="CANCELLED",
+            payment_status=next_payment_status,
+        )
+    )
+    if res_cancel.rowcount == 0:
+        return {"message": "Order successfully cancelled within 180s window", "status": "CANCELLED"}
+
+    # Restore inventory atomically once upon winning transition to CANCELLED
     for itm in order.items:
-        p_res = await db.execute(select(StoreProduct).where(StoreProduct.id == itm.product_id))
-        p = p_res.scalars().first()
-        if p and p.stock_quantity is not None:
-            p.stock_quantity += itm.quantity
-            if p.stock_quantity > 0:
-                p.in_stock = True
+        await db.execute(
+            update(StoreProduct)
+            .where(StoreProduct.id == itm.product_id, StoreProduct.stock_quantity.is_not(None))
+            .values(
+                stock_quantity=StoreProduct.stock_quantity + itm.quantity,
+                in_stock=True,
+            )
+        )
     db.add(OrderTimeline(
         order_id=order.id,
         status="CANCELLED",
         title="ऑर्डर रद्द किया गया (Cancelled)",
-        description="Customer requested cancellation within 180-second window" + (" - Refund initiated" if order.payment_status == "REFUNDED" else ""),
+        description="Customer requested cancellation within 180-second window" + (" - Refund initiated" if next_payment_status == "REFUNDED" else ""),
         timestamp=now
     ))
     await db.commit()
@@ -1421,12 +1502,8 @@ async def _format_order_response(
         timeline=timeline_out
     )
 
-@router.get("/orders/{order_id}/messages", response_model=List[OrderMessageResponse])
-async def get_order_messages(
-    order_id: str,
-    payload: dict = Depends(get_current_user_payload),
-    db: AsyncSession = Depends(get_db)
-):
+async def _authorize_order_messaging(order_id: str, payload: dict, db: AsyncSession, denied_detail: str):
+    """Verifies caller is the customer, store owner, assigned/approved runner, or admin for order chat."""
     user_id = payload.get("sub")
     role = payload.get("role")
 
@@ -1440,21 +1517,34 @@ async def get_order_messages(
         raise HTTPException(status_code=404, detail="Order not found")
 
     is_cust = order.customer_id == user_id
-    is_owner = order.store and order.store.owner_id == user_id
-    is_runner = (
-        (order.runner and order.runner.user_id == user_id) or
-        (role == "runner" and order.runner_id is None)
-    )
-    is_admin = role == "admin"
+    is_owner = bool(order.store and order.store.owner_id == user_id)
+    is_runner = bool(order.runner and order.runner.user_id == user_id)
+    if not is_runner and role == "runner" and order.runner_id is None:
+        approved_runner = (
+            await db.execute(
+                select(Runner.id).where(Runner.user_id == user_id, Runner.is_approved == True)
+            )
+        ).scalars().first()
+        is_runner = approved_runner is not None
+    is_admin = role in ("admin", "super_admin", "hub_manager")
 
     if not (is_cust or is_owner or is_runner or is_admin):
-        raise HTTPException(status_code=403, detail="Not authorized to access messages for this order")
+        raise HTTPException(status_code=403, detail=denied_detail)
+    return order, user_id, role or "customer", is_cust, is_runner
+
+
+@router.get("/orders/{order_id}/messages", response_model=List[OrderMessageResponse])
+async def get_order_messages(
+    order_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    await _authorize_order_messaging(order_id, payload, db, "Not authorized to access messages for this order")
 
     msg_res = await db.execute(
         select(OrderMessage).where(OrderMessage.order_id == order_id).order_by(OrderMessage.created_at.asc())
     )
-    msgs = msg_res.scalars().all()
-    return msgs
+    return msg_res.scalars().all()
 
 @router.post("/orders/{order_id}/messages", response_model=OrderMessageResponse, status_code=status.HTTP_201_CREATED)
 async def send_order_message(
@@ -1463,28 +1553,9 @@ async def send_order_message(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    user_id = payload.get("sub")
-    role = payload.get("role", "customer")
-
-    res = await db.execute(
-        select(Order)
-        .options(selectinload(Order.store), selectinload(Order.runner))
-        .where(Order.id == order_id)
+    _order, user_id, role, is_cust, is_runner = await _authorize_order_messaging(
+        order_id, payload, db, "Not authorized to send messages for this order"
     )
-    order = res.scalars().first()
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
-
-    is_cust = order.customer_id == user_id
-    is_owner = order.store and order.store.owner_id == user_id
-    is_runner = (
-        (order.runner and order.runner.user_id == user_id) or
-        (role == "runner" and order.runner_id is None)
-    )
-    is_admin = role == "admin"
-
-    if not (is_cust or is_owner or is_runner or is_admin):
-        raise HTTPException(status_code=403, detail="Not authorized to send messages for this order")
 
     u_res = await db.execute(select(User).where(User.id == user_id))
     user = u_res.scalars().first()

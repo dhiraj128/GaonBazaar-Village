@@ -376,7 +376,7 @@ async def test_webhook_amount_mismatch_and_cod_switch_race_protection(fake_razor
         bad_sig = hmac.new(settings.RESOLVED_RAZORPAY_WEBHOOK_SECRET.encode("utf-8"), bad_bytes, hashlib.sha256).hexdigest()
         bad_wh = await client.post("/api/v1/payments/razorpay/webhook", content=bad_bytes, headers={"x-razorpay-signature": bad_sig})
         assert bad_wh.status_code == 400
-        chk1 = await client.get(f"/api/v1/payments/upi-status/{order_id}")
+        chk1 = await client.get(f"/api/v1/payments/upi-status/{order_id}", headers=c_headers_setup)
         assert chk1.json()["payment_status"] == "PENDING"
 
         # 2. If Razorpay order already captured on gateway when customer clicks Switch-to-COD, detect and reconcile to PAID (409)
@@ -391,7 +391,7 @@ async def test_webhook_amount_mismatch_and_cod_switch_race_protection(fake_razor
         }
         race_sw = await client.post(f"/api/v1/orders/{order_id}/switch-to-cod", headers=c_headers_setup)
         assert race_sw.status_code == 409
-        chk2 = await client.get(f"/api/v1/payments/upi-status/{order_id}")
+        chk2 = await client.get(f"/api/v1/payments/upi-status/{order_id}", headers=c_headers_setup)
         assert chk2.json()["payment_status"] == "PAID"
         assert chk2.json()["payment_method"] == "ONLINE"
 
@@ -404,5 +404,5 @@ async def test_webhook_amount_mismatch_and_cod_switch_race_protection(fake_razor
         fail_sig = hmac.new(settings.RESOLVED_RAZORPAY_WEBHOOK_SECRET.encode("utf-8"), fail_bytes, hashlib.sha256).hexdigest()
         fail_wh = await client.post("/api/v1/payments/razorpay/webhook", content=fail_bytes, headers={"x-razorpay-signature": fail_sig})
         assert fail_wh.status_code == 200
-        chk3 = await client.get(f"/api/v1/payments/upi-status/{order_id}")
+        chk3 = await client.get(f"/api/v1/payments/upi-status/{order_id}", headers=c_headers_setup)
         assert chk3.json()["payment_status"] == "PAID"
