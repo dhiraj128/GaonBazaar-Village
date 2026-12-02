@@ -7,7 +7,11 @@ import 'package:shared_models/shared_models.dart';
 import 'package:api_client/api_client.dart';
 
 class VendorAppState extends ChangeNotifier {
-  final GBApiClient apiClient = GBApiClient();
+  final GBApiClient apiClient;
+  final bool skipHostProbe;
+
+  VendorAppState({GBApiClient? apiClient, this.skipHostProbe = false})
+      : apiClient = apiClient ?? GBApiClient();
 
   GBUser? currentUser;
   String? authToken;
@@ -49,15 +53,55 @@ class VendorAppState extends ChangeNotifier {
     return score.clamp(0, 100);
   }
 
+  Future<void> _persistStoreCache(GBStore? store) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (store == null) {
+        await prefs.remove('gb_vendor_store');
+      } else {
+        await prefs.setString('gb_vendor_store', jsonEncode(store.toJson()));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearSessionPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('gb_vendor_token');
+      await prefs.remove('gb_vendor_user');
+      await prefs.remove('gb_vendor_store');
+    } catch (_) {}
+  }
+
+  Future<void> _validateAndHydrateSession() async {
+    if (authToken == null || currentUser == null) return;
+    final meRes = await apiClient.getCurrentUser();
+    if (meRes.statusCode == 401 || meRes.statusCode == 403 || meRes.statusCode == 404) {
+      await logout();
+      return;
+    }
+    if (meRes.isSuccess && meRes.data != null) {
+      currentUser = meRes.data!;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('gb_vendor_user', jsonEncode(currentUser!.toJson()));
+      } catch (_) {}
+    }
+    await fetchStoreProfile();
+    if (authToken != null && currentUser != null) {
+      fetchOrders();
+      fetchFinances();
+      fetchNotifications();
+    }
+  }
+
   Future<void> init() async {
     try {
-      await apiClient.probeAndSelectHost();
       GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
-      fetchCategories();
       final prefs = await SharedPreferences.getInstance();
 
       final savedLang = prefs.getString('gb_vendor_locale');
-      if (savedLang != null) {
+      if (savedLang != null && savedLang.isNotEmpty) {
         currentLocale = savedLang;
         hasSavedLocale = true;
       }
@@ -67,14 +111,41 @@ class VendorAppState extends ChangeNotifier {
 
       final token = prefs.getString('gb_vendor_token');
       final userJson = prefs.getString('gb_vendor_user');
-      if (token != null && userJson != null) {
-        authToken = token;
-        apiClient.setAuthToken(token);
-        currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
-        await fetchStoreProfile();
-        fetchOrders();
-        fetchFinances();
-        fetchNotifications();
+      final storeJson = prefs.getString('gb_vendor_store');
+      if (token != null && token.isNotEmpty && userJson != null) {
+        try {
+          currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
+          authToken = token;
+          apiClient.setAuthToken(token);
+          if (storeJson != null && storeJson.isNotEmpty) {
+            myStore = GBStore.fromJson(jsonDecode(storeJson) as Map<String, dynamic>);
+            isStoreOnline = myStore!.isOnline;
+            isStoreApproved = myStore!.isApproved;
+          }
+        } catch (_) {
+          currentUser = null;
+          authToken = null;
+          myStore = null;
+          apiClient.clearAuthToken();
+          await _clearSessionPrefs();
+        }
+      }
+
+      if (authToken != null && currentUser != null) {
+        await _validateAndHydrateSession().timeout(
+          const Duration(seconds: 4),
+          onTimeout: () {},
+        );
+      }
+
+      if (!skipHostProbe) {
+        apiClient.probeAndSelectHost().then((_) {
+          GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
+          fetchCategories();
+          if (authToken != null && currentUser != null) {
+            _validateAndHydrateSession();
+          }
+        }).catchError((_) {});
       }
     } catch (_) {
     } finally {
@@ -105,6 +176,9 @@ class VendorAppState extends ChangeNotifier {
   void setAuth(GBUser user, String token) async {
     currentUser = user;
     authToken = token;
+    myStore = null;
+    isStoreOnline = false;
+    isStoreApproved = false;
     apiClient.setAuthToken(token);
     notifyListeners();
 
@@ -112,22 +186,26 @@ class VendorAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_vendor_token', token);
       await prefs.setString('gb_vendor_user', jsonEncode(user.toJson()));
+      await prefs.remove('gb_vendor_store');
     } catch (_) {}
 
     await fetchStoreProfile();
-    fetchOrders();
-    fetchFinances();
-    fetchNotifications();
+    if (authToken != null) {
+      fetchOrders();
+      fetchFinances();
+      fetchNotifications();
+    }
   }
 
   void updateStore(GBStore updated) {
     myStore = updated;
     isStoreOnline = updated.isOnline;
     isStoreApproved = updated.isApproved;
+    _persistStoreCache(updated);
     notifyListeners();
   }
 
-  void logout() async {
+  Future<void> logout() async {
     currentUser = null;
     authToken = null;
     apiClient.clearAuthToken();
@@ -139,11 +217,7 @@ class VendorAppState extends ChangeNotifier {
     finances = null;
     notifyListeners();
 
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('gb_vendor_token');
-      await prefs.remove('gb_vendor_user');
-    } catch (_) {}
+    await _clearSessionPrefs();
   }
 
   Future<Map<String, dynamic>> deleteAccount() async {
@@ -174,10 +248,18 @@ class VendorAppState extends ChangeNotifier {
       myStore = res.data!;
       isStoreOnline = myStore!.isOnline;
       isStoreApproved = myStore!.isApproved;
+      await _persistStoreCache(myStore);
       notifyListeners();
       fetchProducts();
-    } else {
+    } else if (res.statusCode == 401 || res.statusCode == 403) {
+      await logout();
+    } else if (res.statusCode == 404) {
+      myStore = null;
+      isStoreOnline = false;
       isStoreApproved = false;
+      await _persistStoreCache(null);
+      notifyListeners();
+    } else {
       notifyListeners();
     }
   }
@@ -188,6 +270,7 @@ class VendorAppState extends ChangeNotifier {
       myStore = res.data!;
       isStoreOnline = myStore!.isOnline;
       isStoreApproved = myStore!.isApproved;
+      await _persistStoreCache(myStore);
       notifyListeners();
       return true;
     }

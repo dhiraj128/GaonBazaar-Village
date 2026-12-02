@@ -526,3 +526,73 @@ async def test_authentication_token_tampering_and_role_escalation():
         runner = await get_test_token(client, "9800000003", "runner", "Escalation Runner")
         res_runner_admin = await client.get("/api/v1/admin/settings", headers=runner)
         assert res_runner_admin.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_payment_and_payout_idor_and_runner_chat_isolation():
+    """
+    Verifies newly hardened IDOR guards across payments, payout setup/verification, and order chat:
+    - GET /payments/upi-status/{order_id} rejects unauthenticated (401) and cross-customer (403).
+    - POST /payments/payout-setup and /verify-payout-destination reject unauthenticated (401),
+      customers (403), and cross-vendor target overrides (403).
+    - Unapproved or unassigned runners cannot spy on another order's messages.
+    """
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        cust_a = await get_test_token(client, "9820000061", "customer", "Iso Cust A")
+        cust_b = await get_test_token(client, "9820000062", "customer", "Iso Cust B")
+        v1 = await get_test_token(client, "9800000001", "vendor", "Vendor 1")
+        v2 = await get_test_token(client, "9800000002", "vendor", "Vendor 2")
+        unapproved_runner = await get_test_token(client, "9820000063", "runner", "Unapproved Runner")
+        approved_runner = await get_test_token(client, "9800000003", "runner", "Approved Runner")
+
+        # 1. Partner Payout Setup & Verification IDOR Protection
+        unauth_payout = await client.post("/api/v1/payments/payout-setup", json={
+            "payout_method": "upi", "role": "vendor", "upi_id": "hijack@okaxis",
+            "account_holder_name": "Attacker", "user_id": "usr_v1"
+        })
+        assert unauth_payout.status_code == 401
+
+        cust_payout = await client.post("/api/v1/payments/payout-setup", headers=cust_a, json={
+            "payout_method": "upi", "role": "vendor", "upi_id": "cust@okaxis",
+            "account_holder_name": "Iso Cust A"
+        })
+        assert cust_payout.status_code == 403
+
+        cross_vendor_payout = await client.post("/api/v1/payments/payout-setup", headers=v2, json={
+            "payout_method": "upi", "role": "vendor", "upi_id": "v2hijack@okaxis",
+            "account_holder_name": "Vendor Two", "user_id": "usr_v1"
+        })
+        assert cross_vendor_payout.status_code == 403
+
+        cross_vendor_verify = await client.post("/api/v1/payments/verify-payout-destination", headers=v2, json={
+            "payout_method": "upi", "role": "vendor", "upi_id": "v2hijack@okaxis",
+            "account_holder_name": "Vendor Two", "user_id": "usr_v1"
+        })
+        assert cross_vendor_verify.status_code == 403
+
+        # 2. Order + UPI Status + Order Chat Isolation
+        addr_a = (await client.post("/api/v1/addresses", headers=cust_a, json={
+            "title": "Home", "recipient_name": "Iso Cust A", "phone": "9820000061",
+            "latitude": 26.2230, "longitude": 85.3520, "village": "Chaturshi"
+        })).json()
+        prods = (await client.get("/api/v1/stores/str_01/products")).json()
+        ord_res = await client.post("/api/v1/orders", headers=cust_a, json={
+            "store_id": "str_01",
+            "delivery_address_id": addr_a["id"],
+            "payment_method": "ONLINE",
+            "items": [{"product_id": prods[0]["id"], "quantity": 1}]
+        })
+        assert ord_res.status_code == 201
+        order_id = ord_res.json()["id"]
+
+        assert (await client.get(f"/api/v1/payments/upi-status/{order_id}")).status_code == 401
+        assert (await client.get(f"/api/v1/payments/upi-status/{order_id}", headers=cust_b)).status_code == 403
+        assert (await client.get(f"/api/v1/payments/upi-status/{order_id}", headers=cust_a)).status_code == 200
+
+        # Unapproved runner blocked from unassigned order chat; assigned runner exclusively allowed
+        assert (await client.get(f"/api/v1/orders/{order_id}/messages", headers=unapproved_runner)).status_code == 403
+        assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v1, json={"action": "ACCEPT"})).status_code == 200
+        assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v1, json={"action": "PACK"})).status_code == 200
+        assert (await client.post(f"/api/v1/runner/jobs/{order_id}/action", headers=approved_runner, json={"action": "ACCEPT"})).status_code == 200
+        assert (await client.get(f"/api/v1/orders/{order_id}/messages", headers=approved_runner)).status_code == 200
+        assert (await client.get(f"/api/v1/orders/{order_id}/messages", headers=cust_b)).status_code == 403

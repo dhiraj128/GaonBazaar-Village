@@ -1002,9 +1002,26 @@ var GMAPS_API_KEY = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY)
     let cartItems = [];
     Object.defineProperty(window, 'cartItems', {
       get: () => cartItems,
-      set: (val) => { cartItems = val; },
+      set: (val) => { cartItems = Array.isArray(val) ? val : []; },
       configurable: true
     });
+    function savePersistedCart() {
+      try {
+        localStorage.setItem('gb_customer_cart', JSON.stringify(cartItems || []));
+      } catch (e) {}
+    }
+    function loadPersistedCart() {
+      try {
+        const raw = localStorage.getItem('gb_customer_cart');
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          cartItems = parsed.filter(it => it && it.id && (Number(it.quantity || it.qty || 0) > 0));
+          window.cart = cartItems;
+          window.cartItems = cartItems;
+        }
+      } catch (e) {}
+    }
     window.productCatalog = productsCatalog;
     window.productsCatalog = productsCatalog;
 
@@ -2151,13 +2168,17 @@ function createProductCardElement(p) {
           unit: '1 unit',
           img: getProductImage(productId || productName),
           category: 'Grocery',
-          store: 'Authorized Store'
+          store: 'Authorized Store',
+          store_id: null
         };
       }
 
       const existing = cartItems.find(c => c.id === prod.id);
       if (existing) {
         existing.quantity = (existing.quantity || existing.qty || 0) + qty;
+        if (!existing.storeId && (prod.storeId || prod.store_id)) {
+          existing.storeId = prod.storeId || prod.store_id;
+        }
       } else {
         cartItems.push({
           id: prod.id,
@@ -2167,12 +2188,14 @@ function createProductCardElement(p) {
           unit: prod.unit || '1 unit',
           img: prod.img || getProductImage(prod.id),
           quantity: qty,
-          store: prod.store || 'Authorized Store'
+          store: prod.store || 'Authorized Store',
+          storeId: prod.storeId || prod.store_id || null
         });
       }
 
       window.cart = cartItems;
       window.cartItems = cartItems;
+      savePersistedCart();
       updateCartBadge();
       renderProductCatalog();
       renderCartItems();
@@ -2198,6 +2221,7 @@ function createProductCardElement(p) {
         }
         window.cart = cartItems;
         window.cartItems = cartItems;
+        savePersistedCart();
         updateCartBadge();
         renderProductCatalog();
         renderCartItems();
@@ -3165,13 +3189,15 @@ function createProductCardElement(p) {
             quantity: qty,
             img: img,
             category: (cat ? cat.category : 'Grocery'),
-            store: (order && order.store_name) ? order.store_name : 'Authorized Store'
+            store: (order && order.store_name) ? order.store_name : 'Authorized Store',
+            storeId: (order && order.store_id) ? order.store_id : (cat ? (cat.storeId || cat.store_id) : null)
           });
         });
 
         // 4. Update cart badge and views
         window.cart = cartItems;
         window.cartItems = cartItems;
+        savePersistedCart();
         updateCartBadge();
         renderCartItems();
         renderProductCatalog();
@@ -6554,6 +6580,9 @@ function createProductCardElement(p) {
         closeCheckoutPaymentModal();
 
         cartItems = [];
+        window.cart = cartItems;
+        window.cartItems = cartItems;
+        savePersistedCart();
         updateCartBadge();
 
         localStorage.setItem('gb_order_placed_time', Date.now().toString());
@@ -6689,6 +6718,9 @@ function createProductCardElement(p) {
         }
 
         cartItems = [];
+        window.cart = cartItems;
+        window.cartItems = cartItems;
+        savePersistedCart();
         updateCartBadge();
 
         // Reset active order placed timestamp for 180s cancellation timer
@@ -6811,128 +6843,219 @@ function createProductCardElement(p) {
     async function processAiVoiceToCart(userText) {
       const container = document.getElementById('ai-chat-messages');
 
-      // 1. Append User Chat Bubble
+      // 1. Append User Chat Bubble (safely escaped)
       const userBubble = document.createElement('div');
       userBubble.className = "flex items-end justify-end space-x-2";
-      userBubble.innerHTML = `
-        <div class="bg-emerald-600 text-white p-3 rounded-2xl rounded-tr-xs shadow-xs text-xs space-y-1 max-w-[85%]">
-          <p>${userText}</p>
-          <span class="text-[9px] text-emerald-200 block text-right font-mono">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-        </div>
-      `;
+      const userInner = document.createElement('div');
+      userInner.className = "bg-emerald-600 text-white p-3 rounded-2xl rounded-tr-xs shadow-xs text-xs space-y-1 max-w-[85%]";
+      const userP = document.createElement('p');
+      userP.textContent = userText;
+      const userTime = document.createElement('span');
+      userTime.className = "text-[9px] text-emerald-200 block text-right font-mono";
+      userTime.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      userInner.appendChild(userP);
+      userInner.appendChild(userTime);
+      userBubble.appendChild(userInner);
       container.appendChild(userBubble);
       container.scrollTop = container.scrollHeight;
 
-      // 2. Query Backend AI API First
-      let backendAiResult = await apiRequest('/api/v1/ai/query', 'POST', {
+      // 2. Query Backend AI API with grounded location and cart snapshot
+      const coords = window.currentUserCoords || activeCustomerAddress || {};
+      const backendAiResult = await apiRequest('/api/v1/ai/query', 'POST', {
         query: userText,
-        language: currentLang
+        preferred_language: currentLang,
+        latitude: coords.lat || coords.latitude || null,
+        longitude: coords.lng || coords.longitude || null,
+        cart_items: (cartItems || []).map(c => ({
+          product_id: c.id,
+          name_en: c.nameEn,
+          quantity: Number(c.quantity || c.qty || 1),
+          price: Number(c.price || 0)
+        }))
       });
 
       const lower = userText.toLowerCase();
-
-      // 3. Fallback Client-Side NLP Matching
-      let intent = backendAiResult?.intent || "ADD_TO_CART";
+      let intent = (backendAiResult && backendAiResult.intent) ? String(backendAiResult.intent).toUpperCase() : "ADD_TO_CART";
       let matchedProduct = null;
-      let quantity = 1;
-
-      // Extract quantity
-      const digitMatch = lower.match(/(\d+)/);
-      if (digitMatch) {
-        quantity = Math.max(1, parseInt(digitMatch[1]));
-      } else if (lower.includes('do ') || lower.includes('दो ')) {
-        quantity = 2;
-      } else if (lower.includes('teen') || lower.includes('तीन')) {
-        quantity = 3;
-      } else if (lower.includes('char') || lower.includes('चार')) {
-        quantity = 4;
-      } else if (lower.includes('paanch') || lower.includes('पांच')) {
-        quantity = 5;
-      }
-
-      // Check SHOW_CART intent
-      if (lower.includes('cart dikhao') || lower.includes('show cart') || lower.includes('view cart') || lower.includes('कार्ट दिखाओ')) {
-        intent = "SHOW_CART";
-      } else if (lower.includes('remove') || lower.includes('hata do') || lower.includes('delete') || lower.includes('हटा दो')) {
-        intent = "REMOVE_FROM_CART";
-      }
-
-      // Match products in catalog
-      if (lower.includes('milk') || lower.includes('doodh') || lower.includes('dudh') || lower.includes('दूध')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p3');
-      } else if (lower.includes('atta') || lower.includes('aata') || lower.includes('aashirvaad') || lower.includes('आटा')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p1');
-      } else if (lower.includes('sugar') || lower.includes('cheeni') || lower.includes('chini') || lower.includes('चीनी')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p4');
-      } else if (lower.includes('oil') || lower.includes('sarson') || lower.includes('mustard') || lower.includes('सरसों')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p2');
-      } else if (lower.includes('parle') || lower.includes('biscuit') || lower.includes('बिस्कुट')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p8');
-      } else if (lower.includes('surf') || lower.includes('detergent') || lower.includes('सर्फ')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p9');
-      } else if (lower.includes('tamatar') || lower.includes('tomato') || lower.includes('टमाटर')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p5');
-      } else if (lower.includes('aloo') || lower.includes('potato') || lower.includes('आलू')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p6');
-      } else if (lower.includes('dal') || lower.includes('arhar') || lower.includes('toor') || lower.includes('दाल')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p7');
-      } else if (lower.includes('salt') || lower.includes('namak') || lower.includes('नमक')) {
-        matchedProduct = productsCatalog.find(p => p.id === 'p10');
-      }
-
-      // Execute Action
+      let addedItemsList = [];
+      let candidateItems = [];
       let botResponse = "";
 
-      if (intent === "SHOW_CART") {
-        botResponse = currentLang === 'hi' ? "आपका शॉपिंग कार्ट खोला जा रहा है।" : "Opening your shopping cart.";
-        setTimeout(() => switchTab('cart'), 700);
-      } else if (intent === "REMOVE_FROM_CART" && matchedProduct) {
-        const idx = cartItems.findIndex(c => c.id === matchedProduct.id);
-        if (idx > -1) {
-          cartItems.splice(idx, 1);
+      function ensureCatalogEntry(p) {
+        if (!p || !p.id) return null;
+        let existingCat = productsCatalog.find(c => c.id === p.id);
+        if (!existingCat) {
+          existingCat = {
+            id: p.id,
+            nameEn: p.name_en || p.nameEn || 'Village Grocery',
+            nameHi: p.name_hi || p.nameHi || p.name_en || 'ग्रामीण उत्पाद',
+            category: p.category || 'Grocery',
+            unit: p.unit || '1 unit',
+            price: Number(p.price || 0),
+            img: p.image_url || p.img || getProductImage(p.id),
+            store: p.store_name || p.store || 'Authorized Store',
+            store_id: p.store_id || p.storeId || null
+          };
+          productsCatalog.push(existingCat);
+        }
+        return existingCat;
+      }
+
+      if (backendAiResult && backendAiResult.intent) {
+        botResponse = backendAiResult.reply || (currentLang === 'hi' ? backendAiResult.reply_hi : backendAiResult.reply_en) || "";
+
+        if (intent === "ADD_TO_CART" || intent === "UPDATE_QUANTITY") {
+          const itemsArr = Array.isArray(backendAiResult.items) && backendAiResult.items.length > 0
+            ? backendAiResult.items
+            : (backendAiResult.matched_product ? [{ product: backendAiResult.matched_product, quantity: backendAiResult.quantity || 1 }] : []);
+          for (const entry of itemsArr) {
+            const pObj = entry.product || entry;
+            const catItem = ensureCatalogEntry(pObj);
+            if (catItem) {
+              const q = Math.max(1, Number(entry.quantity || backendAiResult.quantity || 1));
+              addToCart(catItem.id, catItem.nameEn, catItem.price, q);
+              matchedProduct = matchedProduct || catItem;
+              addedItemsList.push({ item: catItem, qty: q });
+            }
+          }
+        } else if (intent === "REMOVE_FROM_CART") {
+          const mp = backendAiResult.matched_product || (backendAiResult.items && backendAiResult.items[0] && (backendAiResult.items[0].product || backendAiResult.items[0]));
+          if (mp && mp.id) {
+            const idx = cartItems.findIndex(c => c.id === mp.id);
+            if (idx > -1) {
+              cartItems.splice(idx, 1);
+              window.cart = cartItems;
+              window.cartItems = cartItems;
+              savePersistedCart();
+              updateCartBadge();
+              renderProductCatalog();
+              renderCartItems();
+            }
+          }
+        } else if (intent === "CLEAR_CART") {
+          cartItems = [];
+          window.cart = cartItems;
+          window.cartItems = cartItems;
+          savePersistedCart();
           updateCartBadge();
           renderProductCatalog();
-          botResponse = currentLang === 'hi' 
-            ? `${matchedProduct.nameHi} को कार्ट से हटा दिया गया है।`
-            : `Removed ${matchedProduct.nameEn} from your cart.`;
-        } else {
-          botResponse = currentLang === 'hi'
-            ? `${matchedProduct.nameHi} आपके कार्ट में मौजूद नहीं है।`
-            : `${matchedProduct.nameEn} is not currently in your cart.`;
+          renderCartItems();
+        } else if (intent === "SHOW_CART") {
+          setTimeout(() => switchTab('cart'), 700);
+        } else if ((intent === "NEEDS_CLARIFICATION" || intent === "SEARCH") && Array.isArray(backendAiResult.candidate_products)) {
+          candidateItems = backendAiResult.candidate_products.map(ensureCatalogEntry).filter(Boolean);
         }
-      } else if (matchedProduct) {
-        addProductToCart(matchedProduct.id, quantity);
-        botResponse = currentLang === 'hi'
-          ? `${quantity} ${matchedProduct.unit} ${matchedProduct.nameHi} कार्ट में जोड़ दिया गया है!`
-          : `Added ${quantity} of ${matchedProduct.nameEn} (${matchedProduct.unit}) directly to your cart!`;
       } else {
-        botResponse = currentLang === 'hi'
-          ? `'${userText}' के लिए कोई सटीक सामान नहीं मिला। कृपया होम पेज पर श्रेणी देखें या '1 kg दूध', '2 किलो आटा' बोलें।`
-          : `Could not identify an exact product for '${userText}'. Please try '1 kg milk', '2 kg atta', or '1 packet Parle-G'.`;
+        // Offline / local fallback against live productsCatalog
+        let quantity = 1;
+        const digitMatch = lower.match(/\b(\d+)\b/);
+        if (digitMatch) {
+          quantity = Math.max(1, parseInt(digitMatch[1], 10));
+        } else if (lower.includes('do ') || lower.includes('दो ')) {
+          quantity = 2;
+        } else if (lower.includes('teen') || lower.includes('तीन')) {
+          quantity = 3;
+        } else if (lower.includes('char') || lower.includes('चार')) {
+          quantity = 4;
+        } else if (lower.includes('paanch') || lower.includes('पांच')) {
+          quantity = 5;
+        }
+
+        if (lower.includes('cart dikhao') || lower.includes('show cart') || lower.includes('view cart') || lower.includes('कार्ट दिखाओ')) {
+          intent = "SHOW_CART";
+          botResponse = currentLang === 'hi' ? "आपका शॉपिंग कार्ट खोला जा रहा है।" : "Opening your shopping cart.";
+          setTimeout(() => switchTab('cart'), 700);
+        } else {
+          const tokens = lower.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(t => t.length >= 2);
+          matchedProduct = productsCatalog.find(p => {
+            const hay = `${p.nameEn || ''} ${p.nameHi || ''} ${p.category || ''}`.toLowerCase();
+            return tokens.some(t => hay.includes(t));
+          }) || null;
+
+          if (matchedProduct) {
+            addToCart(matchedProduct.id, matchedProduct.nameEn, matchedProduct.price, quantity);
+            addedItemsList.push({ item: matchedProduct, qty: quantity });
+            botResponse = currentLang === 'hi'
+              ? `${quantity} ${matchedProduct.unit} ${matchedProduct.nameHi || matchedProduct.nameEn} कार्ट में जोड़ दिया गया है!`
+              : `Added ${quantity} of ${matchedProduct.nameEn} (${matchedProduct.unit}) to your cart!`;
+          } else {
+            botResponse = currentLang === 'hi'
+              ? `'${userText}' के लिए कोई सटीक सामान नहीं मिला। कृपया होम पेज पर श्रेणी देखें या '1 लीटर दूध', '2 किलो आटा' लिखें।`
+              : `Could not find an exact product for '${userText}'. Try '1 litre milk', '2 kg atta', or '1 packet biscuit'.`;
+          }
+        }
+      }
+
+      if (!botResponse) {
+        botResponse = currentLang === 'hi' ? "आपकी सहायता के लिए तैयार हूँ।" : "Ready to help you shop!";
       }
 
       // 4. Append Bot Response Bubble
       setTimeout(() => {
         const botBubble = document.createElement('div');
         botBubble.className = "flex items-start space-x-2.5 max-w-[85%]";
-        botBubble.innerHTML = `
-          <div class="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs shrink-0 shadow-xs">
-            🤖
-          </div>
-          <div class="bg-white p-3.5 rounded-2xl rounded-tl-xs border border-slate-200 shadow-2xs space-y-1.5 text-xs text-slate-800">
-            <p>${botResponse}</p>
-            ${matchedProduct ? `
-              <div class="p-2 bg-emerald-50/70 rounded-xl border border-emerald-200 flex items-center justify-between mt-1">
-                <span class="font-bold text-emerald-900">${currentLang === 'hi' ? matchedProduct.nameHi : matchedProduct.nameEn}</span>
-                <span class="text-[10px] font-mono bg-white px-1.5 py-0.5 rounded border border-emerald-200 font-bold">₹${matchedProduct.price.toFixed(2)}</span>
-              </div>
-            ` : ''}
-            <span class="text-[9px] text-slate-400 block text-right font-mono">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-          </div>
-        `;
+        const avatar = document.createElement('div');
+        avatar.className = "w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs shrink-0 shadow-xs";
+        avatar.textContent = "🤖";
+        const card = document.createElement('div');
+        card.className = "bg-white p-3.5 rounded-2xl rounded-tl-xs border border-slate-200 shadow-2xs space-y-2 text-xs text-slate-800";
+        const msgP = document.createElement('p');
+        msgP.textContent = botResponse;
+        card.appendChild(msgP);
+
+        if (addedItemsList.length > 0) {
+          addedItemsList.forEach(({ item, qty }) => {
+            const pill = document.createElement('div');
+            pill.className = "p-2 bg-emerald-50/70 rounded-xl border border-emerald-200 flex items-center justify-between gap-2";
+            const nameSpan = document.createElement('span');
+            nameSpan.className = "font-bold text-emerald-900";
+            nameSpan.textContent = `${qty}x ${currentLang === 'hi' ? (item.nameHi || item.nameEn) : item.nameEn}`;
+            const priceSpan = document.createElement('span');
+            priceSpan.className = "text-[10px] font-mono bg-white px-1.5 py-0.5 rounded border border-emerald-200 font-bold shrink-0";
+            priceSpan.textContent = `₹${Number(item.price || 0).toFixed(2)}`;
+            pill.appendChild(nameSpan);
+            pill.appendChild(priceSpan);
+            card.appendChild(pill);
+          });
+        }
+
+        if (candidateItems.length > 0) {
+          candidateItems.forEach((cand) => {
+            const row = document.createElement('div');
+            row.className = "p-2 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-2";
+            const info = document.createElement('span');
+            info.className = "font-semibold text-slate-800";
+            info.textContent = `${currentLang === 'hi' ? (cand.nameHi || cand.nameEn) : cand.nameEn} (${cand.unit}) • ₹${Number(cand.price || 0).toFixed(0)}`;
+            const addBtn = document.createElement('button');
+            addBtn.type = "button";
+            addBtn.className = "px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] shrink-0";
+            addBtn.textContent = currentLang === 'hi' ? '+ जोड़ें' : '+ Add';
+            addBtn.onclick = () => addToCart(cand.id, cand.nameEn, cand.price, 1);
+            row.appendChild(info);
+            row.appendChild(addBtn);
+            card.appendChild(row);
+          });
+        }
+
+        if (intent === "REDIRECT_SUPPORT" && typeof openAiSupportChatModal === "function") {
+          const supportBtn = document.createElement('button');
+          supportBtn.type = "button";
+          supportBtn.className = "px-3 py-1.5 rounded-xl border border-emerald-600 text-emerald-700 font-bold hover:bg-emerald-50 transition";
+          supportBtn.textContent = currentLang === 'hi' ? 'सपोर्ट चैट खोलें' : 'Open Support Chat';
+          supportBtn.onclick = () => openAiSupportChatModal();
+          card.appendChild(supportBtn);
+        }
+
+        const ts = document.createElement('span');
+        ts.className = "text-[9px] text-slate-400 block text-right font-mono";
+        ts.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        card.appendChild(ts);
+
+        botBubble.appendChild(avatar);
+        botBubble.appendChild(card);
         container.appendChild(botBubble);
         container.scrollTop = container.scrollHeight;
-      }, 300);
+      }, 200);
     }
 
     // ---------------------------------------------------------------------------
@@ -7864,6 +7987,8 @@ function createProductCardElement(p) {
           if (dashboardEl) dashboardEl.classList.add('hidden');
         }
 
+        loadPersistedCart();
+        updateCartBadge();
         startOrderCancellationTimer();
         syncActiveOrderUI();
         renderPastOrdersList();

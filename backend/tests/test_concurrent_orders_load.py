@@ -280,3 +280,136 @@ async def test_concurrent_order_load_benchmarks_and_metrics():
         print("\n--- CONCURRENT LOAD BENCHMARK SUMMARY ---")
         for size, metrics in benchmark_results.items():
             print(f"Batch {size:3d} users | Throughput: {metrics['throughput_rps']:6.2f} req/s | p50: {metrics['p50_ms']:5.1f}ms | p95: {metrics['p95_ms']:5.1f}ms | Error: {metrics['error_rate_pct']}%")
+
+
+@pytest.mark.asyncio
+async def test_idempotent_order_submission_double_cancel_and_webhook_race(fake_razorpay_state):
+    """
+    Verifies database-level race protections:
+    - 5 concurrent duplicate POST /orders with identical idempotency_key create strictly 1 order & decrement stock once.
+    - 4 concurrent POST /orders/{id}/cancel restore stock strictly once (no phantom double-restoration).
+    - Concurrent /payments/razorpay/verify + /payments/razorpay/webhook mark PAID once without duplicate timeline captures.
+    """
+    import hashlib
+    import hmac
+    import json
+    from app.models.base import OrderTimeline
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        cust = await create_synthetic_customer(client, 8888)
+        stores = (await client.get("/api/v1/stores/nearby?latitude=26.1950&longitude=85.3450")).json()
+        s1 = next(s for s in stores if s["id"] == "str_01")
+        prods = (await client.get(f"/api/v1/stores/{s1['id']}/products")).json()
+        target_prod = prods[0]
+
+        await client.post("/api/v1/auth/otp/send", json={"phone": "9800000001", "role": "vendor"})
+        v_otp = OTP_STORAGE["9800000001"]["otp"]
+        v_res = await client.post("/api/v1/auth/otp/verify", json={"phone": "9800000001", "otp": v_otp, "role": "vendor"})
+        v1_headers = {"Authorization": f"Bearer {v_res.json()['access_token']}"}
+        assert (await client.patch(
+            f"/api/v1/stores/products/{target_prod['id']}/stock",
+            headers=v1_headers,
+            json={"in_stock": True, "stock_quantity": 5}
+        )).status_code == 200
+
+        idem_key = f"idem-{uuid.uuid4()}"
+
+        async def submit_once():
+            return await client.post(
+                "/api/v1/orders",
+                headers={**cust["headers"], "X-Idempotency-Key": idem_key},
+                json={
+                    "store_id": s1["id"],
+                    "delivery_address_id": cust["address_id"],
+                    "payment_method": "COD",
+                    "items": [{"product_id": target_prod["id"], "quantity": 1}],
+                },
+            )
+
+        dup_results = await asyncio.gather(*[submit_once() for _ in range(5)])
+        assert all(r.status_code == 201 for r in dup_results), [r.text for r in dup_results]
+        created_ids = {r.json()["id"] for r in dup_results}
+        assert len(created_ids) == 1, f"Duplicate orders created under idempotency key: {created_ids}"
+        order_id = next(iter(created_ids))
+
+        prods_after_ord = (await client.get(f"/api/v1/stores/{s1['id']}/products")).json()
+        stock_after_ord = next(p["stock_quantity"] for p in prods_after_ord if p["id"] == target_prod["id"])
+        assert stock_after_ord == 4
+
+        # Concurrent cancel storm must restore stock strictly once (+1 -> 5)
+        cancel_results = await asyncio.gather(*[
+            client.post(f"/api/v1/orders/{order_id}/cancel", headers=cust["headers"])
+            for _ in range(4)
+        ])
+        assert all(r.status_code == 200 for r in cancel_results)
+        prods_after_cancel = (await client.get(f"/api/v1/stores/{s1['id']}/products")).json()
+        stock_after_cancel = next(p["stock_quantity"] for p in prods_after_cancel if p["id"] == target_prod["id"])
+        assert stock_after_cancel == 5
+
+        # Concurrent razorpay/verify + razorpay/webhook race test
+        online_ord = (await client.post("/api/v1/orders", headers=cust["headers"], json={
+            "store_id": s1["id"],
+            "delivery_address_id": cust["address_id"],
+            "payment_method": "ONLINE",
+            "items": [{"product_id": target_prod["id"], "quantity": 1}],
+        })).json()
+        online_oid = online_ord["id"]
+        rzp_res = await client.post("/api/v1/payments/razorpay/order", headers=cust["headers"], json={"order_id": online_oid})
+        assert rzp_res.status_code == 200
+        rzp_order_id = rzp_res.json()["razorpay_order_id"]
+        expected_paise = rzp_res.json()["amount"]
+        pay_id = "pay_race_atomic_01"
+        fake_razorpay_state["payments"][pay_id] = {
+            "id": pay_id,
+            "order_id": rzp_order_id,
+            "status": "captured",
+            "amount": expected_paise,
+            "currency": "INR",
+            "fee": 200,
+            "tax": 36,
+        }
+        sig = hmac.new(
+            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
+            f"{rzp_order_id}|{pay_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        hook_bytes = json.dumps({
+            "event": "payment.captured",
+            "payload": {"payment": {"entity": {
+                "id": pay_id, "order_id": rzp_order_id, "amount": expected_paise,
+                "currency": "INR", "fee": 200, "tax": 36
+            }}}
+        }).encode("utf-8")
+        hook_sig = hmac.new(
+            settings.RESOLVED_RAZORPAY_WEBHOOK_SECRET.encode("utf-8"),
+            hook_bytes,
+            hashlib.sha256,
+        ).hexdigest()
+
+        verify_resp, hook_resp = await asyncio.gather(
+            client.post("/api/v1/payments/razorpay/verify", headers=cust["headers"], json={
+                "order_id": online_oid,
+                "razorpay_order_id": rzp_order_id,
+                "razorpay_payment_id": pay_id,
+                "razorpay_signature": sig,
+            }),
+            client.post("/api/v1/payments/razorpay/webhook", content=hook_bytes, headers={"x-razorpay-signature": hook_sig}),
+        )
+        assert verify_resp.status_code == 200
+        assert hook_resp.status_code == 200
+
+        async with async_engine.connect() as conn:
+            tl_rows = (await conn.execute(
+                select(OrderTimeline).where(
+                    OrderTimeline.order_id == online_oid,
+                    OrderTimeline.title.like("%ऑनलाइन भुगतान सफल%"),
+                )
+            )).fetchall()
+        assert len(tl_rows) == 1, f"Expected single capture timeline entry, found {len(tl_rows)}"
+
+        # Restore ample stock so subsequent tests sharing str_01 prods[0] do not see leftover count=3
+        await client.patch(
+            f"/api/v1/stores/products/{target_prod['id']}/stock",
+            headers=v1_headers,
+            json={"in_stock": True, "stock_quantity": 50000},
+        )

@@ -262,8 +262,21 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
                 Center(
                   child: TextButton(
                     onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const VendorOnboardingWizard()),
+                      final state = VendorStateProvider.of(context);
+                      if (state.currentUser != null && state.authToken != null) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const VendorOnboardingWizard()),
+                        );
+                        return;
+                      }
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            isHi
+                                ? 'नया दुकान पंजीकरण शुरू करने के लिए पहले ऊपर मोबाइल नंबर और ओटीपी सत्यापित करें।'
+                                : 'Please verify your mobile number with OTP above first to begin store onboarding.',
+                          ),
+                        ),
                       );
                     },
                     child: Text(

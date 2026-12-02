@@ -4,6 +4,7 @@ logger = logging.getLogger(__name__)
 import re
 import hmac
 import hashlib
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 import httpx
 try:
@@ -12,6 +13,7 @@ except ImportError:
     razorpay = None
 from fastapi import APIRouter, Depends, HTTPException, Request, Header, status
 from pydantic import BaseModel
+from sqlalchemy import case, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -30,6 +32,114 @@ from app.services.pricing_service import (
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/payments", tags=["Payments & Checkout"])
+
+def _resolve_authorized_partner_target(
+    req_user_id: Optional[str],
+    req_role: Optional[str],
+    payload: dict,
+) -> tuple[str, str]:
+    """Enforces authenticated partner/admin ownership for payout setup & verification."""
+    caller_id = payload.get("sub")
+    caller_phone = payload.get("phone")
+    caller_role = (payload.get("role") or "").lower()
+    is_admin = caller_role in ("admin", "super_admin", "hub_manager")
+    if not caller_id or (not is_admin and caller_role not in ("vendor", "runner")):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Partner (vendor/runner) or admin authorization required for payout settings"
+        )
+    requested_uid = (req_user_id or "").strip()
+    if requested_uid and requested_uid not in (caller_id, caller_phone) and not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to modify another partner's payout account"
+        )
+    target_uid = requested_uid if (is_admin and requested_uid) else caller_id
+    requested_role = (req_role or caller_role or "vendor").lower().strip()
+    target_role = (
+        requested_role
+        if (is_admin and requested_role in ("vendor", "runner"))
+        else (caller_role if caller_role in ("vendor", "runner") else requested_role)
+    )
+    return target_uid, target_role
+
+
+async def _mark_order_paid_atomic(
+    db: AsyncSession,
+    order: Order,
+    *,
+    razorpay_payment_id: Optional[str],
+    razorpay_order_id: Optional[str],
+    timeline_title: str,
+    timeline_description: str,
+    now: datetime,
+    fee_paise: Optional[int] = None,
+    tax_paise: Optional[int] = None,
+) -> tuple[bool, Order]:
+    """Atomically marks an unpaid online order PAID once across concurrent verify/webhook calls."""
+    calc_proxy = SimpleNamespace(
+        items=getattr(order, "items", None),
+        subtotal=order.subtotal,
+        payment_method="ONLINE",
+        payment_status="PAID",
+        deduction_policy_version=getattr(order, "deduction_policy_version", None),
+        vendor_processing_deduction=getattr(order, "vendor_processing_deduction", None),
+        vendor_processing_gst=getattr(order, "vendor_processing_gst", None),
+        razorpay_gateway_fee_actual=getattr(order, "razorpay_gateway_fee_actual", None),
+        razorpay_gateway_tax_actual=getattr(order, "razorpay_gateway_tax_actual", None),
+        online_gateway_fee=0.0,
+    )
+    apply_vendor_online_deduction(
+        calc_proxy,
+        razorpay_fee_paise=fee_paise,
+        razorpay_tax_paise=tax_paise,
+    )
+    next_status = "CONFIRMED" if order.status == "PLACED" else order.status
+    values: Dict[str, Any] = {
+        "payment_status": "PAID",
+        "status": case((Order.status == "PLACED", "CONFIRMED"), else_=Order.status),
+        "transaction_id": razorpay_payment_id,
+        "payment_method": "ONLINE",
+        "collection_mode": "RAZORPAY",
+        "vendor_processing_deduction": calc_proxy.vendor_processing_deduction,
+        "vendor_processing_gst": calc_proxy.vendor_processing_gst,
+        "deduction_policy_version": calc_proxy.deduction_policy_version,
+        "online_gateway_fee": 0.0,
+        "razorpay_gateway_fee_actual": calc_proxy.razorpay_gateway_fee_actual,
+        "razorpay_gateway_tax_actual": calc_proxy.razorpay_gateway_tax_actual,
+    }
+    if razorpay_order_id:
+        values["payment_order_id"] = razorpay_order_id
+
+    res_upd = await db.execute(
+        update(Order)
+        .where(
+            Order.id == order.id,
+            Order.payment_status != "PAID",
+            Order.payment_method != "COD",
+            Order.status != "CANCELLED",
+        )
+        .values(**values)
+    )
+    if res_upd.rowcount == 0:
+        refreshed = (
+            await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order.id))
+        ).scalars().first()
+        return False, (refreshed or order)
+
+    db.add(OrderTimeline(
+        order_id=order.id,
+        status=next_status,
+        title=timeline_title,
+        description=timeline_description,
+        timestamp=now,
+    ))
+    await db.commit()
+    refreshed = (
+        await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order.id))
+    ).scalars().first()
+    return True, (refreshed or order)
+
 
 def get_razorpay_client():
     if not razorpay:
@@ -420,12 +530,23 @@ async def create_razorpay_order(
                 detail="Online payment gateway unreachable. Please choose Cash on Delivery (COD)."
             )
 
-    order.payment_order_id = rzp_order_id
-    order.payment_method = "ONLINE"
-    order.collection_mode = "RAZORPAY"
-    if order.payment_status == "FAILED":
-        order.payment_status = "PENDING"
-    order.transaction_id = None
+    res_init = await db.execute(
+        update(Order)
+        .where(
+            Order.id == order.id,
+            Order.payment_status != "PAID",
+            ~Order.status.in_(["CANCELLED", "DELIVERED"]),
+        )
+        .values(
+            payment_order_id=rzp_order_id,
+            payment_method="ONLINE",
+            collection_mode="RAZORPAY",
+            payment_status=case((Order.payment_status == "FAILED", "PENDING"), else_=Order.payment_status),
+            transaction_id=None,
+        )
+    )
+    if res_init.rowcount == 0:
+        raise HTTPException(status_code=409, detail="Order payment state changed concurrently and is already paid or closed")
     await db.commit()
 
     return RazorpayOrderResponse(
@@ -645,32 +766,37 @@ async def verify_razorpay_payment(
     )
 
     now = datetime.now(timezone.utc)
-    order.payment_status = "PAID"
-    if order.status == "PLACED":
-        order.status = "CONFIRMED"
-    order.payment_method = "ONLINE"
-    order.collection_mode = "RAZORPAY"
-    order.payment_order_id = data.razorpay_order_id
-    order.transaction_id = data.razorpay_payment_id
-    apply_vendor_online_deduction(
+    updated, final_order = await _mark_order_paid_atomic(
+        db,
         order,
-        razorpay_fee_paise=gateway_meta.get("fee_paise"),
-        razorpay_tax_paise=gateway_meta.get("tax_paise"),
+        razorpay_payment_id=data.razorpay_payment_id,
+        razorpay_order_id=data.razorpay_order_id,
+        timeline_title="ऑनलाइन भुगतान सफल (Payment Successful)",
+        timeline_description=f"Razorpay Payment ID: {data.razorpay_payment_id}, Amount: ₹{order.total_amount:.2f}",
+        now=now,
+        fee_paise=gateway_meta.get("fee_paise"),
+        tax_paise=gateway_meta.get("tax_paise"),
     )
-
-    timeline_entry = OrderTimeline(
-        order_id=order.id,
-        status=order.status,
-        title="ऑनलाइन भुगतान सफल (Payment Successful)",
-        description=f"Razorpay Payment ID: {data.razorpay_payment_id}, Amount: ₹{order.total_amount:.2f}",
-        timestamp=now
-    )
-    db.add(timeline_entry)
-    await db.commit()
+    if not updated:
+        if final_order.payment_status == "PAID":
+            return RazorpayVerifyResponse(
+                status="SUCCESS",
+                order_id=final_order.id,
+                payment_id=final_order.transaction_id or data.razorpay_payment_id,
+            )
+        if final_order.payment_method == "COD":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Order has been switched to Cash on Delivery (COD). Online payment verification is void."
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot pay for a cancelled order"
+        )
 
     return RazorpayVerifyResponse(
         status="SUCCESS",
-        order_id=order.id,
+        order_id=final_order.id,
         payment_id=data.razorpay_payment_id
     )
 
@@ -771,15 +897,30 @@ async def confirm_upi_payment_admin(
 @router.get("/upi-status/{order_id}", response_model=UpiStatusResponse)
 async def get_upi_status(
     order_id: str,
+    payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    """Pollable endpoint for frontend to check direct UPI payment settlement status."""
+    """Authenticated endpoint for authorized participants to check payment settlement status."""
+    user_id = payload.get("sub")
+    role = (payload.get("role") or "").lower()
     res = await db.execute(
-        select(Order).where((Order.id == order_id) | (Order.order_id == order_id))
+        select(Order)
+        .options(selectinload(Order.store), selectinload(Order.runner))
+        .where((Order.id == order_id) | (Order.order_id == order_id))
     )
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+
+    is_customer = order.customer_id == user_id
+    is_vendor = bool(order.store and order.store.owner_id == user_id)
+    is_runner = bool(order.runner and order.runner.user_id == user_id)
+    is_admin = role in ("admin", "super_admin", "hub_manager")
+    if not (is_customer or is_vendor or is_runner or is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to view payment status for this order"
+        )
 
     return UpiStatusResponse(
         order_id=order.id,
@@ -920,27 +1061,28 @@ async def razorpay_webhook(
                         await db.commit()
                     return {"status": "ok"}
 
-                order.payment_status = "PAID"
-                if order.status == "PLACED":
-                    order.status = "CONFIRMED"
-                order.transaction_id = rzp_payment_id
-                if rzp_order_id:
-                    order.payment_order_id = rzp_order_id
-                order.payment_method = "ONLINE"
-                order.collection_mode = "RAZORPAY"
-                apply_vendor_online_deduction(
+                updated, order = await _mark_order_paid_atomic(
+                    db,
                     order,
-                    razorpay_fee_paise=fee_paise,
-                    razorpay_tax_paise=tax_paise,
+                    razorpay_payment_id=rzp_payment_id,
+                    razorpay_order_id=rzp_order_id,
+                    timeline_title="ऑनलाइन भुगतान सफल (Payment Captured via Webhook)",
+                    timeline_description=f"Razorpay Payment ID: {rzp_payment_id}",
+                    now=now,
+                    fee_paise=fee_paise,
+                    tax_paise=tax_paise,
                 )
-                db.add(OrderTimeline(
-                    order_id=order.id,
-                    status=order.status,
-                    title="ऑनलाइन भुगतान सफल (Payment Captured via Webhook)",
-                    description=f"Razorpay Payment ID: {rzp_payment_id}",
-                    timestamp=now
-                ))
-                await db.commit()
+                if not updated and order.payment_status == "PAID":
+                    if rzp_payment_id and order.transaction_id != rzp_payment_id:
+                        db.add(OrderTimeline(
+                            order_id=order.id,
+                            status=order.status,
+                            title="डुप्लीकेट भुगतान चेतावनी (Duplicate Payment Alert)",
+                            description=f"Ignored duplicate Razorpay capture {rzp_payment_id}; order already paid via {order.transaction_id}.",
+                            timestamp=now
+                        ))
+                        await db.commit()
+                    return {"status": "ok"}
 
         elif event == "payment.failed":
             payment_entity = payload_data.get("payload", {}).get("payment", {}).get("entity", {})
@@ -1299,6 +1441,7 @@ class PayoutSetupResponse(BaseModel):
 @router.post("/payout-setup", response_model=PayoutSetupResponse)
 async def setup_payout(
     req: PayoutSetupRequest,
+    payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -1308,6 +1451,7 @@ async def setup_payout(
     """
     import secrets
     import re
+    user_id, role = _resolve_authorized_partner_target(req.user_id, req.role, payload)
     method = req.payout_method.lower().strip()
     holder_name = (req.account_holder_name or "").strip()
     if not holder_name or len(holder_name) < 2:
@@ -1316,8 +1460,6 @@ async def setup_payout(
             detail="Account holder name is required (minimum 2 characters)."
         )
 
-    user_id = req.user_id or "usr_demo"
-    role = (req.role or "vendor").lower()
     shop_name = (req.shop_name or "").strip() or None
 
     bank_name = "Commercial Bank"
@@ -1666,8 +1808,7 @@ async def verify_payout_destination(
     Fetches partner KYC legal name, compares against Razorpay's returned name,
     and updates payout_account_verified: true in users table if matched.
     """
-    user_id = req.user_id or payload.get("sub")
-    role = (req.role or payload.get("role") or "vendor").lower()
+    user_id, role = _resolve_authorized_partner_target(req.user_id, req.role, payload)
     method = (req.payout_method or "upi").lower()
 
     # 1. Fetch user to retrieve verified legal KYC name

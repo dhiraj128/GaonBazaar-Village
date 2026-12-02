@@ -87,13 +87,7 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
       await state.fetchProfile();
       if (!mounted) return;
 
-      final upi = state.runnerProfile?['upi_id']?.toString().trim();
-      final hasBank = state.runnerProfile?['bank_account_configured'] == true ||
-          state.runnerProfile?['has_payout_account'] == true;
-      final hasCompletedOnboarding = state.runnerProfile != null &&
-          (hasBank || (upi != null && upi.isNotEmpty && upi != 'NOT_CONFIGURED'));
-
-      if (!hasCompletedOnboarding) {
+      if (!state.hasCompletedOnboarding) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const RunnerOnboardingWizard()),
         );
@@ -268,8 +262,21 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
                 Center(
                   child: TextButton(
                     onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const RunnerOnboardingWizard()),
+                      final state = RunnerStateProvider.of(context);
+                      if (state.currentUser != null && state.authToken != null) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const RunnerOnboardingWizard()),
+                        );
+                        return;
+                      }
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            isHi
+                                ? 'नया पंजीकरण शुरू करने के लिए पहले ऊपर मोबाइल नंबर और ओटीपी सत्यापित करें।'
+                                : 'Please verify your mobile number with OTP above first to begin partner onboarding.',
+                          ),
+                        ),
                       );
                     },
                     child: Text(

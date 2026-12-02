@@ -18,34 +18,44 @@ class _RunnerSplashScreenState extends State<RunnerSplashScreen> {
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(milliseconds: 1800), () {
+    _navigateAfterInit();
+  }
+
+  Future<void> _navigateAfterInit() async {
+    await Future.delayed(const Duration(milliseconds: 1900));
+    if (!mounted) return;
+    final state = RunnerStateProvider.of(context);
+    var waitedMs = 0;
+    while (!state.isInitialized && waitedMs < 3500) {
+      await Future.delayed(const Duration(milliseconds: 50));
       if (!mounted) return;
-      final state = RunnerStateProvider.of(context);
-// Strict security routing: Local navigation preferences must not override authentication or backend approval
-      if (state.currentUser != null) {
-        if (state.runnerProfile == null) {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const RunnerOnboardingWizard()),
-          );
-        } else if (!state.isApproved) {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const RunnerPendingApprovalScreen()),
-          );
-        } else {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const RunnerDashboardScreen()),
-          );
-        }
-      } else if (state.hasSavedLocale) {
+      waitedMs += 50;
+    }
+
+    // Strict security routing: Local navigation preferences must not override authentication or backend approval
+    if (state.currentUser != null && state.authToken != null) {
+      if (!state.hasCompletedOnboarding) {
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
+          MaterialPageRoute(builder: (_) => const RunnerOnboardingWizard()),
+        );
+      } else if (!state.isApproved) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const RunnerPendingApprovalScreen()),
         );
       } else {
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const RunnerLanguageSelectionScreen()),
+          MaterialPageRoute(builder: (_) => const RunnerDashboardScreen()),
         );
       }
-    });
+    } else if (state.hasSavedLocale) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
+      );
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const RunnerLanguageSelectionScreen()),
+      );
+    }
   }
 
   @override

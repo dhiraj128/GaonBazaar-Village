@@ -5,7 +5,11 @@ import 'package:shared_models/shared_models.dart';
 import 'package:api_client/api_client.dart';
 
 class RunnerAppState extends ChangeNotifier {
-  final GBApiClient apiClient = GBApiClient();
+  final GBApiClient apiClient;
+  final bool skipHostProbe;
+
+  RunnerAppState({GBApiClient? apiClient, this.skipHostProbe = false})
+      : apiClient = apiClient ?? GBApiClient();
 
   GBUser? currentUser;
   String? authToken;
@@ -74,13 +78,63 @@ class RunnerAppState extends ChangeNotifier {
     return activeJobs.where((o) => !activeStatuses.contains(o.status) || o.runnerId == null || o.runnerId!.isEmpty).toList();
   }
 
+  bool get hasCompletedOnboarding {
+    final profile = runnerProfile;
+    if (profile == null) return false;
+    final upi = profile['upi_id']?.toString().trim();
+    final hasBank = profile['bank_account_configured'] == true ||
+        profile['has_payout_account'] == true;
+    return hasBank || (upi != null && upi.isNotEmpty && upi != 'NOT_CONFIGURED');
+  }
+
+  Future<void> _persistProfileCache(Map<String, dynamic>? profile) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (profile == null) {
+        await prefs.remove('gb_runner_profile');
+      } else {
+        await prefs.setString('gb_runner_profile', jsonEncode(profile));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearSessionPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('gb_runner_token');
+      await prefs.remove('gb_runner_user');
+      await prefs.remove('gb_runner_profile');
+    } catch (_) {}
+  }
+
+  Future<void> _validateAndHydrateSession() async {
+    if (authToken == null || currentUser == null) return;
+    final meRes = await apiClient.getCurrentUser();
+    if (meRes.statusCode == 401 || meRes.statusCode == 403 || meRes.statusCode == 404) {
+      await logout();
+      return;
+    }
+    if (meRes.isSuccess && meRes.data != null) {
+      currentUser = meRes.data!;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('gb_runner_user', jsonEncode(currentUser!.toJson()));
+      } catch (_) {}
+    }
+    await fetchProfile();
+    if (authToken != null && currentUser != null) {
+      fetchJobs();
+      fetchFinances();
+      fetchNotifications();
+    }
+  }
+
   Future<void> init() async {
     try {
-      await apiClient.probeAndSelectHost();
       final prefs = await SharedPreferences.getInstance();
 
       final savedLang = prefs.getString('gb_runner_locale');
-      if (savedLang != null) {
+      if (savedLang != null && savedLang.isNotEmpty) {
         currentLocale = savedLang;
         hasSavedLocale = true;
       }
@@ -90,14 +144,41 @@ class RunnerAppState extends ChangeNotifier {
 
       final token = prefs.getString('gb_runner_token');
       final userJson = prefs.getString('gb_runner_user');
-      if (token != null && userJson != null) {
-        authToken = token;
-        apiClient.setAuthToken(token);
-        currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
-        await fetchProfile();
-        fetchJobs();
-        fetchFinances();
-        fetchNotifications();
+      final profileJson = prefs.getString('gb_runner_profile');
+      if (token != null && token.isNotEmpty && userJson != null) {
+        try {
+          currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
+          authToken = token;
+          apiClient.setAuthToken(token);
+          if (profileJson != null && profileJson.isNotEmpty) {
+            runnerProfile = jsonDecode(profileJson) as Map<String, dynamic>;
+            isApproved = (runnerProfile!['is_approved'] as bool?) ?? false;
+            isOnline = (runnerProfile!['is_online'] as bool?) ?? false;
+          }
+        } catch (_) {
+          currentUser = null;
+          authToken = null;
+          runnerProfile = null;
+          isApproved = false;
+          isOnline = false;
+          apiClient.clearAuthToken();
+          await _clearSessionPrefs();
+        }
+      }
+
+      if (authToken != null && currentUser != null) {
+        await _validateAndHydrateSession().timeout(
+          const Duration(seconds: 4),
+          onTimeout: () {},
+        );
+      }
+
+      if (!skipHostProbe) {
+        apiClient.probeAndSelectHost().then((_) {
+          if (authToken != null && currentUser != null) {
+            _validateAndHydrateSession();
+          }
+        }).catchError((_) {});
       }
     } catch (_) {
     } finally {
@@ -128,6 +209,9 @@ class RunnerAppState extends ChangeNotifier {
   void setAuth(GBUser user, String token) async {
     currentUser = user;
     authToken = token;
+    runnerProfile = null;
+    isApproved = false;
+    isOnline = false;
     apiClient.setAuthToken(token);
     notifyListeners();
 
@@ -135,15 +219,18 @@ class RunnerAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_runner_token', token);
       await prefs.setString('gb_runner_user', jsonEncode(user.toJson()));
+      await prefs.remove('gb_runner_profile');
     } catch (_) {}
 
     await fetchProfile();
-    fetchJobs();
-    fetchNotifications();
-    fetchFinances();
+    if (authToken != null) {
+      fetchJobs();
+      fetchNotifications();
+      fetchFinances();
+    }
   }
 
-  void logout() async {
+  Future<void> logout() async {
     currentUser = null;
     authToken = null;
     apiClient.clearAuthToken();
@@ -154,11 +241,7 @@ class RunnerAppState extends ChangeNotifier {
     finances = null;
     notifyListeners();
 
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('gb_runner_token');
-      await prefs.remove('gb_runner_user');
-    } catch (_) {}
+    await _clearSessionPrefs();
   }
 
   Future<Map<String, dynamic>> deleteAccount() async {
@@ -192,9 +275,17 @@ class RunnerAppState extends ChangeNotifier {
       isOnline = (res.data!['is_online'] as bool?) ?? false;
       todayEarnings = (res.data!['today_earnings'] as num?)?.toDouble() ?? 0.0;
       completedTrips = (res.data!['completed_trips'] as int?) ?? 0;
+      await _persistProfileCache(runnerProfile);
+      notifyListeners();
+    } else if (res.statusCode == 401 || res.statusCode == 403) {
+      await logout();
+    } else if (res.statusCode == 404) {
+      runnerProfile = null;
+      isApproved = false;
+      isOnline = false;
+      await _persistProfileCache(null);
       notifyListeners();
     } else {
-      isApproved = false;
       notifyListeners();
     }
   }
@@ -270,6 +361,7 @@ class RunnerAppState extends ChangeNotifier {
       runnerProfile = res.data!;
       isApproved = (res.data!['is_approved'] as bool?) ?? false;
       isOnline = (res.data!['is_online'] as bool?) ?? false;
+      await _persistProfileCache(runnerProfile);
       notifyListeners();
       return true;
     }

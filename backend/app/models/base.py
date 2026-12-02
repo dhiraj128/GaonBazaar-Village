@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import uuid
 from sqlalchemy import (
-    Column, String, Boolean, Float, Integer, ForeignKey, DateTime, Text, Enum, Numeric, TypeDecorator, JSON
+    Column, String, Boolean, Float, Integer, ForeignKey, DateTime, Text, Enum, Numeric, TypeDecorator, JSON, UniqueConstraint
 )
 from sqlalchemy.orm import declarative_base, relationship
 
@@ -545,3 +545,17 @@ class CodCashDeposit(Base):
     admin_name = Column(String(100), nullable=True)
     notes = Column(Text, nullable=True)
     deposited_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class OrderIdempotencyKey(Base):
+    """Stores per-customer checkout idempotency keys to prevent duplicate orders on retries/double-taps."""
+    __tablename__ = "order_idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint("customer_id", "idempotency_key", name="uq_customer_order_idempotency"),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    customer_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
+    idempotency_key = Column(String(128), nullable=False)
+    order_id = Column(String(36), ForeignKey("orders.id"), nullable=False, index=True)
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
