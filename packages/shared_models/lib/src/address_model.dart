@@ -7,6 +7,7 @@ class GBAddress {
   final double latitude;
   final double longitude;
   final String village;
+  final String? tola;
   final String? landmark;
   final String? houseNumber;
   final String? street;
@@ -27,6 +28,7 @@ class GBAddress {
     required this.latitude,
     required this.longitude,
     required this.village,
+    this.tola,
     this.landmark,
     this.houseNumber,
     this.street,
@@ -42,12 +44,15 @@ class GBAddress {
   String get readableAddress {
     final parts = <String>[];
     if (houseNumber != null && houseNumber!.isNotEmpty) parts.add(houseNumber!);
+    if (tola != null && tola!.isNotEmpty) parts.add(tola!);
     if (street != null && street!.isNotEmpty) parts.add(street!);
     if (village.trim().isNotEmpty) parts.add(village);
     if (landmark != null && landmark!.isNotEmpty) parts.add('Near $landmark');
     if (panchayat != null && panchayat!.isNotEmpty) parts.add('Panchayat: $panchayat');
+    if (postOffice != null && postOffice!.isNotEmpty) parts.add('PO: $postOffice');
     if (block.trim().isNotEmpty) parts.add(block);
     if (district.trim().isNotEmpty) parts.add(district);
+    if (state.trim().isNotEmpty) parts.add(state);
     if (pinCode != null && pinCode!.isNotEmpty) parts.add(pinCode!);
     return parts.join(', ');
   }
@@ -62,6 +67,7 @@ class GBAddress {
       latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
       longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
       village: json['village'] as String? ?? '',
+      tola: json['tola'] as String?,
       landmark: json['landmark'] as String?,
       houseNumber: json['house_number'] as String?,
       street: json['street'] as String?,
@@ -85,6 +91,7 @@ class GBAddress {
       'latitude': latitude,
       'longitude': longitude,
       'village': village,
+      'tola': tola,
       'landmark': landmark,
       'house_number': houseNumber,
       'street': street,

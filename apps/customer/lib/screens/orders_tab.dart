@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
 import '../state/app_state.dart';
+import 'monthly_ration_screen.dart';
 import 'order_tracking_screen.dart';
 
 class OrdersTab extends StatefulWidget {
@@ -20,7 +21,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       AppStateProvider.of(context).fetchOrders();
     });
@@ -59,22 +60,41 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           indicatorColor: GBColors.primary,
           labelColor: GBColors.primary,
           unselectedLabelColor: isDark ? Colors.grey.shade400 : Colors.grey.shade700,
-          labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+          labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
           tabs: [
-            Tab(text: '${loc.isHindi ? "सक्रिय ऑर्डर" : "Active Orders"} (${activeOrders.length})'),
-            Tab(text: '${loc.isHindi ? "पुराने ऑर्डर" : "Past Orders"} (${pastOrders.length})'),
+            Tab(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('${loc.isHindi ? "वर्तमान ऑर्डर" : "Current Orders"} (${activeOrders.length})'),
+              ),
+            ),
+            Tab(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('${loc.isHindi ? "पुराने ऑर्डर" : "Past Orders"} (${pastOrders.length})'),
+              ),
+            ),
+            Tab(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(loc.isHindi ? 'मासिक राशन' : 'Monthly Ration List'),
+              ),
+            ),
           ],
         ),
       ),
-      body: state.isLoadingOrders
-          ? const Center(child: GBLoadingState())
-          : TabBarView(
-              controller: _tabController,
-              children: [
-                _buildOrderList(activeOrders, isActive: true, loc: loc, isDark: isDark, state: state),
-                _buildOrderList(pastOrders, isActive: false, loc: loc, isDark: isDark, state: state),
-              ],
-            ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          state.isLoadingOrders
+              ? const Center(child: GBLoadingState())
+              : _buildOrderList(activeOrders, isActive: true, loc: loc, isDark: isDark, state: state),
+          state.isLoadingOrders
+              ? const Center(child: GBLoadingState())
+              : _buildOrderList(pastOrders, isActive: false, loc: loc, isDark: isDark, state: state),
+          MonthlyRationScreen(onNavigateTab: widget.onTabChange, embedded: true),
+        ],
+      ),
     );
   }
 

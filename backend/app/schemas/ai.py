@@ -35,4 +35,6 @@ class AIQueryResponse(BaseModel):
     items: Optional[List[Dict[str, Any]]] = None
     action_payload: Optional[Dict[str, Any]] = None
     follow_up_suggestions: Optional[List[str]] = None
+    candidate_products: Optional[List[MatchedProductInfo]] = None
+    unavailable_items: Optional[List[str]] = None
     ai_provider: str = "deterministic"

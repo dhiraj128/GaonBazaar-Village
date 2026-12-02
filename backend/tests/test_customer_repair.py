@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import secrets
+import time
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -184,14 +185,24 @@ async def test_smart_assistant_grounding_and_mocked_gemini(monkeypatch):
         assert res_cart.json()["intent"] == "SHOW_CART"
         assert "48.00" in res_cart.json()["reply_en"]
 
-        # 3. Payment failed query
+        # 3. Payment & order support queries redirect cleanly from Shopping Assistant to Support Chat
         res_pay = await client.post(
             "/api/v1/ai/query",
             headers=headers,
             json={"query": "My payment failed", "preferred_language": "en"},
         )
         assert res_pay.status_code == 200
-        assert res_pay.json()["intent"] == "CHECK_PAYMENT_STATUS"
+        assert res_pay.json()["intent"] == "REDIRECT_SUPPORT"
+        assert res_pay.json()["action_payload"].get("open_support_chat") is True
+
+        # 3b. Support AI Chat handles Login / OTP & Payment help directly
+        sup_otp = await client.post(
+            "/api/v1/support/ai-chat",
+            headers=headers,
+            json={"query": "OTP not received on login", "preferred_language": "en"},
+        )
+        assert sup_otp.status_code == 200
+        assert sup_otp.json()["intent"] == "LOGIN_HELP"
 
         # 4. Admin-protected Gemini diagnostic
         diag_unauth = await client.get("/api/v1/ai/diagnostic")
@@ -224,3 +235,272 @@ async def test_smart_assistant_grounding_and_mocked_gemini(monkeypatch):
         hdata = halluc_res.json()
         assert hdata["intent"] == "UNAVAILABLE_ITEM"
         assert hdata["matched_product"] is None
+
+
+@pytest.mark.asyncio
+async def test_multi_upi_preferences_and_saved_cards_honesty():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        phone = f"96{int(time.time() * 100) % 100000000:08d}"
+        headers = await issue_and_verify_test_token(client, phone, "customer")
+
+        # 1. Invalid UPI ID rejected cleanly
+        bad_res = await client.put(
+            "/api/v1/payments/customer-preferences",
+            headers=headers,
+            json={"saved_upi_ids": [{"vpa": "not-a-valid-upi", "label": "Bad"}]},
+        )
+        assert bad_res.status_code == 400
+
+        # 2. Add two valid UPI IDs -> stored masked, unverified (never falsely marked verified)
+        add_res = await client.put(
+            "/api/v1/payments/customer-preferences",
+            headers=headers,
+            json={
+                "preferred_payment_method": "UPI_PHONEPE",
+                "saved_upi_ids": [
+                    {"id": "u1", "vpa": "ramesh.kumar@okaxis", "label": "Personal", "is_default": True},
+                    {"id": "u2", "vpa": "ramesh.shop@ybl", "label": "Family", "is_default": False},
+                ],
+            },
+        )
+        assert add_res.status_code == 200, add_res.text
+        pdata = add_res.json()
+        assert pdata["preferred_payment_method"] == "UPI_PHONEPE"
+        assert len(pdata["saved_upi_ids"]) == 2
+        assert pdata["saved_upi_ids"][0]["verified"] is False
+        assert pdata["saved_upi_ids"][1]["verified"] is False
+        assert "ramesh.kumar" not in pdata["saved_upi_ids"][0]["masked_vpa"]
+        assert "@okaxis" in pdata["saved_upi_ids"][0]["masked_vpa"]
+
+        # 3. Edit 2nd entry & remove 1st entry
+        edit_res = await client.put(
+            "/api/v1/payments/customer-preferences",
+            headers=headers,
+            json={
+                "saved_upi_ids": [
+                    {"id": "u2", "vpa": "ramesh.new@oksbi", "label": "Updated", "is_default": True},
+                ],
+            },
+        )
+        assert edit_res.status_code == 200
+        edata = edit_res.json()
+        assert len(edata["saved_upi_ids"]) == 1
+        assert "@oksbi" in edata["saved_upi_ids"][0]["masked_vpa"]
+
+        # 4. Saved cards returns honest empty list when no tokenized customer cards exist
+        cards_res = await client.get("/api/v1/payments/saved-cards", headers=headers)
+        assert cards_res.status_code == 200
+        assert cards_res.json()["cards"] == []
+
+
+@pytest.mark.asyncio
+async def test_address_tola_fields_search_reverse_geocode_and_no_invented_villages(monkeypatch):
+    """Addresses persist tola/panchayat/post_office/pin_code; pilot-localities excludes invented villages; search/reverse-geocode map real data."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, f"97{secrets.randbelow(90000000) + 10000000}", "customer")
+
+        # 1. Pilot localities endpoint must NOT serve invented villages like Tubanaghara or Tulsi Ganj
+        pilots = await client.get("/api/v1/addresses/pilot-localities")
+        assert pilots.status_code == 200
+        pilot_names = [loc["name"] for loc in pilots.json()["localities"]]
+        assert not any("Tubanaghara" in n or "Tulsi Ganj" in n for n in pilot_names)
+
+        # 2. Create address with full rural hierarchy including tola, panchayat, post_office, pin_code
+        create_res = await client.post(
+            "/api/v1/addresses",
+            headers=headers,
+            json={
+                "title": "Home",
+                "recipient_name": "Sita Devi",
+                "phone": "9876543210",
+                "latitude": 26.2235,
+                "longitude": 85.3525,
+                "house_number": "House 19",
+                "tola": "Purab Tola",
+                "village": "Chaturshi",
+                "panchayat": "Chaturshi East",
+                "post_office": "Minapur",
+                "landmark": "Near Peepal Chowk",
+                "block": "Minapur",
+                "district": "Muzaffarpur",
+                "state": "Bihar",
+                "pin_code": "843128",
+                "is_default": True,
+            },
+        )
+        assert create_res.status_code == 201, create_res.text
+        created = create_res.json()
+        assert created["tola"] == "Purab Tola"
+        assert created["house_number"] == "House 19"
+        assert created["panchayat"] == "Chaturshi East"
+        assert created["post_office"] == "Minapur"
+        assert created["pin_code"] == "843128"
+
+        # 3. Update preserved address fields via PUT
+        upd_res = await client.put(
+            f"/api/v1/addresses/{created['id']}",
+            headers=headers,
+            json={"tola": "Paschim Tola", "pin_code": "843129"},
+        )
+        assert upd_res.status_code == 200
+        assert upd_res.json()["tola"] == "Paschim Tola"
+        assert upd_res.json()["pin_code"] == "843129"
+        assert upd_res.json()["village"] == "Chaturshi"
+
+        # 4. Mock external Nominatim HTTP call for deterministic hermetic verification
+        import app.services.geo_service as geo_svc
+
+        class _MockResp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _MockAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, params=None):
+                if "search" in url:
+                    return _MockResp(
+                        200,
+                        [
+                            {
+                                "lat": "26.2230",
+                                "lon": "85.3520",
+                                "display_name": "Chaturshi, Minapur, Muzaffarpur, Bihar, 843128, India",
+                                "address": {
+                                    "village": "Chaturshi",
+                                    "neighbourhood": "Purab Tola",
+                                    "county": "Minapur",
+                                    "state_district": "Muzaffarpur",
+                                    "state": "Bihar",
+                                    "postcode": "843128",
+                                },
+                            }
+                        ],
+                    )
+                return _MockResp(
+                    200,
+                    {
+                        "lat": "26.2230",
+                        "lon": "85.3520",
+                        "display_name": "Chaturshi, Minapur, Muzaffarpur, Bihar, 843128, India",
+                        "address": {
+                            "village": "Chaturshi",
+                            "hamlet": "Dakshini Tola",
+                            "county": "Minapur",
+                            "state_district": "Muzaffarpur",
+                            "state": "Bihar",
+                            "postcode": "843128",
+                        },
+                    },
+                )
+
+        monkeypatch.setattr(geo_svc.httpx, "AsyncClient", _MockAsyncClient)
+        monkeypatch.setattr(settings, "GOOGLE_MAPS_API_KEY", None)
+
+        s_res = await client.get("/api/v1/addresses/search?q=Chaturshi")
+        assert s_res.status_code == 200
+        assert len(s_res.json()["results"]) == 1
+        assert s_res.json()["results"][0]["village"] == "Chaturshi"
+        assert s_res.json()["results"][0]["pin_code"] == "843128"
+
+        rg_res = await client.get("/api/v1/addresses/reverse-geocode?lat=26.2230&lng=85.3520")
+        assert rg_res.status_code == 200
+        assert rg_res.json()["village"] == "Chaturshi"
+        assert rg_res.json()["tola"] == "Dakshini Tola"
+
+
+@pytest.mark.asyncio
+async def test_ai_pack_size_math_and_razorpay_tokenization_honesty(monkeypatch):
+    """AI calculates pack counts mathematically from SKU pack sizes and reports unstocked items honestly; saved-cards surfaces Razorpay 403/400 honestly."""
+    from app.services.ai_service import parse_ai_shopping_query
+
+    sample_store_catalog = [
+        {
+            "id": "p_milk_500",
+            "store_id": "s1",
+            "store_name": "Sharma Kirana",
+            "name_en": "Fresh Cow Milk",
+            "name_hi": "गाय का दूध",
+            "unit": "500 ml",
+            "price": 30.0,
+            "in_stock": True,
+            "stock_quantity": 10,
+            "keywords": ["milk", "doodh", "दूध"],
+        },
+        {
+            "id": "p_atta_5kg",
+            "store_id": "s1",
+            "store_name": "Sharma Kirana",
+            "name_en": "Chakki Atta",
+            "name_hi": "चक्की आटा",
+            "unit": "5 kg",
+            "price": 215.0,
+            "in_stock": True,
+            "stock_quantity": 5,
+            "keywords": ["atta", "aata", "आटा"],
+        },
+    ]
+
+    # 1 litre requested against 500 ml pack -> 2 packs (not 1!)
+    milk_res = parse_ai_shopping_query("Add 1 litre milk", sample_store_catalog)
+    assert milk_res["intent"] == "ADD_TO_CART"
+    assert milk_res["quantity"] == 2
+
+    # 5 kg requested against 5 kg pack -> 1 pack (not 5!)
+    atta_res = parse_ai_shopping_query("Add 5 kg atta", sample_store_catalog)
+    assert atta_res["intent"] == "ADD_TO_CART"
+    assert atta_res["quantity"] == 1
+
+    # Empty store inventory must never return fake ADD_TO_CART
+    empty_res = parse_ai_shopping_query("Add 1 litre milk", [])
+    assert empty_res["intent"] == "UNAVAILABLE_ITEM"
+    assert empty_res["items"] == []
+
+    # Saved cards when Razorpay merchant returns HTTP 400/403 must report tokenized_cards_supported=False
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, f"98{secrets.randbelow(90000000) + 10000000}", "customer")
+        import app.api.v1.payments as payments_mod
+
+        class _MockRzpResp:
+            def __init__(self, status_code, data):
+                self.status_code = status_code
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _MockRzpClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, auth=None, json=None):
+                return _MockRzpResp(200, {"id": "cust_test_123"})
+
+            async def get(self, url, auth=None):
+                return _MockRzpResp(403, {"error": {"description": "Tokenization not enabled on account"}})
+
+        monkeypatch.setattr(payments_mod, "is_razorpay_configured", lambda: True)
+        monkeypatch.setattr(payments_mod.httpx, "AsyncClient", _MockRzpClient)
+        cards_res = await client.get("/api/v1/payments/saved-cards", headers=headers)
+        assert cards_res.status_code == 200
+        cdata = cards_res.json()
+        assert cdata["cards"] == []
+        assert cdata["tokenized_cards_supported"] is False
+        assert "not" in (cdata["note"] or "").lower()

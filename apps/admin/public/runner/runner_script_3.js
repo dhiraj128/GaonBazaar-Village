@@ -899,7 +899,7 @@ if (typeof window !== 'undefined') window.safeCreateIcons = safeCreateIcons;
     // ---------------------------------------------------------------------------
     // STATE & ROUTER ARCHITECTURE (HTML5 HISTORY API)
     // ---------------------------------------------------------------------------
-    var GMAPS_API_KEY = "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc";
+    var GMAPS_API_KEY = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY) || "";
     window.GMAPS_API_KEY = GMAPS_API_KEY;
     const state = {
       currentScreen: 'onboarding-1',
@@ -1320,7 +1320,8 @@ if (typeof window !== 'undefined') window.safeCreateIcons = safeCreateIcons;
       // Non-blocking parallel background dispatch
       (async () => {
         try {
-          const apiBase = (window.APP_CONFIG && window.APP_CONFIG.BACKEND_URL) || '';
+          const rawBase = (window.APP_CONFIG && (window.APP_CONFIG.BACKEND_URL || window.APP_CONFIG.API_BASE_URL)) || '';
+          const apiBase = rawBase.replace(/\/api\/v1\/?$/, '');
           let res = await fetch(`${apiBase}/api/v1/auth/otp/send`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -4517,8 +4518,11 @@ if (typeof window !== 'undefined') window.safeCreateIcons = safeCreateIcons;
         if (msg.message_type === 'LOCATION_PIN') {
           const lat = Number(msg.latitude) || 26.2315;
           const lng = Number(msg.longitude) || 85.3610;
-          const readableAddress = msg.location_title || (msg.content && !msg.content.includes("http") ? msg.content : "Near Primary School, Chaturshi");
-          const mapImgUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${lat},${lng}&zoom=15&size=300x150&markers=color:red%7C${lat},${lng}&key=AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc`;
+          const readableAddress = msg.location_title || (msg.content && !msg.content.includes("http") ? msg.content : "Delivery Pin Shared");
+          const gKey = window.GMAPS_API_KEY || '';
+          const mapPreviewHtml = gKey
+            ? `<img src="https://maps.googleapis.com/maps/api/staticmap?center=${lat},${lng}&zoom=15&size=300x150&markers=color:red%7C${lat},${lng}&key=${encodeURIComponent(gKey)}" alt="Customer Location Map" class="rounded-md w-full h-auto block object-cover" loading="lazy" />`
+            : `<div class="rounded-md w-full h-24 bg-emerald-100/70 flex flex-col items-center justify-center text-emerald-900 px-3 py-2 text-center"><span class="text-xs font-bold">📍 ${lat.toFixed(4)}, ${lng.toFixed(4)}</span><span class="text-[10px] text-emerald-700 mt-0.5">Tap to open turn-by-turn navigation</span></div>`;
           const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving&dir_action=navigate`;
 
           return `
@@ -4536,7 +4540,7 @@ if (typeof window !== 'undefined') window.safeCreateIcons = safeCreateIcons;
                   </span>
                 </div>
                 <div class="relative overflow-hidden rounded-md border border-slate-200/80 mb-2">
-                  <img src="${mapImgUrl}" alt="Customer Location Google Map" class="rounded-md w-full h-auto block object-cover" loading="lazy" />
+                  ${mapPreviewHtml}
                 </div>
                 <p class="text-xs font-semibold text-emerald-950 leading-tight">${readableAddress}</p>
                 <div class="flex items-center justify-between pt-1 mt-1 text-[9px] text-emerald-700">
@@ -4658,7 +4662,11 @@ if (typeof window !== 'undefined') window.safeCreateIcons = safeCreateIcons;
       const sName = storeName || state.activeMission?.store_name || "Sharma Kirana";
       const mapImg = document.getElementById('vendor-static-map-img');
       if (mapImg) {
-        mapImg.src = `https://maps.googleapis.com/maps/api/staticmap?center=${vLat},${vLng}&zoom=16&size=600x260&scale=2&maptype=roadmap&markers=color:green%7Clabel:V%7C${vLat},${vLng}&key=${GMAPS_API_KEY}`;
+        if (GMAPS_API_KEY) {
+          mapImg.src = `https://maps.googleapis.com/maps/api/staticmap?center=${vLat},${vLng}&zoom=16&size=600x260&scale=2&maptype=roadmap&markers=color:green%7Clabel:V%7C${vLat},${vLng}&key=${encodeURIComponent(GMAPS_API_KEY)}`;
+        } else {
+          mapImg.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 220'><rect width='600' height='220' fill='#ecfdf5'/><circle cx='300' cy='96' r='22' fill='#059669'/><text x='300' y='103' font-family='sans-serif' font-size='18' font-weight='bold' fill='white' text-anchor='middle'>V</text><text x='300' y='148' font-family='sans-serif' font-size='14' font-weight='600' fill='#065f46' text-anchor='middle'>${vLat}, ${vLng}</text></svg>`)}`;
+        }
       }
       const badge = document.getElementById('vendor-shop-location-badge');
       if (badge) {
@@ -4693,7 +4701,11 @@ if (typeof window !== 'undefined') window.safeCreateIcons = safeCreateIcons;
 
       const mapImg = document.getElementById('customer-static-map-img');
       if (mapImg) {
-        mapImg.src = `https://maps.googleapis.com/maps/api/staticmap?center=${latStr},${lngStr}&zoom=16&size=600x260&scale=2&maptype=roadmap&markers=color:blue%7Clabel:C%7C${latStr},${lngStr}&key=${GMAPS_API_KEY}`;
+        if (GMAPS_API_KEY) {
+          mapImg.src = `https://maps.googleapis.com/maps/api/staticmap?center=${latStr},${lngStr}&zoom=16&size=600x260&scale=2&maptype=roadmap&markers=color:blue%7Clabel:C%7C${latStr},${lngStr}&key=${encodeURIComponent(GMAPS_API_KEY)}`;
+        } else {
+          mapImg.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 220'><rect width='600' height='220' fill='#eff6ff'/><circle cx='300' cy='96' r='22' fill='#2563eb'/><text x='300' y='103' font-family='sans-serif' font-size='18' font-weight='bold' fill='white' text-anchor='middle'>C</text><text x='300' y='148' font-family='sans-serif' font-size='14' font-weight='600' fill='#1e40af' text-anchor='middle'>${latStr}, ${lngStr}</text></svg>`)}`;
+        }
       }
       const coordsDisp = document.getElementById('customer-coords-display');
       if (coordsDisp) {

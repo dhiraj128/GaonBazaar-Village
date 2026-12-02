@@ -729,7 +729,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         unit: item.unit,
         price: item.unitPrice,
         mrp: item.unitPrice * 1.15,
-        imageUrl: item.imageUrl ?? 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=500&q=80',
+        imageUrl: item.imageUrl ?? '',
       );
       for (int q = 0; q < item.quantity; q++) {
         state.addToCart(product, _order.storeName);
@@ -1175,6 +1175,13 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Row(
                           children: [
+                            GBProductImage(
+                              imageUrl: item.imageUrl,
+                              width: 38,
+                              height: 38,
+                              borderRadius: 6,
+                            ),
+                            const SizedBox(width: 8),
                             Container(
                               width: 24,
                               height: 24,

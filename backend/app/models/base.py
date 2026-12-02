@@ -71,6 +71,8 @@ class User(Base):
     primary_panchayat = Column(String(100), nullable=True)
     preferred_payment_method = Column(String(30), nullable=True)
     saved_upi_id = Column(String(120), nullable=True)
+    saved_upi_ids = Column(Text, nullable=True)
+    razorpay_customer_id = Column(String(80), nullable=True)
     kyc_status = Column(String(50), default="unverified")
     pan_number = Column(String(20), nullable=True)
     pan_name = Column(String(150), nullable=True)
@@ -98,11 +100,17 @@ class Address(Base):
     phone = Column(String(15), nullable=False)
     latitude = Column(Float, nullable=False)
     longitude = Column(Float, nullable=False)
-    village = Column(String(100), nullable=False) # e.g. Chaturshi, Benaghara, Sivay Patti, Tulsi Ganj
+    house_number = Column(String(80), nullable=True)
+    tola = Column(String(120), nullable=True)
+    street = Column(String(150), nullable=True)
+    village = Column(String(100), nullable=False)
+    panchayat = Column(String(100), nullable=True)
+    post_office = Column(String(100), nullable=True)
     landmark = Column(String(150), nullable=True)
-    block = Column(String(100), default="Minapur")
-    district = Column(String(100), default="Muzaffarpur")
-    state = Column(String(50), default="Bihar")
+    block = Column(String(100), default="")
+    district = Column(String(100), default="")
+    state = Column(String(50), default="")
+    pin_code = Column(String(12), nullable=True)
     is_default = Column(Boolean, default=False)
     created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     
@@ -159,17 +167,40 @@ class Runner(Base):
     user = relationship("User", back_populates="runner")
     orders = relationship("Order", back_populates="runner")
 
+class Category(Base):
+    __tablename__ = "categories"
+
+    id = Column(String(50), primary_key=True)  # e.g. Grocery, Vegetables, Fruits, Dairy, Pooja, Electrical
+    name_en = Column(String(100), nullable=False)
+    name_hi = Column(String(100), nullable=False)
+    icon_key = Column(String(50), nullable=False, default="category")
+    image_url = Column(String(500), nullable=True)
+    subcategories = Column(Text, nullable=True)  # JSON array of bilingual or English strings
+    sort_order = Column(Integer, default=100, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+
+
 class GlobalCatalogItem(Base):
     __tablename__ = "global_catalog"
     
-    id = Column(String(50), primary_key=True) # e.g. prd_atta_chakki
+    id = Column(String(50), primary_key=True, default=lambda: f"cat_{generate_uuid()[:10]}") # e.g. prd_atta_chakki
     name_en = Column(String(150), nullable=False)
     name_hi = Column(String(150), nullable=False)
     category = Column(String(50), nullable=False)
+    subcategory = Column(String(80), nullable=True)
+    brand = Column(String(80), nullable=True)
+    variant = Column(String(100), nullable=True)
+    permitted_variants = Column(Text, nullable=True)  # JSON array string e.g. ["50 g","100 g","200 g"]
+    sku_barcode = Column(String(64), nullable=True, index=True)
     default_unit = Column(String(30), nullable=False)
     suggested_mrp = Column(Float, nullable=False)
     image_url = Column(String(500), nullable=False)
     tags = Column(String(200), nullable=True) # comma separated
+    aliases = Column(Text, nullable=True)  # Hinglish/English/Hindi search synonyms
+    image_verified = Column(Boolean, default=True, nullable=False)
+    image_source = Column(String(50), default="master_catalog", nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
 
 class StoreProduct(Base):
     __tablename__ = "store_products"
@@ -180,6 +211,10 @@ class StoreProduct(Base):
     custom_name_en = Column(String(150), nullable=True)
     custom_name_hi = Column(String(150), nullable=True)
     category = Column(String(50), nullable=False)
+    subcategory = Column(String(80), nullable=True)
+    brand = Column(String(80), nullable=True)
+    variant = Column(String(100), nullable=True)
+    sku_barcode = Column(String(64), nullable=True)
     unit = Column(String(30), nullable=False) # 1 kg, 500 g, 1 packet, etc.
     price = Column(Float, nullable=False) # Customer-facing selling price
     mrp = Column(Float, nullable=True) # Optional printed MRP
@@ -189,6 +224,12 @@ class StoreProduct(Base):
     image_url = Column(String(500), nullable=False)
     in_stock = Column(Boolean, default=True)
     stock_quantity = Column(Integer, default=50)
+    approval_status = Column(String(30), default="APPROVED", nullable=False)  # APPROVED, PENDING_APPROVAL, REJECTED
+    submitted_by_vendor_id = Column(String(36), nullable=True)
+    admin_review_notes = Column(Text, nullable=True)
+    image_status = Column(String(30), default="VERIFIED", nullable=False)  # VERIFIED, PENDING_REVIEW, MISSING_IMAGE, BROKEN_IMAGE
+    image_source = Column(String(50), default="master_catalog", nullable=True)
+    is_master_linked = Column(Boolean, default=False, nullable=False)
     
     store = relationship("Store", back_populates="products")
     global_item = relationship("GlobalCatalogItem")

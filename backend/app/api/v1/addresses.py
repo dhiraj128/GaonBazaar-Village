@@ -1,5 +1,5 @@
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from app.db.session import get_db
@@ -8,21 +8,67 @@ from app.schemas.address import (
     AddressCreate, AddressUpdate, AddressResponse, ServiceabilityCheckRequest, ServiceabilityCheckResponse
 )
 from app.core.security import get_current_user_payload
-from app.services.geo_service import is_within_service_radius, get_nearest_pilot_locality
+from app.services.geo_service import (
+    is_within_service_radius,
+    search_places,
+    reverse_geocode_location,
+)
 from app.core.config import settings
 
 router = APIRouter(prefix="/addresses", tags=["Addresses & Geolocation"])
 
+
+def _serialize_address(a: Address) -> AddressResponse:
+    return AddressResponse(
+        id=a.id,
+        user_id=a.user_id,
+        title=a.title or "Home",
+        recipient_name=a.recipient_name,
+        phone=a.phone,
+        latitude=a.latitude,
+        longitude=a.longitude,
+        village=a.village,
+        tola=a.tola,
+        house_number=a.house_number,
+        street=a.street,
+        panchayat=a.panchayat,
+        post_office=a.post_office,
+        landmark=a.landmark,
+        block=a.block or "",
+        district=a.district or "",
+        state=a.state or "",
+        pin_code=a.pin_code,
+        is_default=bool(a.is_default),
+    )
+
+
 @router.get("/pilot-localities")
-async def list_pilot_localities():
-    """Returns the list of officially configured pilot localities in Minapur block."""
-    from app.services.geo_service import PILOT_LOCALITIES
+async def list_pilot_localities(db: AsyncSession = Depends(get_db)):
+    """Location suggestions now come from live place search & reverse geocoding (/addresses/search, /addresses/reverse-geocode); never return hardcoded or inaccurate pilot villages."""
     return {
-        "localities": PILOT_LOCALITIES,
-        "block": "Minapur",
-        "district": "Muzaffarpur",
+        "localities": [],
         "max_radius_km": settings.MAX_DELIVERY_RADIUS_KM,
     }
+
+
+@router.get("/search")
+async def search_address_places(
+    q: str = Query(..., min_length=2, max_length=150),
+    lat: Optional[float] = Query(None),
+    lng: Optional[float] = Query(None),
+):
+    """Search real Indian towns, villages, wards, landmarks, and PIN codes."""
+    return await search_places(q, lat=lat, lng=lng)
+
+
+@router.get("/reverse-geocode")
+async def reverse_geocode_coordinates(
+    lat: float = Query(...),
+    lng: float = Query(...),
+):
+    """Reverse geocode map coordinates into village, tola, block, district, state, and PIN code."""
+    return await reverse_geocode_location(lat, lng)
+
 
 @router.get("", response_model=List[AddressResponse])
 async def list_addresses(
@@ -31,25 +77,8 @@ async def list_addresses(
 ):
     user_id = payload.get("sub")
     result = await db.execute(select(Address).where(Address.user_id == user_id))
-    addresses = result.scalars().all()
-    return [
-        AddressResponse(
-            id=a.id,
-            user_id=a.user_id,
-            title=a.title,
-            recipient_name=a.recipient_name,
-            phone=a.phone,
-            latitude=a.latitude,
-            longitude=a.longitude,
-            village=a.village,
-            landmark=a.landmark,
-            block=a.block,
-            district=a.district,
-            state=a.state,
-            is_default=a.is_default
-        )
-        for a in addresses
-    ]
+    return [_serialize_address(a) for a in result.scalars().all()]
+
 
 @router.post("", response_model=AddressResponse, status_code=status.HTTP_201_CREATED)
 async def create_address(
@@ -58,36 +87,32 @@ async def create_address(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
-    
-    # If default, unset previous defaults
+
     if data.is_default:
         result = await db.execute(select(Address).where(Address.user_id == user_id))
         for existing in result.scalars().all():
             existing.is_default = False
-            
-    # Duplicate check: if user already has an address with identical title, village and landmark, update it
+
     dup_res = await db.execute(
         select(Address).where(
             Address.user_id == user_id,
             Address.village == data.village,
+            Address.tola == data.tola,
+            Address.house_number == data.house_number,
             Address.landmark == data.landmark,
-            Address.title == data.title
+            Address.title == data.title,
         )
     )
     existing_dup = dup_res.scalars().first()
     if existing_dup:
         existing_dup.recipient_name = data.recipient_name
         existing_dup.phone = data.phone
-        if data.latitude is not None:
-            existing_dup.latitude = data.latitude
-        if data.longitude is not None:
-            existing_dup.longitude = data.longitude
-        if data.block:
-            existing_dup.block = data.block
-        if data.district:
-            existing_dup.district = data.district
-        if data.state:
-            existing_dup.state = data.state
+        existing_dup.latitude = data.latitude
+        existing_dup.longitude = data.longitude
+        for attr in ("tola", "house_number", "street", "panchayat", "post_office", "pin_code", "block", "district", "state"):
+            val = getattr(data, attr)
+            if val is not None:
+                setattr(existing_dup, attr, val)
         if data.is_default:
             existing_dup.is_default = True
         await db.commit()
@@ -102,31 +127,24 @@ async def create_address(
             latitude=data.latitude,
             longitude=data.longitude,
             village=data.village,
+            tola=data.tola,
+            house_number=data.house_number,
+            street=data.street,
+            panchayat=data.panchayat,
+            post_office=data.post_office,
             landmark=data.landmark,
             block=data.block,
             district=data.district,
             state=data.state,
-            is_default=data.is_default
+            pin_code=data.pin_code,
+            is_default=data.is_default,
         )
         db.add(address)
         await db.commit()
         await db.refresh(address)
-    
-    return AddressResponse(
-        id=address.id,
-        user_id=address.user_id,
-        title=address.title,
-        recipient_name=address.recipient_name,
-        phone=address.phone,
-        latitude=address.latitude,
-        longitude=address.longitude,
-        village=address.village,
-        landmark=address.landmark,
-        block=address.block,
-        district=address.district,
-        state=address.state,
-        is_default=address.is_default
-    )
+
+    return _serialize_address(address)
+
 
 @router.put("/{address_id}", response_model=AddressResponse)
 async def update_address(
@@ -154,21 +172,8 @@ async def update_address(
     await db.commit()
     await db.refresh(address)
 
-    return AddressResponse(
-        id=address.id,
-        user_id=address.user_id,
-        title=address.title,
-        recipient_name=address.recipient_name,
-        phone=address.phone,
-        latitude=address.latitude,
-        longitude=address.longitude,
-        village=address.village,
-        landmark=address.landmark,
-        block=address.block,
-        district=address.district,
-        state=address.state,
-        is_default=address.is_default
-    )
+    return _serialize_address(address)
+
 
 @router.patch("/{address_id}/default", response_model=AddressResponse)
 async def set_default_address(
@@ -193,21 +198,7 @@ async def set_default_address(
     await db.commit()
     await db.refresh(target)
 
-    return AddressResponse(
-        id=target.id,
-        user_id=target.user_id,
-        title=target.title,
-        recipient_name=target.recipient_name,
-        phone=target.phone,
-        latitude=target.latitude,
-        longitude=target.longitude,
-        village=target.village,
-        landmark=target.landmark,
-        block=target.block,
-        district=target.district,
-        state=target.state,
-        is_default=target.is_default
-    )
+    return _serialize_address(target)
 
 @router.delete("/{address_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_address(

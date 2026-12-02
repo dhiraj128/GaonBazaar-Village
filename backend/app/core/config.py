@@ -275,6 +275,27 @@ class Settings(BaseSettings):
             return "test"
         return "unconfigured"
     
+    # Maps / Geocoding Configuration (Managed via environment variable; never hardcode keys)
+    GOOGLE_MAPS_API_KEY: Optional[str] = None
+
+    @property
+    def RESOLVED_GOOGLE_MAPS_API_KEY(self) -> str:
+        import os
+        candidates = [
+            os.getenv("GOOGLE_MAPS_API_KEY"),
+            os.getenv("MAPS_API_KEY"),
+            self.GOOGLE_MAPS_API_KEY,
+        ]
+        blocked_placeholders = {
+            "AIzaSyGaonBazaarVillageMapsKeyMinapurMuzaffarpur",
+            "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc",
+        }
+        for val in candidates:
+            cleaned = (val or "").strip()
+            if cleaned and cleaned not in blocked_placeholders:
+                return cleaned
+        return ""
+
     # Pilot Geography: Minapur Block, Muzaffarpur, Bihar
     PILOT_BLOCK: str = "Minapur"
     PILOT_DISTRICT: str = "Muzaffarpur"

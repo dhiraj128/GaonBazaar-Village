@@ -649,21 +649,52 @@ async def ai_support_chat(
                 ai_provider="gemini",
             )
 
-    # 1. Payment failures & retry guidance
-    if any(k in q for k in ["payment", "paid", "upi", "failed", "debited", "भुगतान", "पेमेंट", "फेल", "पैसा कट"]):
+    # 1. Payment failures, deducted amount reconciliation & retry guidance
+    if any(k in q for k in ["payment", "paid", "upi", "failed", "debited", "deducted", "kat gaya", "भुगतान", "पेमेंट", "फेल", "पैसा कट"]):
+        from app.api.v1.payments import is_razorpay_configured
+        import httpx
+
+        reconciliation_note_en = ""
+        reconciliation_note_hi = ""
+        if (
+            latest_order
+            and getattr(latest_order, "payment_order_id", None)
+            and latest_order.payment_status in ("PENDING", "FAILED")
+            and is_razorpay_configured()
+        ):
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    rzp_resp = await client.get(
+                        f"https://api.razorpay.com/v1/orders/{latest_order.payment_order_id}/payments",
+                        auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                    )
+                if rzp_resp.status_code == 200:
+                    rzp_items = rzp_resp.json().get("items") or []
+                    captured = next((p for p in rzp_items if p.get("status") == "captured"), None)
+                    if captured:
+                        pid = captured.get("id")
+                        reconciliation_note_en = f" Live gateway check found captured payment {pid}; please create a ticket or retry sync from My Orders."
+                        reconciliation_note_hi = f" गेटवे जांच में कैप्चर भुगतान {pid} मिला है; कृपया 'मेरे ऑर्डर' रीफ्रेश करें या टिकट दर्ज करें।"
+                    elif rzp_items:
+                        st = rzp_items[-1].get("status")
+                        reconciliation_note_en = f" Gateway check shows latest attempt status '{st}' (not captured)."
+                        reconciliation_note_hi = f" गेटवे जांच में अंतिम प्रयास स्थिति '{st}' दिखी (कैप्चर नहीं)।"
+            except Exception:
+                pass
+
         if latest_order:
             oid_short = (latest_order.order_id or latest_order.id)[-6:]
             if latest_order.payment_status in ("FAILED", "PENDING") and latest_order.payment_method != "COD":
                 reply = (
-                    f"आपके ऑर्डर #{oid_short} (₹{latest_order.total_amount:.2f}) का ऑनलाइन भुगतान अभी {latest_order.payment_status} है। आप 'मेरे ऑर्डर' से सुरक्षित भुगतान पुनः प्रयास कर सकते हैं या नया ऑर्डर COD पर कर सकते हैं।"
+                    f"आपके ऑर्डर #{oid_short} (₹{latest_order.total_amount:.2f}) का ऑनलाइन भुगतान अभी {latest_order.payment_status} है।{reconciliation_note_hi} आप 'मेरे ऑर्डर' से सुरक्षित भुगतान पुनः प्रयास कर सकते हैं या नया ऑर्डर COD पर कर सकते हैं।"
                     if is_hi else
-                    f"Payment for order #{oid_short} (Rs {latest_order.total_amount:.2f}) is currently {latest_order.payment_status}. You can safely retry online payment from My Orders or place a COD order."
+                    f"Payment for order #{oid_short} (Rs {latest_order.total_amount:.2f}) is currently {latest_order.payment_status}.{reconciliation_note_en} You can safely retry online payment from My Orders or place a COD order."
                 )
             else:
                 reply = (
-                    f"ऑर्डर #{oid_short} का भुगतान ({latest_order.payment_method}) स्थिति '{latest_order.payment_status}' पर है। यदि बैंक से राशि कटने के बाद ऑर्डर विफल दिखा तो 3-5 कार्यदिवसों में बैंक द्वारा स्वतः वापसी होती है, या टिकट दर्ज करें।"
+                    f"ऑर्डर #{oid_short} का भुगतान ({latest_order.payment_method}) स्थिति '{latest_order.payment_status}' पर है।{reconciliation_note_hi} यदि बैंक से राशि कटने के बाद ऑर्डर विफल दिखा तो 3-5 कार्यदिवसों में बैंक द्वारा स्वतः वापसी होती है, या टिकट दर्ज करें।"
                     if is_hi else
-                    f"Order #{oid_short} ({latest_order.payment_method}) payment status is {latest_order.payment_status}. If money was debited for an unconfirmed attempt, banks normally auto-refund in 3-5 business days, or create a support ticket."
+                    f"Order #{oid_short} ({latest_order.payment_method}) payment status is {latest_order.payment_status}.{reconciliation_note_en} If money was debited for an unconfirmed attempt, banks normally auto-refund in 3-5 business days, or create a support ticket."
                 )
         else:
             reply = (
@@ -676,6 +707,20 @@ async def ai_support_chat(
             intent="PAYMENT_HELP",
             order_id=latest_order.id if latest_order else None,
             suggested_actions=["मेरे ऑर्डर देखें", "सहायता टिकट बनाएं"] if is_hi else ["My Orders", "Create Ticket"],
+            ai_provider="deterministic",
+        )
+
+    # 1b. Login / OTP / Account help
+    if any(k in q for k in ["otp", "login", "sign in", "account", "लॉगिन", "ओटीपी", "खाता"]):
+        reply = (
+            "लॉगिन के लिए अपना 10-अंकीय मोबाइल नंबर दर्ज करें और 6-अंकीय SMS OTP सत्यापित करें। यदि OTP देर से आए तो 30 सेकंड बाद 'Resend OTP' दबाएं, या संपर्क करें contact@apnagaonbazaar.in।"
+            if is_hi else
+            "Enter your 10-digit mobile number and verify the 6-digit SMS OTP to sign in. If SMS is delayed, wait 30 seconds and tap Resend OTP, or email contact@apnagaonbazaar.in."
+        )
+        return SupportChatResponse(
+            reply=reply,
+            intent="LOGIN_HELP",
+            suggested_actions=["सहायता टिकट बनाएं"] if is_hi else ["Create Ticket"],
             ai_provider="deterministic",
         )
 
@@ -776,19 +821,19 @@ async def ai_support_chat(
             ai_provider="deterministic",
         )
 
-    # 5. Serviceability / 8 km delivery coverage
-    if any(k in q for k in ["address", "area", "deliver", "8 km", "radius", "पता", "डिलीवरी क्षेत्र", "दुकान"]):
+    # 5. Serviceability / delivery coverage
+    if any(k in q for k in ["address", "area", "deliver", "radius", "पता", "डिलीवरी क्षेत्र", "दुकान"]):
         if nearby_online_count is not None:
             reply = (
-                f"आपके सहेजे गए पते के 8.0 किमी दायरे में अभी {nearby_online_count} सक्रिय दुकान(ें) उपलब्ध हैं।"
+                f"आपके चुने गए पते पर अभी {nearby_online_count} सक्रिय दुकान(ें) डिलीवरी के लिए उपलब्ध हैं।"
                 if is_hi else
-                f"There are currently {nearby_online_count} active approved store(s) delivering within 8.0 km of your address."
+                f"There are currently {nearby_online_count} active approved store(s) available for your selected delivery address."
             )
         else:
             reply = (
-                "अपना डिलीवरी पता जोड़ें या चुनें—हम नजदीकी स्वीकृत दुकानों से 8.0 किमी के भीतर डिलीवरी दिखाते हैं।"
+                "कृपया अपना डिलीवरी पता जोड़ें या चुनें ताकि हम आपके पते पर उपलब्ध दुकानें दिखा सकें।"
                 if is_hi else
-                "Please add or select a delivery address so we can show approved online stores within 8.0 km."
+                "Please add or select a delivery address so we can check active stores delivering there."
             )
         return SupportChatResponse(
             reply=reply,

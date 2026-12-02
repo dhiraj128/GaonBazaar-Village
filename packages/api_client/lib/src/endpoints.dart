@@ -32,12 +32,16 @@ class Endpoints {
   static String storeDetails(String id) => '/stores/$id';
   static String storeProducts(String id) => '/stores/$id/products';
   static const String globalCatalog = '/catalog/global';
+  static const String categories = '/categories';
+  static const String vendorProductUploadImage = '/vendor/products/upload-image';
 
   // Addresses
   static const String addresses = '/addresses';
   static String addressDetails(String id) => '/addresses/$id';
   static const String checkServiceability = '/addresses/serviceability/check';
   static const String pilotLocalities = '/addresses/pilot-localities';
+  static const String searchPlaces = '/addresses/search';
+  static const String reverseGeocode = '/addresses/reverse-geocode';
 
   // Cart & Orders
   static const String syncCart = '/cart/sync';
@@ -79,6 +83,8 @@ class Endpoints {
   static const String paymentStatus = '/payments/status';
   static const String merchantConfig = '/payments/merchant-config';
   static const String customerPaymentPreferences = '/payments/customer-preferences';
+  static const String customerSavedCards = '/payments/saved-cards';
+  static String deleteSavedCard(String tokenId) => '/payments/saved-cards/$tokenId';
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
   static const String verifyUpi = '/payments/verify-upi';

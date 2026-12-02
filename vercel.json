@@ -338,6 +338,66 @@
       "destination": "/assets/$1"
     },
     {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/service-worker.js",
+      "destination": "/customer/service-worker.js"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/manifest.json",
+      "destination": "/customer/manifest.json"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/favicon.ico",
+      "destination": "/customer/favicon.ico"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/icons/(.*)",
+      "destination": "/customer/icons/$1"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/",
+      "destination": "/customer/index.html"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/index.html",
+      "destination": "/customer/index.html"
+    },
+    {
       "source": "/customer/(.*)",
       "destination": "/customer/$1"
     },

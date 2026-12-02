@@ -1,5 +1,38 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
+
+
+class CategoryCreate(BaseModel):
+    id: str
+    name_en: str
+    name_hi: str
+    icon_key: str = "category"
+    image_url: Optional[str] = None
+    subcategories: List[str] = Field(default_factory=list)
+    sort_order: int = 100
+    is_active: bool = True
+
+
+class CategoryUpdate(BaseModel):
+    name_en: Optional[str] = None
+    name_hi: Optional[str] = None
+    icon_key: Optional[str] = None
+    image_url: Optional[str] = None
+    subcategories: Optional[List[str]] = None
+    sort_order: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+class CategoryResponse(BaseModel):
+    id: str
+    name_en: str
+    name_hi: str
+    icon_key: str = "category"
+    image_url: Optional[str] = None
+    subcategories: List[str] = Field(default_factory=list)
+    sort_order: int = 100
+    is_active: bool = True
+
 
 class StoreProductResponse(BaseModel):
     id: str
@@ -8,6 +41,10 @@ class StoreProductResponse(BaseModel):
     name_en: str
     name_hi: str
     category: str
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
+    variant: Optional[str] = None
+    sku_barcode: Optional[str] = None
     unit: str
     price: float
     mrp: Optional[float] = None
@@ -17,6 +54,11 @@ class StoreProductResponse(BaseModel):
     image_url: str
     in_stock: bool
     stock_quantity: int
+    approval_status: str = "APPROVED"
+    image_status: str = "VERIFIED"
+    image_source: Optional[str] = None
+    is_master_linked: bool = False
+    admin_review_notes: Optional[str] = None
 
 class StoreResponse(BaseModel):
     id: str
@@ -43,16 +85,31 @@ class GlobalCatalogResponse(BaseModel):
     name_en: str
     name_hi: str
     category: str
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
+    variant: Optional[str] = None
+    permitted_variants: List[str] = Field(default_factory=list)
+    sku_barcode: Optional[str] = None
     default_unit: str
     suggested_mrp: float
     image_url: str
     tags: Optional[str]
+    aliases: Optional[str] = None
+    image_verified: bool = True
+    image_source: Optional[str] = None
+    is_active: bool = True
 
 class AddProductToStoreRequest(BaseModel):
     global_product_id: Optional[str] = None
     custom_name_en: Optional[str] = None
     custom_name_hi: Optional[str] = None
+    name_en: Optional[str] = None
+    name_hi: Optional[str] = None
     category: str
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
+    variant: Optional[str] = None
+    sku_barcode: Optional[str] = None
     unit: str
     price: Optional[float] = None
     vendor_price: Optional[float] = None
@@ -60,6 +117,30 @@ class AddProductToStoreRequest(BaseModel):
     image_url: Optional[str] = None
     stock_quantity: int = 50
     in_stock: bool = True
+    is_new_product: Optional[bool] = None
+    submit_for_review: Optional[bool] = None
+
+
+class VendorProductReviewRequest(BaseModel):
+    status: str  # APPROVED or REJECTED
+    notes: Optional[str] = None
+    image_url: Optional[str] = None
+    image_verified: Optional[bool] = None
+    promote_to_catalog: bool = False
+    name_en: Optional[str] = None
+    name_hi: Optional[str] = None
+    category: Optional[str] = None
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
+    variant: Optional[str] = None
+    sku_barcode: Optional[str] = None
+    default_unit: Optional[str] = None
+    suggested_mrp: Optional[float] = None
+
+
+class VendorImageUploadJsonRequest(BaseModel):
+    filename: str = "product.jpg"
+    content_base64: str
 
 class StoreRegistrationRequest(BaseModel):
     shop_name: str

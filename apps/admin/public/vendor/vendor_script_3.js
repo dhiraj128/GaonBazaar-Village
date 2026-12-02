@@ -1493,7 +1493,8 @@ if (typeof window !== 'undefined') window.safeCreateIcons = safeCreateIcons;
       // Non-blocking parallel background dispatch
       (async () => {
         try {
-          const apiBase = (window.APP_CONFIG && window.APP_CONFIG.BACKEND_URL) || '';
+          const rawBase = (window.APP_CONFIG && (window.APP_CONFIG.BACKEND_URL || window.APP_CONFIG.API_BASE_URL)) || '';
+          const apiBase = rawBase.replace(/\/api\/v1\/?$/, '');
           let res = await fetch(`${apiBase}/api/v1/auth/otp/send`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },

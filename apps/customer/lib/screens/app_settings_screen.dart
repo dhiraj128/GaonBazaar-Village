@@ -183,7 +183,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                   _buildPermissionRow(
                     icon: Icons.location_on_outlined,
                     title: loc.isHindi ? 'लोकेशन (जीपीएस) अनुमति' : 'Location (GPS) Permission',
-                    subtitle: loc.isHindi ? '8.0 किमी डिलीवरी दायरा जांच के लिए' : 'For 8.0 km delivery geofence validation',
+                    subtitle: loc.isHindi ? 'नज़दीकी दुकान और डिलीवरी पता जांचने के लिए' : 'For local store matching & delivery accuracy',
                   ),
                 ],
               ),

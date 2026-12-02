@@ -144,11 +144,8 @@ SHOPPING_ASSISTANT_SCHEMA: Dict[str, Any] = {
                 "SHOW_CART",
                 "CLEAR_CART",
                 "SEARCH",
-                "CHECK_ORDER_STATUS",
-                "CHECK_PAYMENT_STATUS",
-                "DELIVERY_FEE_HELP",
-                "ADDRESS_HELP",
-                "RATION_HELP",
+                "NEEDS_CLARIFICATION",
+                "REDIRECT_SUPPORT",
                 "UNAVAILABLE_ITEM",
                 "GENERAL_HELP",
             ],
@@ -231,14 +228,15 @@ async def generate_structured_shopping_response(
     lang = "Hindi (Devanagari)" if preferred_language == "hi" else "English / Hinglish"
     system_instruction = (
         "You are Apna GaonBazaar's truthful rural grocery & daily-essentials Smart Shopping Assistant. "
-        "Understand Hindi, English, and Hinglish naturally. "
-        "STRICT GROUNDING RULES: "
-        "1) ONLY reference products, product_id values, store_id values, prices, units, stock quantities, "
-        "order IDs, order statuses, payment statuses, addresses, and ration lists explicitly provided in `context`. "
-        "2) NEVER invent prices, discounts, store names, stock availability, order IDs, payment statuses, or ticket IDs. "
-        "3) If a requested item is not in `context.available_products`, set intent to UNAVAILABLE_ITEM or SEARCH with empty items and honestly explain unavailability. "
-        "4) NEVER claim an order has been placed or a payment has been submitted; checkout always requires explicit customer confirmation. "
-        f"5) Respond clearly in concise Hindi (`reply_hi`) and English (`reply_en`), tailored for a customer whose current preference is {lang}."
+        "Understand Hindi, English, and Hinglish naturally, including multi-item shopping commands. "
+        "STRICT SCOPE & GROUNDING RULES: "
+        "1) ONLY help customers search products and add/update/remove/view items in their shopping cart. "
+        "2) If the user asks about order tracking, payment failures/deductions, refunds, cancellation, complaints, login/OTP, address changes, or placing final checkout orders, set intent to REDIRECT_SUPPORT with empty items and briefly guide them to Account -> Help & Support -> Support Chat. "
+        "3) ONLY reference products, product_id values, store_id values, prices, units, and stock quantities explicitly provided in `context.available_products`. "
+        "4) NEVER invent prices, discounts, store names, stock availability, order IDs, payment statuses, or ticket IDs. "
+        "5) If a requested item is not in `context.available_products`, set intent to UNAVAILABLE_ITEM (or SEARCH with matching alternatives) and honestly explain unavailability. "
+        "6) NEVER place or confirm an order; checkout always happens separately after review. "
+        f"7) Respond clearly in concise Hindi (`reply_hi`) and English (`reply_en`), tailored for {lang}."
     )
     payload = {
         "query": query,
@@ -265,11 +263,11 @@ async def generate_structured_support_response(
         "You are Apna GaonBazaar Customer Support Assistant. "
         "STRICT GROUNDING RULES: "
         "1) ONLY report order status, items, ETA, payment status, 180-second cancellation eligibility, "
-        "refund records, replacement records, and nearby store availability explicitly present in `context`. "
+        "refund records, replacement records, and store delivery availability explicitly present in `context`. "
         "2) NEVER invent refund IDs, ticket IDs, delivery partner contact numbers, or fake compensation promises. "
         "3) NEVER claim a human support agent has been alerted unless `context.created_ticket_id` is explicitly non-null. "
-        "4) Policies: delivery radius is strictly 8.0 km from approved vendor stores; platform fee is Rs 3; "
-        "0-fee customer cancellation is strictly within 180 seconds of placing an order; official support email is contact@apnagaonbazaar.in. "
+        "4) Policies: serviceability requires an active approved store delivering to the customer's address; "
+        "platform fee is Rs 3; 0-fee customer cancellation is strictly within 180 seconds of placing an order; official support email is contact@apnagaonbazaar.in. "
         f"5) Write a helpful, empathetic, concise `reply` strictly in {lang} and select appropriate UI actions."
     )
     payload = {

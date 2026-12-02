@@ -145,6 +145,9 @@ async def create_order(
         prod = p_res.scalars().first()
         if not prod:
             raise HTTPException(status_code=400, detail=f"Product {itm.product_id} unavailable in selected store")
+        prod_approval = getattr(prod, "approval_status", "APPROVED") or "APPROVED"
+        if prod_approval == "REJECTED" or (prod_approval == "PENDING_APPROVAL" and getattr(prod, "image_source", None) == "proposal"):
+            raise HTTPException(status_code=400, detail=f"Product '{prod.custom_name_en or prod.id}' is pending admin approval and cannot be ordered yet")
         if not prod.in_stock:
             raise HTTPException(status_code=400, detail=f"Product '{prod.custom_name_en or prod.id}' is currently out of stock")
         if prod.stock_quantity is not None and prod.stock_quantity < itm.quantity:

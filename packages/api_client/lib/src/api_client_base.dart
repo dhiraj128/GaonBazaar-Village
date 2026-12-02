@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_models/shared_models.dart';
 import 'endpoints.dart';
@@ -374,15 +375,71 @@ class GBApiClient {
     }
   }
 
-  Future<ApiResponse<List<Map<String, dynamic>>>> getGlobalCatalog() async {
+  Future<ApiResponse<List<GBCategory>>> getCategories() async {
     try {
       final response = await http
-          .get(Uri.parse('$baseUrl${Endpoints.globalCatalog}'), headers: _headers())
+          .get(Uri.parse('$baseUrl${Endpoints.categories}'), headers: _headers())
+          .timeout(const Duration(seconds: 25));
+
+      if (response.statusCode == 200) {
+        final list = (jsonDecode(response.body) as List)
+            .map((item) => GBCategory.fromJson(item as Map<String, dynamic>))
+            .toList();
+        return ApiResponse(isSuccess: true, data: list, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<List<Map<String, dynamic>>>> getGlobalCatalog({
+    String? query,
+    String? category,
+  }) async {
+    try {
+      final params = <String, String>{};
+      if (query != null && query.trim().isNotEmpty) {
+        params['query'] = query.trim();
+      }
+      if (category != null && category.trim().isNotEmpty && category != 'All') {
+        params['category'] = category.trim();
+      }
+      final uri = Uri.parse('$baseUrl${Endpoints.globalCatalog}')
+          .replace(queryParameters: params.isEmpty ? null : params);
+      final response = await http
+          .get(uri, headers: _headers())
           .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
         return ApiResponse(isSuccess: true, data: list, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> uploadVendorProductImage(
+    Uint8List bytes,
+    String filename,
+  ) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.vendorProductUploadImage}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'filename': filename,
+              'content_base64': base64Encode(bytes),
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
       }
       return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
     } catch (e) {
@@ -526,7 +583,25 @@ class GBApiClient {
     }
   }
 
-    Future<ApiResponse<List<Map<String, dynamic>>>> getPilotLocalities() async {
+  Future<ApiResponse<GBAddress>> updateAddress(GBAddress address) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl${Endpoints.addressDetails(address.id)}'),
+        headers: _headers(),
+        body: jsonEncode(address.toJson()),
+      ).timeout(const Duration(seconds: 25));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: GBAddress.fromJson(data), statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<List<Map<String, dynamic>>>> getPilotLocalities() async {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${Endpoints.pilotLocalities}'), headers: _headers())
@@ -536,6 +611,49 @@ class GBApiClient {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         final list = (data['localities'] as List? ?? []).cast<Map<String, dynamic>>();
         return ApiResponse(isSuccess: true, data: list, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<List<Map<String, dynamic>>>> searchAddressPlaces(
+    String query, {
+    double? lat,
+    double? lng,
+  }) async {
+    try {
+      final params = <String, String>{'q': query};
+      if (lat != null && lng != null) {
+        params['lat'] = lat.toString();
+        params['lng'] = lng.toString();
+      }
+      final uri = Uri.parse('$baseUrl${Endpoints.searchPlaces}').replace(queryParameters: params);
+      final response = await http.get(uri, headers: _headers()).timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final list = (data['results'] as List? ?? []).cast<Map<String, dynamic>>();
+        return ApiResponse(isSuccess: true, data: list, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> reverseGeocodeCoordinates(
+    double lat,
+    double lng,
+  ) async {
+    try {
+      final uri = Uri.parse('$baseUrl${Endpoints.reverseGeocode}').replace(
+        queryParameters: {'lat': lat.toString(), 'lng': lng.toString()},
+      );
+      final response = await http.get(uri, headers: _headers()).timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
       }
       return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
     } catch (e) {
@@ -1340,7 +1458,35 @@ class GBApiClient {
   }
 
   Future<ApiResponse<List<GBProduct>>> getVendorProducts([String? storeId]) async {
-    return getStoreProducts(storeId ?? '');
+    if (storeId == null || storeId.trim().isEmpty) {
+      try {
+        final response = await http
+            .get(Uri.parse('$baseUrl${Endpoints.vendorProducts}'), headers: _headers())
+            .timeout(const Duration(seconds: 25));
+
+        if (response.statusCode == 200) {
+          final list = (jsonDecode(response.body) as List)
+              .map((item) => GBProduct.fromJson(item as Map<String, dynamic>))
+              .toList();
+          return ApiResponse(isSuccess: true, data: list, statusCode: response.statusCode);
+        }
+        return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+      } catch (e) {
+        return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+      }
+    }
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.vendorProducts}'), headers: _headers())
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200) {
+        final list = (jsonDecode(response.body) as List)
+            .map((item) => GBProduct.fromJson(item as Map<String, dynamic>))
+            .toList();
+        return ApiResponse(isSuccess: true, data: list, statusCode: response.statusCode);
+      }
+    } catch (_) {}
+    return getStoreProducts(storeId);
   }
 
   Future<ApiResponse<Map<String, dynamic>>> updateOrderStatus(String orderId, String status) async {
@@ -1731,6 +1877,7 @@ class GBApiClient {
   Future<ApiResponse<Map<String, dynamic>>> updateCustomerPaymentPreferences({
     String? preferredPaymentMethod,
     String? savedUpiId,
+    List<Map<String, dynamic>>? savedUpiIds,
   }) async {
     try {
       final payload = <String, dynamic>{};
@@ -1740,12 +1887,51 @@ class GBApiClient {
       if (savedUpiId != null) {
         payload['saved_upi_id'] = savedUpiId;
       }
+      if (savedUpiIds != null) {
+        payload['saved_upi_ids'] = savedUpiIds;
+      }
       final response = await http
           .put(
             Uri.parse('$baseUrl${Endpoints.customerPaymentPreferences}'),
             headers: _headers(),
             body: jsonEncode(payload),
           )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> getSavedCards() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.customerSavedCards}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> deleteSavedCard(String tokenId) async {
+    try {
+      final response = await http
+          .delete(Uri.parse('$baseUrl${Endpoints.deleteSavedCard(tokenId)}'), headers: _headers())
           .timeout(const Duration(seconds: 20));
       if (response.statusCode == 200) {
         return ApiResponse(

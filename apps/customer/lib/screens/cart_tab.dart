@@ -106,19 +106,11 @@ class CartTab extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.network(
-                              p.imageUrl,
-                              width: 54,
-                              height: 54,
-                              fit: BoxFit.cover,
-                              errorBuilder: (ctx, err, stack) => const Icon(
-                                Icons.shopping_basket_outlined,
-                                size: 30,
-                                color: GBColors.primary,
-                              ),
-                            ),
+                          GBProductImage(
+                            imageUrl: p.imageUrl,
+                            width: 54,
+                            height: 54,
+                            borderRadius: 8,
                           ),
                           const SizedBox(width: 12),
                           Expanded(

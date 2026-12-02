@@ -91,3 +91,4 @@ physical_*.png
 scratch/
 
 scripts/harness/
+backend/app/static/uploads/

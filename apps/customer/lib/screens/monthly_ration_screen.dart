@@ -5,7 +5,8 @@ import '../state/app_state.dart';
 
 class MonthlyRationScreen extends StatefulWidget {
   final void Function(int)? onNavigateTab;
-  const MonthlyRationScreen({super.key, this.onNavigateTab});
+  final bool embedded;
+  const MonthlyRationScreen({super.key, this.onNavigateTab, this.embedded = false});
 
   @override
   State<MonthlyRationScreen> createState() => _MonthlyRationScreenState();
@@ -193,6 +194,7 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
   }
 
   Future<void> _addItemDialog(bool isHi) async {
+    final searchCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
     final unitCtrl = TextEditingController(text: '1 kg');
     int qty = 1;
@@ -201,6 +203,7 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
     final catalog = catalogRes.data ?? <Map<String, dynamic>>[];
 
     if (!mounted) {
+      searchCtrl.dispose();
       nameCtrl.dispose();
       unitCtrl.dispose();
       return;
@@ -214,99 +217,134 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isHi ? 'राशन सूची में सामान जोड़ें' : 'Add Item to Monthly Ration',
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 12),
-                if (catalog.isNotEmpty) ...[
+        builder: (ctx, setModalState) {
+          final q = searchCtrl.text.trim().toLowerCase();
+          final matches = q.isEmpty
+              ? catalog.take(15).toList()
+              : catalog.where((c) {
+                  final en = (c['name_en'] ?? '').toString().toLowerCase();
+                  final hi = (c['name_hi'] ?? '').toString().toLowerCase();
+                  final cat = (c['category'] ?? '').toString().toLowerCase();
+                  final kw = (c['keywords'] ?? '').toString().toLowerCase();
+                  return en.contains(q) || hi.contains(q) || cat.contains(q) || kw.contains(q);
+                }).take(20).toList();
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    isHi ? 'त्वरित चुनें' : 'Quick Pick Staples',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.textSecondaryLight),
+                    isHi ? 'राशन सूची में सामान जोड़ें' : 'Add Item to Monthly Ration',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: catalog.take(12).map((c) {
-                      final cnameEn = c['name_en']?.toString() ?? '';
-                      final cnameHi = c['name_hi']?.toString() ?? cnameEn;
-                      final cid = c['id']?.toString();
-                      final selected = selectedCatalogId == cid;
-                      return ChoiceChip(
-                        label: Text(isHi ? cnameHi : cnameEn, style: const TextStyle(fontSize: 12)),
-                        selected: selected,
-                        onSelected: (_) {
-                          setModalState(() {
-                            selectedCatalogId = cid;
-                            nameCtrl.text = cnameEn;
-                            selectedNameHi = cnameHi;
-                            unitCtrl.text = c['default_unit']?.toString() ?? '1 kg';
-                          });
-                        },
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-                ],
-                TextField(
-                  controller: nameCtrl,
-                  decoration: InputDecoration(
-                    labelText: isHi ? 'सामान का नाम' : 'Item Name',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: unitCtrl,
-                        decoration: InputDecoration(
-                          labelText: isHi ? 'इकाई (उदा. 1 kg, 1 L)' : 'Unit (e.g. 1 kg, 1 L)',
-                          border: const OutlineInputBorder(),
-                        ),
+                  const SizedBox(height: 12),
+                  if (catalog.isNotEmpty) ...[
+                    TextField(
+                      controller: searchCtrl,
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search, size: 20),
+                        hintText: isHi ? 'उत्पाद खोजें (जैसे आटा, दूध, तेल, साबुन)...' : 'Search products (e.g. Atta, Milk, Oil, Rice)...',
+                        isDense: true,
+                        border: const OutlineInputBorder(),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: qty > 1 ? () => setModalState(() => qty--) : null,
-                        ),
-                        Text('$qty', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                        IconButton(
-                          icon: const Icon(Icons.add_circle_outline),
-                          onPressed: () => setModalState(() => qty++),
-                        ),
-                      ],
+                    const SizedBox(height: 10),
+                    Text(
+                      isHi
+                          ? (q.isEmpty ? 'लोकप्रिय सामान चुनें' : 'मिलते-जुलते उत्पाद (${matches.length})')
+                          : (q.isEmpty ? 'Suggested Staples' : 'Matching Products (${matches.length})'),
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.textSecondaryLight),
                     ),
+                    const SizedBox(height: 8),
+                    if (matches.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          isHi ? 'कोई मिलान नहीं मिला—नीचे नाम टाइप करके जोड़ सकते हैं।' : 'No catalog match found — you can type custom item details below.',
+                          style: const TextStyle(fontSize: 11.5, color: GBColors.textSecondaryLight),
+                        ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: matches.map((c) {
+                          final cnameEn = c['name_en']?.toString() ?? '';
+                          final cnameHi = c['name_hi']?.toString() ?? cnameEn;
+                          final cid = c['id']?.toString();
+                          final selected = selectedCatalogId == cid;
+                          return ChoiceChip(
+                            label: Text(isHi ? cnameHi : cnameEn, style: const TextStyle(fontSize: 12)),
+                            selected: selected,
+                            onSelected: (_) {
+                              setModalState(() {
+                                selectedCatalogId = cid;
+                                nameCtrl.text = cnameEn;
+                                selectedNameHi = cnameHi;
+                                unitCtrl.text = c['default_unit']?.toString() ?? '1 kg';
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    const SizedBox(height: 14),
                   ],
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
-                    onPressed: () {
-                      if (nameCtrl.text.trim().isNotEmpty) Navigator.pop(ctx, true);
-                    },
-                    child: Text(isHi ? 'सूची में सहेजें' : 'Save to Ration List'),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: InputDecoration(
+                      labelText: isHi ? 'सामान का नाम' : 'Item Name',
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: unitCtrl,
+                          decoration: InputDecoration(
+                            labelText: isHi ? 'इकाई (उदा. 1 kg, 1 L)' : 'Unit (e.g. 1 kg, 1 L)',
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.remove_circle_outline),
+                            onPressed: qty > 1 ? () => setModalState(() => qty--) : null,
+                          ),
+                          Text('$qty', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                          IconButton(
+                            icon: const Icon(Icons.add_circle_outline),
+                            onPressed: () => setModalState(() => qty++),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+                      onPressed: () {
+                        if (nameCtrl.text.trim().isNotEmpty) Navigator.pop(ctx, true);
+                      },
+                      child: Text(isHi ? 'सूची में सहेजें' : 'Save to Ration List'),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
 
@@ -322,6 +360,7 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
       await _saveCurrentItems(items);
     }
 
+    searchCtrl.dispose();
     nameCtrl.dispose();
     unitCtrl.dispose();
   }
@@ -339,8 +378,8 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
         SnackBar(
           content: Text(
             isHi
-                ? 'आपके 8 किमी दायरे की दुकानों में इस सूची का कोई भी सामान अभी उपलब्ध नहीं है।'
-                : 'No items in this list are currently available at stores within 8 km.',
+                ? 'आपके चुने गए पते पर उपलब्ध दुकानों में इस सूची का कोई भी सामान अभी स्टॉक में नहीं है।'
+                : 'No items in this list are currently in stock at stores delivering to your address.',
           ),
           backgroundColor: GBColors.warning,
         ),
@@ -382,7 +421,7 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
         unit: it['unit']?.toString() ?? '1 unit',
         price: price,
         mrp: price,
-        imageUrl: '',
+        imageUrl: it['image_url']?.toString() ?? '',
         inStock: true,
         stockQuantity: 99,
       );
@@ -404,7 +443,9 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
       ),
     );
     if (widget.onNavigateTab != null) {
-      Navigator.of(context).pop();
+      if (!widget.embedded) {
+        Navigator.of(context).pop();
+      }
       widget.onNavigateTab!(2);
     }
   }
@@ -420,21 +461,23 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
     final storeName = _validationResult?['store_name']?.toString();
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(isHi ? 'मासिक राशन सूची' : 'Monthly Ration List'),
-        actions: [
-          IconButton(
-            tooltip: isHi ? 'नई सूची' : 'New List',
-            icon: const Icon(Icons.playlist_add),
-            onPressed: _saving ? null : () => _createNewListDialog(isHi),
-          ),
-          IconButton(
-            tooltip: isHi ? 'उपलब्धता जांचें' : 'Check Availability',
-            icon: const Icon(Icons.refresh),
-            onPressed: _validating ? null : _validateAgainstNearbyStores,
-          ),
-        ],
-      ),
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              title: Text(isHi ? 'मासिक राशन सूची' : 'Monthly Ration List'),
+              actions: [
+                IconButton(
+                  tooltip: isHi ? 'नई सूची' : 'New List',
+                  icon: const Icon(Icons.playlist_add),
+                  onPressed: _saving ? null : () => _createNewListDialog(isHi),
+                ),
+                IconButton(
+                  tooltip: isHi ? 'उपलब्धता जांचें' : 'Check Availability',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _validating ? null : _validateAgainstNearbyStores,
+                ),
+              ],
+            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
@@ -453,6 +496,30 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
                 )
               : Column(
                   children: [
+                    if (widget.embedded)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                isHi ? 'सहेजी गई मासिक राशन सूचियाँ' : 'Saved Monthly Ration Lists',
+                                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _saving ? null : () => _createNewListDialog(isHi),
+                              icon: const Icon(Icons.playlist_add, size: 18),
+                              label: Text(isHi ? 'नई सूची' : 'New List', style: const TextStyle(fontSize: 12)),
+                            ),
+                            IconButton(
+                              tooltip: isHi ? 'उपलब्धता जांचें' : 'Check Availability',
+                              icon: const Icon(Icons.refresh, size: 20),
+                              onPressed: _validating ? null : _validateAgainstNearbyStores,
+                            ),
+                          ],
+                        ),
+                      ),
                     if (_lists.isNotEmpty)
                       Container(
                         padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
@@ -505,11 +572,11 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
                                   Text(
                                     storeName != null
                                         ? (isHi
-                                            ? 'सक्रिय दुकान (8 किमी): $storeName'
+                                            ? 'सक्रिय दुकान: $storeName'
                                             : 'Checked against nearby store: $storeName')
                                         : (isHi
-                                            ? '8 किमी के दायरे में कोई सक्रिय दुकान नहीं मिली'
-                                            : 'No active store delivering within 8 km'),
+                                            ? 'आपके चुने गए पते पर अभी कोई सक्रिय दुकान उपलब्ध नहीं मिली'
+                                            : 'No active store currently delivering here'),
                                     style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                                   ),
                                   const SizedBox(height: 2),

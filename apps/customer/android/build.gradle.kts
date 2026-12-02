@@ -3,6 +3,16 @@ allprojects {
         google()
         mavenCentral()
     }
+    configurations.all {
+        resolutionStrategy.dependencySubstitution {
+            // AGP 9 rejects duplicate manifest namespaces; `com.razorpay:customui`
+            // is an empty wrapper with `package="com.razorpay"` colliding with
+            // `com.razorpay:core`. Substituting `customui-core` provides the full
+            // Custom UI SDK under `com.razorpay.customui.lib`.
+            substitute(module("com.razorpay:customui"))
+                .using(module("com.razorpay:customui-core:3.10.21"))
+        }
+    }
 }
 
 val newBuildDir: Directory =
@@ -16,6 +26,13 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 subprojects {
+    afterEvaluate {
+        if (project.name == "razorpay_flutter_customui") {
+            project.extensions.findByType(com.android.build.gradle.LibraryExtension::class.java)?.apply {
+                compileSdk = 36
+            }
+        }
+    }
     project.evaluationDependsOn(":app")
 }
 

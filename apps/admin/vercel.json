@@ -21,7 +21,7 @@
         },
         {
           "key": "Permissions-Policy",
-          "value": "camera=*, microphone=(), geolocation=(self), payment=(self \"https://checkout.razorpay.com\")"
+          "value": "camera=*, microphone=(self), geolocation=(self), payment=(self \"https://checkout.razorpay.com\")"
         },
         {
           "key": "Content-Security-Policy",
@@ -318,6 +318,74 @@
     {
       "source": "/css/(.*)",
       "destination": "/css/$1"
+    },
+    {
+      "source": "/js/(.*)",
+      "destination": "/js/$1"
+    },
+    {
+      "source": "/assets/(.*)",
+      "destination": "/assets/$1"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/service-worker.js",
+      "destination": "/customer/service-worker.js"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/manifest.json",
+      "destination": "/customer/manifest.json"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/favicon.ico",
+      "destination": "/customer/favicon.ico"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/icons/(.*)",
+      "destination": "/customer/icons/$1"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/",
+      "destination": "/customer/index.html"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/index.html",
+      "destination": "/customer/index.html"
     },
     {
       "source": "/customer/(.*)",

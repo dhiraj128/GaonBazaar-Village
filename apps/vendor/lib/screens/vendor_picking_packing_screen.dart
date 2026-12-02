@@ -187,17 +187,11 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         // Thumbnail Image
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: item.imageUrl != null && item.imageUrl!.startsWith('http')
-                              ? Image.network(
-                                  item.imageUrl!,
-                                  width: 56,
-                                  height: 56,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
-                                )
-                              : _buildFallbackThumbnail(),
+                        GBProductImage(
+                          imageUrl: item.imageUrl,
+                          width: 56,
+                          height: 56,
+                          borderRadius: 8,
                         ),
                         const SizedBox(width: 12),
                         // Title & Details
@@ -398,15 +392,6 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildFallbackThumbnail() {
-    return Container(
-      width: 56,
-      height: 56,
-      color: Colors.grey.withValues(alpha: 0.15),
-      child: const Icon(Icons.shopping_bag_outlined, color: Colors.grey, size: 28),
     );
   }
 

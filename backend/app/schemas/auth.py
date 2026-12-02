@@ -1,6 +1,6 @@
 import re
 from pydantic import BaseModel, Field, field_validator
-from typing import Optional, Any
+from typing import Optional, Any, List, Dict
 
 class SendOTPRequest(BaseModel):
     phone: str = Field(..., min_length=10, max_length=10, description="10-digit Indian mobile number", pattern=r"^[6-9]\d{9}$")
@@ -50,6 +50,14 @@ class VerifyOTPRequest(BaseModel):
             return digits
         return str(v)
 
+class SavedUpiEntry(BaseModel):
+    id: str
+    masked_vpa: str
+    label: Optional[str] = None
+    verified: bool = False
+    is_default: bool = False
+
+
 class UserInfo(BaseModel):
     id: str
     phone: str
@@ -62,6 +70,7 @@ class UserInfo(BaseModel):
     primary_panchayat: Optional[str] = None
     preferred_payment_method: Optional[str] = None
     saved_upi_id: Optional[str] = None
+    saved_upi_ids: List[Dict[str, Any]] = Field(default_factory=list)
     is_active: bool
 
 class UpdateProfileRequest(BaseModel):

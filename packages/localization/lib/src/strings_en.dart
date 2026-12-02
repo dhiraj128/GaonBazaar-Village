@@ -47,7 +47,7 @@ const Map<String, String> stringsEn = {
   'out_of_stock': 'Out of Stock',
   'store_delivery_time': '15-25 mins',
   'verified_store': 'Verified Store',
-  'no_stores_found': 'No active stores found within 8.0 km radius',
+  'no_stores_found': 'No stores delivering to this address right now',
   'no_products_found': 'No products matching your search',
   
   // Categories
@@ -59,7 +59,7 @@ const Map<String, String> stringsEn = {
   'cat_general': 'General Store',
   
   // Voice & AI Shopping Assistant
-  'ai_assistant_title': 'GaonBazaar AI Assistant',
+  'ai_assistant_title': 'Smart Shopping Assistant',
   'ai_subtitle': 'Order by voice in Hindi, English, or Hinglish',
   'ai_welcome_msg': 'Hello! I am your GaonBazaar Voice Assistant. You can speak in Hindi, English, or Hinglish to add grocery items to your cart, check prices, or view your cart.',
   'ai_listening': 'Listening... Speak now',
@@ -95,7 +95,7 @@ const Map<String, String> stringsEn = {
   'pay_online_desc': 'Pay securely with PhonePe, Google Pay, Paytm, or Cards',
   'place_order': 'Place Order',
   'order_success': 'Order Placed Successfully!',
-  'order_failed': 'Order placement failed. Please verify delivery location within 8.0 km.',
+  'order_failed': 'Delivery unavailable at this address. Please choose another store or delivery location.',
   
   // Order Tracking & Lifecycle
   'order_tracking': 'Live Order Tracking',
@@ -128,10 +128,12 @@ const Map<String, String> stringsEn = {
   // Account Tab
   'menu_profile': 'My Profile',
   'menu_addresses': 'My Addresses',
-  'menu_payments': 'Payment Settings',
+  'menu_payments': 'Saved Payment Methods',
+  'menu_orders': 'My Orders',
   'menu_app_settings': 'App Settings',
-  'menu_help': 'Help & Support Hub',
-  'menu_policies': 'Policies & Legal',
+  'menu_help': 'Help & Support',
+  'menu_policies': 'Policies & Terms',
+  'menu_privacy': 'Privacy & Security',
   'menu_logout': 'Logout',
   'logout_confirm': 'Are you sure you want to log out of your account?',
   'cancel': 'Cancel',
@@ -176,11 +178,11 @@ const Map<String, String> stringsEn = {
   'set_default_address': 'Set as Default Address',
   'delete_address': 'Delete Address',
   'address_saved_success': 'Address saved successfully',
-  'distance_check_pass': 'Within service area (8.0 km radius)',
-  'distance_check_fail': 'Outside service area: Store is more than 8.0 km away',
+  'distance_check_pass': 'Delivery available at this address',
+  'distance_check_fail': 'Delivery unavailable at this address. Please choose another store or delivery location.',
   
   // Payment Settings Screen
-  'payments_title': 'Payment Settings',
+  'payments_title': 'Saved Payment Methods',
   'cod_status': 'Cash on Delivery (COD)',
   'cod_desc': 'Active: Pay cash or UPI directly to delivery partner',
   'online_status': 'Online Payment (UPI, Cards, NetBanking)',

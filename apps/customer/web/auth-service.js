@@ -72,7 +72,8 @@ export async function sendCustomerOTP(isResend = false) {
   // Non-blocking parallel background dispatch
   (async () => {
     try {
-      const apiBase = (window.APP_CONFIG && window.APP_CONFIG.BACKEND_URL) || '';
+      const rawBase = (window.APP_CONFIG && (window.APP_CONFIG.BACKEND_URL || window.APP_CONFIG.API_BASE_URL)) || '';
+      const apiBase = rawBase.replace(/\/api\/v1\/?$/, '');
       let res = await fetch(`${apiBase}/api/v1/auth/otp/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -211,8 +212,13 @@ export async function verifyCustomerOTP() {
 
     // Direct routing to Main Dashboard
     console.log("Customer authenticated successfully! Navigating directly to Main Dashboard...");
+    document.body.classList.add('customer-authenticated');
     document.getElementById('page-login')?.classList.add('hidden');
-    document.getElementById('page-language')?.classList.add('hidden');
+    const pageLang = document.getElementById('page-language');
+    if (pageLang) {
+      pageLang.classList.remove('initial-active');
+      pageLang.classList.add('hidden');
+    }
     document.getElementById('page-kyc')?.classList.add('hidden');
     document.getElementById('dashboard-container')?.classList.remove('hidden');
 
@@ -341,6 +347,9 @@ export async function syncUserWithSupabase(uid, phoneNumber, name) {
 export function openKycStep(dbUser) {
   // STRICT GUARD: Customer app NEVER renders KYC, routes straight to Main Dashboard
   console.warn("KYC blocked for Customer app: routing directly to Main Dashboard.");
+  document.body.classList.add('customer-authenticated');
+  document.getElementById('page-language')?.classList.remove('initial-active');
+  document.getElementById('page-language')?.classList.add('hidden');
   document.getElementById('page-login')?.classList.add('hidden');
   document.getElementById('page-kyc')?.classList.add('hidden');
   document.getElementById('dashboard-container')?.classList.remove('hidden');
@@ -873,7 +882,8 @@ export async function resendCustomerOTP() {
 
   // 5. Fire background request to 2Factor.in
   try {
-    const apiBase = (window.APP_CONFIG && window.APP_CONFIG.BACKEND_URL) || '';
+    const rawBase = (window.APP_CONFIG && (window.APP_CONFIG.BACKEND_URL || window.APP_CONFIG.API_BASE_URL)) || '';
+    const apiBase = rawBase.replace(/\/api\/v1\/?$/, '');
     let res = await fetch(`${apiBase}/api/v1/auth/otp/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

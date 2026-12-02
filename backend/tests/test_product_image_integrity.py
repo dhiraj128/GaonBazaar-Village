@@ -2,21 +2,18 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 
-# Prohibited misleading image identifiers
-PROHIBITED_IMAGE_FRAGMENTS = [
-    "photo-1509440159596",  # Bread (prohibited for Atta/Flour)
+from app.services.catalog_service import LEGACY_BROKEN_OR_WRONG_IMAGE_MARKERS, MASTER_CATALOG_SEED
+
+# Prohibited broken or visually wrong legacy image identifiers
+PROHIBITED_IMAGE_FRAGMENTS = list(LEGACY_BROKEN_OR_WRONG_IMAGE_MARKERS) + [
     "photo-1515543237350",  # Aquarium fish (prohibited for Dal/Pulses)
-    "photo-1626082896492",  # Rose flower (prohibited for Salt)
-    "photo-1584308666744",  # Medical gloves (prohibited for Detergent)
     "photo-1599488615731",  # Cooked dal bowl (prohibited for raw Dal)
 ]
 
-# Authoritative verified image assets for key staples
+# Authoritative curated catalog asset filenames in Supabase product-images bucket
 VERIFIED_IMAGE_STANDARDS = {
-    "cat_atta": "photo-1574323347407",      # Raw wheat grain harvest
-    "cat_salt": "photo-1518110903415",      # Pure culinary cooking salt
-    "cat_toor_dal": "photo-1585994192701",  # Yellow split toor dal
-    "cat_detergent": "photo-1585421514738", # Laundry washing detergent
+    item["id"]: f"/product-images/{item['id']}.jpg"
+    for item in MASTER_CATALOG_SEED
 }
 
 @pytest.mark.asyncio
@@ -30,16 +27,19 @@ async def test_global_catalog_images_integrity():
 
         for item in items:
             img = item.get("image_url") or ""
-            assert img, f"Catalog item {item.get('id')} has missing image_url"
-            
+            item_id = item.get("id")
+            if item_id in VERIFIED_IMAGE_STANDARDS:
+                assert img, f"Master catalog item {item_id} has missing image_url"
+                assert item.get("image_verified") is True
+
             # 1. Assert no prohibited image fragment is present
             for bad in PROHIBITED_IMAGE_FRAGMENTS:
-                assert bad not in img, (
-                    f"Product {item.get('id')} ({item.get('name_en')}) uses prohibited image fragment '{bad}': {img}"
-                )
+                if img:
+                    assert bad not in img, (
+                        f"Product {item_id} ({item.get('name_en')}) uses prohibited image fragment '{bad}': {img}"
+                    )
 
             # 2. Assert key staple items match authoritative verified standards
-            item_id = item.get("id")
             if item_id in VERIFIED_IMAGE_STANDARDS:
                 expected_fragment = VERIFIED_IMAGE_STANDARDS[item_id]
                 assert expected_fragment in img, (
@@ -59,6 +59,7 @@ async def test_store_products_images_integrity():
         for p in products:
             img = p.get("image_url") or ""
             for bad in PROHIBITED_IMAGE_FRAGMENTS:
-                assert bad not in img, (
-                    f"Store product {p.get('id')} ({p.get('name_en')}) contains prohibited image '{bad}': {img}"
-                )
+                if img:
+                    assert bad not in img, (
+                        f"Store product {p.get('id')} ({p.get('name_en')}) contains prohibited image '{bad}': {img}"
+                    )

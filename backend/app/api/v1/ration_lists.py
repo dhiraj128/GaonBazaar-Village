@@ -1,6 +1,7 @@
 from typing import List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query
+from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -425,7 +426,12 @@ async def validate_ration_list_for_cart(
     store_products = {}
     if candidate_stores:
         cand_ids = [s.id for s in candidate_stores]
-        all_sp_res = await db.execute(select(StoreProduct).where(StoreProduct.store_id.in_(cand_ids)))
+        all_sp_res = await db.execute(
+            select(StoreProduct).where(
+                StoreProduct.store_id.in_(cand_ids),
+                or_(StoreProduct.approval_status == "APPROVED", StoreProduct.approval_status.is_(None)),
+            )
+        )
         all_sps = all_sp_res.scalars().all()
         if not target_store:
             best_score = (-1, -999999)
@@ -487,9 +493,16 @@ async def validate_ration_list_for_cart(
             status_str = "UNAVAILABLE"
             all_available = False
 
+        resolved_img = ""
+        if sp and (sp.image_url or "").strip():
+            resolved_img = sp.image_url.strip()
+        elif cat_item and (cat_item.image_url or "").strip():
+            resolved_img = cat_item.image_url.strip()
+
         validated_items.append(
             RationValidateCartItem(
                 product_id=item.product_id or (sp.id if sp else None),
+                global_product_id=sp.global_product_id if sp else item.product_id,
                 product_name_en=item.product_name_en,
                 product_name_hi=item.product_name_hi,
                 unit=item.unit,
@@ -497,7 +510,8 @@ async def validate_ration_list_for_cart(
                 available=is_in_stock,
                 current_price=price,
                 stock_status=status_str,
-                price_changed=False
+                price_changed=False,
+                image_url=resolved_img or None,
             )
         )
 

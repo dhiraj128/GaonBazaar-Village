@@ -86,3 +86,26 @@ def test_ai_query_mandatory_phrases():
     assert res["intent"] == "ADD_TO_CART"
     assert res["quantity"] == 2
     assert "biscuits" in res["matched_product"]["id"]
+
+
+def test_ai_query_multi_item_and_support_separation():
+    res_en = parse_ai_shopping_query("Add one litre milk and two packets of biscuits")
+    assert res_en["intent"] == "ADD_TO_CART"
+    assert len(res_en["items"]) == 2
+    assert res_en["items"][0]["quantity"] == 1
+    assert "milk" in res_en["items"][0]["product"]["id"]
+    assert res_en["items"][1]["quantity"] == 2
+    assert "biscuits" in res_en["items"][1]["product"]["id"]
+
+    res_hinglish = parse_ai_shopping_query("Mujhe do kilo chawal aur ek litre tel chahiye")
+    assert res_hinglish["intent"] == "ADD_TO_CART"
+    assert len(res_hinglish["items"]) == 2
+    assert res_hinglish["items"][0]["quantity"] == 2
+    assert "rice" in res_hinglish["items"][0]["product"]["id"]
+    assert res_hinglish["items"][1]["quantity"] == 1
+    assert "oil" in res_hinglish["items"][1]["product"]["id"]
+
+    for support_q in ["Where is my order?", "My payment failed", "Place my order now", "OTP not coming"]:
+        sup_res = parse_ai_shopping_query(support_q)
+        assert sup_res["intent"] == "REDIRECT_SUPPORT"
+        assert "Help & Support" in sup_res["reply_en"]

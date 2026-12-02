@@ -7,14 +7,21 @@ from typing import Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, status, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.future import select
 from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.ws import ws_manager
 from app.db.session import async_engine, AsyncSessionLocal
-from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit
+from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Category, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit
 from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc
+from app.services.catalog_service import (
+    STATIC_DIR,
+    CATALOG_IMAGES_DIR,
+    UPLOAD_IMAGES_DIR,
+    ensure_categories_and_catalog_seeded,
+)
 
 import logging
 
@@ -62,12 +69,16 @@ async def init_db_and_seed():
     add_store_prefix = "ALTER TABLE stores ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE stores ADD COLUMN "
     add_runner_prefix = "ALTER TABLE runners ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE runners ADD COLUMN "
     add_sp_prefix = "ALTER TABLE store_products ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE store_products ADD COLUMN "
+    add_gc_prefix = "ALTER TABLE global_catalog ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE global_catalog ADD COLUMN "
     add_oi_prefix = "ALTER TABLE order_items ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE order_items ADD COLUMN "
+    add_addr_prefix = "ALTER TABLE addresses ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE addresses ADD COLUMN "
 
     # Run schema additions safely in sequence
     migration_stmts = [
         f"{add_col_prefix}preferred_payment_method VARCHAR(30);",
         f"{add_col_prefix}saved_upi_id VARCHAR(120);",
+        f"{add_col_prefix}saved_upi_ids TEXT;",
+        f"{add_col_prefix}razorpay_customer_id VARCHAR(80);",
         f"{add_sp_prefix}vendor_price FLOAT;",
         f"{add_sp_prefix}customer_price FLOAT;",
         f"{add_sp_prefix}item_margin FLOAT;",
@@ -84,10 +95,18 @@ async def init_db_and_seed():
         f"{add_col_prefix}aadhaar_data JSONB;" if is_pg else f"{add_col_prefix}aadhaar_data TEXT;",
         f"{add_col_prefix}kyc_photo_url VARCHAR(500);",
         f"{add_col_prefix}payout_account_verified BOOLEAN DEFAULT FALSE;",
+        f"{add_col_prefix}email VARCHAR(120);",
+        f"{add_order_prefix}order_id VARCHAR(36);",
+        f"{add_order_prefix}vendor_id VARCHAR(36);",
+        f"{add_order_prefix}delivery_village VARCHAR(100);",
         f"{add_order_prefix}online_gateway_fee FLOAT DEFAULT 0.0;",
         f"{add_order_prefix}collection_mode VARCHAR(30) DEFAULT 'CASH';",
         f"{add_order_prefix}payment_order_id VARCHAR(100);",
         f"{add_order_prefix}transaction_id VARCHAR(100);",
+        f"{add_order_prefix}refund_status VARCHAR(30);",
+        f"{add_order_prefix}refund_amount FLOAT;",
+        f"{add_order_prefix}razorpay_refund_id VARCHAR(100);",
+        f"{add_order_prefix}customer_notes TEXT;",
         f"{add_ticket_prefix}category VARCHAR(50) DEFAULT 'GENERAL_HELP';",
         f"{add_ticket_prefix}affected_product_id VARCHAR(50);",
         f"{add_ticket_prefix}attachment_url TEXT;",
@@ -102,6 +121,47 @@ async def init_db_and_seed():
         f"{add_order_prefix}razorpay_gateway_tax_actual FLOAT;",
         f"{add_store_prefix}rejection_reason TEXT;",
         f"{add_runner_prefix}rejection_reason TEXT;",
+        f"{add_gc_prefix}subcategory VARCHAR(80);",
+        f"{add_gc_prefix}brand VARCHAR(80);",
+        f"{add_gc_prefix}variant VARCHAR(100);",
+        f"{add_gc_prefix}permitted_variants TEXT;",
+        f"{add_gc_prefix}sku_barcode VARCHAR(64);",
+        f"{add_gc_prefix}aliases TEXT;",
+        f"{add_gc_prefix}image_verified BOOLEAN DEFAULT TRUE;",
+        f"{add_gc_prefix}image_source VARCHAR(50) DEFAULT 'master_catalog';",
+        f"{add_gc_prefix}is_active BOOLEAN DEFAULT TRUE;",
+        f"{add_sp_prefix}subcategory VARCHAR(80);",
+        f"{add_sp_prefix}brand VARCHAR(80);",
+        f"{add_sp_prefix}variant VARCHAR(100);",
+        f"{add_sp_prefix}sku_barcode VARCHAR(64);",
+        f"{add_sp_prefix}approval_status VARCHAR(30) DEFAULT 'APPROVED';",
+        f"{add_sp_prefix}submitted_by_vendor_id VARCHAR(36);",
+        f"{add_sp_prefix}admin_review_notes TEXT;",
+        f"{add_sp_prefix}image_status VARCHAR(30) DEFAULT 'VERIFIED';",
+        f"{add_sp_prefix}global_product_id VARCHAR(50);",
+        f"{add_sp_prefix}mrp FLOAT;",
+        f"{add_sp_prefix}in_stock BOOLEAN DEFAULT TRUE;",
+        f"{add_sp_prefix}stock_quantity INTEGER DEFAULT 50;",
+        f"{add_sp_prefix}image_source VARCHAR(50) DEFAULT 'master_catalog';",
+        f"{add_sp_prefix}is_master_linked BOOLEAN DEFAULT FALSE;",
+        f"{add_oi_prefix}mrp FLOAT;",
+        f"{add_addr_prefix}house_number VARCHAR(80);",
+        f"{add_addr_prefix}tola VARCHAR(120);",
+        f"{add_addr_prefix}street VARCHAR(150);",
+        f"{add_addr_prefix}panchayat VARCHAR(100);",
+        f"{add_addr_prefix}post_office VARCHAR(100);",
+        f"{add_addr_prefix}pin_code VARCHAR(12);",
+        """CREATE TABLE IF NOT EXISTS categories (
+            id VARCHAR(50) PRIMARY KEY,
+            name_en VARCHAR(100) NOT NULL,
+            name_hi VARCHAR(100) NOT NULL,
+            icon_key VARCHAR(50) NOT NULL DEFAULT 'category',
+            image_url VARCHAR(500),
+            subcategories TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 100,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMP WITH TIME ZONE
+        );""",
                 """CREATE TABLE IF NOT EXISTS monthly_ration_lists (
             id VARCHAR(36) PRIMARY KEY,
             user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -249,52 +309,13 @@ async def init_db_and_seed():
         except Exception as exc:
             logger.debug("RLS auto-enforcement notice: %s", exc)
 
-    # 4. Update verified product image URLs in existing database rows
-    url_updates = [
-        ("cat_mustard_oil", "https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500&q=80"),
-        ("cat_soy_oil", "https://images.unsplash.com/photo-1589301760014-d929f3979dbc?w=500&q=80"),
-        ("cat_atta", "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500&q=80"),
-        ("cat_salt", "https://images.unsplash.com/photo-1518110903415-32e5b77c1d76?w=500&q=80"),
-        ("cat_led_bulb", "https://images.unsplash.com/photo-1550985543-f47f38aeee65?w=500&q=80"),
-        ("cat_tomato", "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500&q=80"),
-        ("cat_toor_dal", "https://images.unsplash.com/photo-1585994192701-f1a505c817ea?w=500&q=80"),
-        ("cat_moong_dal", "https://images.unsplash.com/photo-1585994192701-f1a505c817ea?w=500&q=80"),
-        ("cat_chana_dal", "https://images.unsplash.com/photo-1585994192701-f1a505c817ea?w=500&q=80"),
-        ("cat_bath_soap", "https://images.unsplash.com/photo-1600857544200-b2f666a9a2ec?w=500&q=80"),
-        ("cat_detergent", "https://images.unsplash.com/photo-1585421514738-01798e348b17?w=500&q=80"),
-    ]
+    # 4. Seed Categories & A-to-Z verified Master Catalog
     try:
-        async with async_engine.begin() as conn:
-            for cat_id, new_url in url_updates:
-                await conn.execute(
-                    text("UPDATE global_catalog SET image_url = :url WHERE id = :id"),
-                    {"url": new_url, "id": cat_id}
-                )
-                await conn.execute(
-                    text("""
-                        UPDATE store_products 
-                        SET image_url = :url 
-                        WHERE global_product_id = :id 
-                          AND (
-                            image_url IS NULL 
-                            OR image_url = '' 
-                            OR image_url LIKE '%photo-1509440159596-0249088772ff%'
-                            OR image_url LIKE '%photo-1515543237350-b3eea1ec8082%'
-                            OR image_url LIKE '%photo-1626082896492-766af4eb6501%'
-                            OR image_url LIKE '%photo-1584308666744-24d5c474f2ae%'
-                            OR image_url LIKE '%photo-1620916566398-39f1143ab7be%' 
-                            OR image_url LIKE '%photo-1507668077129-56e32842fceb%'
-                            OR image_url LIKE '%Dune_Aura%'
-                            OR image_url LIKE '%upload.wikimedia.org%'
-                            OR image_url LIKE '%photo-1546470427-227c7369a941%'
-                            OR image_url LIKE '%photo-1607006314144-8849b2f67232%'
-                          )
-                    """),
-                    {"url": new_url, "id": cat_id}
-                )
+        async with AsyncSessionLocal() as session:
+            await ensure_categories_and_catalog_seeded(session)
     except Exception as exc:
-        logger.debug("Product image URL update notice: %s", exc)
-        
+        logger.debug(str(exc))
+
     # Ensure Super Admin (9800000099) and Hub Manager (9800000098) always exist in DB
     async with AsyncSessionLocal() as session:
         adm_check = await session.execute(select(User).where(User.phone == "9800000099"))
@@ -417,6 +438,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+os.makedirs(CATALOG_IMAGES_DIR, exist_ok=True)
+os.makedirs(UPLOAD_IMAGES_DIR, exist_ok=True)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 # Attach API routes
 app.include_router(auth.router, prefix=settings.API_V1_STR)

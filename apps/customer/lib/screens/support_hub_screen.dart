@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import '../state/app_state.dart';
 import 'order_tracking_screen.dart';
+import 'support_chat_screen.dart';
 import 'ticket_details_screen.dart';
 
 class SupportHubScreen extends StatefulWidget {
@@ -13,29 +14,18 @@ class SupportHubScreen extends StatefulWidget {
 }
 
 class _SupportHubScreenState extends State<SupportHubScreen> {
-  final TextEditingController _chatController = TextEditingController();
-  final List<Map<String, dynamic>> _chatMessages = [];
   List<Map<String, dynamic>> _myTickets = [];
   List<Map<String, dynamic>> _refundRecords = [];
   bool _isLoadingTickets = false;
   bool _isLoadingRefunds = false;
-  bool _isChatLoading = false;
   String _selectedSection = 'WHERE_IS_ORDER'; // WHERE_IS_ORDER, REPORT_ISSUE, MY_TICKETS, REFUNDS, CONTACT
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final loc = GBLocalizations.of(context);
-      _chatMessages.add({
-        'isUser': false,
-        'text': loc.isHindi
-            ? 'नमस्ते! मैं गाँव बाज़ार सहायता सहायक हूँ। आप अपने हालिया ऑर्डर, रिफ़ंड, या सामान की समस्या के बारे में पूछ सकते हैं।'
-            : 'Hello! I am your GaonBazaar Support Assistant. Ask about your orders, refunds, or product issues.',
-      });
       _loadTickets();
       _loadRefunds();
-      if (mounted) setState(() {});
     });
   }
 
@@ -57,38 +47,6 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
       _refundRecords = res.data!;
     }
     if (mounted) setState(() => _isLoadingRefunds = false);
-  }
-
-  Future<void> _handleChatSubmit(String query) async {
-    final text = query.trim();
-    if (text.isEmpty) return;
-
-    setState(() {
-      _chatMessages.add({'isUser': true, 'text': text});
-      _isChatLoading = true;
-    });
-    _chatController.clear();
-
-    final loc = GBLocalizations.of(context);
-    final state = AppStateProvider.of(context);
-    final res = await state.apiClient.querySupportAI(
-      query: text,
-      language: state.isHindi ? 'hi' : 'en',
-    );
-
-    if (!mounted) return;
-    setState(() => _isChatLoading = false);
-
-    if (res.isSuccess && res.data != null) {
-      final reply = res.data!['reply'] as String? ?? 'Support team has recorded your inquiry.';
-      setState(() {
-        _chatMessages.add({'isUser': false, 'text': reply});
-      });
-    } else {
-      setState(() {
-        _chatMessages.add({'isUser': false, 'text': loc.tr('network_error')});
-      });
-    }
   }
 
   void _openCreateTicketDialog({String? preselectedOrderId}) {
@@ -410,134 +368,62 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
               const SizedBox(height: 16),
             ],
 
-            // 2. Action Hub: Report Issue & AI Chat Section
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.cardDark : Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: GBColors.primary.withAlpha(25),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(Icons.smart_toy_outlined, color: GBColors.primary, size: 22),
+            // 2. Action Hub: Dedicated Full Support Chat Launcher
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () async {
+                final res = await Navigator.of(context).push<Map<String, dynamic>>(
+                  MaterialPageRoute(builder: (_) => const SupportChatScreen()),
+                );
+                if (!mounted) return;
+                if (res?['open_create_ticket'] == true) {
+                  _openCreateTicketDialog();
+                } else {
+                  _loadTickets();
+                }
+              },
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: isDark ? GBColors.cardDark : Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: GBColors.primary.withValues(alpha: 0.4), width: 1.4),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: GBColors.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              isHi ? 'गाँव बाज़ार स्मार्ट सहायता' : 'GaonBazaar Smart Assistant',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                            ),
-                            Text(
-                              isHi ? 'ऑर्डर, रिफ़ंड व नियमों की त्वरित जानकारी' : 'Quick answers on tracking, items & refunds',
-                              style: TextStyle(fontSize: 11, color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Chat Message Feed
-                  Container(
-                    height: 150,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: isDark ? GBColors.surfaceDark : GBColors.surfaceLight,
-                      borderRadius: BorderRadius.circular(10),
+                      child: const Icon(Icons.support_agent_rounded, color: GBColors.primary, size: 26),
                     ),
-                    child: ListView.builder(
-                      itemCount: _chatMessages.length,
-                      itemBuilder: (context, index) {
-                        final msg = _chatMessages[index];
-                        final isUser = msg['isUser'] as bool;
-                        return Align(
-                          alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: isUser ? GBColors.primary : (isDark ? GBColors.cardDark : Colors.white),
-                              borderRadius: BorderRadius.circular(12),
-                              border: isUser ? null : Border.all(color: Colors.grey.withAlpha(40)),
-                            ),
-                            child: Text(
-                              msg['text'] as String,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: isUser ? Colors.white : (isDark ? Colors.white : Colors.black87),
-                              ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isHi ? 'सपोर्ट चैट (AI सहायता)' : 'Support Chat',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            isHi
+                                ? 'ऑर्डर ट्रैकिंग, भुगतान, रिफ़ंड, लॉगिन व शिकायत के लिए चैट करें'
+                                : 'Chat about order status, failed payments, refunds, OTP/login, or escalate to a ticket',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
                             ),
                           ),
-                        );
-                      },
+                        ],
+                      ),
                     ),
-                  ),
-
-                  if (_isChatLoading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 4),
-                      child: Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: GBColors.primary))),
-                    ),
-
-                  const SizedBox(height: 8),
-
-                  // Quick AI Prompts
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      ActionChip(
-                        label: Text(isHi ? 'मेरा ऑर्डर कहाँ है?' : 'Where is my order?', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-                        onPressed: () => _handleChatSubmit(isHi ? 'मेरा ऑर्डर कहाँ है?' : 'Where is my order?'),
-                      ),
-                      ActionChip(
-                        label: Text(isHi ? 'सामान कम मिला' : 'Missing item', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-                        onPressed: () => _handleChatSubmit(isHi ? 'सामान कम मिला' : 'Missing item'),
-                      ),
-                      ActionChip(
-                        label: Text(isHi ? 'रिफ़ंड नियम' : 'Refund rules', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-                        onPressed: () => _handleChatSubmit(isHi ? 'रिफ़ंड नियम क्या हैं?' : 'What are the refund rules?'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Chat Input Bar
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _chatController,
-                          onSubmitted: _handleChatSubmit,
-                          decoration: InputDecoration(
-                            hintText: isHi ? 'सहायता से सवाल पूछें...' : 'Ask support a question...',
-                            hintStyle: const TextStyle(fontSize: 12),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(20)),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(Icons.send, color: GBColors.primary, size: 20),
-                        onPressed: () => _handleChatSubmit(_chatController.text),
-                      ),
-                    ],
-                  ),
-                ],
+                    const Icon(Icons.arrow_forward_ios, size: 16, color: GBColors.primary),
+                  ],
+                ),
               ),
             ),
 
