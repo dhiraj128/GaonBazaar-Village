@@ -112,182 +112,362 @@
       "destination": "/delete-account.html"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/vendor.css",
       "destination": "/vendor/vendor.css"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/css/(.*)",
       "destination": "/css/$1"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/assets/(.*)",
       "destination": "/assets/$1"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/icons/(.*)",
       "destination": "/vendor/icons/$1"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.ico",
       "destination": "/favicon.ico"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.png",
       "destination": "/favicon.png"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.svg",
       "destination": "/favicon.svg"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/apple-touch-icon.png",
       "destination": "/apple-touch-icon.png"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon-:size(.*)",
       "destination": "/favicon-:size$1"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/vendor_script_(.*)",
       "destination": "/vendor/vendor_script_$1"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/service-worker.js",
       "destination": "/vendor/service-worker.js"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/manifest.json",
       "destination": "/vendor/manifest.json"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/vendor/(.*)",
       "destination": "/vendor/$1"
     },
     {
-      "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "dukaan.apnagaonbazaar.in"
+        }
+      ],
       "source": "/(.*)",
       "destination": "/vendor/index.html"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/runner.css",
       "destination": "/runner/runner.css"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/css/(.*)",
       "destination": "/css/$1"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/assets/(.*)",
       "destination": "/assets/$1"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/icons/(.*)",
       "destination": "/runner/icons/$1"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.ico",
       "destination": "/favicon.ico"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.png",
       "destination": "/favicon.png"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.svg",
       "destination": "/favicon.svg"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/apple-touch-icon.png",
       "destination": "/apple-touch-icon.png"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon-:size(.*)",
       "destination": "/favicon-:size$1"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/runner_script_(.*)",
       "destination": "/runner/runner_script_$1"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/service-worker.js",
       "destination": "/runner/service-worker.js"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/manifest.json",
       "destination": "/runner/manifest.json"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/runner/(.*)",
       "destination": "/runner/$1"
     },
     {
-      "has": [{ "type": "host", "value": "mitra.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "mitra.apnagaonbazaar.in"
+        }
+      ],
       "source": "/(.*)",
       "destination": "/runner/index.html"
     },
     {
-      "has": [{ "type": "host", "value": "admin.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.ico",
       "destination": "/favicon.ico"
     },
     {
-      "has": [{ "type": "host", "value": "admin.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.png",
       "destination": "/favicon.png"
     },
     {
-      "has": [{ "type": "host", "value": "admin.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon.svg",
       "destination": "/favicon.svg"
     },
     {
-      "has": [{ "type": "host", "value": "admin.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.apnagaonbazaar.in"
+        }
+      ],
       "source": "/apple-touch-icon.png",
       "destination": "/apple-touch-icon.png"
     },
     {
-      "has": [{ "type": "host", "value": "admin.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.apnagaonbazaar.in"
+        }
+      ],
       "source": "/favicon-:size(.*)",
       "destination": "/favicon-:size$1"
     },
     {
-      "has": [{ "type": "host", "value": "admin.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.apnagaonbazaar.in"
+        }
+      ],
       "source": "/assets/(.*)",
       "destination": "/assets/$1"
     },
     {
-      "has": [{ "type": "host", "value": "admin.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.apnagaonbazaar.in"
+        }
+      ],
       "source": "/icons/(.*)",
       "destination": "/icons/$1"
     },
     {
-      "has": [{ "type": "host", "value": "admin.apnagaonbazaar.in" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.apnagaonbazaar.in"
+        }
+      ],
       "source": "/(.*)",
       "destination": "/index.html"
     },
@@ -330,6 +510,36 @@
     {
       "source": "/runner/(.*)",
       "destination": "/runner/$1"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/service-worker.js",
+      "destination": "/customer/service-worker.js"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/manifest.json",
+      "destination": "/customer/manifest.json"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/(.*)",
+      "destination": "/customer/index.html"
     },
     {
       "source": "/(.*)",
