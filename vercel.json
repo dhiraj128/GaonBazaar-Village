@@ -566,7 +566,17 @@
           "value": "www.apnagaonbazaar.in"
         }
       ],
-      "source": "/(.*)",
+      "source": "/",
+      "destination": "/customer/index.html"
+    },
+    {
+      "has": [
+        {
+          "type": "host",
+          "value": "www.apnagaonbazaar.in"
+        }
+      ],
+      "source": "/index.html",
       "destination": "/customer/index.html"
     },
     {
