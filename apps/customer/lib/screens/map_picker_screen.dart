@@ -32,6 +32,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   // Step 0: Choose Delivery Location on Map
   // Step 1: Add / Edit Address Details
   int _step = 0;
+  // A default map camera is never a confirmed delivery pin.
+  bool _hasSelectedPin = false;
+  bool _mapTilesFailed = false;
+  int _mapTileRetryId = 0;
 
   gmaps.GoogleMapController? _googleMapController;
   final MapController _osmMapController = MapController();
@@ -42,8 +46,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   bool _isSaving = false;
 
   // Selected Pin Coordinates & Live Store Serviceability
-  double _currentLat = 26.2230;
-  double _currentLng = 85.3520;
+  // Neutral viewport only; never saved or reverse-geocoded as the user's address.
+  double _currentLat = 23.5937;
+  double _currentLng = 78.9629;
   double? _gpsAccuracyMeters;
   String? _editingAddressId;
   String _selectedPlaceLabel = '';
@@ -55,7 +60,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   String _landmark = '';
   String _block = '';
   String _district = '';
-  String _state = 'Bihar';
+  String _state = '';
   String _pinCode = '';
   double _distanceKm = 0.0;
   int _nearbyStoreCount = 0;
@@ -87,7 +92,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   final _postOfficeController = TextEditingController();
   final _blockController = TextEditingController();
   final _districtController = TextEditingController();
-  final _stateController = TextEditingController(text: 'Bihar');
+  final _stateController = TextEditingController();
   final _pinController = TextEditingController();
   String _addressLabel = 'Home';
 
@@ -96,7 +101,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   @override
   void initState() {
     super.initState();
-    _calculateServiceability();
   }
 
   @override
@@ -105,7 +109,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     final state = AppStateProvider.of(context);
     if (!_coordsInitialized) {
       _coordsInitialized = true;
-      final seed = widget.existingAddress ?? (state.hasConfirmedAddress ? state.selectedAddress : null);
+      // Adding an address must not silently reuse the previous address or village.
+      final seed = widget.existingAddress;
       if (widget.existingAddress != null) {
         _loadAddressIntoState(widget.existingAddress!, editExisting: true);
       } else if (seed != null) {
@@ -124,14 +129,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         _selectedPlaceLabel = seed.readableAddress;
         _syncFormControllersFromState(force: true);
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _calculateServiceability();
-          if (seed == null || _selectedVillage.isEmpty) {
-            _reverseGeocodePin(_currentLat, _currentLng);
-          }
-        }
-      });
+      if (seed != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _calculateServiceability();
+        });
+      }
     }
     if (_nameController.text.isEmpty && state.currentUser != null) {
       final currentUserName = state.currentUser?.name;
@@ -143,10 +145,13 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   void _loadAddressIntoState(GBAddress addr, {required bool editExisting}) {
+    _hasSelectedPin = addr.latitude != 0.0 && addr.longitude != 0.0;
     _editingAddressId = editExisting ? addr.id : null;
     _addressLabel = addr.title.isNotEmpty ? addr.title : 'Home';
-    _currentLat = addr.latitude != 0.0 ? addr.latitude : 26.2230;
-    _currentLng = addr.longitude != 0.0 ? addr.longitude : 85.3520;
+    if (_hasSelectedPin) {
+      _currentLat = addr.latitude;
+      _currentLng = addr.longitude;
+    }
     _selectedVillage = addr.village;
     _tola = addr.tola ?? '';
     _street = addr.street ?? '';
@@ -289,17 +294,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   void _onSearchQueryChanged(String value) {
-    _searchDebounce?.cancel();
-    final trimmed = value.trim();
-    if (trimmed.length < 2) {
-      setState(() {
-        _searchResults = [];
-        _searchWarning = null;
-        _isSearching = false;
-      });
-      return;
-    }
-    _searchDebounce = Timer(const Duration(milliseconds: 450), () => _performPlaceSearch(trimmed));
+    // Search only on explicit submission; don't overload map/geocoding services.
+    setState(() {
+      _searchResults = [];
+      _searchWarning = null;
+    });
   }
 
   Future<void> _performPlaceSearch([String? overrideQuery]) async {
@@ -365,6 +364,22 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       _syncFormControllersFromState(force: true);
     });
     _movePinToCoordinates(lat, lng, triggerReverseGeocode: false, targetZoom: 16.5);
+    _reverseGeocodePin(lat, lng);
+  }
+
+  void _clearAutoDetectedAddress() {
+    if (!_userEditedFields.contains('village')) _selectedVillage = '';
+    if (!_userEditedFields.contains('tola')) _tola = '';
+    if (!_userEditedFields.contains('street')) _street = '';
+    if (!_userEditedFields.contains('landmark')) _landmark = '';
+    if (!_userEditedFields.contains('panchayat')) _panchayat = '';
+    if (!_userEditedFields.contains('post_office')) _postOffice = '';
+    if (!_userEditedFields.contains('block')) _block = '';
+    if (!_userEditedFields.contains('district')) _district = '';
+    if (!_userEditedFields.contains('state')) _state = '';
+    if (!_userEditedFields.contains('pin_code')) _pinCode = '';
+    _selectedPlaceLabel = '';
+    _syncFormControllersFromState();
   }
 
   void _movePinToCoordinates(
@@ -373,9 +388,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     bool triggerReverseGeocode = true,
     double? targetZoom,
   }) {
+    if (!lat.isFinite || !lng.isFinite || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+    _reverseSeq++; // Prevent a stale geocoder response from replacing the new pin.
     setState(() {
+      if (triggerReverseGeocode) _clearAutoDetectedAddress();
+      _hasSelectedPin = true;
       _currentLat = lat;
       _currentLng = lng;
+      if (triggerReverseGeocode) _gpsAccuracyMeters = null;
     });
 
     if (_googleMapController != null) {
@@ -423,6 +443,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
       }
+      if (permission == LocationPermission.denied) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Location permission denied. You can still search or place the pin manually.')),
+          );
+        }
+        return;
+      }
       if (permission == LocationPermission.deniedForever) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -437,26 +465,28 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (permission == LocationPermission.whileInUse || permission == LocationPermission.always) {
         final pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 12),
+            accuracy: LocationAccuracy.best,
+            timeLimit: Duration(seconds: 20),
           ),
         );
-        if (mounted) {
-          setState(() => _gpsAccuracyMeters = pos.accuracy);
-        }
+        if (!mounted) return;
+        setState(() => _clearAutoDetectedAddress());
         _movePinToCoordinates(
           pos.latitude,
           pos.longitude,
           triggerReverseGeocode: false,
-          targetZoom: 17.0,
+          targetZoom: 17.5,
         );
+        if (mounted) setState(() => _gpsAccuracyMeters = pos.accuracy);
         await _reverseGeocodePin(pos.latitude, pos.longitude);
         await _calculateServiceability();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'GPS pinned (±${pos.accuracy.round()}m): ${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}',
+                pos.accuracy > 100
+                    ? 'Approximate GPS accuracy ±${pos.accuracy.round()}m. Move the pin to your doorstep.'
+                    : 'Location found (accuracy ±${pos.accuracy.round()}m). Please confirm the delivery pin.',
               ),
               backgroundColor: _isServiceable ? GBColors.success : GBColors.warning,
               duration: const Duration(seconds: 3),
@@ -481,7 +511,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   void _proceedToAddressDetails() {
-    if (_currentLat == 0.0 && _currentLng == 0.0) {
+    if (!_hasSelectedPin || (_currentLat == 0.0 && _currentLng == 0.0)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please select a valid location on the map.'),
@@ -495,7 +525,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   Future<void> _confirmPinDirectlyOrEdit(GBLocalizations loc) async {
-    if (_currentLat == 0.0 && _currentLng == 0.0) {
+    if (!_hasSelectedPin || (_currentLat == 0.0 && _currentLng == 0.0)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(loc.isHindi ? 'कृपया मानचित्र पर एक मान्य स्थान चुनें।' : 'Please select a valid location on the map.'),
