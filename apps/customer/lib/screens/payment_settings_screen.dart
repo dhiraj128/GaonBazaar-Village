@@ -96,6 +96,30 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
     });
   }
 
+  void _explainCardSaving(bool isHi) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isHi ? 'कार्ड सुरक्षित तरीके से कैसे सेव करें' : 'How to save a card securely'),
+        content: Text(
+          !_tokenizedCardsSupported
+              ? (isHi
+                  ? 'इस Razorpay व्यापारी खाते पर कार्ड टोकनाइज़ेशन अभी उपलब्ध नहीं है। कार्ड नंबर, एक्सपायरी या CVV इस ऐप में दर्ज या सेव न करें।'
+                  : 'Saved-card tokenization is not enabled for this Razorpay merchant account. Do not enter or store card numbers, expiry or CVV in this app.')
+              : (isHi
+                  ? 'चेकआउट में Debit / Credit Card चुनें और Razorpay के सुरक्षित कार्ड भुगतान फॉर्म का उपयोग करें। यदि कार्ड सेव करने की अनुमति दिखाई दे, तभी अपनी सहमति दें। सेव किया गया कार्ड बाद में यहाँ दिखाई देगा।'
+                  : 'At checkout, select Debit / Credit Card and use Razorpay’s secure card-payment form. If the provider offers an option to save the card, consent there. The tokenized card will then appear here.'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(isHi ? 'ठीक है' : 'Got it'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openAddBankAccountDialog(bool isHi) async {
     final holderCtrl = TextEditingController();
     final accCtrl = TextEditingController();
@@ -553,12 +577,7 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
                                     style: TextStyle(fontSize: 12, color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight),
                                   ),
                                   const SizedBox(height: 10),
-                                  OutlinedButton.icon(
-                                    key: const Key('btn_add_saved_bank'),
-                                    onPressed: _isSaving ? null : () => _openAddBankAccountDialog(isHi),
-                                    icon: const Icon(Icons.add, size: 18),
-                                    label: Text(isHi ? 'बैंक खाता जोड़ें' : 'Add Bank Account'),
-                                  ),
+    
                                 ],
                               )
                             : Column(
@@ -638,6 +657,8 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
                   // 2. Debit & Credit Cards (Strictly tokenized metadata via Razorpay — zero raw card storage)
                   _SectionHeading(
                     title: isHi ? '2. डेबिट और क्रेडिट कार्ड' : '2. Debit & Credit Cards',
+                    actionLabel: isHi ? 'कार्ड कैसे सेव करें?' : 'How to Save a Card',
+                    onAction: () => _explainCardSaving(isHi),
                   ),
                   const SizedBox(height: 8),
                   Container(
