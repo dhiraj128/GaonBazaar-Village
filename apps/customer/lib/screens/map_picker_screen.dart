@@ -1337,6 +1337,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     return Stack(
       children: [
         FlutterMap(
+          key: ValueKey(_mapTileRetryId),
           mapController: _osmMapController,
           options: MapOptions(
             initialCenter: center,
@@ -1347,7 +1348,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             TileLayer(
               urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
               userAgentPackageName: 'com.gaonbazaar.customer',
-              errorTileCallback: (_, __, ___) {},
+              errorTileCallback: (_, __, ___) {
+                // Network, provider throttling or blocked tile requests must be visible.
+                if (!_mapTilesFailed && mounted) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && !_mapTilesFailed) setState(() => _mapTilesFailed = true);
+                  });
+                }
+              },
             ),
             MarkerLayer(
               markers: [
@@ -1366,6 +1374,38 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
           ],
         ),
+        if (_mapTilesFailed)
+          Positioned(
+            top: 54,
+            left: 14,
+            right: 14,
+            child: Material(
+              elevation: 3,
+              color: isDark ? GBColors.cardDark : Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Map images could not load. Check your network, or retry. You can still search and edit the address.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: isDark ? Colors.white : Colors.black87),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => setState(() {
+                        _mapTilesFailed = false;
+                        _mapTileRetryId++;
+                      }),
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Retry map'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         // Zoom controls
         Positioned(
           left: 14,
