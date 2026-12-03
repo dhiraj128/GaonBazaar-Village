@@ -565,15 +565,17 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     final validPhone = RegExp(r'^[6-9]\d{9}$').hasMatch(resolvedPhone);
     final hasVillage = _villageController.text.trim().isNotEmpty;
 
-    if (!validPhone || !hasVillage) {
+    final validPin = RegExp(r'^\d{6}$').hasMatch(_pinController.text.trim());
+
+    if (!validPhone || !hasVillage || !validPin) {
       _syncFormControllersFromState();
       setState(() => _step = 1);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             loc.isHindi
-                ? 'पता सहेजने से पहले कृपया मोबाइल नंबर और गाँव/शहर की पुष्टि करें।'
-                : 'Please complete the required Village/Locality and 10-digit Phone before saving.',
+                ? 'पता सेव करने से पहले गाँव/शहर, मोबाइल नंबर और सही 6 अंकों वाला पिन कोड भरें।'
+                : 'Please confirm Village/Locality, a 10-digit phone and the correct 6-digit PIN code before saving.',
           ),
           backgroundColor: GBColors.warning,
         ),
@@ -1048,61 +1050,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               else
                 _buildInteractiveOsmMap(isDark),
 
-              // Store Serviceability Badge (8.0 km from approved online stores)
-              Positioned(
-                left: 12,
-                top: 12,
-                right: 12,
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: isDark ? GBColors.cardDark.withValues(alpha: 0.95) : Colors.white.withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: _isServiceable ? GBColors.success : GBColors.warning,
-                        width: 1.5,
-                      ),
-                      boxShadow: const [
-                        BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2)),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _isServiceable ? Icons.check_circle : Icons.info_outline,
-                          size: 16,
-                          color: _isServiceable ? GBColors.success : GBColors.warning,
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            _isServiceable
-                                ? (_nearbyStoreCount > 0
-                                    ? (loc.isHindi
-                                        ? '$_nearbyStoreCount दुकान यहाँ डिलीवरी के लिए उपलब्ध'
-                                        : '$_nearbyStoreCount store(s) delivering here')
-                                    : (loc.isHindi ? 'इस स्थान पर डिलीवरी उपलब्ध है' : 'Delivery available here'))
-                                : (loc.isHindi
-                                    ? '8 किमी में अभी कोई दुकान नहीं (आप पता सहेज सकते हैं)'
-                                    : 'No store within 8 km yet (you can still save address)'),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: _isServiceable ? GBColors.success : Colors.orange.shade800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
               // Live Search Results Dropdown
               if (_searchResults.isNotEmpty)
                 Positioned(
@@ -1262,18 +1209,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                               ),
                             ),
                           const SizedBox(height: 3),
-                          Text(
-                            _isServiceable
-                                ? (_serviceabilityMessage ?? 'Delivery distance: ${_distanceKm.toStringAsFixed(1)} km')
-                                : (_serviceabilityMessage ?? 'Outside current 8 km store delivery zone (address still savable)'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: _isServiceable ? GBColors.success : Colors.orange.shade800,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -1666,7 +1601,57 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               labelText: loc.tr('pincode'),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            validator: (val) { final v = (val ?? '').trim(); if (v.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(v)) return '6-digit PIN'; return null; },
+            validator: (val) { final v = (val ?? '').trim(); return RegExp(r'^\d{6}
+          ),
+          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+
+          Text(
+            loc.tr('address_label'),
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: ['Home', 'Work', 'Shop', 'Other'].map((lbl) {
+              return ChoiceChip(
+                label: Text(lbl),
+                selected: _addressLabel == lbl,
+                onSelected: (_) => setState(() => _addressLabel = lbl),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 22),
+
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: GBColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _isSaving ? null : _saveAndConfirmAddress,
+              child: _isSaving
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                    )
+                  : Text(
+                      loc.tr('confirm_save_address'),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+}
+).hasMatch(v) ? null : (loc.isHindi ? 'सही 6 अंकों वाला पिन कोड डालें' : 'Enter a valid 6-digit PIN code'); },
           ),
           const SizedBox(height: 12),
           const SizedBox(height: 16),
