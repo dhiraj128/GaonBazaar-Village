@@ -366,6 +366,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
   void _movePinToCoordinates(double lat, double lng, {bool triggerReverseGeocode = true}) {
     if (!lat.isFinite || !lng.isFinite || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+    // Invalidate any geocoding response for the previous pin.
+    _reverseSeq++;
     setState(() {
       if (triggerReverseGeocode) _clearAutoFilledAddress();
       _currentLat = lat;
@@ -808,6 +810,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 _step = 0;
                 _hasSelectedPin = false;
                 _gpsAccuracyMeters = null;
+                _userEditedFields.clear();
+                _clearAutoFilledAddress();
               }),
               icon: const Icon(Icons.search_rounded),
               label: Text(loc.isHindi ? 'दूसरी लोकेशन चुनें' : 'Choose Another Location'),
