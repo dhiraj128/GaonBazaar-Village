@@ -386,88 +386,35 @@ async def test_rural_poi_extraction_ifsc_lookup_and_utc_order_timestamps(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_card_enrollment_honest_vault_and_auto_refund(monkeypatch):
-    """Verifies standalone card enrollment fails honestly when merchant TokenHQ is disabled and refunds ₹1 when enabled."""
-    import app.api.v1.payments as payments_mod
-
-    vault_enabled = {"value": False}
-    refund_calls = []
-
-    class _CardResp:
-        def __init__(self, status_code, payload):
-            self.status_code = status_code
-            self._payload = payload
-
-        def json(self):
-            return self._payload
-
-    class _CardHttpClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def get(self, url, **kwargs):
-            if "/customers" in url and url.endswith("/tokens"):
-                if not vault_enabled["value"]:
-                    return _CardResp(400, {"error": {"description": "TokenHQ vault disabled"}})
-                return _CardResp(200, {"entity": "collection", "items": []})
-            if "/v1/payments/" in url:
-                return _CardResp(200, {"id": "pay_coft_123", "token_id": "tok_coft_abc"})
-            return _CardResp(404, {})
-
-        async def post(self, url, **kwargs):
-            payload = kwargs.get("json") or {}
-            if url.endswith("/customers"):
-                return _CardResp(200, {"id": "cust_coft_001"})
-            if url.endswith("/orders"):
-                return _CardResp(200, {"id": "order_coft_001", "amount": 100})
-            if url.endswith("/refund"):
-                refund_calls.append(payload)
-                return _CardResp(200, {"id": "rfnd_coft_001", "status": "processed"})
-            return _CardResp(400, {})
-
-    monkeypatch.setattr(payments_mod.httpx, "AsyncClient", _CardHttpClient)
-    monkeypatch.setattr(payments_mod, "_ensure_razorpay_customer_id", lambda user, db: _async_val(("cust_coft_001", None)))
-
+async def test_retired_card_endpoints_return_410_and_preserve_upi_cod():
+    """Verifies all Debit/Credit Card and card-enrollment endpoints return 410 Gone cleanly while UPI & COD stay supported."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         c_headers = await _login_phone(client, "9800000000", "customer")
 
-        # 1. Vault disabled -> honest 400 error, no fake card saved
-        disabled_res = await client.post("/api/v1/payments/card-enrollment/create", headers=c_headers)
-        assert disabled_res.status_code == 400
-        assert "disabled" in disabled_res.json()["detail"].lower()
+        get_cards = await client.get("/api/v1/payments/saved-cards", headers=c_headers)
+        assert get_cards.status_code == 410
 
-        # 2. Vault enabled -> ₹1 order + verified signature + ₹1 auto-refund
-        vault_enabled["value"] = True
-        create_res = await client.post("/api/v1/payments/card-enrollment/create", headers=c_headers)
-        assert create_res.status_code == 200
-        body = create_res.json()
-        assert body["amount"] == 100
-        assert body["currency"] == "INR"
-        assert body["razorpay_order_id"] == "order_coft_001"
+        del_cards = await client.delete("/api/v1/payments/saved-cards/tok_coft_abc", headers=c_headers)
+        assert del_cards.status_code == 410
 
-        sig = hmac.new(
-            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
-            b"order_coft_001|pay_coft_123",
-            hashlib.sha256,
-        ).hexdigest()
-        ver_res = await client.post("/api/v1/payments/card-enrollment/verify", headers=c_headers, json={
-            "razorpay_order_id": "order_coft_001",
-            "razorpay_payment_id": "pay_coft_123",
-            "razorpay_signature": sig,
-        })
-        assert ver_res.status_code == 200
-        ver_body = ver_res.json()
-        assert ver_body["token_saved"] is True
-        assert ver_body["token_id"] == "tok_coft_abc"
-        assert ver_body["refunded"] is True
-        assert refund_calls and refund_calls[0]["amount"] == 100
+        create_enroll = await client.post("/api/v1/payments/card-enrollment/create", headers=c_headers)
+        assert create_enroll.status_code == 410
 
+        ver_enroll = await client.post(
+            "/api/v1/payments/card-enrollment/verify",
+            headers=c_headers,
+            json={
+                "razorpay_order_id": "order_coft_001",
+                "razorpay_payment_id": "pay_coft_123",
+                "razorpay_signature": "sig",
+            },
+        )
+        assert ver_enroll.status_code == 410
 
-async def _async_val(val):
-    return val
+        prefs_res = await client.get("/api/v1/payments/customer-preferences", headers=c_headers)
+        assert prefs_res.status_code == 200
+        supported = set(prefs_res.json()["supported_methods"])
+        assert "COD" in supported
+        assert "UPI_GPAY" in supported
+        assert "CARD" not in supported
+        assert "NETBANKING" not in supported

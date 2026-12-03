@@ -8,6 +8,7 @@ import 'package:customer/screens/order_chat_screen.dart';
 import 'package:customer/screens/order_tracking_screen.dart';
 import 'package:customer/screens/orders_tab.dart';
 import 'package:customer/screens/payment_settings_screen.dart';
+import 'package:customer/screens/policies_screen.dart';
 import 'package:customer/screens/privacy_security_screen.dart';
 import 'package:customer/screens/profile_screen.dart';
 import 'package:customer/screens/support_hub_screen.dart';
@@ -595,7 +596,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('PrivacySecurityScreen opens dedicated PrivacyPolicyScreen and removes OTP/Support clutter', (tester) async {
+  testWidgets('PrivacySecurityScreen opens Privacy Center (6 rows) and dedicated PrivacyPolicyScreen without Card claims', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.setLocale('en');
@@ -604,16 +605,23 @@ void main() {
     await tester.pumpWidget(_wrapWithState(state, const PrivacySecurityScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('tile_privacy_policy')), findsOneWidget);
+    expect(find.text('Privacy Center'), findsOneWidget);
+    expect(find.text('Privacy Policy'), findsOneWidget);
+    expect(find.text('Request My Data'), findsOneWidget);
+    expect(find.text('Consent Management'), findsOneWidget);
+    expect(find.text('Grievance Redressal'), findsOneWidget);
+    expect(find.text('Deactivate My Account'), findsOneWidget);
+    expect(find.text('Delete My Account'), findsOneWidget);
     expect(find.text('OTP-Verified Mobile Session'), findsNothing);
     expect(find.text('Contact Support Chat'), findsNothing);
-    expect(find.text('Information We Collect'), findsNothing);
 
-    await tester.tap(find.byKey(const Key('tile_privacy_policy')));
+    await tester.tap(find.text('Privacy Policy'));
     await tester.pumpAndSettle();
 
     expect(find.text('Apna GaonBazaar — Privacy Policy'), findsOneWidget);
     expect(find.text('1. Information We Collect'), findsOneWidget);
+    expect(find.text('3. Payment Security'), findsOneWidget);
+    expect(find.textContaining('Card'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -634,7 +642,7 @@ void main() {
     expect(find.text('Contact Support Chat'), findsOneWidget);
   });
 
-  testWidgets('PaymentSettingsScreen inline dropdowns support Bank+IFSC save/delete, Card limitation, and UPI save/delete',
+  testWidgets('PaymentSettingsScreen inline dropdowns support Bank+Confirm+IFSC save/delete with dialog and UPI save/verify without Cards',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -689,20 +697,17 @@ void main() {
         banks.clear();
         return _MockApiResponse(200, {'banks': banks});
       }
-      if (uri.path.endsWith('/saved-cards')) {
-        return const _MockApiResponse(200, {
-          'cards': [],
-          'tokenized_cards_supported': false,
-          'standalone_enrollment_supported': false,
-          'note': 'Standalone card saving is disabled on this Razorpay merchant account.',
-        });
-      }
       return const _MockApiResponse(200, <String, dynamic>{});
     }
 
     await HttpOverrides.runZoned(() async {
       await tester.pumpWidget(_wrapWithState(state, const PaymentSettingsScreen()));
       await tester.pumpAndSettle();
+
+      // Strictly 2 vertical headers (no Card section)
+      expect(find.text('Bank Accounts'), findsOneWidget);
+      expect(find.text('UPI IDs'), findsOneWidget);
+      expect(find.textContaining('Debit & Credit Cards'), findsNothing);
 
       // Expand 1. Bank Accounts inline
       await tester.tap(find.byKey(const Key('section_banks_header')));
@@ -715,6 +720,7 @@ void main() {
 
       await tester.enterText(find.widgetWithText(TextField, 'Account Holder Name'), 'Ramesh Kumar');
       await tester.enterText(find.widgetWithText(TextField, 'Account Number (9-18 digits)'), '1234567890');
+      await tester.enterText(find.widgetWithText(TextField, 'Confirm Account Number'), '1234567890');
       await tester.enterText(find.widgetWithText(TextField, 'IFSC Code'), 'SBIN0001234');
       await tester.pumpAndSettle();
 
@@ -724,19 +730,22 @@ void main() {
 
       expect(find.text('State Bank of India ••••7890'), findsOneWidget);
 
-      // Expand 2. Debit & Credit Cards -> shows honest unsupported notice without redirect/dialog
-      await tester.tap(find.byKey(const Key('section_cards_header')));
+      // Delete bank requires confirmation dialog
+      await tester.tap(find.byIcon(Icons.delete_outline).first);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('panel_card_unsupported')), findsOneWidget);
-      expect(find.textContaining('Open Card Checkout'), findsNothing);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('State Bank of India ••••7890'), findsNothing);
 
-      // Expand 3. UPI IDs -> save & delete inline
+      // Expand 2. UPI IDs -> save & verify inline
       await tester.tap(find.byKey(const Key('section_upi_header')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('btn_add_saved_upi')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('inline_upi_form')), findsOneWidget);
+      expect(find.byKey(const Key('btn_verify_upi_vpa')), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'UPI ID (VPA)'), 'ramesh@okaxis');
       await tester.tap(find.byKey(const Key('btn_submit_inline_upi')));
       await tester.pumpAndSettle();
@@ -852,6 +861,155 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(TextFormField, 'Chaturshi'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, createHttpClient: (_) => _FakeHttpClient(handler));
+  });
+
+  testWidgets('PoliciesScreen renders FAQ & Terms with 15 accurate FAQs, Browse Help filter, legal docs, and no Affiliate Policy',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+
+    await tester.pumpWidget(_wrapWithState(state, const PoliciesScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('FAQ & Terms'), findsOneWidget);
+    expect(find.text('Browse Help'), findsOneWidget);
+    expect(find.text('15/15'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -1400));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Terms of Use'), findsOneWidget);
+    expect(find.text('Privacy Policy'), findsOneWidget);
+    expect(find.text('Applicable Marketplace Policies'), findsOneWidget);
+    expect(find.text('Third-Party Licenses'), findsOneWidget);
+    expect(find.textContaining('Affiliate'), findsNothing);
+
+    // Search filters cleanly in Hindi too
+    state.setLocale('hi');
+    await tester.pumpAndSettle();
+    expect(find.text('सवाल-जवाब व शर्तें'), findsOneWidget);
+    expect(find.text('शर्तें, नीतियां और लाइसेंस'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Privacy Center workflows execute Request My Data, Consent Management, Grievance Redressal, and Deactivate',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.authToken = 'tok_priv';
+    state.currentUser = GBUser(id: 'usr_priv', phone: '9800000000', name: 'Anita', role: 'customer');
+
+    bool promoConsent = false;
+    final grievances = <Map<String, dynamic>>[];
+
+    _MockApiResponse handler(Uri uri, String method) {
+      if (uri.path.endsWith('/privacy/data-export')) {
+        return const _MockApiResponse(200, {
+          'request_id': 'EXP-20261203-AA11BB',
+          'status': 'READY',
+          'requested_at': '2026-12-03T10:00:00Z',
+          'profile': {'name': 'Anita', 'phone': '9800000000', 'preferred_language': 'en'},
+          'addresses': [],
+          'payment_references': {'saved_upi_ids': [], 'saved_bank_accounts': []},
+          'orders_summary': {'total_orders': 1},
+          'grievances_count': 0,
+        });
+      }
+      if (uri.path.endsWith('/privacy/consents')) {
+        if (method == 'PUT') promoConsent = true;
+        return _MockApiResponse(200, {
+          'optional_consents': {
+            'promotional_updates': promoConsent,
+            'personalized_suggestions': true,
+            'analytics_diagnostics': false,
+          },
+          'mandatory_processing': [
+            {
+              'key': 'order_fulfillment_and_delivery',
+              'title_en': 'Order Fulfillment & GPS Delivery Verification',
+              'description_en': 'Required for 8 km delivery.',
+              'required': true,
+              'editable': false,
+            }
+          ],
+        });
+      }
+      if (uri.path.endsWith('/privacy/grievances')) {
+        if (method == 'POST') {
+          grievances.insert(0, {
+            'id': 'grv_1',
+            'reference_number': 'GRV-20261203-112233',
+            'category': 'PRIVACY_CONCERN',
+            'subject': 'Verify stored data',
+            'description': 'Please confirm data export audit log entry.',
+            'status': 'SUBMITTED',
+          });
+          return _MockApiResponse(201, {'grievance': grievances.first});
+        }
+        return _MockApiResponse(200, {
+          'grievance_officer': {'email': 'contact@apnagaonbazaar.in'},
+          'grievances': grievances,
+        });
+      }
+      if (uri.path.endsWith('/privacy/deactivate')) {
+        return const _MockApiResponse(200, {'status': 'DEACTIVATED'});
+      }
+      return const _MockApiResponse(200, <String, dynamic>{});
+    }
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(_wrapWithState(state, const PrivacySecurityScreen()));
+      await tester.pumpAndSettle();
+
+      // 1. Open Request My Data
+      await tester.tap(find.text('Request My Data'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('EXP-20261203-AA11BB'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // 2. Open Consent Management
+      await tester.tap(find.text('Consent Management'));
+      await tester.pumpAndSettle();
+      expect(find.text('Promotional Offers & Updates'), findsOneWidget);
+      expect(find.text('Required'), findsOneWidget);
+      await tester.tap(find.text('Save Consent Preferences'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // 3. Open Grievance Redressal
+      await tester.tap(find.text('Grievance Redressal'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextFormField, 'Subject'), 'Verify stored data');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Description'),
+        'Please confirm data export audit log entry.',
+      );
+      await tester.tap(find.text('Submit Grievance'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('GRV-20261203-112233'), findsWidgets);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // 4. Open Deactivate My Account dialog
+      await tester.tap(find.text('Deactivate My Account'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Temporary Deactivation'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });

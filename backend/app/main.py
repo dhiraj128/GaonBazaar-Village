@@ -14,8 +14,8 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.ws import ws_manager
 from app.db.session import async_engine, AsyncSessionLocal
-from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Category, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit
-from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc
+from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Category, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit, PrivacyGrievance
+from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc, privacy
 from app.services.catalog_service import (
     STATIC_DIR,
     CATALOG_IMAGES_DIR,
@@ -79,6 +79,9 @@ async def init_db_and_seed():
         f"{add_col_prefix}saved_upi_id VARCHAR(120);",
         f"{add_col_prefix}saved_upi_ids TEXT;",
         f"{add_col_prefix}saved_bank_accounts TEXT;",
+        f"{add_col_prefix}consent_preferences TEXT;",
+        f"{add_col_prefix}deactivated_at TIMESTAMP WITH TIME ZONE;",
+        f"{add_col_prefix}data_export_requested_at TIMESTAMP WITH TIME ZONE;",
         f"{add_col_prefix}razorpay_customer_id VARCHAR(80);",
         f"{add_sp_prefix}vendor_price FLOAT;",
         f"{add_sp_prefix}customer_price FLOAT;",
@@ -222,6 +225,19 @@ async def init_db_and_seed():
             delivery_otp VARCHAR(10),
             admin_notes TEXT,
             rejection_reason TEXT,
+            created_at TIMESTAMP WITH TIME ZONE,
+            updated_at TIMESTAMP WITH TIME ZONE
+        );""",
+        """CREATE TABLE IF NOT EXISTS privacy_grievances (
+            id VARCHAR(36) PRIMARY KEY,
+            reference_number VARCHAR(40) UNIQUE NOT NULL,
+            user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            category VARCHAR(60) NOT NULL DEFAULT 'PRIVACY_CONCERN',
+            subject VARCHAR(160) NOT NULL,
+            description TEXT NOT NULL,
+            contact_email VARCHAR(120),
+            status VARCHAR(30) NOT NULL DEFAULT 'SUBMITTED',
+            resolution_notes TEXT,
             created_at TIMESTAMP WITH TIME ZONE,
             updated_at TIMESTAMP WITH TIME ZONE
         );""",
@@ -478,6 +494,7 @@ app.include_router(payments.router, prefix=settings.API_V1_STR)
 app.include_router(notifications.router, prefix=settings.API_V1_STR)
 app.include_router(ration_lists.router, prefix=settings.API_V1_STR)
 app.include_router(kyc.router, prefix=settings.API_V1_STR)
+app.include_router(privacy.router, prefix=settings.API_V1_STR)
 
 @app.websocket("/ws/orders")
 @app.websocket("/ws/{client_role}")

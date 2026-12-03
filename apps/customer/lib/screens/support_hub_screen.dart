@@ -56,12 +56,12 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
     final isHi = loc.isHindi;
 
     final categories = [
-      {'id': 'DELAYED_DELIVERY', 'title': isHi ? 'डिलीवरी में देरी (Delayed Delivery)' : 'Delayed Delivery'},
-      {'id': 'MISSING_ITEM', 'title': isHi ? 'सामान कम मिला (Missing Item)' : 'Missing Item'},
-      {'id': 'DAMAGED_ITEM', 'title': isHi ? 'सामान खराब या टूटा (Damaged Item)' : 'Damaged Item'},
-      {'id': 'WRONG_ITEM', 'title': isHi ? 'गलत सामान मिला (Wrong Product)' : 'Wrong Product'},
-      {'id': 'REFUND_REQUEST', 'title': isHi ? 'रिफ़ंड पूछताछ (Refund Inquiry)' : 'Refund Inquiry'},
-      {'id': 'GENERAL_HELP', 'title': isHi ? 'अन्य सहायता (General Assistance)' : 'General Assistance'},
+      {'id': 'DELAYED_DELIVERY', 'title': isHi ? 'डिलीवरी में देरी' : 'Delayed Delivery'},
+      {'id': 'MISSING_ITEM', 'title': isHi ? 'सामान कम मिला' : 'Missing Item'},
+      {'id': 'DAMAGED_ITEM', 'title': isHi ? 'सामान खराब या टूटा' : 'Damaged Item'},
+      {'id': 'WRONG_ITEM', 'title': isHi ? 'गलत सामान मिला' : 'Wrong Product'},
+      {'id': 'REFUND_REQUEST', 'title': isHi ? 'रिफ़ंड पूछताछ' : 'Refund Inquiry'},
+      {'id': 'GENERAL_HELP', 'title': isHi ? 'अन्य सहायता' : 'General Assistance'},
     ];
 
     String selectedCategory = categories[0]['id']!;

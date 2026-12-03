@@ -9,12 +9,10 @@ import 'order_tracking_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
   final String? initialSection;
-  final bool openAddCardImmediately;
 
   const CheckoutScreen({
     super.key,
     this.initialSection,
-    this.openAddCardImmediately = false,
   });
 
   @override
@@ -22,21 +20,14 @@ class CheckoutScreen extends StatefulWidget {
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  // Accordion Sections: 'UPI', 'CARD', 'COD'
-  // Selected Payment Option: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'UPI_STANDARD', 'CARD', 'COD'
+  // Accordion Sections: 'UPI', 'COD'
+  // Selected Payment Option: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'UPI_STANDARD', 'COD'
   String _expandedSection = 'UPI';
   String _selectedUpiSubOption = 'UPI_GPAY';
   String _selectedPaymentOption = 'UPI_GPAY';
   bool _prefLoaded = false;
-  bool _openedInitialCardFlow = false;
   bool _loadingUpiApps = true;
-  bool _loadingCards = false;
-  bool _tokenizedCardsSupported = true;
-  bool _saveNewCardConsent = true;
   bool _pendingVerificationFlag = false;
-  String? _cardsNote;
-  List<Map<String, dynamic>> _savedCards = [];
-  String? _selectedCardTokenId; // null => Add New Card via Razorpay
   List<DetectedUpiApp> _detectedUpiApps = const [];
   String? _selectedOtherPackage;
   bool _isSubmitting = false;
@@ -113,11 +104,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           _selectedPaymentOption = 'COD';
           return;
         }
-        if (preferred == 'CARD') {
-          _expandedSection = 'CARD';
-          _selectedPaymentOption = 'CARD';
-          return;
-        }
         if (preferred.startsWith('UPI_') &&
             (_hasInstalledOption(preferred) || (preferred == 'UPI_OTHER' && others.isNotEmpty))) {
           _expandedSection = 'UPI';
@@ -131,38 +117,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     });
   }
 
-  Future<void> _loadSavedCards(CustomerAppState state) async {
-    if (state.authToken == null) return;
-    setState(() => _loadingCards = true);
-    final cardsRes = await state.apiClient.getSavedCards();
-    if (!mounted) return;
-    setState(() {
-      _loadingCards = false;
-      if (cardsRes.isSuccess && cardsRes.data != null) {
-        _tokenizedCardsSupported = cardsRes.data!['tokenized_cards_supported'] != false;
-        _savedCards = ((cardsRes.data!['cards'] as List?) ?? [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        _cardsNote = cardsRes.data!['note']?.toString();
-        if (_savedCards.isNotEmpty && _selectedCardTokenId == null) {
-          _selectedCardTokenId = _savedCards.first['token_id']?.toString();
-        }
-      } else {
-        _tokenizedCardsSupported = false;
-        _savedCards = [];
-        _cardsNote = cardsRes.errorMessage;
-      }
-    });
-  }
-
   void _selectAccordionSection(String section) {
     setState(() {
       _expandedSection = section;
       if (section == 'UPI') {
         _selectedPaymentOption = _selectedUpiSubOption;
-      } else if (section == 'CARD') {
-        _selectedPaymentOption = 'CARD';
       } else {
         _selectedPaymentOption = 'COD';
       }
@@ -179,9 +138,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (savedPref == 'COD') {
         _expandedSection = 'COD';
         _selectedPaymentOption = 'COD';
-      } else if (savedPref == 'CARD') {
-        _expandedSection = 'CARD';
-        _selectedPaymentOption = 'CARD';
       } else if (savedPref != null && savedPref.startsWith('UPI_')) {
         _expandedSection = 'UPI';
         _selectedUpiSubOption = savedPref;
@@ -192,11 +148,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           state.fetchCustomerPaymentPreferences();
           state.fetchPendingPaymentVerifications();
           _detectUpiApps(state);
-          _loadSavedCards(state);
-          if (widget.openAddCardImmediately && !_openedInitialCardFlow) {
-            _openedInitialCardFlow = true;
-            _handlePlaceOrder(forceNewCardFlow: true);
-          }
         }
       });
     }
@@ -293,15 +244,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     return false;
   }
 
-  Future<void> _handlePlaceOrder({bool forceNewCardFlow = false}) async {
+  Future<void> _handlePlaceOrder() async {
     if (_isSubmitting) return;
-    if (forceNewCardFlow) {
-      setState(() {
-        _expandedSection = 'CARD';
-        _selectedPaymentOption = 'CARD';
-        _selectedCardTokenId = null;
-      });
-    }
 
     final loc = GBLocalizations.of(context);
     final isHi = loc.isHindi;
@@ -424,7 +368,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    // Direct UPI App Intent via Razorpay Custom UI (or Standard Checkout for Card / Other UPI)
+    // Direct UPI App Intent via Razorpay Custom UI (or Standard UPI fallback)
     setState(() => _pendingOnlineOrder = targetOrder);
 
     final useStandardForOtherUpi = _selectedPaymentOption == 'UPI_STANDARD' ||
@@ -438,9 +382,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       customerEmail: state.currentUser?.email,
       preferredMethod: _selectedPaymentOption,
       targetUpiPackageName: _resolvedTargetPackage(),
-      savedCardTokenId: _selectedPaymentOption == 'CARD' ? _selectedCardTokenId : null,
-      saveCard: _selectedPaymentOption == 'CARD' && _selectedCardTokenId == null ? _saveNewCardConsent : false,
-      forceStandardFallback: useStandardForOtherUpi || _selectedPaymentOption == 'CARD',
+      forceStandardFallback: useStandardForOtherUpi,
     );
 
     if (!mounted) return;
@@ -464,7 +406,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           customerPhone: state.currentUser?.phone ?? state.selectedAddress.phone,
           customerEmail: state.currentUser?.email,
           preferredMethod: _selectedPaymentOption,
-          saveCard: _selectedPaymentOption == 'CARD' && _selectedCardTokenId == null ? _saveNewCardConsent : false,
           forceStandardFallback: true,
         );
         if (!mounted) return;
@@ -846,7 +787,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             ),
             const SizedBox(height: 16),
 
-            // 3 Vertical Expandable Accordions: 1. UPI, 2. Debit / Credit Card, 3. Cash on Delivery (COD)
+            // 2 Vertical Expandable Accordions: 1. UPI, 2. Cash on Delivery (COD)
             Builder(
               builder: (context) {
                 final onlineTotal = state.cartTotalForPayment(isCod: false);
@@ -1011,7 +952,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             key: const Key('btn_checkout_upi_pay'),
                             label: _pendingOnlineOrder != null
                                 ? (isHi ? 'पुनः भुगतान करें ₹${onlineTotal.toStringAsFixed(0)}' : 'Retry Pay ₹${onlineTotal.toStringAsFixed(0)}')
-                                : (isHi ? 'Pay ₹${onlineTotal.toStringAsFixed(0)}' : 'Pay ₹${onlineTotal.toStringAsFixed(0)}'),
+                                : (isHi ? '₹${onlineTotal.toStringAsFixed(0)} का भुगतान करें' : 'Pay ₹${onlineTotal.toStringAsFixed(0)}'),
                             isLoading: _isSubmitting && _expandedSection == 'UPI',
                             onPressed: _isSubmitting ? null : () => _handlePlaceOrder(),
                           ),
@@ -1020,113 +961,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ),
                     const SizedBox(height: 10),
 
-                    // ACCORDION 2: DEBIT / CREDIT CARD
-                    _buildAccordionSectionCard(
-                      sectionKey: 'CARD',
-                      cardKey: const Key('accordion_card'),
-                      icon: Icons.credit_card,
-                      title: isHi ? '2. डेबिट / क्रेडिट कार्ड' : '2. Debit / Credit Card',
-                      subtitle: isHi ? 'सहेजा गया कार्ड चुनें या नया कार्ड जोड़ें' : 'Select saved card or add new Visa / Mastercard / RuPay',
-                      isDark: isDark,
-                      body: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (_loadingCards)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 8),
-                              child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
-                            )
-                          else if (_savedCards.isNotEmpty) ...[
-                            Text(
-                              isHi ? 'सहेजा गया कार्ड चुनें' : 'Select Saved Card',
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-                            ),
-                            const SizedBox(height: 8),
-                            for (final card in _savedCards)
-                              _buildAccordionRadioRow(
-                                selected: _selectedCardTokenId == card['token_id']?.toString(),
-                                leading: const Icon(Icons.credit_card, color: Colors.indigo, size: 22),
-                                title: '${card['network'] ?? 'Card'} •••• ${card['last4'] ?? '****'}',
-                                subtitle: [
-                                  if (card['issuer'] != null) card['issuer'],
-                                  if (card['expiry_month'] != null && card['expiry_year'] != null)
-                                    'Exp ${card['expiry_month']}/${card['expiry_year']}',
-                                ].join(' • '),
-                                isDark: isDark,
-                                onTap: () => setState(() => _selectedCardTokenId = card['token_id']?.toString()),
-                              ),
-                          ] else if (!_tokenizedCardsSupported || _cardsNote != null)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                _cardsNote ??
-                                    (isHi
-                                        ? 'सहेजे गए कार्ड अभी उपलब्ध नहीं हैं। आप नया कार्ड जोड़कर सुरक्षित भुगतान कर सकते हैं।'
-                                        : 'Saved card vault is unavailable on this account. Use Add New Card to enter card details securely via Razorpay.'),
-                                style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white70 : Colors.grey.shade700),
-                              ),
-                            ),
-
-                          _buildAccordionRadioRow(
-                            selected: _selectedCardTokenId == null,
-                            leading: const Icon(Icons.add_card_outlined, color: GBColors.primary, size: 22),
-                            title: isHi ? 'नया कार्ड जोड़ें' : 'Add New Card',
-                            subtitle: isHi
-                                ? 'कार्ड नंबर, एक्सपायरी व CVV दर्ज करने के लिए Razorpay खोलें'
-                                : 'Tap to open Razorpay secure Card entry (Number, Expiry, CVV & consent)',
-                            isDark: isDark,
-                            onTap: _isSubmitting ? () {} : () => _handlePlaceOrder(forceNewCardFlow: true),
-                          ),
-                          if (_selectedCardTokenId == null)
-                            CheckboxListTile(
-                              contentPadding: EdgeInsets.zero,
-                              controlAffinity: ListTileControlAffinity.leading,
-                              dense: true,
-                              activeColor: GBColors.primary,
-                              value: _saveNewCardConsent,
-                              onChanged: (v) => setState(() => _saveNewCardConsent = v ?? false),
-                              title: Text(
-                                isHi
-                                    ? 'भविष्य के ऑर्डर के लिए कार्ड को Razorpay टोकनाइजेशन से सुरक्षित सहेजें'
-                                    : 'Save card securely via Razorpay tokenization for future orders',
-                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          const Divider(height: 18),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  isHi ? 'देय कुल राशि (COD शुल्क ₹0)' : 'Payable Total (₹0 COD fee)',
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '₹${onlineTotal.toStringAsFixed(0)}',
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: GBColors.primary),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          GBPrimaryButton(
-                            key: const Key('btn_checkout_card_pay'),
-                            label: isHi ? 'Pay ₹${onlineTotal.toStringAsFixed(0)}' : 'Pay ₹${onlineTotal.toStringAsFixed(0)}',
-                            isLoading: _isSubmitting && _expandedSection == 'CARD',
-                            onPressed: _isSubmitting ? null : () => _handlePlaceOrder(),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-
-                    // ACCORDION 3: CASH ON DELIVERY (COD)
+                    // ACCORDION 2: CASH ON DELIVERY (COD)
                     _buildAccordionSectionCard(
                       sectionKey: 'COD',
                       cardKey: const Key('accordion_cod'),
                       icon: Icons.payments_outlined,
-                      title: isHi ? '3. कैश ऑन डिलीवरी (COD)' : '3. Cash on Delivery (COD)',
+                      title: isHi ? '2. कैश ऑन डिलीवरी (COD)' : '2. Cash on Delivery (COD)',
                       subtitle: isHi ? 'नकद हैंडलिंग शुल्क: +₹10 लागू' : 'Includes ₹10 COD handling fee',
                       trailingBadgeText: '+₹${codFee.toStringAsFixed(0)}',
                       isDark: isDark,
@@ -1135,8 +975,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         children: [
                           Text(
                             isHi
-                                ? 'नकद संग्रह और हैंडलिंग के लिए कैश ऑन डिलीवरी ऑर्डर पर ₹10 हैंडलिंग शुल्क लगता है (UPI और कार्ड पर ₹0)।'
-                                : 'A flat ₹10.00 COD handling fee applies to Cash on Delivery orders (₹0 for UPI and Cards).',
+                                ? 'नकद संग्रह और हैंडलिंग के लिए कैश ऑन डिलीवरी ऑर्डर पर ₹10 हैंडलिंग शुल्क लगता है (UPI पर ₹0)।'
+                                : 'A flat ₹10.00 COD handling fee applies to Cash on Delivery orders (₹0 for UPI).',
                             style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.grey.shade700),
                           ),
                           const SizedBox(height: 10),

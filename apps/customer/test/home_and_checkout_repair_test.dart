@@ -418,7 +418,7 @@ void main() {
       await tester.pumpWidget(_wrapScreen(state, const CheckoutScreen()));
       await tester.pumpAndSettle();
 
-      // Installed UPI apps shown; Paytm (not installed) & Other not shown; NO QR icon; 3 accordions only (no NetBanking)
+      // Installed UPI apps shown; Paytm (not installed) & Other not shown; NO QR icon; strictly 2 accordions (UPI & COD only)
       expect(find.text('Google Pay'), findsOneWidget);
       expect(find.text('PhonePe'), findsOneWidget);
       expect(find.text('Paytm UPI'), findsNothing);
@@ -427,14 +427,14 @@ void main() {
       expect(find.byIcon(Icons.qr_code), findsNothing);
       expect(find.byIcon(Icons.qr_code_2_outlined), findsNothing);
       expect(find.text('1. UPI'), findsOneWidget);
-      expect(find.text('2. Debit / Credit Card'), findsOneWidget);
+      expect(find.text('2. Debit / Credit Card'), findsNothing);
       expect(find.text('NetBanking'), findsNothing);
-      expect(find.text('3. Cash on Delivery (COD)'), findsOneWidget);
+      expect(find.text('2. Cash on Delivery (COD)'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Expand COD accordion (shows ₹10 handling fee) and confirm COD order to verify normalized delivery unavailability message
-      await tester.ensureVisible(find.text('3. Cash on Delivery (COD)'));
-      await tester.tap(find.text('3. Cash on Delivery (COD)'));
+      await tester.ensureVisible(find.text('2. Cash on Delivery (COD)'));
+      await tester.tap(find.text('2. Cash on Delivery (COD)'));
       await tester.pumpAndSettle();
 
       expect(find.text('+₹10'), findsWidgets);

@@ -120,15 +120,23 @@ async def test_customer_payment_preferences_and_masked_upi_isolation():
         h1 = await issue_and_verify_test_token(client, f"93{secrets.randbelow(90000000) + 10000000}", "customer")
         h2 = await issue_and_verify_test_token(client, f"94{secrets.randbelow(90000000) + 10000000}", "customer")
 
+        # Card preference is rejected now that Debit/Credit Card features are retired
+        card_rej = await client.put(
+            "/api/v1/payments/customer-preferences",
+            headers=h1,
+            json={"preferred_payment_method": "CARD"},
+        )
+        assert card_rej.status_code == 400
+
         # Save preference & UPI ID for customer 1
         upd = await client.put(
             "/api/v1/payments/customer-preferences",
             headers=h1,
-            json={"preferred_payment_method": "CARD", "saved_upi_id": "dhirajkumar@okaxis"},
+            json={"preferred_payment_method": "UPI_GPAY", "saved_upi_id": "dhirajkumar@okaxis"},
         )
         assert upd.status_code == 200, upd.text
         data = upd.json()
-        assert data["preferred_payment_method"] == "CARD"
+        assert data["preferred_payment_method"] == "UPI_GPAY"
         assert data["saved_upi_id"].endswith("@okaxis")
         assert "dhirajkumar" not in data["saved_upi_id"]  # Must be masked
 
@@ -287,10 +295,9 @@ async def test_multi_upi_preferences_and_saved_cards_honesty():
         assert len(edata["saved_upi_ids"]) == 1
         assert "@oksbi" in edata["saved_upi_ids"][0]["masked_vpa"]
 
-        # 4. Saved cards returns honest empty list when no tokenized customer cards exist
+        # 4. Retired Debit/Credit Card endpoint cleanly returns HTTP 410 Gone
         cards_res = await client.get("/api/v1/payments/saved-cards", headers=headers)
-        assert cards_res.status_code == 200
-        assert cards_res.json()["cards"] == []
+        assert cards_res.status_code == 410
 
 
 @pytest.mark.asyncio
@@ -496,14 +503,16 @@ async def test_ai_pack_size_math_and_razorpay_tokenization_honesty(monkeypatch):
             async def get(self, url, auth=None):
                 return _MockRzpResp(403, {"error": {"description": "Tokenization not enabled on account"}})
 
-        monkeypatch.setattr(payments_mod, "is_razorpay_configured", lambda: True)
-        monkeypatch.setattr(payments_mod.httpx, "AsyncClient", _MockRzpClient)
+        # Retired card listing endpoint consistently returns 410 Gone
         cards_res = await client.get("/api/v1/payments/saved-cards", headers=headers)
-        assert cards_res.status_code == 200
-        cdata = cards_res.json()
-        assert cdata["cards"] == []
-        assert cdata["tokenized_cards_supported"] is False
-        assert "not" in (cdata["note"] or "").lower()
+        assert cards_res.status_code == 410
+        prefs_res = await client.get("/api/v1/payments/customer-preferences", headers=headers)
+        assert prefs_res.status_code == 200
+        supported = set(prefs_res.json()["supported_methods"])
+        assert "COD" in supported
+        assert "UPI_GPAY" in supported
+        assert "CARD" not in supported
+        assert "NETBANKING" not in supported
 
 
 @pytest.mark.asyncio

@@ -9,6 +9,7 @@ import 'app_settings_screen.dart';
 import 'support_hub_screen.dart';
 import 'policies_screen.dart';
 import 'privacy_security_screen.dart';
+import 'language_selection_screen.dart';
 
 class AccountTab extends StatelessWidget {
   final Function(int)? onTabChange;
@@ -186,7 +187,7 @@ class AccountTab extends StatelessWidget {
                     title: loc.isHindi ? 'सहेजे गए भुगतान तरीके' : 'Saved Payment Methods',
                     subtitle: state.savedUpiId != null
                         ? (loc.isHindi ? 'सहेजी गई UPI: ${state.savedUpiId}' : 'Saved UPI: ${state.savedUpiId}')
-                        : (loc.isHindi ? 'UPI, कार्ड, नेटबैंकिंग व COD प्राथमिकताएं' : 'UPI, Card, NetBanking & COD preferences'),
+                        : (loc.isHindi ? 'बैंक खाते व UPI ID प्रबंधन' : 'Bank accounts & UPI IDs'),
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const PaymentSettingsScreen()),
@@ -231,7 +232,7 @@ class AccountTab extends StatelessWidget {
                     icon: Icons.settings_outlined,
                     title: loc.tr('menu_app_settings'),
                     subtitle: loc.isHindi
-                        ? 'भाषा: हिंदी • थीम: ${isDark ? "रात (Dark)" : "दिन (Light)"}'
+                        ? 'भाषा: हिंदी • थीम: ${isDark ? "डार्क" : "लाइट"}'
                         : 'Language: English • Theme: ${isDark ? "Dark" : "Light"}',
                     onTap: () {
                       Navigator.of(context).push(
@@ -241,14 +242,14 @@ class AccountTab extends StatelessWidget {
                   ),
                   const Divider(height: 1, indent: 56),
 
-                  // 7. Policies & Terms
+                  // 7. FAQ & Terms
                   _buildMenuItem(
                     context: context,
                     icon: Icons.policy_outlined,
                     title: loc.tr('menu_policies'),
                     subtitle: loc.isHindi
-                        ? 'डिलीवरी नियम, ₹3.00 शुल्क व 180s रद्दीकरण'
-                        : 'Delivery, ₹3.00 fee & 180s cancellation terms',
+                        ? 'सवाल-जवाब, सहायता विषय, शर्तें व लाइसेंस'
+                        : 'FAQs, help topics, terms, policies & licenses',
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const PoliciesScreen()),
@@ -263,8 +264,8 @@ class AccountTab extends StatelessWidget {
                     icon: Icons.security_outlined,
                     title: loc.tr('menu_privacy'),
                     subtitle: loc.isHindi
-                        ? 'गोपनीयता नीति, लॉगआउट व खाता हटाना'
-                        : 'Privacy policy, logout & account deletion',
+                        ? 'गोपनीयता केंद्र, डेटा, सहमति व खाता नियंत्रण'
+                        : 'Privacy Center, data, consents & account controls',
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const PrivacySecurityScreen()),
@@ -274,9 +275,69 @@ class AccountTab extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 14),
+            Material(
+              color: isDark ? GBColors.cardDark : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: isDark ? GBColors.borderDark : GBColors.borderLight,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: _buildMenuItem(
+                context: context,
+                icon: Icons.logout_rounded,
+                iconColor: GBColors.primary,
+                title: loc.tr('menu_logout'),
+                subtitle: loc.isHindi
+                    ? 'इस डिवाइस पर अपना सत्र समाप्त करें'
+                    : 'Sign out of your current session on this device',
+                onTap: () => _confirmLogout(context, state, loc),
+              ),
+            ),
             const SizedBox(height: 24),
           ],
         ),
+      ),
+    );
+  }
+
+  void _confirmLogout(
+    BuildContext context,
+    CustomerAppState state,
+    GBLocalizations loc,
+  ) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(loc.tr('menu_logout')),
+        content: Text(
+          loc.isHindi
+              ? 'क्या आप अपने खाते से लॉग आउट करना चाहते हैं? आपका खाता, पते व पुराने ऑर्डर सुरक्षित रहेंगे।'
+              : 'Are you sure you want to log out? Your saved account, addresses, and order history will remain safe.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(loc.tr('cancel')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: GBColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              state.logout();
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const LanguageSelectionScreen()),
+                (r) => false,
+              );
+            },
+            child: Text(loc.tr('menu_logout')),
+          ),
+        ],
       ),
     );
   }

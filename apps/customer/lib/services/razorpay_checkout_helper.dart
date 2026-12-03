@@ -311,7 +311,7 @@ class UpiAppAvailability {
 }
 
 /// Manages official Razorpay Direct UPI App Intent (`razorpay_flutter_customui`) and
-/// Razorpay Standard Checkout (`razorpay_flutter`) for Card/NetBanking/fallback.
+/// Razorpay Standard UPI Checkout (`razorpay_flutter`) fallback.
 /// Never trusts client callbacks alone: verifies payment signature and server-side capture via FastAPI.
 class RazorpayCheckoutHelper {
   Razorpay? _standardRazorpay;
@@ -330,8 +330,6 @@ class RazorpayCheckoutHelper {
     String? customerEmail,
     String? preferredMethod,
     String? targetUpiPackageName,
-    String? savedCardTokenId,
-    bool saveCard = false,
     bool forceStandardFallback = false,
   }) async {
     dispose();
@@ -429,15 +427,13 @@ class RazorpayCheckoutHelper {
       return completer.future;
     }
 
-    // Standard Razorpay Checkout ONLY for Cards or explicitly requested standard UPI checkout (never QR popup)
+    // Standard Razorpay Checkout strictly scoped to UPI fallback (no Cards/NetBanking)
     _usedCustomUi = false;
     final rzp = Razorpay();
     _standardRazorpay = rzp;
     rzp.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onStandardSuccess);
     rzp.on(Razorpay.EVENT_PAYMENT_ERROR, _onStandardError);
     rzp.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
-
-    final prefillMethod = preferredMethod == 'CARD' ? 'card' : 'upi';
 
     final options = <String, dynamic>{
       'key': keyId,
@@ -452,33 +448,10 @@ class RazorpayCheckoutHelper {
       'prefill': {
         'contact': cleanPhone,
         if (customerName.isNotEmpty) 'name': customerName,
-        'method': prefillMethod,
+        'method': 'upi',
       },
       'theme': {'color': '#1B5E20'},
-    };
-
-    if (prefillMethod == 'card') {
-      if (savedCardTokenId != null && savedCardTokenId.isNotEmpty) {
-        options['token'] = savedCardTokenId;
-      } else if (saveCard && rzpCustomerId.isNotEmpty) {
-        options['save'] = 1;
-      }
-      options['config'] = {
-        'display': {
-          'blocks': {
-            'card_block': {
-              'name': 'Debit / Credit Card',
-              'instruments': [
-                {'method': 'card'}
-              ],
-            }
-          },
-          'sequence': ['block.card_block'],
-          'preferences': {'show_default_blocks': false},
-        }
-      };
-    } else {
-      options['config'] = {
+      'config': {
         'display': {
           'blocks': {
             'upi_block': {
@@ -494,8 +467,8 @@ class RazorpayCheckoutHelper {
           'sequence': ['block.upi_block'],
           'preferences': {'show_default_blocks': false},
         }
-      };
-    }
+      },
+    };
 
     try {
       rzp.open(options);

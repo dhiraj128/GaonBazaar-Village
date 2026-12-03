@@ -564,13 +564,15 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         Center(
                           child: Column(
                             children: [
-                              const Text(
-                                'गाँव बाज़ार (GaonBazaar)',
-                                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: GBColors.primary),
+                              Text(
+                                loc.isHindi ? 'अपना गाँव बाज़ार' : 'Apna GaonBazaar',
+                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: GBColors.primary),
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'ग्रामीण त्वरित वाणिज्य • मीनापुर हब, मुजफ्फरपुर (बिहार)',
+                                loc.isHindi
+                                    ? 'स्थानीय त्वरित वाणिज्य एवं ग्राम डिलीवरी'
+                                    : 'Hyperlocal Quick Commerce & Village Delivery',
                                 style: TextStyle(fontSize: 11, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700),
                               ),
                               const SizedBox(height: 6),
@@ -1533,7 +1535,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(loc.isHindi ? 'सामग्री उप-योग (Subtotal)' : 'Item Subtotal', style: const TextStyle(fontSize: 12)),
+                      Text(loc.isHindi ? 'सामग्री उप-योग' : 'Item Subtotal', style: const TextStyle(fontSize: 12)),
                       Text('₹${_order.subtotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                     ],
                   ),
@@ -1568,7 +1570,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        loc.isHindi ? 'कुल राशि (Grand Total)' : 'Grand Total',
+                        loc.isHindi ? 'कुल राशि' : 'Grand Total',
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
                       ),
                       Text(
@@ -1581,7 +1583,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   Row(
                     children: [
                       Icon(
-                        _order.paymentMethod == 'COD' ? Icons.payments_outlined : Icons.credit_card,
+                        _order.paymentMethod == 'COD' ? Icons.payments_outlined : Icons.account_balance_wallet_outlined,
                         size: 16,
                         color: Colors.grey,
                       ),

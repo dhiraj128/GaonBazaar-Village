@@ -208,8 +208,25 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     if (!_coordsInitialized) {
       _coordsInitialized = true;
       final seed = widget.existingAddress ?? (state.hasConfirmedAddress ? state.selectedAddress : null);
+      final shouldAutoLocate = widget.existingAddress == null &&
+          (seed == null ||
+              seed.village.trim().isEmpty ||
+              seed.village.trim().toLowerCase() == 'minapur');
       if (widget.existingAddress != null) {
         _loadAddressIntoState(widget.existingAddress!, editExisting: true);
+      } else if (shouldAutoLocate) {
+        // Wait for live device GPS before showing any fallback village label (never flash stale 'Minapur').
+        _isLocating = true;
+        _selectedVillage = '';
+        _tola = '';
+        _street = '';
+        _landmark = '';
+        _panchayat = '';
+        _postOffice = '';
+        _block = '';
+        _district = '';
+        _pinCode = '';
+        _selectedPlaceLabel = '';
       } else if (seed != null) {
         _currentLat = seed.latitude != 0.0 ? seed.latitude : _currentLat;
         _currentLng = seed.longitude != 0.0 ? seed.longitude : _currentLng;
@@ -678,6 +695,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
   Future<bool> _fetchDeviceGpsLocation({bool quietIfUnavailable = false}) async {
     if (!mounted) return false;
+    final isHi = GBLocalizations.of(context).isHindi;
     setState(() => _isLocating = true);
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled()
@@ -685,8 +703,12 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (!serviceEnabled) {
         if (!quietIfUnavailable && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Device GPS is turned off. Please enable location in phone settings.'),
+            SnackBar(
+              content: Text(
+                isHi
+                    ? 'डिवाइस GPS बंद है। कृपया फ़ोन सेटिंग्स में लोकेशन चालू करें।'
+                    : 'Device GPS is turned off. Please enable location in phone settings.',
+              ),
               backgroundColor: GBColors.warning,
             ),
           );
@@ -702,8 +724,12 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (permission == LocationPermission.deniedForever) {
         if (!quietIfUnavailable && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Location permission is permanently denied. Enable it in App Settings.'),
+            SnackBar(
+              content: Text(
+                isHi
+                    ? 'लोकेशन अनुमति स्थायी रूप से अस्वीकृत है। कृपया ऐप सेटिंग्स में अनुमति दें।'
+                    : 'Location permission is permanently denied. Enable it in App Settings.',
+              ),
               backgroundColor: GBColors.error,
             ),
           );
@@ -747,7 +773,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'GPS location detected: $detected (±${pos.accuracy.round()}m)',
+                isHi
+                    ? 'GPS लोकेशन प्राप्त: $detected (±${pos.accuracy.round()}m)'
+                    : 'GPS location detected: $detected (±${pos.accuracy.round()}m)',
               ),
               backgroundColor: _isServiceable ? GBColors.success : GBColors.warning,
               duration: const Duration(seconds: 3),
@@ -760,7 +788,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (!quietIfUnavailable && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Could not obtain GPS location: $e'),
+            content: Text(
+              isHi
+                  ? 'GPS लोकेशन प्राप्त नहीं हो सकी: $e'
+                  : 'Could not obtain GPS location: $e',
+            ),
             backgroundColor: GBColors.error,
           ),
         );
@@ -774,10 +806,15 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   void _proceedToAddressDetails() {
+    final isHi = GBLocalizations.of(context).isHindi;
     if (_currentLat == 0.0 && _currentLng == 0.0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a valid location on the map.'),
+        SnackBar(
+          content: Text(
+            isHi
+                ? 'कृपया मानचित्र पर एक मान्य स्थान चुनें।'
+                : 'Please select a valid location on the map.',
+          ),
           backgroundColor: GBColors.error,
         ),
       );
@@ -868,6 +905,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     required String nameVal,
     required String phoneVal,
   }) async {
+    final loc = GBLocalizations.of(context);
     setState(() => _isSaving = true);
     try {
       final addr = GBAddress(
@@ -899,16 +937,22 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
       if (success) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Address saved successfully (पता सफलतापूर्वक सहेजा गया)'),
+          SnackBar(
+            content: Text(
+              loc.isHindi ? 'पता सफलतापूर्वक सहेजा गया' : 'Address saved successfully',
+            ),
             backgroundColor: GBColors.success,
           ),
         );
         Navigator.of(context).pop(true);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not save address. Please check phone/village and connection.'),
+          SnackBar(
+            content: Text(
+              loc.isHindi
+                  ? 'पता सहेजा नहीं जा सका। कृपया मोबाइल नंबर, गाँव और इंटरनेट जांचें।'
+                  : 'Could not save address. Please check phone/village and connection.',
+            ),
             backgroundColor: GBColors.error,
           ),
         );
@@ -917,7 +961,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error saving address: $e'),
+            content: Text(
+              loc.isHindi ? 'पता सहेजने में त्रुटि: $e' : 'Error saving address: $e',
+            ),
             backgroundColor: GBColors.error,
           ),
         );
@@ -1482,15 +1528,15 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                                 child: Text(
                                   localityPrimary.isNotEmpty
                                       ? localityPrimary
-                                      : (_isReverseGeocoding
-                                          ? (loc.isHindi ? 'स्थान खोजा जा रहा है...' : 'Detecting village/locality...')
+                                      : ((_isLocating || _isReverseGeocoding)
+                                          ? (loc.isHindi ? 'वर्तमान GPS स्थान खोजा जा रहा है...' : 'Detecting current GPS location...')
                                           : (loc.isHindi ? 'पिन किया गया स्थान' : 'Pinned Location')),
                                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              if (_isReverseGeocoding)
+                              if (_isLocating || _isReverseGeocoding)
                                 const SizedBox(
                                   width: 14,
                                   height: 14,
@@ -1600,6 +1646,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   Widget _buildInteractiveOsmMap(bool isDark) {
+    final isHi = GBLocalizations.of(context).isHindi;
     final center = osm.LatLng(_currentLat, _currentLng);
     final urlTemplate = _tileLayerMode == 'satellite'
         ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
@@ -1607,7 +1654,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
             : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}');
     final attributionText = _tileLayerMode == 'osm' ? '© OpenStreetMap' : '© Esri, OpenStreetMap';
-    final maxNativeZoom = _tileLayerMode == 'satellite' ? 17 : 16;
+    final maxNativeZoom = _tileLayerMode == 'satellite' ? 17 : (_tileLayerMode == 'osm' ? 18 : 16);
 
     return Stack(
       children: [
@@ -1619,6 +1666,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             initialZoom: 15.0,
             maxZoom: 18.5,
             minZoom: 4.0,
+            backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFEBE7DF),
             onTap: (_, latLng) => _movePinToCoordinates(latLng.latitude, latLng.longitude),
             onMapEvent: (event) {
               if (_programmaticMapMove) return;
@@ -1654,7 +1702,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 _tileErrorCount++;
                 if (mounted && _tileErrorCount == 4) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) setState(() {});
+                    if (!mounted) return;
+                    setState(() {
+                      // Auto-switch from flaky primary street server to OpenStreetMap fallback
+                      if (_tileLayerMode == 'street') {
+                        _tileLayerMode = 'osm';
+                        _mapTileVersion++;
+                      }
+                    });
                   });
                 }
               },
@@ -1677,6 +1732,38 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ],
           ],
         ),
+        if (_isLocating)
+          Positioned(
+            left: 12,
+            right: 12,
+            top: 56,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: isDark ? GBColors.cardDark.withValues(alpha: 0.94) : Colors.white.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      isHi ? 'आपकी सटीक GPS लोकेशन प्राप्त की जा रही है...' : 'Acquiring accurate GPS position...',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         // Flipkart-style fixed center pin crosshair so dragging the map positions the exact drop point
         IgnorePointer(
           child: Center(
@@ -1715,7 +1802,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 shape: const CircleBorder(),
                 color: isDark ? GBColors.cardDark : Colors.white,
                 child: IconButton(
-                  tooltip: 'Locate me using GPS',
+                  tooltip: isHi ? 'GPS द्वारा स्थान खोजें' : 'Locate me using GPS',
                   icon: _isLocating
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.my_location, color: GBColors.primary, size: 20),
@@ -1756,7 +1843,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Map tiles are slow to load. Retry or switch layer.',
+                        isHi
+                            ? 'मानचित्र टाइल लोड होने में समय लग रहा है। पुनः प्रयास करें या लेयर बदलें।'
+                            : 'Map tiles are slow to load. Retry or switch layer.',
                         style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.amber.shade900),
                       ),
                     ),
@@ -1769,7 +1858,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                           _mapTileVersion++;
                         });
                       },
-                      child: const Text('Retry', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                      child: Text(
+                        isHi ? 'पुनः प्रयास' : 'Retry',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                      ),
                     ),
                     IconButton(
                       icon: const Icon(Icons.close, size: 16),
