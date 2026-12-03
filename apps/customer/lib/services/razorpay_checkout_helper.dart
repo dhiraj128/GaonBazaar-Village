@@ -330,6 +330,7 @@ class RazorpayCheckoutHelper {
     String? customerEmail,
     String? preferredMethod,
     String? targetUpiPackageName,
+    String? savedCardTokenId,
     bool forceStandardFallback = false,
   }) async {
     dispose();
@@ -357,6 +358,7 @@ class RazorpayCheckoutHelper {
     final rzpData = rzpOrderRes.data!;
     final keyId = (rzpData['key_id'] as String?) ?? '';
     final rzpOrderId = (rzpData['razorpay_order_id'] as String?) ?? (rzpData['id'] as String?) ?? '';
+    final rzpCustomerId = (rzpData['customer_id'] as String?) ?? '';
     final amountPaise = (rzpData['amount'] as num?)?.toInt() ?? (order.totalAmount * 100).round();
     final currency = (rzpData['currency'] as String?) ?? 'INR';
     final description = (rzpData['description'] as String?) ?? 'Order #${order.id.length >= 8 ? order.id.substring(0, 8) : order.id}';
@@ -419,7 +421,7 @@ class RazorpayCheckoutHelper {
       return completer.future;
     }
 
-    // Standard Razorpay Checkout ONLY for Cards, NetBanking, or explicitly requested standard checkout
+    // Standard Razorpay Checkout ONLY for Cards or explicitly requested standard UPI checkout (never QR popup)
     _usedCustomUi = false;
     final rzp = Razorpay();
     _standardRazorpay = rzp;
@@ -427,18 +429,14 @@ class RazorpayCheckoutHelper {
     rzp.on(Razorpay.EVENT_PAYMENT_ERROR, _onStandardError);
     rzp.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
 
-    String prefillMethod = 'upi';
-    if (preferredMethod == 'CARD') {
-      prefillMethod = 'card';
-    } else if (preferredMethod == 'NETBANKING') {
-      prefillMethod = 'netbanking';
-    }
+    final prefillMethod = preferredMethod == 'CARD' ? 'card' : 'upi';
 
     final options = <String, dynamic>{
       'key': keyId,
       'amount': amountPaise,
       'currency': currency,
       'order_id': rzpOrderId,
+      if (rzpCustomerId.isNotEmpty) 'customer_id': rzpCustomerId,
       'name': 'Apna GaonBazaar',
       'description': description,
       'timeout': 300,
@@ -452,6 +450,11 @@ class RazorpayCheckoutHelper {
     };
 
     if (prefillMethod == 'card') {
+      if (savedCardTokenId != null && savedCardTokenId.isNotEmpty) {
+        options['token'] = savedCardTokenId;
+      } else if (rzpCustomerId.isNotEmpty) {
+        options['save'] = 1;
+      }
       options['config'] = {
         'display': {
           'blocks': {
@@ -463,21 +466,6 @@ class RazorpayCheckoutHelper {
             }
           },
           'sequence': ['block.card_block'],
-          'preferences': {'show_default_blocks': false},
-        }
-      };
-    } else if (prefillMethod == 'netbanking') {
-      options['config'] = {
-        'display': {
-          'blocks': {
-            'nb_block': {
-              'name': 'NetBanking',
-              'instruments': [
-                {'method': 'netbanking'}
-              ],
-            }
-          },
-          'sequence': ['block.nb_block'],
           'preferences': {'show_default_blocks': false},
         }
       };

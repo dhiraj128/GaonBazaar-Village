@@ -108,8 +108,12 @@ class CustomerAppState extends ChangeNotifier {
     return 35.0;
   }
   double get cartPlatformFee => _cartItems.isEmpty ? 0.0 : 3.0; // Strict ₹3 fee
+  double cartCodFee({required bool isCod}) =>
+      (_cartItems.isEmpty || !isCod) ? 0.0 : 10.0; // Strict ₹10 COD handling fee
   double get cartTotal =>
       _cartItems.isEmpty ? 0.0 : cartSubtotal + cartDeliveryFee + cartPlatformFee;
+  double cartTotalForPayment({required bool isCod}) =>
+      _cartItems.isEmpty ? 0.0 : cartTotal + cartCodFee(isCod: isCod);
 
   int getItemQuantity(String productId) {
     return _cartItems[productId]?.quantity ?? 0;

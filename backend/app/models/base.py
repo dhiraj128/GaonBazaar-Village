@@ -72,6 +72,7 @@ class User(Base):
     preferred_payment_method = Column(String(30), nullable=True)
     saved_upi_id = Column(String(120), nullable=True)
     saved_upi_ids = Column(Text, nullable=True)
+    saved_bank_accounts = Column(Text, nullable=True)
     razorpay_customer_id = Column(String(80), nullable=True)
     kyc_status = Column(String(50), default="unverified")
     pan_number = Column(String(20), nullable=True)
@@ -251,6 +252,7 @@ class Order(Base):
     subtotal = Column(Float, nullable=False)
     delivery_fee = Column(Float, nullable=False)
     platform_fee = Column(Float, default=3.0) # Strict ₹3 platform fee
+    cod_fee = Column(Float, default=0.0) # Strict ₹10 handling fee when Cash on Delivery (COD) is selected
     total_amount = Column(Float, nullable=False)
     distance_km = Column(Float, default=0.8)
     runner_payout = Column(Float, default=10.0)

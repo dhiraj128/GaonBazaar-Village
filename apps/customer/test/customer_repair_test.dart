@@ -7,7 +7,6 @@ import 'package:customer/screens/payment_settings_screen.dart';
 import 'package:customer/screens/privacy_security_screen.dart';
 import 'package:customer/screens/support_chat_screen.dart';
 import 'package:customer/screens/support_hub_screen.dart';
-import 'package:customer/services/razorpay_checkout_helper.dart';
 import 'package:customer/state/app_state.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
@@ -138,8 +137,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('Saved Payment Methods'), findsOneWidget);
-    expect(find.text('Saved UPI IDs'), findsOneWidget);
-    expect(find.text('Saved Cards'), findsOneWidget);
+    expect(find.text('1. Bank Accounts'), findsOneWidget);
+    expect(find.text('2. Debit & Credit Cards'), findsOneWidget);
+    expect(find.text('3. UPI IDs'), findsOneWidget);
     expect(find.text('dh*****ar@okaxis'), findsOneWidget);
     expect(find.textContaining('Unverified'), findsOneWidget);
     expect(find.textContaining('Gateway Active'), findsNothing);
@@ -243,7 +243,7 @@ void main() {
     expect(find.textContaining('support@gaonbazaar.in'), findsNothing);
   });
 
-  testWidgets('AiAssistantTab keeps upper-central mic, search input immediately below, and removes support-chat clutter', (tester) async {
+  testWidgets('AiAssistantTab keeps centered mic above results area, bottom search input, and removes support-chat clutter', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -265,7 +265,7 @@ void main() {
     final screenHeight = tester.getSize(find.byType(AiAssistantTab)).height;
 
     expect(micTop, lessThan(inputTop));
-    expect(inputTop, lessThan(screenHeight * 0.55));
+    expect(inputTop, greaterThan(screenHeight * 0.55));
     expect(tester.takeException(), isNull);
   });
 
@@ -332,7 +332,7 @@ void main() {
     expect(restored.getItemQuantity('p_milk'), 2);
   });
 
-  testWidgets('PaymentSettingsScreen renders Other UPI Apps label and UpiAppLogoBadge without Other Installed UPI App', (tester) async {
+  testWidgets('PaymentSettingsScreen shows 3 vertical payment sections without Google Pay / PhonePe / Paytm promo cards', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -340,10 +340,13 @@ void main() {
     await tester.pumpWidget(_wrap(state, const PaymentSettingsScreen()));
     await tester.pump(const Duration(milliseconds: 300));
 
+    expect(find.text('1. Bank Accounts'), findsOneWidget);
+    expect(find.text('2. Debit & Credit Cards'), findsOneWidget);
+    expect(find.text('3. UPI IDs'), findsOneWidget);
     expect(find.text('Other Installed UPI App'), findsNothing);
-    await tester.scrollUntilVisible(find.text('Other UPI Apps'), 200, scrollable: find.byType(Scrollable).first);
-    expect(find.byType(UpiAppLogoBadge), findsWidgets);
-    expect(find.text('Other UPI Apps'), findsOneWidget);
+    expect(find.text('Google Pay'), findsNothing);
+    expect(find.text('PhonePe'), findsNothing);
+    expect(find.text('Paytm UPI'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -377,9 +380,9 @@ void main() {
 
     expect(find.textContaining('Tubanaghara'), findsNothing);
     expect(find.textContaining('Tulsi Ganj'), findsNothing);
-    expect(find.text('Enter Address Details'), findsOneWidget);
+    expect(find.text('Edit Address Manually'), findsOneWidget);
 
-    await tester.tap(find.text('Enter Address Details'));
+    await tester.tap(find.text('Edit Address Manually'));
     await tester.pump(const Duration(milliseconds: 300));
 
     await tester.scrollUntilVisible(find.text('Tola / Ward / Mohalla'), 200, scrollable: find.byType(Scrollable).first);

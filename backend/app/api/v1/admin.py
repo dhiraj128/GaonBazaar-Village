@@ -1224,6 +1224,7 @@ async def get_all_orders(db: AsyncSession = Depends(get_db), _admin: dict = Depe
             "subtotal": o.subtotal,
             "delivery_fee": o.delivery_fee,
             "platform_fee": o.platform_fee,
+            "cod_fee": float(getattr(o, "cod_fee", None) or 0.0),
             "total_amount": o.total_amount,
             "payment_mode": o.payment_method,
             "payment_status": o.payment_status,
@@ -1923,6 +1924,7 @@ async def get_settlements_ledger(
     item_margins_total = 0.0
     platform_delivery_share_total = 0.0
     platform_checkout_fee_total = 0.0
+    cod_handling_fee_total = 0.0
     vendor_processing_deduction_total = 0.0
     vendor_processing_gst_total = 0.0
     razorpay_actual_gateway_fee_total = 0.0
@@ -1935,6 +1937,8 @@ async def get_settlements_ledger(
         total_customer_collected += (o.total_amount or 0.0)
         p_fee = o.platform_fee if o.platform_fee is not None else settings.PLATFORM_FEE
         platform_checkout_fee_total += p_fee
+        c_fee = float(getattr(o, "cod_fee", None) or 0.0)
+        cod_handling_fee_total += c_fee
 
         # Compute order items vendor payout (gross & post-deduction net) and platform item margin
         v_breakdown = calculate_vendor_order_earnings(o)
@@ -2122,13 +2126,14 @@ async def get_settlements_ledger(
     item_margins_total = round(item_margins_total, 2)
     platform_delivery_share_total = round(platform_delivery_share_total, 2)
     platform_checkout_fee_total = round(platform_checkout_fee_total, 2)
+    cod_handling_fee_total = round(cod_handling_fee_total, 2)
     vendor_processing_deduction_total = round(vendor_processing_deduction_total, 2)
     vendor_processing_gst_total = round(vendor_processing_gst_total, 2)
     total_vendor_deductions = round(vendor_processing_deduction_total + vendor_processing_gst_total, 2)
     razorpay_actual_gateway_fee_total = round(razorpay_actual_gateway_fee_total, 2)
     razorpay_actual_gateway_tax_total = round(razorpay_actual_gateway_tax_total, 2)
     razorpay_fee_uncovered_platform_cost = max(0.0, round(razorpay_actual_gateway_fee_total - total_vendor_deductions, 2))
-    gross_platform_revenue = round(item_margins_total + platform_delivery_share_total + platform_checkout_fee_total, 2)
+    gross_platform_revenue = round(item_margins_total + platform_delivery_share_total + platform_checkout_fee_total + cod_handling_fee_total, 2)
     net_platform_profit = round(gross_platform_revenue + total_vendor_deductions - razorpay_actual_gateway_fee_total, 2)
 
     return {
@@ -2161,6 +2166,7 @@ async def get_settlements_ledger(
         "item_margins_total": item_margins_total,
         "platform_delivery_share_total": platform_delivery_share_total,
         "platform_checkout_fee_total": platform_checkout_fee_total,
+        "cod_handling_fee_total": cod_handling_fee_total,
         "gross_platform_revenue": gross_platform_revenue,
         "net_platform_profit": net_platform_profit
     }

@@ -117,6 +117,7 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
         "district": district,
         "state": state,
         "pin_code": pin_code,
+        "street": addr.get("road") or addr.get("pedestrian") or addr.get("street") or addr.get("residential") or "",
         "landmark": addr.get("road") or addr.get("amenity") or "",
         "source": "nominatim",
     }
@@ -157,6 +158,7 @@ def _parse_google_result(result: Dict[str, Any]) -> Dict[str, Any]:
         "district": district,
         "state": state,
         "pin_code": pin_code,
+        "street": _find("street_address", "route"),
         "landmark": _find("route", "point_of_interest"),
         "source": "google",
     }
@@ -280,6 +282,7 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
         "district": "",
         "state": "",
         "pin_code": "",
+        "street": "",
         "landmark": "",
         "source": "coordinates",
     }

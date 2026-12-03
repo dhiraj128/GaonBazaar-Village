@@ -15,11 +15,18 @@ class CheckoutScreen extends StatefulWidget {
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  // Payment Options: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'CARD', 'NETBANKING', 'COD'
-  String _selectedPaymentOption = 'COD';
-  bool _saveAsPreferred = false;
+  // Accordion Sections: 'UPI', 'CARD', 'COD'
+  // Selected Payment Option: 'UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'UPI_STANDARD', 'CARD', 'COD'
+  String _expandedSection = 'UPI';
+  String _selectedUpiSubOption = 'UPI_GPAY';
+  String _selectedPaymentOption = 'UPI_GPAY';
   bool _prefLoaded = false;
   bool _loadingUpiApps = true;
+  bool _loadingCards = false;
+  bool _tokenizedCardsSupported = true;
+  String? _cardsNote;
+  List<Map<String, dynamic>> _savedCards = [];
+  String? _selectedCardTokenId; // null => Add New Card via Razorpay
   List<DetectedUpiApp> _detectedUpiApps = const [];
   String? _selectedOtherPackage;
   bool _isSubmitting = false;
@@ -30,7 +37,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String? _pendingStatusNote;
   final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
 
-  bool get _isOnlinePayment => _selectedPaymentOption != 'COD';
+  bool get _isOnlinePayment => _expandedSection != 'COD' && _selectedPaymentOption != 'COD';
 
   bool _hasInstalledOption(String optionKey) {
     return _detectedUpiApps.any((a) => a.optionKey == optionKey);
@@ -76,16 +83,68 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         _selectedOtherPackage = others.first.packageName;
       }
 
+      if (apps.isNotEmpty) {
+        _selectedUpiSubOption = apps.first.optionKey ?? 'UPI_OTHER';
+      } else {
+        _selectedUpiSubOption = 'UPI_STANDARD';
+      }
+
       if (preferred != null && preferred.isNotEmpty) {
-        if (!preferred.startsWith('UPI_') ||
-            _hasInstalledOption(preferred) ||
-            (preferred == 'UPI_OTHER' && others.isNotEmpty)) {
+        if (preferred == 'COD') {
+          _expandedSection = 'COD';
+          _selectedPaymentOption = 'COD';
+          return;
+        }
+        if (preferred == 'CARD') {
+          _expandedSection = 'CARD';
+          _selectedPaymentOption = 'CARD';
+          return;
+        }
+        if (preferred.startsWith('UPI_') &&
+            (_hasInstalledOption(preferred) || (preferred == 'UPI_OTHER' && others.isNotEmpty))) {
+          _expandedSection = 'UPI';
+          _selectedUpiSubOption = preferred;
           _selectedPaymentOption = preferred;
           return;
         }
       }
-      if (apps.isNotEmpty) {
-        _selectedPaymentOption = apps.first.optionKey ?? 'UPI_OTHER';
+      _expandedSection = 'UPI';
+      _selectedPaymentOption = _selectedUpiSubOption;
+    });
+  }
+
+  Future<void> _loadSavedCards(CustomerAppState state) async {
+    if (state.authToken == null) return;
+    setState(() => _loadingCards = true);
+    final cardsRes = await state.apiClient.getSavedCards();
+    if (!mounted) return;
+    setState(() {
+      _loadingCards = false;
+      if (cardsRes.isSuccess && cardsRes.data != null) {
+        _tokenizedCardsSupported = cardsRes.data!['tokenized_cards_supported'] != false;
+        _savedCards = ((cardsRes.data!['cards'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _cardsNote = cardsRes.data!['note']?.toString();
+        if (_savedCards.isNotEmpty && _selectedCardTokenId == null) {
+          _selectedCardTokenId = _savedCards.first['token_id']?.toString();
+        }
+      } else {
+        _tokenizedCardsSupported = false;
+        _savedCards = [];
+        _cardsNote = cardsRes.errorMessage;
+      }
+    });
+  }
+
+  void _selectAccordionSection(String section) {
+    setState(() {
+      _expandedSection = section;
+      if (section == 'UPI') {
+        _selectedPaymentOption = _selectedUpiSubOption;
+      } else if (section == 'CARD') {
+        _selectedPaymentOption = 'CARD';
       } else {
         _selectedPaymentOption = 'COD';
       }
@@ -99,13 +158,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       _prefLoaded = true;
       final state = AppStateProvider.of(context);
       final savedPref = state.preferredPaymentMethod;
-      if (savedPref != null && savedPref.isNotEmpty) {
+      if (savedPref == 'COD') {
+        _expandedSection = 'COD';
+        _selectedPaymentOption = 'COD';
+      } else if (savedPref == 'CARD') {
+        _expandedSection = 'CARD';
+        _selectedPaymentOption = 'CARD';
+      } else if (savedPref != null && savedPref.startsWith('UPI_')) {
+        _expandedSection = 'UPI';
+        _selectedUpiSubOption = savedPref;
         _selectedPaymentOption = savedPref;
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           state.fetchCustomerPaymentPreferences();
           _detectUpiApps(state);
+          _loadSavedCards(state);
         }
       });
     }
@@ -131,7 +199,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Future<bool> _ensureSelectedUpiAppOrAlternative(BuildContext context) async {
-    if (!_selectedPaymentOption.startsWith('UPI_') || _selectedPaymentOption == 'UPI_OTHER') {
+    if (!_selectedPaymentOption.startsWith('UPI_') ||
+        _selectedPaymentOption == 'UPI_OTHER' ||
+        _selectedPaymentOption == 'UPI_STANDARD') {
       return true;
     }
     final isInstalled = await UpiAppAvailability.isSelectedAppInstalled(_selectedPaymentOption);
@@ -258,10 +328,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (!_isOnlinePayment) return;
     }
 
-    if (_saveAsPreferred) {
-      state.updateCustomerPaymentPreferences(preferredMethod: _selectedPaymentOption);
-    }
-
     setState(() {
       _isSubmitting = true;
       _errorMessage = null;
@@ -332,6 +398,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       customerEmail: state.currentUser?.email,
       preferredMethod: _selectedPaymentOption,
       targetUpiPackageName: _resolvedTargetPackage(),
+      savedCardTokenId: _selectedPaymentOption == 'CARD' ? _selectedCardTokenId : null,
+      forceStandardFallback: _selectedPaymentOption == 'UPI_STANDARD' || _selectedPaymentOption == 'CARD',
     );
 
     if (!mounted) return;
@@ -602,95 +670,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
   }
 
-  Widget _buildPaymentOptionTile({
-    required String value,
-    required String title,
-    required String subtitle,
-    required Widget leadingIcon,
-    required bool isDark,
-  }) {
-    final isSelected = _selectedPaymentOption == value;
-
-    return InkWell(
-      onTap: () => setState(() => _selectedPaymentOption = value),
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? GBColors.primary.withOpacity(isDark ? 0.15 : 0.06)
-              : (isDark ? GBColors.cardDark : Colors.white),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected
-                ? GBColors.primary
-                : (isDark ? GBColors.borderDark : GBColors.borderLight),
-            width: isSelected ? 1.8 : 1.0,
-          ),
-        ),
-        child: Row(
-          children: [
-            // Circular Radio Selector
-            Container(
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: isSelected ? GBColors.primary : Colors.grey.shade400,
-                  width: 2,
-                ),
-              ),
-              child: isSelected
-                  ? Center(
-                      child: Container(
-                        width: 12,
-                        height: 12,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: GBColors.primary,
-                        ),
-                      ),
-                    )
-                  : null,
-            ),
-            const SizedBox(width: 12),
-
-            // Payment App Icon
-            leadingIcon,
-            const SizedBox(width: 12),
-
-            // Title & Subtitle
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w700,
-                      fontSize: 14,
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
@@ -784,319 +763,404 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Flipkart-Style Vertical Payment Options
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.cardDark : Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark ? GBColors.borderDark : GBColors.borderLight,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          isHi ? 'भुगतान विकल्प चुनें' : 'Select Payment Option',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: GBColors.primary.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          isHi ? '100% सुरक्षित' : '100% Secure',
-                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: GBColors.primary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
+            // 3 Vertical Expandable Accordions: 1. UPI, 2. Debit / Credit Card, 3. Cash on Delivery (COD)
+            Builder(
+              builder: (context) {
+                final onlineTotal = state.cartTotalForPayment(isCod: false);
+                final codFee = state.cartCodFee(isCod: true);
+                final codTotal = state.cartTotalForPayment(isCod: true);
+                final activeTotal = state.cartTotalForPayment(isCod: !_isOnlinePayment);
 
-                  if (_loadingUpiApps)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            isHi ? 'भुगतान विकल्प चुनें' : 'Select Payment Option',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: GBColors.primary.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            isHi ? '100% सुरक्षित' : '100% Secure',
+                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: GBColors.primary),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // ACCORDION 1: UPI
+                    _buildAccordionSectionCard(
+                      sectionKey: 'UPI',
+                      cardKey: const Key('accordion_upi'),
+                      icon: Icons.account_balance_wallet_outlined,
+                      title: isHi ? '1. UPI भुगतान' : '1. UPI',
+                      subtitle: _detectedUpiApps.isNotEmpty
+                          ? _detectedUpiApps.map((a) => a.appName).take(3).join(', ')
+                          : (isHi ? 'Google Pay, PhonePe, Paytm व अन्य UPI' : 'Google Pay, PhonePe, Paytm & any UPI app'),
+                      isDark: isDark,
+                      body: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              isHi ? 'इंस्टॉल किए गए UPI ऐप जांचें जा रहे हैं...' : 'Checking installed UPI apps...',
-                              style: const TextStyle(fontSize: 12),
+                          if (_loadingUpiApps)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Row(
+                                children: [
+                                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      isHi ? 'इंस्टॉल किए गए UPI ऐप जांचें जा रहे हैं...' : 'Checking installed UPI apps...',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
+                          if (_hasInstalledOption('UPI_GPAY'))
+                            _buildAccordionRadioRow(
+                              selected: _selectedUpiSubOption == 'UPI_GPAY',
+                              leading: UpiAppLogoBadge(optionKey: 'UPI_GPAY', iconBytes: _findAppByOption('UPI_GPAY')?.iconBytes),
+                              title: 'Google Pay',
+                              subtitle: isHi ? 'सीधे Google Pay ऐप से भुगतान करें' : 'Pay directly via Google Pay app',
+                              isDark: isDark,
+                              onTap: () => setState(() {
+                                _selectedUpiSubOption = 'UPI_GPAY';
+                                _selectedPaymentOption = 'UPI_GPAY';
+                              }),
+                            ),
+                          if (_hasInstalledOption('UPI_PHONEPE'))
+                            _buildAccordionRadioRow(
+                              selected: _selectedUpiSubOption == 'UPI_PHONEPE',
+                              leading: UpiAppLogoBadge(optionKey: 'UPI_PHONEPE', iconBytes: _findAppByOption('UPI_PHONEPE')?.iconBytes),
+                              title: 'PhonePe',
+                              subtitle: isHi ? 'सीधे PhonePe ऐप से भुगतान करें' : 'Pay directly via PhonePe app',
+                              isDark: isDark,
+                              onTap: () => setState(() {
+                                _selectedUpiSubOption = 'UPI_PHONEPE';
+                                _selectedPaymentOption = 'UPI_PHONEPE';
+                              }),
+                            ),
+                          if (_hasInstalledOption('UPI_PAYTM'))
+                            _buildAccordionRadioRow(
+                              selected: _selectedUpiSubOption == 'UPI_PAYTM',
+                              leading: UpiAppLogoBadge(optionKey: 'UPI_PAYTM', iconBytes: _findAppByOption('UPI_PAYTM')?.iconBytes),
+                              title: 'Paytm UPI',
+                              subtitle: isHi ? 'सीधे Paytm ऐप से भुगतान करें' : 'Pay directly via Paytm app',
+                              isDark: isDark,
+                              onTap: () => setState(() {
+                                _selectedUpiSubOption = 'UPI_PAYTM';
+                                _selectedPaymentOption = 'UPI_PAYTM';
+                              }),
+                            ),
+                          for (final otherApp in _otherInstalledApps())
+                            _buildAccordionRadioRow(
+                              selected: _selectedUpiSubOption == 'UPI_OTHER' && _selectedOtherPackage == otherApp.packageName,
+                              leading: UpiAppLogoBadge(
+                                optionKey: otherApp.optionKey ?? 'UPI_OTHER',
+                                iconBytes: otherApp.iconBytes,
+                              ),
+                              title: otherApp.appName,
+                              subtitle: isHi ? 'इंस्टॉल किया गया UPI ऐप' : 'Installed UPI app on device',
+                              isDark: isDark,
+                              onTap: () => setState(() {
+                                _selectedOtherPackage = otherApp.packageName;
+                                _selectedUpiSubOption = 'UPI_OTHER';
+                                _selectedPaymentOption = 'UPI_OTHER';
+                              }),
+                            ),
+                          if (!_loadingUpiApps && _detectedUpiApps.isEmpty)
+                            _buildAccordionRadioRow(
+                              selected: _selectedUpiSubOption == 'UPI_STANDARD',
+                              leading: const UpiAppLogoBadge(optionKey: 'UPI_OTHER'),
+                              title: isHi ? 'Razorpay UPI ऐप चुनें' : 'Pay via Installed UPI App',
+                              subtitle: isHi
+                                  ? 'इस डिवाइस पर कोई प्रसिद्ध UPI ऐप नहीं मिला — Razorpay UPI या कार्ड/COD चुनें।'
+                                  : 'No specific UPI app detected; launch UPI intent via Razorpay or choose Card / COD.',
+                              isDark: isDark,
+                              onTap: () => setState(() {
+                                _selectedUpiSubOption = 'UPI_STANDARD';
+                                _selectedPaymentOption = 'UPI_STANDARD';
+                              }),
+                            ),
+                          const Divider(height: 18),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  isHi ? 'देय कुल राशि (COD शुल्क ₹0)' : 'Payable Total (₹0 COD fee)',
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '₹${onlineTotal.toStringAsFixed(0)}',
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: GBColors.primary),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          GBPrimaryButton(
+                            key: const Key('btn_checkout_upi_pay'),
+                            label: _pendingOnlineOrder != null
+                                ? (isHi ? 'पुनः भुगतान करें ₹${onlineTotal.toStringAsFixed(0)}' : 'Retry Pay ₹${onlineTotal.toStringAsFixed(0)}')
+                                : (isHi ? 'Pay ₹${onlineTotal.toStringAsFixed(0)}' : 'Pay ₹${onlineTotal.toStringAsFixed(0)}'),
+                            isLoading: _isSubmitting && _expandedSection == 'UPI',
+                            onPressed: _isSubmitting ? null : _handlePlaceOrder,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // ACCORDION 2: DEBIT / CREDIT CARD
+                    _buildAccordionSectionCard(
+                      sectionKey: 'CARD',
+                      cardKey: const Key('accordion_card'),
+                      icon: Icons.credit_card,
+                      title: isHi ? '2. डेबिट / क्रेडिट कार्ड' : '2. Debit / Credit Card',
+                      subtitle: isHi ? 'सहेजा गया कार्ड चुनें या नया कार्ड जोड़ें' : 'Select saved card or add new Visa / Mastercard / RuPay',
+                      isDark: isDark,
+                      body: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_loadingCards)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 8),
+                              child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+                            )
+                          else if (_savedCards.isNotEmpty) ...[
+                            Text(
+                              isHi ? 'सहेजा गया कार्ड चुनें' : 'Select Saved Card',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                            ),
+                            const SizedBox(height: 8),
+                            for (final card in _savedCards)
+                              _buildAccordionRadioRow(
+                                selected: _selectedCardTokenId == card['token_id']?.toString(),
+                                leading: const Icon(Icons.credit_card, color: Colors.indigo, size: 22),
+                                title: '${card['network'] ?? 'Card'} •••• ${card['last4'] ?? '****'}',
+                                subtitle: [
+                                  if (card['issuer'] != null) card['issuer'],
+                                  if (card['expiry_month'] != null && card['expiry_year'] != null)
+                                    'Exp ${card['expiry_month']}/${card['expiry_year']}',
+                                ].join(' • '),
+                                isDark: isDark,
+                                onTap: () => setState(() => _selectedCardTokenId = card['token_id']?.toString()),
+                              ),
+                          ] else if (!_tokenizedCardsSupported || _cardsNote != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                _cardsNote ??
+                                    (isHi
+                                        ? 'सहेजे गए कार्ड अभी उपलब्ध नहीं हैं। आप नया कार्ड जोड़कर सुरक्षित भुगतान कर सकते हैं।'
+                                        : 'Saved card vault is unavailable on this account. Use Add New Card to pay securely via Razorpay.'),
+                                style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white70 : Colors.grey.shade700),
+                              ),
+                            ),
+
+                          _buildAccordionRadioRow(
+                            selected: _selectedCardTokenId == null,
+                            leading: const Icon(Icons.add_card_outlined, color: GBColors.primary, size: 22),
+                            title: isHi ? 'नया कार्ड जोड़ें और भुगतान करें' : 'Add New Card',
+                            subtitle: isHi
+                                ? 'Razorpay द्वारा सुरक्षित कार्ड भुगतान व टोकनाइजेशन'
+                                : 'Pay securely with new Visa, Mastercard or RuPay via Razorpay',
+                            isDark: isDark,
+                            onTap: () => setState(() => _selectedCardTokenId = null),
+                          ),
+                          const Divider(height: 18),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  isHi ? 'देय कुल राशि (COD शुल्क ₹0)' : 'Payable Total (₹0 COD fee)',
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '₹${onlineTotal.toStringAsFixed(0)}',
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: GBColors.primary),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          GBPrimaryButton(
+                            key: const Key('btn_checkout_card_pay'),
+                            label: isHi ? 'Pay ₹${onlineTotal.toStringAsFixed(0)}' : 'Pay ₹${onlineTotal.toStringAsFixed(0)}',
+                            isLoading: _isSubmitting && _expandedSection == 'CARD',
+                            onPressed: _isSubmitting ? null : _handlePlaceOrder,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // ACCORDION 3: CASH ON DELIVERY (COD)
+                    _buildAccordionSectionCard(
+                      sectionKey: 'COD',
+                      cardKey: const Key('accordion_cod'),
+                      icon: Icons.payments_outlined,
+                      title: isHi ? '3. कैश ऑन डिलीवरी (COD)' : '3. Cash on Delivery (COD)',
+                      subtitle: isHi ? 'नकद हैंडलिंग शुल्क: +₹10 लागू' : 'Includes ₹10 COD handling fee',
+                      trailingBadgeText: '+₹${codFee.toStringAsFixed(0)}',
+                      isDark: isDark,
+                      body: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            isHi
+                                ? 'नकद संग्रह और हैंडलिंग के लिए कैश ऑन डिलीवरी ऑर्डर पर ₹10 हैंडलिंग शुल्क लगता है (UPI और कार्ड पर ₹0)।'
+                                : 'A flat ₹10.00 COD handling fee applies to Cash on Delivery orders (₹0 for UPI and Cards).',
+                            style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.grey.shade700),
+                          ),
+                          const SizedBox(height: 10),
+                          _buildCodFeeRow(loc.tr('subtotal'), '₹${state.cartSubtotal.toStringAsFixed(0)}'),
+                          const SizedBox(height: 4),
+                          _buildCodFeeRow(loc.tr('delivery_fee'), '₹${state.cartDeliveryFee.toStringAsFixed(0)}'),
+                          const SizedBox(height: 4),
+                          _buildCodFeeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${state.cartPlatformFee.toStringAsFixed(0)}'),
+                          const SizedBox(height: 4),
+                          _buildCodFeeRow(
+                            loc.tr('cod_handling_fee'),
+                            '+₹${codFee.toStringAsFixed(0)}',
+                            highlight: true,
+                          ),
+                          const Divider(height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  isHi ? 'डिलीवरी पर कुल देय' : 'Total Payable on Delivery',
+                                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '₹${codTotal.toStringAsFixed(0)}',
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: GBColors.primary),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          GBPrimaryButton(
+                            key: const Key('btn_checkout_cod_confirm'),
+                            label: isHi ? 'COD ऑर्डर पुष्ट करें (₹${codTotal.toStringAsFixed(0)})' : 'Confirm COD Order (₹${codTotal.toStringAsFixed(0)})',
+                            isLoading: _isSubmitting && _expandedSection == 'COD',
+                            onPressed: _isSubmitting ? null : _handlePlaceOrder,
                           ),
                         ],
                       ),
                     ),
 
-                  // 1. Google Pay (only when installed on device)
-                  if (_hasInstalledOption('UPI_GPAY'))
-                    _buildPaymentOptionTile(
-                      value: 'UPI_GPAY',
-                      title: 'Google Pay',
-                      subtitle: isHi ? 'सीधे Google Pay ऐप से UPI भुगतान' : 'Launch Google Pay directly for UPI',
-                      leadingIcon: UpiAppLogoBadge(
-                        optionKey: 'UPI_GPAY',
-                        iconBytes: _findAppByOption('UPI_GPAY')?.iconBytes,
-                      ),
-                      isDark: isDark,
-                    ),
+                    const SizedBox(height: 16),
 
-                  // 2. PhonePe (only when installed on device)
-                  if (_hasInstalledOption('UPI_PHONEPE'))
-                    _buildPaymentOptionTile(
-                      value: 'UPI_PHONEPE',
-                      title: 'PhonePe',
-                      subtitle: isHi ? 'सीधे PhonePe ऐप से UPI भुगतान' : 'Launch PhonePe directly for UPI',
-                      leadingIcon: UpiAppLogoBadge(
-                        optionKey: 'UPI_PHONEPE',
-                        iconBytes: _findAppByOption('UPI_PHONEPE')?.iconBytes,
-                      ),
-                      isDark: isDark,
-                    ),
-
-                  // 3. Paytm (only when installed on device)
-                  if (_hasInstalledOption('UPI_PAYTM'))
-                    _buildPaymentOptionTile(
-                      value: 'UPI_PAYTM',
-                      title: 'Paytm UPI',
-                      subtitle: isHi ? 'सीधे Paytm ऐप से UPI भुगतान' : 'Launch Paytm directly for UPI',
-                      leadingIcon: UpiAppLogoBadge(
-                        optionKey: 'UPI_PAYTM',
-                        iconBytes: _findAppByOption('UPI_PAYTM')?.iconBytes,
-                      ),
-                      isDark: isDark,
-                    ),
-
-                  // 4. Other UPI Apps (strictly detected on phone)
-                  if (_otherInstalledApps().isNotEmpty) ...[
-                    _buildPaymentOptionTile(
-                      value: 'UPI_OTHER',
-                      title: isHi ? 'अन्य UPI ऐप्स' : 'Other UPI Apps',
-                      subtitle: _otherInstalledApps().map((a) => a.appName).take(4).join(', '),
-                      leadingIcon: UpiAppLogoBadge(
-                        optionKey: 'UPI_OTHER',
-                        iconBytes: _otherInstalledApps().first.iconBytes,
-                      ),
-                      isDark: isDark,
-                    ),
-                    if (_selectedPaymentOption == 'UPI_OTHER')
-                      Padding(
-                        padding: const EdgeInsets.only(left: 12, right: 8, bottom: 10),
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: _otherInstalledApps().map((app) {
-                            final picked = _selectedOtherPackage == app.packageName;
-                            return ChoiceChip(
-                              avatar: UpiAppLogoBadge(
-                                optionKey: app.optionKey ?? 'UPI_OTHER',
-                                iconBytes: app.iconBytes,
-                                size: 20,
-                              ),
-                              label: Text(app.appName, style: const TextStyle(fontSize: 11.5)),
-                              selected: picked,
-                              onSelected: (_) => setState(() => _selectedOtherPackage = app.packageName),
-                            );
-                          }).toList(),
+                    // Order items & final itemized breakdown (mirrors active accordion total cleanly)
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: isDark ? GBColors.cardDark : Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isDark ? GBColors.borderDark : GBColors.borderLight,
                         ),
                       ),
-                  ],
-
-                  if (!_loadingUpiApps && _detectedUpiApps.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        isHi
-                            ? 'इस फ़ोन पर कोई UPI ऐप नहीं मिला। आप कार्ड, नेटबैंकिंग या कैश ऑन डिलीवरी चुन सकते हैं।'
-                            : 'No UPI apps detected on this phone. Please use Card, NetBanking, or Cash on Delivery.',
-                        style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.black54),
-                      ),
-                    ),
-
-                  // 5. Debit / Credit Cards
-                  _buildPaymentOptionTile(
-                    value: 'CARD',
-                    title: isHi ? 'डेबिट / क्रेडिट कार्ड' : 'Debit / Credit Card',
-                    subtitle: isHi ? 'Visa, Mastercard, RuPay (Razorpay सुरक्षित)' : 'Visa, Mastercard, RuPay via Razorpay',
-                    leadingIcon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: Colors.indigo.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.credit_card, size: 20, color: Colors.indigo),
-                    ),
-                    isDark: isDark,
-                  ),
-
-                  // 6. NetBanking
-                  _buildPaymentOptionTile(
-                    value: 'NETBANKING',
-                    title: isHi ? 'नेटबैंकिंग' : 'NetBanking',
-                    subtitle: isHi ? 'SBI, HDFC, ICICI व प्रमुख बैंक' : 'Major Indian banks supported via Razorpay',
-                    leadingIcon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: Colors.teal.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.account_balance, size: 20, color: Colors.teal),
-                    ),
-                    isDark: isDark,
-                  ),
-
-                  // 7. Cash on Delivery (COD)
-                  _buildPaymentOptionTile(
-                    value: 'COD',
-                    title: isHi ? 'कैश ऑन डिलीवरी (COD)' : 'Cash on Delivery (COD)',
-                    subtitle: isHi ? 'सामान मिलने पर डिलीवरी साथी को नकद दें' : 'Pay cash to Runner upon home delivery',
-                    leadingIcon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFECFDF5),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.payments_outlined, size: 20, color: GBColors.primary),
-                    ),
-                    isDark: isDark,
-                  ),
-
-                  Material(
-                    color: Colors.transparent,
-                    child: CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      value: _saveAsPreferred,
-                      activeColor: GBColors.primary,
-                      onChanged: (val) => setState(() => _saveAsPreferred = val ?? false),
-                      title: Text(
-                        isHi ? 'इसे मेरा पसंदीदा भुगतान तरीका बनाएं' : 'Save as my preferred payment method',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Order items summary
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.cardDark : Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark ? GBColors.borderDark : GBColors.borderLight,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isHi
-                        ? 'सामान सूची (${state.cartCount} सामग्री)'
-                        : 'Item Summary (${state.cartCount} items)',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                  ),
-                  const SizedBox(height: 10),
-                  ...state.cartItems.map((item) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        child: Row(
-                          children: [
-                            GBProductImage(
-                              imageUrl: item.product.imageUrl,
-                              width: 36,
-                              height: 36,
-                              borderRadius: 6,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${item.product.getLocalizedName(isHi)} x ${item.quantity}',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                                  ),
-                                  Text(
-                                    item.product.unit,
-                                    style: const TextStyle(fontSize: 11, color: Colors.grey),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              '₹${item.totalPrice.toStringAsFixed(0)}',
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                            ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isHi
+                                ? 'सामान सूची (${state.cartCount} सामग्री)'
+                                : 'Item Summary (${state.cartCount} items)',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                          ),
+                          const SizedBox(height: 10),
+                          ...state.cartItems.map((item) => Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 5),
+                                child: Row(
+                                  children: [
+                                    GBProductImage(
+                                      imageUrl: item.product.imageUrl,
+                                      width: 36,
+                                      height: 36,
+                                      borderRadius: 6,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${item.product.getLocalizedName(isHi)} x ${item.quantity}',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                          ),
+                                          Text(
+                                            item.product.unit,
+                                            style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      '₹${item.totalPrice.toStringAsFixed(0)}',
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                    ),
+                                  ],
+                                ),
+                              )),
+                          const Divider(height: 20),
+                          _buildCodFeeRow(loc.tr('subtotal'), '₹${state.cartSubtotal.toStringAsFixed(0)}'),
+                          const SizedBox(height: 6),
+                          _buildCodFeeRow(loc.tr('delivery_fee'), '₹${state.cartDeliveryFee.toStringAsFixed(0)}'),
+                          const SizedBox(height: 6),
+                          _buildCodFeeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${state.cartPlatformFee.toStringAsFixed(0)}'),
+                          if (!_isOnlinePayment) ...[
+                            const SizedBox(height: 6),
+                            _buildCodFeeRow(loc.tr('cod_handling_fee'), '+₹${codFee.toStringAsFixed(0)}', highlight: true),
                           ],
-                        ),
-                      )),
-                  const Divider(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(child: Text(loc.tr('subtotal'), style: const TextStyle(fontSize: 13))),
-                      Text('₹${state.cartSubtotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13)),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(child: Text(loc.tr('delivery_fee'), style: const TextStyle(fontSize: 13))),
-                      Text('₹${state.cartDeliveryFee.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13)),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(child: Text(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', style: const TextStyle(fontSize: 13))),
-                      Text('₹${state.cartPlatformFee.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13)), // Strict ₹3
-                    ],
-                  ),
-                  const Divider(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          loc.tr('total_to_pay'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
-                        ),
+                          const Divider(height: 20),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  loc.tr('total_to_pay'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '₹${activeTotal.toStringAsFixed(0)}',
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: GBColors.primary),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '₹${state.cartTotal.toStringAsFixed(0)}',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: GBColors.primary),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                    ),
+                  ],
+                );
+              },
             ),
 
             if (_pendingOnlineOrder != null) ...[
@@ -1178,25 +1242,230 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
             ],
 
-            const SizedBox(height: 24),
-
-            GBPrimaryButton(
-              label: _isOnlinePayment
-                  ? (_pendingOnlineOrder != null
-                      ? (isHi
-                          ? 'UPI भुगतान पुनः प्रयास करें (₹${state.cartTotal.toStringAsFixed(0)})'
-                          : 'Retry UPI Payment (₹${state.cartTotal.toStringAsFixed(0)})')
-                      : (isHi
-                          ? 'अभी भुगतान करें (₹${state.cartTotal.toStringAsFixed(0)})'
-                          : 'Pay Now (₹${state.cartTotal.toStringAsFixed(0)})'))
-                  : (isHi ? 'ऑर्डर दर्ज करें (COD)' : 'Place Order (COD)'),
-              isLoading: _isSubmitting,
-              onPressed: _handlePlaceOrder,
-            ),
             const SizedBox(height: 20),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildAccordionSectionCard({
+    required String sectionKey,
+    required Key cardKey,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    String? trailingBadgeText,
+    required bool isDark,
+    required Widget body,
+  }) {
+    final isExpanded = _expandedSection == sectionKey;
+    return Container(
+      key: cardKey,
+      decoration: BoxDecoration(
+        color: isDark ? GBColors.cardDark : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isExpanded
+              ? GBColors.primary
+              : (isDark ? GBColors.borderDark : GBColors.borderLight),
+          width: isExpanded ? 1.8 : 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => _selectAccordionSection(sectionKey),
+            borderRadius: BorderRadius.circular(14),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: isExpanded
+                          ? GBColors.primary.withValues(alpha: 0.14)
+                          : (isDark ? Colors.white10 : Colors.grey.shade100),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 20,
+                      color: isExpanded ? GBColors.primary : Colors.grey.shade600,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: isExpanded ? GBColors.primary : null,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (trailingBadgeText != null) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        trailingBadgeText,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.orange.shade800,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  Icon(
+                    isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                    color: isExpanded ? GBColors.primary : Colors.grey,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (isExpanded) ...[
+            Divider(height: 1, color: isDark ? GBColors.borderDark : GBColors.borderLight),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+              child: body,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAccordionRadioRow({
+    required bool selected,
+    required Widget leading,
+    required String title,
+    required String subtitle,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected
+              ? GBColors.primary.withValues(alpha: isDark ? 0.14 : 0.06)
+              : (isDark ? GBColors.surfaceDark : Colors.grey.shade50),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected
+                ? GBColors.primary
+                : (isDark ? GBColors.borderDark : GBColors.borderLight),
+            width: selected ? 1.4 : 1.0,
+          ),
+        ),
+        child: Row(
+          children: [
+            leading,
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected ? GBColors.primary : Colors.grey,
+                  width: 2,
+                ),
+              ),
+              child: selected
+                  ? Center(
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: GBColors.primary,
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCodFeeRow(String label, String value, {bool highlight = false}) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: highlight ? FontWeight.w700 : FontWeight.normal,
+              color: highlight ? Colors.orange.shade800 : null,
+            ),
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: highlight ? FontWeight.w800 : FontWeight.w600,
+            color: highlight ? Colors.orange.shade800 : null,
+          ),
+        ),
+      ],
     );
   }
 }

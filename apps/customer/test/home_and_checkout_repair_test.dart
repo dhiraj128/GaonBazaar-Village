@@ -418,24 +418,28 @@ void main() {
       await tester.pumpWidget(_wrapScreen(state, const CheckoutScreen()));
       await tester.pumpAndSettle();
 
-      // Installed UPI apps shown; Paytm (not installed) & Other not shown; NO QR icon
+      // Installed UPI apps shown; Paytm (not installed) & Other not shown; NO QR icon; 3 accordions only (no NetBanking)
       expect(find.text('Google Pay'), findsOneWidget);
       expect(find.text('PhonePe'), findsOneWidget);
       expect(find.text('Paytm UPI'), findsNothing);
       expect(find.text('Other Installed UPI App'), findsNothing);
       expect(find.byIcon(Icons.qr_code_2), findsNothing);
       expect(find.byIcon(Icons.qr_code), findsNothing);
-      expect(find.text('Debit / Credit Card'), findsOneWidget);
-      expect(find.text('NetBanking'), findsOneWidget);
-      expect(find.text('Cash on Delivery (COD)'), findsOneWidget);
+      expect(find.byIcon(Icons.qr_code_2_outlined), findsNothing);
+      expect(find.text('1. UPI'), findsOneWidget);
+      expect(find.text('2. Debit / Credit Card'), findsOneWidget);
+      expect(find.text('NetBanking'), findsNothing);
+      expect(find.text('3. Cash on Delivery (COD)'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // Select COD and place order to verify normalized delivery unavailability message
-      await tester.ensureVisible(find.text('Cash on Delivery (COD)'));
-      await tester.tap(find.text('Cash on Delivery (COD)'));
+      // Expand COD accordion (shows ₹10 handling fee) and confirm COD order to verify normalized delivery unavailability message
+      await tester.ensureVisible(find.text('3. Cash on Delivery (COD)'));
+      await tester.tap(find.text('3. Cash on Delivery (COD)'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Place Order (COD)'));
+      expect(find.text('+₹10'), findsWidgets);
+      await tester.ensureVisible(find.byKey(const Key('btn_checkout_cod_confirm')));
+      await tester.tap(find.byKey(const Key('btn_checkout_cod_confirm')));
       await tester.pumpAndSettle();
 
       expect(

@@ -25,9 +25,11 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   bool _isListening = false;
   bool _isProcessing = false;
   bool _voiceSubmittedForSession = false;
+  bool _voiceOutputEnabled = true;
   String _liveTranscript = '';
   String _voiceErrorHint = '';
   String _selectedLocaleId = 'hi_IN';
+  String? _syncedAppLocale;
 
   final List<Map<String, dynamic>> _messages = [];
   List<String> _followUpChips = const [];
@@ -51,6 +53,19 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             : ['Add one litre milk and two packets of biscuits', '2 kg potatoes and 1 kg onion', 'Show my cart'];
       });
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = AppStateProvider.of(context);
+    if (_syncedAppLocale != state.preferredLanguage) {
+      _syncedAppLocale = state.preferredLanguage;
+      _selectedLocaleId = state.isHindi ? 'hi_IN' : 'en_IN';
+      _followUpChips = state.isHindi
+          ? const ['1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो', '2 किलो आलू और 1 किलो प्याज', 'मेरा कार्ट दिखाओ']
+          : const ['Add 1 litre milk and 2 biscuits', '2 kg potatoes and 1 kg onion', 'Show my cart'];
+    }
   }
 
   @override
@@ -85,6 +100,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     if (_isListening) {
       VoiceService.instance.cancelListening();
     }
+    VoiceService.instance.stopSpeaking();
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -244,15 +260,18 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     if (!mounted) return;
 
-    if (!res.isSuccess || res.data == null) {
+    if (res.isSuccess && res.data != null) {
+      // handled below
+    } else {
+      final errText = res.errorMessage ??
+          (isHi
+              ? 'अभी शॉपिंग सहायक से संपर्क नहीं हो पा रहा है। कृपया नेटवर्क जांचकर पुनः प्रयास करें।'
+              : 'Unable to reach Smart Shopping Assistant right now. Please check your internet and try again.');
       setState(() {
         _isProcessing = false;
         _messages.add({
           'sender': 'assistant',
-          'text': res.errorMessage ??
-              (isHi
-                  ? 'अभी शॉपिंग सहायक से संपर्क नहीं हो पा रहा है। कृपया नेटवर्क जांचकर पुनः प्रयास करें।'
-                  : 'Unable to reach Smart Shopping Assistant right now. Please check your internet and try again.'),
+          'text': errText,
           'type': 'text',
           'time': DateTime.now(),
         });
@@ -261,6 +280,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       return;
     }
 
+    final loc = GBLocalizations.of(context);
     final data = res.data!;
     final intent = (data['intent']?.toString() ?? 'GENERAL_HELP').toUpperCase();
     final replyText = (data['reply']?.toString() ??
@@ -403,6 +423,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       state.clearCart();
     } else if (intent == 'SHOW_CART') {
       cardType = 'cart_summary';
+    } else if (intent == 'UNAVAILABLE_ITEM') {
+      cardType = 'text';
+      displayMessage = replyText.isNotEmpty ? replyText : loc.tr('product_unavailable_exact');
     } else if ((intent == 'NEEDS_CLARIFICATION' || intent == 'SEARCH') && candidates.isNotEmpty) {
       cardType = 'candidates';
     } else if (intent == 'REDIRECT_SUPPORT') {
@@ -423,6 +446,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       });
     });
     _scrollToBottom();
+    if (_voiceOutputEnabled && displayMessage.isNotEmpty) {
+      VoiceService.instance.speak(displayMessage, isHindi: isHi);
+    }
   }
 
   Future<void> _toggleVoiceRecognition() async {
@@ -444,15 +470,16 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     final started = await VoiceService.instance.startListening(
       localeId: _selectedLocaleId,
-      listenMode: stt.ListenMode.dictation,
-      listenFor: const Duration(seconds: 25),
-      pauseFor: const Duration(seconds: 3),
+      listenMode: stt.ListenMode.search,
+      listenFor: const Duration(seconds: 30),
+      pauseFor: const Duration(seconds: 4),
       onResult: (text, isFinal) {
         if (!mounted) return;
         final clean = text.trim();
         setState(() {
           if (clean.isNotEmpty) {
             _liveTranscript = clean;
+            _voiceErrorHint = '';
             _textController.text = clean;
             _textController.selection = TextSelection.collapsed(offset: clean.length);
           }
@@ -476,17 +503,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       onError: (err) {
         if (!mounted) return;
         _stopPulse();
-        final lower = err.toLowerCase();
-        final msg = (lower.contains('permission') || lower.contains('audio'))
-            ? (isHi
-                ? 'माइक्रोफ़ोन अनुमति अस्वीकृत है। फ़ोन सेटिंग्स में माइक अनुमति चालू करें या नीचे टाइप करें।'
-                : 'Microphone permission denied. Please enable Microphone permission in Android Settings or type below.')
-            : (isHi
-                ? 'आवाज़ स्पष्ट नहीं मिली ($err)। कृपया दोबारा बोलें या नीचे लिखें।'
-                : 'Voice recognition unavailable ($err). Tap mic to try again or type below.');
+        final friendly = VoiceService.formatFriendlySpeechError(err, isHi: isHi);
         setState(() {
           _isListening = false;
-          _voiceErrorHint = msg;
+          _voiceErrorHint = friendly;
         });
       },
     );
@@ -518,37 +538,37 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     }
   }
 
-  Widget _buildCenteredMicHero(bool isHi, bool isDark) {
+  Widget _buildCenteredMicHero(GBLocalizations loc, bool isHi, bool isDark, {bool compact = false}) {
     final String statusLabel;
     if (_isProcessing) {
       statusLabel = isHi ? 'उत्पाद खोजे जा रहे हैं...' : 'Finding items...';
     } else if (_isListening) {
       statusLabel = isHi ? 'सुन रहे हैं... अभी बोलिए (रोकने के लिए टैप करें)' : 'Listening... Speak now (Tap to Stop)';
     } else {
-      statusLabel = isHi ? 'बोलने के लिए माइक टैप करें' : 'Tap to Speak';
+      statusLabel = loc.tr('tap_to_speak');
     }
+
+    final circleDiameter = compact ? 64.0 : 90.0;
+    final outerBoxSize = compact ? 84.0 : 114.0;
+    final iconSize = compact ? 32.0 : 44.0;
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-      decoration: BoxDecoration(
-        color: isDark ? GBColors.cardDark : Colors.white,
-        border: Border(
-          bottom: BorderSide(color: isDark ? GBColors.borderDark : GBColors.borderLight),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
+      padding: EdgeInsets.fromLTRB(20, compact ? 12 : 24, 20, compact ? 10 : 18),
+      decoration: compact
+          ? BoxDecoration(
+              color: isDark ? GBColors.cardDark : Colors.white,
+              border: Border(
+                bottom: BorderSide(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+              ),
+            )
+          : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Center(
             child: GestureDetector(
+              key: const Key('btn_assistant_mic'),
               onTap: _isProcessing ? null : _toggleVoiceRecognition,
               child: AnimatedBuilder(
                 animation: _pulseController,
@@ -556,8 +576,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                   final scale = _isListening ? 1.0 + (_pulseController.value * 0.16) : 1.0;
                   final ringAlpha = _isListening ? (0.32 - (_pulseController.value * 0.16)) : 0.0;
                   return SizedBox(
-                    width: 108,
-                    height: 108,
+                    width: outerBoxSize,
+                    height: outerBoxSize,
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
@@ -565,8 +585,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                           Transform.scale(
                             scale: scale,
                             child: Container(
-                              width: 96,
-                              height: 96,
+                              width: circleDiameter + 16,
+                              height: circleDiameter + 16,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: GBColors.error.withValues(alpha: ringAlpha),
@@ -574,15 +594,15 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                             ),
                           ),
                         Container(
-                          width: 82,
-                          height: 82,
+                          width: circleDiameter,
+                          height: circleDiameter,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: _isListening ? GBColors.error : GBColors.primary,
                             boxShadow: [
                               BoxShadow(
                                 color: (_isListening ? GBColors.error : GBColors.primary).withValues(alpha: 0.3),
-                                blurRadius: 14,
+                                blurRadius: 16,
                                 offset: const Offset(0, 4),
                               ),
                             ],
@@ -590,7 +610,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                           child: Icon(
                             _isListening ? Icons.stop_rounded : Icons.mic_rounded,
                             color: Colors.white,
-                            size: 40,
+                            size: iconSize,
                           ),
                         ),
                       ],
@@ -600,21 +620,34 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               ),
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(
             statusLabel,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: compact ? 13 : 15,
               fontWeight: FontWeight.w800,
               color: _isListening ? GBColors.error : GBColors.primary,
             ),
           ),
+          if (!compact && _voiceErrorHint.isEmpty && _liveTranscript.isEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              isHi
+                  ? 'उदाहरण: "1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो"'
+                  : 'Try saying: "Add 1 litre milk and 2 biscuits"',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+              ),
+            ),
+          ],
           if (_liveTranscript.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: GBColors.primary.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
@@ -628,51 +661,21 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             ),
           ],
           if (_voiceErrorHint.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: GBColors.warning.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
+                color: GBColors.warning.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
                 _voiceErrorHint,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11.5, color: Colors.orange.shade900, fontWeight: FontWeight.w600),
+                style: TextStyle(fontSize: 12, color: Colors.orange.shade900, fontWeight: FontWeight.w600),
               ),
             ),
           ],
-          const SizedBox(height: 12),
-          // Product Search Input + Send Button immediately below Tap-to-Speak Microphone
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _textController,
-                  onSubmitted: _handleUserMessage,
-                  decoration: InputDecoration(
-                    hintText: isHi
-                        ? 'लिखें (जैसे "2 kilo chawal aur 1 litre tel")...'
-                        : 'Type items (e.g. "1L milk and 2 biscuits")...',
-                    hintStyle: const TextStyle(fontSize: 12.5),
-                    prefixIcon: const Icon(Icons.search, size: 19),
-                    isDense: true,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              CircleAvatar(
-                backgroundColor: GBColors.primary,
-                child: IconButton(
-                  icon: const Icon(Icons.send_rounded, color: Colors.white, size: 19),
-                  onPressed: () => _handleUserMessage(_textController.text),
-                ),
-              ),
-            ],
-          ),
         ],
       ),
     );
@@ -845,8 +848,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     final isHi = state.isHindi;
 
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: Text(loc.tr('ai_assistant_title'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        title: Text(loc.tr('smart_shopping_assistant'), style: const TextStyle(fontWeight: FontWeight.w800)),
         actions: [
           if (state.cartCount > 0)
             TextButton.icon(
@@ -857,6 +861,18 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
               ),
             ),
+          IconButton(
+            tooltip: _voiceOutputEnabled
+                ? (isHi ? 'आवाज़ उत्तर बंद करें' : 'Mute Voice Reply')
+                : (isHi ? 'आवाज़ उत्तर चालू करें' : 'Enable Voice Reply'),
+            icon: Icon(_voiceOutputEnabled ? Icons.volume_up_outlined : Icons.volume_off_outlined),
+            onPressed: () {
+              setState(() => _voiceOutputEnabled = !_voiceOutputEnabled);
+              if (!_voiceOutputEnabled) {
+                VoiceService.instance.stopSpeaking();
+              }
+            },
+          ),
           PopupMenuButton<String>(
             initialValue: _selectedLocaleId,
             icon: const Icon(Icons.translate),
@@ -871,13 +887,79 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       ),
       body: Column(
         children: [
-          // Upper-Central Voice Microphone Hero + Product Search Input & Send immediately below
-          _buildCenteredMicHero(isHi, isDark),
+          // Middle Workspace: Centered Microphone Hero ("Tap to Speak") + Scrollable Results Area
+          Expanded(
+            child: _messages.isEmpty && !_isProcessing
+                ? Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: _buildCenteredMicHero(loc, isHi, isDark, compact: false),
+                    ),
+                  )
+                : Column(
+                    children: [
+                      _buildCenteredMicHero(loc, isHi, isDark, compact: true),
+                      Expanded(
+                        child: ListView.builder(
+                          controller: _scrollController,
+                          padding: const EdgeInsets.all(16),
+                          itemCount: _messages.length + (_isProcessing ? 1 : 0),
+                          itemBuilder: (_, idx) {
+                            if (_isProcessing && idx == _messages.length) {
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: isDark ? GBColors.cardDark : Colors.white,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                                    const SizedBox(width: 10),
+                                    Text(isHi ? 'सामान खोजा जा रहा है...' : 'Searching stores & updating cart...'),
+                                  ],
+                                ),
+                              );
+                            }
 
-          // Quick Shopping Suggestions
+                            final msg = _messages[idx];
+                            final isUser = msg['sender'] == 'user';
+                            if (!isUser) {
+                              return _buildAssistantBubble(msg, state, isDark, isHi);
+                            }
+
+                            return Align(
+                              alignment: Alignment.centerRight,
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                decoration: const BoxDecoration(
+                                  color: GBColors.primary,
+                                  borderRadius: BorderRadius.only(
+                                    topLeft: Radius.circular(16),
+                                    topRight: Radius.circular(16),
+                                    bottomLeft: Radius.circular(16),
+                                    bottomRight: Radius.circular(4),
+                                  ),
+                                ),
+                                child: Text(
+                                  msg['text']?.toString() ?? '',
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+
+          // Quick Suggestion Chips right above anchored bottom input bar
           if (_followUpChips.isNotEmpty)
             Container(
-              height: 44,
+              height: 42,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               color: isDark ? GBColors.surfaceDark : Colors.white,
               child: ListView.separated(
@@ -891,99 +973,51 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               ),
             ),
 
-          // Conversation & Verified Results Area
-          Expanded(
-            child: _messages.isEmpty && !_isProcessing
-                ? SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-                    child: Column(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: GBColors.primary.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: GBColors.primary.withValues(alpha: 0.22)),
-                          ),
-                          child: Column(
-                            children: [
-                              const Icon(Icons.shopping_bag_outlined, color: GBColors.primary, size: 28),
-                              const SizedBox(height: 8),
-                              Text(
-                                isHi
-                                    ? 'बोलकर या लिखकर किराना सामान कार्ट में जोड़ें'
-                                    : 'Speak or Type to Add Items to Cart',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                isHi
-                                    ? 'उदाहरण: "1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो" या "2 किलो आटा"'
-                                    : 'Try: "Add 1 litre milk and 2 biscuits" or "5 kg atta"',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+          // Bottom Anchored Text Input + Send Button (sits cleanly above BottomNavigationBar and rises above keyboard)
+          Container(
+            key: const Key('assistant_bottom_input_bar'),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            decoration: BoxDecoration(
+              color: isDark ? GBColors.cardDark : Colors.white,
+              border: Border(
+                top: BorderSide(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('assistant_text_input'),
+                      controller: _textController,
+                      onSubmitted: _handleUserMessage,
+                      decoration: InputDecoration(
+                        hintText: isHi
+                            ? 'लिखें (जैसे "2 kilo chawal aur 1 litre tel")...'
+                            : 'Type items (e.g. "1L milk and 2 biscuits")...',
+                        hintStyle: const TextStyle(fontSize: 12.5),
+                        prefixIcon: const Icon(Icons.search, size: 19),
+                        isDense: true,
+                        filled: true,
+                        fillColor: isDark ? GBColors.surfaceDark : Colors.grey.shade50,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      ),
                     ),
-                  )
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _messages.length + (_isProcessing ? 1 : 0),
-                    itemBuilder: (_, idx) {
-                      if (_isProcessing && idx == _messages.length) {
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: isDark ? GBColors.cardDark : Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Row(
-                            children: [
-                              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-                              const SizedBox(width: 10),
-                              Text(isHi ? 'सामान खोजा जा रहा है...' : 'Searching stores & updating cart...'),
-                            ],
-                          ),
-                        );
-                      }
-
-                      final msg = _messages[idx];
-                      final isUser = msg['sender'] == 'user';
-                      if (!isUser) {
-                        return _buildAssistantBubble(msg, state, isDark, isHi);
-                      }
-
-                      return Align(
-                        alignment: Alignment.centerRight,
-                        child: Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          decoration: const BoxDecoration(
-                            color: GBColors.primary,
-                            borderRadius: BorderRadius.only(
-                              topLeft: Radius.circular(16),
-                              topRight: Radius.circular(16),
-                              bottomLeft: Radius.circular(16),
-                              bottomRight: Radius.circular(4),
-                            ),
-                          ),
-                          child: Text(
-                            msg['text']?.toString() ?? '',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
-                          ),
-                        ),
-                      );
-                    },
                   ),
+                  const SizedBox(width: 8),
+                  CircleAvatar(
+                    backgroundColor: GBColors.primary,
+                    child: IconButton(
+                      key: const Key('assistant_send_btn'),
+                      icon: const Icon(Icons.send_rounded, color: Colors.white, size: 19),
+                      onPressed: () => _handleUserMessage(_textController.text),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),

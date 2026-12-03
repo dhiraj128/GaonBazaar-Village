@@ -85,6 +85,8 @@ class Endpoints {
   static const String customerPaymentPreferences = '/payments/customer-preferences';
   static const String customerSavedCards = '/payments/saved-cards';
   static String deleteSavedCard(String tokenId) => '/payments/saved-cards/$tokenId';
+  static const String customerSavedBanks = '/payments/saved-banks';
+  static String deleteSavedBank(String bankId) => '/payments/saved-banks/$bankId';
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
   static const String verifyUpi = '/payments/verify-upi';

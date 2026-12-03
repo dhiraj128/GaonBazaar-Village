@@ -55,11 +55,16 @@ DEFAULT_PRICING_TIERS = [
     },
 ]
 
+COD_HANDLING_FEE = 10.0
+COD_HANDLING_FEE_PAISE = 1000
+
 # Configurable in-memory active pricing policy (can be updated via Admin API)
 ACTIVE_PRICING_POLICY = {
     "version": "v4_rural_8km_4tier",
     "platform_fee": 3.0,
     "platform_fee_paise": 300,
+    "cod_fee": COD_HANDLING_FEE,
+    "cod_fee_paise": COD_HANDLING_FEE_PAISE,
     "max_geofence_km": 8.0,
     "tiers": DEFAULT_PRICING_TIERS
 }
@@ -134,20 +139,23 @@ def calculate_batch_payout(num_orders: int, route_distance_km: float) -> Dict[st
         "total_payout_paise": total_payout_paise,
     }
 
-def calculate_order_totals(subtotal: float, distance_km: float) -> Dict[str, float]:
+def calculate_order_totals(subtotal: float, distance_km: float, payment_method: str = "ONLINE") -> Dict[str, float]:
     """
-    Calculates subtotal, delivery fee, platform fee (strict ₹3.00), and final amount.
+    Calculates subtotal, delivery fee, platform fee (strict ₹3.00), COD handling fee (₹10.00 only for COD), and final amount.
     All computed with deterministic integer-paise arithmetic to eliminate floating-point drift.
     """
     subtotal_paise = int(round(subtotal * 100))
     delivery_fee_paise = calculate_delivery_fee_paise(distance_km)
     platform_fee_paise = int(round(ACTIVE_PRICING_POLICY["platform_fee"] * 100))
-    total_amount_paise = subtotal_paise + delivery_fee_paise + platform_fee_paise
+    normalized_method = (payment_method or "ONLINE").strip().upper()
+    cod_fee_paise = int(round(ACTIVE_PRICING_POLICY.get("cod_fee_paise", COD_HANDLING_FEE_PAISE))) if normalized_method == "COD" else 0
+    total_amount_paise = subtotal_paise + delivery_fee_paise + platform_fee_paise + cod_fee_paise
 
     return {
         "subtotal": round(subtotal_paise / 100.0, 2),
         "delivery_fee": round(delivery_fee_paise / 100.0, 2),
         "platform_fee": round(platform_fee_paise / 100.0, 2),
+        "cod_fee": round(cod_fee_paise / 100.0, 2),
         "total_amount": round(total_amount_paise / 100.0, 2)
     }
 

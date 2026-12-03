@@ -504,3 +504,149 @@ async def test_ai_pack_size_math_and_razorpay_tokenization_honesty(monkeypatch):
         assert cdata["cards"] == []
         assert cdata["tokenized_cards_supported"] is False
         assert "not" in (cdata["note"] or "").lower()
+
+
+@pytest.mark.asyncio
+async def test_cod_handling_fee_lifecycle_and_saved_bank_accounts(monkeypatch):
+    """Verifies exact ₹10 COD handling fee, switch idempotency, online reset, saved masked banks, and street/AI contracts."""
+    from app.services.geo_service import _parse_nominatim_address
+    from app.services.ai_service import parse_ai_shopping_query
+    from app.services.pricing_service import calculate_order_totals
+
+    # 1. Deterministic pricing math: ₹10 COD handling fee strictly for COD only
+    online_totals = calculate_order_totals(200.0, 1.5, payment_method="ONLINE")
+    cod_totals = calculate_order_totals(200.0, 1.5, payment_method="COD")
+    assert online_totals["cod_fee"] == 0.0
+    assert cod_totals["cod_fee"] == 10.0
+    assert cod_totals["total_amount"] == online_totals["total_amount"] + 10.0
+
+    # 2. Nominatim parser returns dedicated street field without inventing fields
+    parsed_geo = _parse_nominatim_address({
+        "lat": "26.2230",
+        "lon": "85.3520",
+        "address": {
+            "road": "Station Road",
+            "village": "Minapur",
+            "state_district": "Muzaffarpur",
+            "state": "Bihar",
+            "postcode": "843128",
+        },
+    })
+    assert parsed_geo["street"] == "Station Road"
+    assert parsed_geo["village"] == "Minapur"
+
+    # 3. AI unavailable item returns exact localized phrases requested
+    unavail = parse_ai_shopping_query("Add dragonfruit", [{"id": "p1", "store_id": "s1", "name_en": "Milk", "name_hi": "दूध", "unit": "500ml", "price": 30.0, "in_stock": True, "stock_quantity": 5, "keywords": ["milk"]}])
+    assert unavail["intent"] == "UNAVAILABLE_ITEM"
+    assert unavail["reply_en"] == "Sorry, this product is currently unavailable."
+    assert unavail["reply_hi"] == "माफ़ कीजिए, यह प्रोडक्ट अभी उपलब्ध नहीं है।"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        cust_a = await issue_and_verify_test_token(client, f"98{secrets.randbelow(90000000) + 10000000}", "customer")
+        cust_b = await issue_and_verify_test_token(client, f"97{secrets.randbelow(90000000) + 10000000}", "customer")
+
+        # 4. Saved Bank Accounts: validation, masking, offline IFSC tolerance, IDOR protection
+        bad_acc = await client.post(
+            "/api/v1/payments/saved-banks",
+            headers=cust_a,
+            json={"account_holder_name": "Ramesh Kumar", "account_number": "1234", "ifsc_code": "SBIN0001234"},
+        )
+        assert bad_acc.status_code == 400
+
+        bad_ifsc = await client.post(
+            "/api/v1/payments/saved-banks",
+            headers=cust_a,
+            json={"account_holder_name": "Ramesh Kumar", "account_number": "123456789012", "ifsc_code": "INVALID"},
+        )
+        assert bad_ifsc.status_code == 400
+
+        import app.api.v1.payments as payments_mod
+
+        class _MockIfscResp:
+            status_code = 200
+            def json(self):
+                return {"BANK": "State Bank of India"}
+
+        class _MockIfscClient:
+            def __init__(self, *args, **kwargs):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                return False
+            async def get(self, url, **kwargs):
+                return _MockIfscResp()
+
+        monkeypatch.setattr(payments_mod.httpx, "AsyncClient", _MockIfscClient)
+        add_bank = await client.post(
+            "/api/v1/payments/saved-banks",
+            headers=cust_a,
+            json={"account_holder_name": "Ramesh Kumar", "account_number": "12345678901234", "ifsc_code": "SBIN0001234"},
+        )
+        assert add_bank.status_code == 200, add_bank.text
+        banks = add_bank.json()["banks"]
+        assert len(banks) == 1
+        assert banks[0]["masked_account"] == "••••1234"
+        assert "12345678901234" not in add_bank.text
+        assert banks[0]["bank_name"] == "State Bank of India"
+        bank_id = banks[0]["id"]
+
+        # Customer B cannot see or delete Customer A's saved bank
+        b_list = await client.get("/api/v1/payments/saved-banks", headers=cust_b)
+        assert b_list.status_code == 200
+        assert b_list.json()["banks"] == []
+        idor_del = await client.delete(f"/api/v1/payments/saved-banks/{bank_id}", headers=cust_b)
+        assert idor_del.status_code == 404
+
+        del_ok = await client.delete(f"/api/v1/payments/saved-banks/{bank_id}", headers=cust_a)
+        assert del_ok.status_code == 200
+        assert del_ok.json()["banks"] == []
+
+        # 5. Live Order COD fee switch idempotency (ONLINE -> COD once, repeat COD no double-charge)
+        addr_res = await client.post(
+            "/api/v1/addresses",
+            headers=cust_a,
+            json={
+                "title": "Home",
+                "recipient_name": "Ramesh",
+                "phone": "9876543210",
+                "latitude": 26.2230,
+                "longitude": 85.3520,
+                "village": "Minapur",
+                "block": "Minapur",
+                "district": "Muzaffarpur",
+                "state": "Bihar",
+                "is_default": True,
+            },
+        )
+        assert addr_res.status_code == 201
+        addr_id = addr_res.json()["id"]
+
+        prods = (await client.get("/api/v1/stores/str_01/products")).json()
+        pid = prods[0]["id"]
+        online_order = (
+            await client.post(
+                "/api/v1/orders",
+                headers=cust_a,
+                json={
+                    "store_id": "str_01",
+                    "delivery_address_id": addr_id,
+                    "payment_method": "ONLINE",
+                    "items": [{"product_id": pid, "quantity": 1}],
+                },
+            )
+        ).json()
+        assert online_order["cod_fee"] == 0.0
+        base_online_total = online_order["total_amount"]
+        oid = online_order["id"]
+
+        sw1 = await client.post(f"/api/v1/orders/{oid}/switch-to-cod", headers=cust_a)
+        assert sw1.status_code == 200
+        assert sw1.json()["cod_fee"] == 10.0
+        assert sw1.json()["total_amount"] == round(base_online_total + 10.0, 2)
+
+        # Calling switch-to-cod again must never add ₹10 twice!
+        sw2 = await client.post(f"/api/v1/orders/{oid}/switch-to-cod", headers=cust_a)
+        assert sw2.status_code == 200
+        assert sw2.json()["cod_fee"] == 10.0
+        assert sw2.json()["total_amount"] == round(base_online_total + 10.0, 2)
