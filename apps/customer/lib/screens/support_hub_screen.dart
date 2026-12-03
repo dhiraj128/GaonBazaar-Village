@@ -370,6 +370,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
 
             // 2. Action Hub: Dedicated Full Support Chat Launcher
             InkWell(
+              key: const Key('tile_help_contact_support_chat'),
               borderRadius: BorderRadius.circular(14),
               onTap: () async {
                 final res = await Navigator.of(context).push<Map<String, dynamic>>(
@@ -405,7 +406,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            isHi ? 'सपोर्ट चैट (AI सहायता)' : 'Support Chat',
+                            isHi ? 'सपोर्ट चैट से संपर्क करें' : 'Contact Support Chat',
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                           ),
                           const SizedBox(height: 3),
@@ -593,10 +594,13 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  isHi ? 'रिफ़ंड एवं रिप्लेसमेंट स्थिति' : 'Refund & Replacement Records',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                Expanded(
+                  child: Text(
+                    isHi ? 'रिफ़ंड एवं रिप्लेसमेंट स्थिति' : 'Refund & Replacement Records',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  ),
                 ),
+                const SizedBox(width: 8),
                 TextButton(
                   onPressed: _loadRefunds,
                   child: Text(isHi ? 'रिफ्रेश' : 'Refresh', style: const TextStyle(fontSize: 12)),
@@ -680,9 +684,11 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                     children: [
                       const Icon(Icons.support_agent_outlined, color: GBColors.primary, size: 20),
                       const SizedBox(width: 8),
-                      Text(
-                        isHi ? 'अपना गाँव बाज़ार ग्राहक सहायता' : 'Apna GaonBazaar Customer Support',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      Expanded(
+                        child: Text(
+                          isHi ? 'अपना गाँव बाज़ार ग्राहक सहायता' : 'Apna GaonBazaar Customer Support',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
                       ),
                     ],
                   ),

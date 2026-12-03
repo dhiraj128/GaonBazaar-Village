@@ -366,7 +366,12 @@ void main() {
       expect(find.text('2. Debit & Credit Cards'), findsOneWidget);
       expect(find.text('3. UPI IDs'), findsOneWidget);
 
-      // Masked records rendered cleanly
+      await tester.tap(find.byKey(const Key('section_banks_header')));
+      await tester.tap(find.byKey(const Key('section_cards_header')));
+      await tester.tap(find.byKey(const Key('section_upi_header')));
+      await tester.pumpAndSettle();
+
+      // Masked records rendered cleanly inside inline expanded sections
       expect(find.text('State Bank of India ••••1234'), findsOneWidget);
       expect(find.textContaining('Visa •••• 4242'), findsOneWidget);
       expect(find.text('ra***r@okaxis'), findsOneWidget);

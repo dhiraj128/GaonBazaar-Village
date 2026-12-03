@@ -260,3 +260,214 @@ async def test_live_location_scoping_and_highway_landmark_filtering():
         assert post_live.status_code == 400
         final_msgs = (await client.get(f"/api/v1/orders/{order_id}/messages", headers=r_headers)).json()
         assert all(m["message_type"] != "LIVE_LOCATION" for m in final_msgs)
+
+
+@pytest.mark.asyncio
+async def test_rural_poi_extraction_ifsc_lookup_and_utc_order_timestamps(monkeypatch):
+    """Verifies Chaturshi/Banghara POI extraction without Minapur promotion, IFSC lookup, and UTC timestamps."""
+    import app.services.geo_service as geo_svc
+    import app.api.v1.payments as payments_mod
+
+    # 1. SubCentre, Chatursi / Banghara reverse-geocode extraction + z=14 block rejection
+    class _RuralMockResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _RuralMockClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            if "nominatim" in url and "reverse" in url:
+                z = (params or {}).get("zoom")
+                if z == 18:
+                    return _RuralMockResp(200, {
+                        "lat": "26.32455",
+                        "lon": "85.26390",
+                        "name": "SubCentre, Chatursi",
+                        "display_name": "SubCentre, Chatursi, NH527C, Minapur, Muzaffarpur, Bihar, 843129, India",
+                        "address": {
+                            "healthcare": "SubCentre, Chatursi",
+                            "road": "NH527C",
+                            "county": "Minapur",
+                            "state_district": "Muzaffarpur",
+                            "state": "Bihar",
+                            "postcode": "843129",
+                        },
+                    })
+                return _RuralMockResp(200, {
+                    "lat": "26.32455",
+                    "lon": "85.26390",
+                    "address": {
+                        "village": "Minapur",
+                        "county": "Minapur",
+                        "state_district": "Muzaffarpur",
+                        "state": "Bihar",
+                    },
+                })
+            if "nominatim" in url and "search" in url:
+                q = (params or {}).get("q", "")
+                if "Chatursi" in q:
+                    return _RuralMockResp(200, [{
+                        "lat": "26.32455",
+                        "lon": "85.26390",
+                        "name": "SubCentre, Chatursi",
+                        "display_name": "SubCentre, Chatursi, NH527C, Minapur, Muzaffarpur, Bihar, 843129, India",
+                        "address": {
+                            "healthcare": "SubCentre, Chatursi",
+                            "county": "Minapur",
+                            "state_district": "Muzaffarpur",
+                            "state": "Bihar",
+                            "postcode": "843129",
+                        },
+                    }])
+                return _RuralMockResp(200, [])
+            if "postalpincode" in url:
+                return _RuralMockResp(200, [{"Status": "Success", "PostOffice": [{"Name": "Chatursi", "Block": "Minapur", "District": "Muzaffarpur", "State": "Bihar", "Pincode": "843128"}]}])
+            return _RuralMockResp(200, {"features": []})
+
+    monkeypatch.setattr(geo_svc.httpx, "AsyncClient", _RuralMockClient)
+    monkeypatch.setattr(settings, "GOOGLE_MAPS_API_KEY", None)
+
+    rev = await geo_svc.reverse_geocode_location(26.32455, 85.26390)
+    assert rev["village"] == "Chaturshi"
+    assert rev["block"] == "Minapur"
+    assert rev["landmark"] == "SubCentre, Chatursi"
+
+    # Searching "Chaturshi" automatically expands to "Chatursi" when needed
+    searched = await geo_svc.search_places("Chaturshi")
+    assert len(searched["results"]) == 1
+    assert searched["results"][0]["village"] == "Chaturshi"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        c_headers = await _login_phone(client, "9800000000", "customer")
+
+        # 2. UTC-aware order timestamps in API responses
+        orders_res = await client.get("/api/v1/orders", headers=c_headers)
+        assert orders_res.status_code == 200
+        if orders_res.json():
+            placed = orders_res.json()[0]["placed_at"]
+            assert placed.endswith("Z") or "+00:00" in placed
+
+        # 3. IFSC lookup directory endpoint
+        class _IfscResp:
+            status_code = 200
+
+            def json(self):
+                return {"BANK": "State Bank of India", "BRANCH": "MUZAFFARPUR", "CITY": "Muzaffarpur", "STATE": "BIHAR"}
+
+        class _IfscClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, **kwargs):
+                return _IfscResp()
+
+        monkeypatch.setattr(payments_mod.httpx, "AsyncClient", _IfscClient)
+        ifsc_res = await client.get("/api/v1/payments/ifsc/SBIN0001234", headers=c_headers)
+        assert ifsc_res.status_code == 200
+        assert ifsc_res.json()["bank"] == "State Bank of India"
+
+
+@pytest.mark.asyncio
+async def test_card_enrollment_honest_vault_and_auto_refund(monkeypatch):
+    """Verifies standalone card enrollment fails honestly when merchant TokenHQ is disabled and refunds ₹1 when enabled."""
+    import app.api.v1.payments as payments_mod
+
+    vault_enabled = {"value": False}
+    refund_calls = []
+
+    class _CardResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _CardHttpClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, **kwargs):
+            if "/customers" in url and url.endswith("/tokens"):
+                if not vault_enabled["value"]:
+                    return _CardResp(400, {"error": {"description": "TokenHQ vault disabled"}})
+                return _CardResp(200, {"entity": "collection", "items": []})
+            if "/v1/payments/" in url:
+                return _CardResp(200, {"id": "pay_coft_123", "token_id": "tok_coft_abc"})
+            return _CardResp(404, {})
+
+        async def post(self, url, **kwargs):
+            payload = kwargs.get("json") or {}
+            if url.endswith("/customers"):
+                return _CardResp(200, {"id": "cust_coft_001"})
+            if url.endswith("/orders"):
+                return _CardResp(200, {"id": "order_coft_001", "amount": 100})
+            if url.endswith("/refund"):
+                refund_calls.append(payload)
+                return _CardResp(200, {"id": "rfnd_coft_001", "status": "processed"})
+            return _CardResp(400, {})
+
+    monkeypatch.setattr(payments_mod.httpx, "AsyncClient", _CardHttpClient)
+    monkeypatch.setattr(payments_mod, "_ensure_razorpay_customer_id", lambda user, db: _async_val(("cust_coft_001", None)))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        c_headers = await _login_phone(client, "9800000000", "customer")
+
+        # 1. Vault disabled -> honest 400 error, no fake card saved
+        disabled_res = await client.post("/api/v1/payments/card-enrollment/create", headers=c_headers)
+        assert disabled_res.status_code == 400
+        assert "disabled" in disabled_res.json()["detail"].lower()
+
+        # 2. Vault enabled -> ₹1 order + verified signature + ₹1 auto-refund
+        vault_enabled["value"] = True
+        create_res = await client.post("/api/v1/payments/card-enrollment/create", headers=c_headers)
+        assert create_res.status_code == 200
+        body = create_res.json()
+        assert body["amount"] == 100
+        assert body["currency"] == "INR"
+        assert body["razorpay_order_id"] == "order_coft_001"
+
+        sig = hmac.new(
+            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
+            b"order_coft_001|pay_coft_123",
+            hashlib.sha256,
+        ).hexdigest()
+        ver_res = await client.post("/api/v1/payments/card-enrollment/verify", headers=c_headers, json={
+            "razorpay_order_id": "order_coft_001",
+            "razorpay_payment_id": "pay_coft_123",
+            "razorpay_signature": sig,
+        })
+        assert ver_res.status_code == 200
+        ver_body = ver_res.json()
+        assert ver_body["token_saved"] is True
+        assert ver_body["token_id"] == "tok_coft_abc"
+        assert ver_body["refunded"] is True
+        assert refund_calls and refund_calls[0]["amount"] == 100
+
+
+async def _async_val(val):
+    return val

@@ -88,6 +88,9 @@ class Endpoints {
   static String deleteSavedCard(String tokenId) => '/payments/saved-cards/$tokenId';
   static const String customerSavedBanks = '/payments/saved-banks';
   static String deleteSavedBank(String bankId) => '/payments/saved-banks/$bankId';
+  static String lookupIfsc(String ifscCode) => '/payments/ifsc/$ifscCode';
+  static const String cardEnrollmentCreate = '/payments/card-enrollment/create';
+  static const String cardEnrollmentVerify = '/payments/card-enrollment/verify';
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
   static const String razorpayMarkFailed = '/payments/razorpay/mark-failed';

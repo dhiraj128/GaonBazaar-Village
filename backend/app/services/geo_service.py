@@ -91,11 +91,87 @@ def get_nearest_pilot_locality(lat: float, lon: float) -> Tuple[Optional[dict], 
     return closest_loc, min_dist
 
 
+_POI_PREFIX_RE = re.compile(
+    r"^(?:sub[\s-]*cent(?:re|er)|aphc|phc|hwc|health\s+sub[\s-]*cent(?:re|er)|"
+    r"primary\s+school|middle\s+school|high\s+school|govt\.?\s+school|"
+    r"anganwadi(?:\s+cent(?:re|er))?|gram\s+panchayat|panchayat\s+bhavan|post\s+office)"
+    r"[\s,:\-]*",
+    re.IGNORECASE,
+)
+
+_GENERIC_POI_WORDS = {
+    "subcentre",
+    "subcenter",
+    "sub centre",
+    "sub center",
+    "school",
+    "primary school",
+    "middle school",
+    "high school",
+    "hospital",
+    "clinic",
+    "dispensary",
+    "panchayat",
+    "panchayat bhavan",
+    "gram panchayat",
+    "post office",
+    "market",
+    "chowk",
+    "road",
+}
+
+_RURAL_VILLAGE_ALIASES: Dict[str, str] = {
+    "chatursi": "Chaturshi",
+    "benaghara": "Banghara",
+    "tubanaghara": "Banghara",
+    "tubnaghara": "Banghara",
+    "bangiyara": "Banghara",
+    "bangiyra": "Banghara",
+    "dubangra": "Banghara",
+    "sivay patti": "Siwaipatti",
+}
+
+_SEARCH_VARIANT_EXPANSIONS: Dict[str, List[str]] = {
+    "chaturshi": ["Chatursi"],
+    "chatursi": ["Chaturshi"],
+    "bangiyara": ["Banghara"],
+    "dubangra": ["Banghara"],
+    "benaghara": ["Banghara"],
+    "tubanaghara": ["Banghara"],
+    "tubnaghara": ["Banghara"],
+    "sivay patti": ["Siwaipatti"],
+    "tengari": ["Tengrari"],
+}
+
+
+def _extract_village_from_poi(raw_text: Optional[str]) -> str:
+    """Extracts a rural settlement name from OSM POI tags like 'SubCentre, Chatursi'."""
+    text = (raw_text or "").strip()
+    if not text or _is_highway_label(text):
+        return ""
+    cleaned = _POI_PREFIX_RE.sub("", text).strip(" ,.-:")
+    if not cleaned or _is_highway_label(cleaned):
+        return ""
+    if cleaned.lower() in _GENERIC_POI_WORDS:
+        return ""
+    # Skip overly generic numeric-only values
+    if cleaned.isdigit():
+        return ""
+    return _normalize_rural_village_spelling(cleaned)
+
+
+def _normalize_rural_village_spelling(name: Optional[str]) -> str:
+    text = (name or "").strip()
+    if not text:
+        return ""
+    return _RURAL_VILLAGE_ALIASES.get(text.lower(), text)
+
+
 def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
     addr = item.get("address") or {}
     lat = float(item.get("lat") or 0.0)
     lng = float(item.get("lon") or 0.0)
-    village = (
+    raw_village = (
         addr.get("village")
         or addr.get("hamlet")
         or addr.get("village_district")
@@ -105,7 +181,16 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
         or addr.get("city")
         or addr.get("municipality")
         or ""
-    )
+    ).strip()
+    if not raw_village:
+        for poi_key in ("healthcare", "amenity", "place", "school", "office", "building"):
+            candidate = _extract_village_from_poi(addr.get(poi_key))
+            if candidate:
+                raw_village = candidate
+                break
+    if not raw_village:
+        raw_village = _extract_village_from_poi(item.get("name"))
+    village = _normalize_rural_village_spelling(raw_village)
     tola = (
         addr.get("neighbourhood")
         or addr.get("quarter")
@@ -119,13 +204,17 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
         tola = addr.get("hamlet") or ""
     block = addr.get("county") or addr.get("subdistrict") or ""
     district = addr.get("state_district") or addr.get("city_district") or addr.get("county") or ""
-    panchayat = addr.get("village") or addr.get("suburb") or ""
+    panchayat = (
+        _normalize_rural_village_spelling(addr.get("village") or addr.get("suburb") or "")
+        or (village if addr.get("village") else "")
+    )
     post_office = addr.get("suburb") or addr.get("town") or ""
     state = addr.get("state") or ""
     pin_code = addr.get("postcode") or ""
     raw_road = (addr.get("road") or addr.get("pedestrian") or addr.get("street") or addr.get("residential") or "").strip()
     raw_landmark = (
         addr.get("amenity")
+        or addr.get("healthcare")
         or addr.get("building")
         or addr.get("shop")
         or addr.get("place_of_worship")
@@ -140,7 +229,7 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
     for part in display_parts:
         if not any(part.lower() == s.lower() for s in seen_parts):
             seen_parts.append(part)
-    display_name = item.get("display_name") or ", ".join(seen_parts)
+    display_name = ", ".join(seen_parts) if seen_parts else (item.get("display_name") or "")
     return {
         "display_name": display_name,
         "formatted_address": ", ".join(seen_parts) if seen_parts else display_name,
@@ -268,21 +357,79 @@ async def search_places(
             pass
 
     try:
-        params = {
-            "q": q,
-            "format": "jsonv2",
-            "addressdetails": 1,
-            "countrycodes": "in",
-            "limit": 8,
-            "accept-language": "en",
-        }
+        search_queries = [q]
+        for token, replacements in _SEARCH_VARIANT_EXPANSIONS.items():
+            if token in q.lower():
+                for rep in replacements:
+                    expanded = re.sub(re.escape(token), rep, q, flags=re.IGNORECASE)
+                    if expanded not in search_queries:
+                        search_queries.append(expanded)
+
         async with httpx.AsyncClient(timeout=8.0, headers=headers) as client:
-            resp = await client.get("https://nominatim.openstreetmap.org/search", params=params)
-        if resp.status_code == 200:
-            items = resp.json()
-            if isinstance(items, list):
-                results = [_parse_nominatim_address(item) for item in items[:8]]
-                return {"results": results, "source": "nominatim"}
+            for candidate_q in search_queries[:3]:
+                params = {
+                    "q": candidate_q,
+                    "format": "jsonv2",
+                    "addressdetails": 1,
+                    "countrycodes": "in",
+                    "limit": 8,
+                    "accept-language": "en",
+                }
+                resp = await client.get("https://nominatim.openstreetmap.org/search", params=params)
+                if resp.status_code == 200:
+                    items = resp.json()
+                    if isinstance(items, list) and items:
+                        results = [_parse_nominatim_address(item) for item in items[:8]]
+                        return {"results": results, "source": "nominatim"}
+
+            try:
+                ph_params: Dict[str, Any] = {"q": q, "limit": 8, "lang": "en"}
+                if lat is not None and lng is not None:
+                    ph_params["lat"] = lat
+                    ph_params["lon"] = lng
+                ph_resp = await client.get("https://photon.komoot.io/api", params=ph_params)
+                if ph_resp.status_code == 200:
+                    feats = (ph_resp.json() or {}).get("features") or []
+                    ph_results: List[Dict[str, Any]] = []
+                    for f in feats[:8]:
+                        if not isinstance(f, dict):
+                            continue
+                        coords = (f.get("geometry") or {}).get("coordinates") or []
+                        if len(coords) < 2:
+                            continue
+                        props = f.get("properties") or {}
+                        p_lng, p_lat = float(coords[0]), float(coords[1])
+                        v_cand = (
+                            _extract_village_from_poi(props.get("locality"))
+                            or _extract_village_from_poi(props.get("name"))
+                            or _normalize_rural_village_spelling(props.get("city") or "")
+                        )
+                        blk = str(props.get("county") or props.get("district") or "").strip()
+                        if v_cand.lower() == blk.lower():
+                            v_cand = ""
+                        disp_parts = [p for p in [v_cand, blk, props.get("state"), props.get("postcode")] if p]
+                        ph_results.append({
+                            "display_name": ", ".join(disp_parts) if disp_parts else str(props.get("name") or ""),
+                            "formatted_address": ", ".join(disp_parts),
+                            "latitude": p_lat,
+                            "longitude": p_lng,
+                            "village": v_cand,
+                            "tola": "",
+                            "panchayat": "",
+                            "post_office": "",
+                            "block": blk,
+                            "district": str(props.get("district") or props.get("county") or "").strip(),
+                            "state": str(props.get("state") or "").strip(),
+                            "pin_code": str(props.get("postcode") or "").strip(),
+                            "street": str(props.get("street") or "").strip(),
+                            "landmark": _sanitize_landmark(props.get("name")),
+                            "source": "photon",
+                        })
+                    if ph_results:
+                        return {"results": ph_results, "source": "photon"}
+            except Exception:
+                pass
+            return {"results": [], "source": "nominatim"}
     except Exception:
         pass
 
@@ -350,12 +497,22 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
                     item14 = resp14.json()
                     if isinstance(item14, dict) and not item14.get("error"):
                         p14 = _parse_nominatim_address(item14)
+                        p14_block = (p14.get("block") or (parsed.get("block") if parsed else "") or "").strip()
                         if not parsed:
+                            if (p14.get("village") or "").strip().lower() == p14_block.lower():
+                                p14["village"] = ""
+                                p14["panchayat"] = ""
                             parsed = p14
                         else:
                             for k in ("village", "panchayat", "post_office", "block", "district", "state", "pin_code"):
-                                if not (parsed.get(k) or "").strip() and (p14.get(k) or "").strip():
-                                    parsed[k] = p14[k]
+                                val14 = (p14.get(k) or "").strip()
+                                if not val14:
+                                    continue
+                                if k in ("village", "panchayat") and p14_block and val14.lower() == p14_block.lower():
+                                    # Never promote block/county (e.g., Minapur) into village
+                                    continue
+                                if not (parsed.get(k) or "").strip():
+                                    parsed[k] = val14
 
             if not parsed or not (parsed.get("village") or "").strip():
                 try:
@@ -385,15 +542,20 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
                                     "landmark": "",
                                     "source": "photon",
                                 }
+                            block_name = (parsed.get("block") or str(props.get("county") or "")).strip().lower()
                             cand_locality = (
-                                props.get("locality")
-                                or props.get("district")
-                                or props.get("city")
-                                or props.get("name")
+                                _extract_village_from_poi(props.get("locality"))
+                                or _extract_village_from_poi(props.get("city"))
+                                or _extract_village_from_poi(props.get("name"))
                                 or ""
                             ).strip()
-                            if cand_locality and not _is_highway_label(cand_locality) and not (parsed.get("village") or "").strip():
-                                parsed["village"] = cand_locality
+                            if (
+                                cand_locality
+                                and not _is_highway_label(cand_locality)
+                                and cand_locality.lower() != block_name
+                                and not (parsed.get("village") or "").strip()
+                            ):
+                                parsed["village"] = _normalize_rural_village_spelling(cand_locality)
                             if not (parsed.get("pin_code") or "").strip() and props.get("postcode"):
                                 parsed["pin_code"] = str(props["postcode"]).strip()
                             if not (parsed.get("state") or "").strip() and props.get("state"):
@@ -403,18 +565,62 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
                 except Exception:
                     pass
 
+            if parsed and not (parsed.get("village") or "").strip() and hasattr(client, "post"):
+                try:
+                    ov_q = (
+                        f'[out:json][timeout:4];'
+                        f'(node["place"~"village|hamlet|locality"](around:2500,{lat},{lng});'
+                        f'node["healthcare"](around:2500,{lat},{lng}););out body 10;'
+                    )
+                    ov_resp = await client.post(
+                        "https://overpass-api.de/api/interpreter",
+                        data={"data": ov_q},
+                        headers={"Accept": "application/json", **headers},
+                        timeout=4.0,
+                    )
+                    if ov_resp.status_code == 200:
+                        els = (ov_resp.json() or {}).get("elements") or []
+                        best_dist = float("inf")
+                        best_name = ""
+                        block_lower = (parsed.get("block") or "").strip().lower()
+                        for el in els:
+                            tags = el.get("tags") or {}
+                            raw_nm = tags.get("name:en") or tags.get("name") or ""
+                            nm = _extract_village_from_poi(raw_nm)
+                            if not nm or nm.lower() == block_lower:
+                                continue
+                            d = calculate_haversine_distance(lat, lng, float(el.get("lat") or 0), float(el.get("lon") or 0))
+                            if d < best_dist:
+                                best_dist = d
+                                best_name = nm
+                        if best_name:
+                            parsed["village"] = best_name
+                except Exception:
+                    pass
+
         if parsed:
             parsed["latitude"] = lat
             parsed["longitude"] = lng
+            parsed["village"] = _normalize_rural_village_spelling(parsed.get("village"))
             parsed["landmark"] = _sanitize_landmark(parsed.get("landmark"))
             pin = (parsed.get("pin_code") or "").strip()
             if len(re.sub(r"\D", "", pin)) == 6:
                 postal = await lookup_indian_pincode(pin)
                 if postal.get("post_offices"):
                     parsed["postal_post_offices"] = postal["post_offices"]
-                    first_po = postal["post_offices"][0]
-                    if not (parsed.get("post_office") or "").strip():
-                        parsed["post_office"] = first_po.get("name") or ""
+                    detected_v = (parsed.get("village") or "").strip().lower()
+                    matched_po = None
+                    if len(postal["post_offices"]) == 1:
+                        matched_po = postal["post_offices"][0]
+                    elif detected_v:
+                        for po in postal["post_offices"]:
+                            po_norm = _normalize_rural_village_spelling(po.get("name")).lower()
+                            if po_norm == detected_v or detected_v in po_norm or po_norm in detected_v:
+                                matched_po = po
+                                break
+                    first_po = matched_po or postal["post_offices"][0]
+                    if matched_po and not (parsed.get("post_office") or "").strip():
+                        parsed["post_office"] = matched_po.get("name") or ""
                     if not (parsed.get("block") or "").strip() and first_po.get("block") and first_po.get("block") != "NA":
                         parsed["block"] = first_po["block"]
                     if not (parsed.get("district") or "").strip() and first_po.get("district"):
@@ -437,8 +643,7 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
                     dedup_parts.append(s)
             if dedup_parts:
                 parsed["formatted_address"] = ", ".join(dedup_parts)
-                if not parsed.get("display_name"):
-                    parsed["display_name"] = parsed["formatted_address"]
+                parsed["display_name"] = parsed["formatted_address"]
             return parsed
     except Exception:
         pass

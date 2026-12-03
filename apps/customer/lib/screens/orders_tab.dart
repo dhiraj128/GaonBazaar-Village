@@ -39,6 +39,16 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     return status != 'DELIVERED' && status != 'CANCELLED';
   }
 
+  String _formatOrderDateTime(DateTime dt, bool isHi) {
+    final local = dt.toLocal();
+    const enMonths = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const hiMonths = ['', 'जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'];
+    final month = isHi ? hiMonths[local.month] : enMonths[local.month];
+    final hr = local.hour > 12 ? local.hour - 12 : (local.hour == 0 ? 12 : local.hour);
+    final ampm = local.hour >= 12 ? 'PM' : 'AM';
+    return '${local.day} $month ${local.year}, $hr:${local.minute.toString().padLeft(2, '0')} $ampm';
+  }
+
   Future<void> _reconcilePendingOrder(BuildContext context, String orderId) async {
     final state = AppStateProvider.of(context);
     final isHi = GBLocalizations.of(context).isHindi;
@@ -256,6 +266,15 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                         fontWeight: FontWeight.w800,
                         fontSize: 14,
                         color: GBColors.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _formatOrderDateTime(order.placedAt, loc.isHindi),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
                       ),
                     ),
                     if (itemsSummary.isNotEmpty) ...[

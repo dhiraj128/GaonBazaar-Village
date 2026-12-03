@@ -140,8 +140,8 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
             ? 'गाँव बाज़ार मीनापुर हब से अधिकतम 8.0 किमी दायरे में सेवा प्रदान करता है। हैवर्सिन फॉर्मूला द्वारा दूरी की गणना होती है। 8.0 किमी से परे आर्डर स्वतः ब्लॉक होते हैं।'
             : 'Delivery serviceability is strictly checked within an 8.0 km Haversine radius from each participating approved vendor store to your delivery address.',
         'bullets': isHi
-            ? ['पायलट क्षेत्र: चतुरसी, तुबनाघरा/बेनाघरा, सिवाय पट्टी, तुलसी गंज/बनगांव', 'गलत पता दर्ज करने पर डिलीवरी रद्द हो सकती है']
-            : ['Pilot villages: Chaturshi, Benaghara, Sivay Patti, Bangaon', 'Accurate landmark and village selection required at checkout'],
+            ? ['पायलट क्षेत्र: चतुरसी, बंघारा, सिवायपट्टी, टेंगरारी', 'गलत पता दर्ज करने पर डिलीवरी रद्द हो सकती है']
+            : ['Pilot villages: Chaturshi, Banghara, Siwaipatti, Tengrari', 'Accurate landmark and village selection required at checkout'],
       },
       {
         'num': 10,

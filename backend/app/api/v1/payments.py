@@ -2212,6 +2212,8 @@ class SavedCardTokenItem(BaseModel):
 class SavedCardsResponse(BaseModel):
     cards: List[SavedCardTokenItem] = []
     tokenized_cards_supported: bool = True
+    standalone_enrollment_supported: bool = False
+    razorpay_customer_id: Optional[str] = None
     note: Optional[str] = None
 
 
@@ -2328,6 +2330,7 @@ async def get_customer_saved_cards(
         return SavedCardsResponse(
             cards=[],
             tokenized_cards_supported=False,
+            standalone_enrollment_supported=False,
             note="Saved cards are unavailable because online payment credentials are not configured.",
         )
 
@@ -2336,6 +2339,7 @@ async def get_customer_saved_cards(
         return SavedCardsResponse(
             cards=[],
             tokenized_cards_supported=False,
+            standalone_enrollment_supported=False,
             note=(
                 "Card tokenization / customer vault is not enabled on the current Razorpay merchant account"
                 + (f" ({cust_err})." if cust_err else ".")
@@ -2369,7 +2373,9 @@ async def get_customer_saved_cards(
             return SavedCardsResponse(
                 cards=cards,
                 tokenized_cards_supported=True,
-                note=None if cards else "No tokenized cards saved yet. Cards saved during Razorpay checkout will appear here.",
+                standalone_enrollment_supported=True,
+                razorpay_customer_id=cust_id,
+                note=None if cards else "No tokenized cards saved yet. Authorize via Razorpay (₹1 auto-refunded) to save a card securely.",
             )
 
         err_desc = ""
@@ -2381,6 +2387,8 @@ async def get_customer_saved_cards(
         return SavedCardsResponse(
             cards=[],
             tokenized_cards_supported=False,
+            standalone_enrollment_supported=False,
+            razorpay_customer_id=cust_id,
             note=(
                 "Card tokenization is currently disabled or unsupported on the Razorpay merchant account"
                 + (f" (HTTP {resp.status_code}: {err_desc})." if err_desc else f" (HTTP {resp.status_code}).")
@@ -2391,8 +2399,166 @@ async def get_customer_saved_cards(
         return SavedCardsResponse(
             cards=[],
             tokenized_cards_supported=False,
+            standalone_enrollment_supported=False,
+            razorpay_customer_id=cust_id,
             note="Could not verify saved card tokenization status right now. Try again shortly.",
         )
+
+
+class CardEnrollmentVerifyRequest(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+
+
+@router.get("/ifsc/{ifsc_code}")
+async def lookup_ifsc_directory(
+    ifsc_code: str,
+    payload: dict = Depends(get_current_user_payload),
+):
+    """Validates and resolves bank & branch metadata from Razorpay IFSC directory."""
+    ifsc = (ifsc_code or "").strip().upper()
+    if not _IFSC_CODE_RE.fullmatch(ifsc):
+        raise HTTPException(status_code=400, detail="Invalid IFSC format (e.g. SBIN0001234)")
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.get(f"https://ifsc.razorpay.com/{ifsc}")
+        if resp.status_code == 200:
+            meta = resp.json() or {}
+            return {
+                "valid": True,
+                "ifsc": ifsc,
+                "bank": meta.get("BANK") or "",
+                "branch": meta.get("BRANCH") or "",
+                "city": meta.get("CITY") or "",
+                "state": meta.get("STATE") or "",
+            }
+        if resp.status_code == 404:
+            raise HTTPException(status_code=404, detail="IFSC code not found in bank directory.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("IFSC lookup error for %s: %s", ifsc, exc)
+    return {"valid": True, "ifsc": ifsc, "bank": "", "branch": "", "city": "", "state": ""}
+
+
+@router.post("/card-enrollment/create")
+async def create_card_enrollment_order(
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Creates a consent-based ₹1 refundable card-tokenization order when Customer Vault is enabled."""
+    if not is_razorpay_configured():
+        raise HTTPException(status_code=503, detail="Online payment gateway is not configured.")
+
+    user_id = payload.get("sub")
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    cust_id, cust_err = await _ensure_razorpay_customer_id(user, db)
+    if not cust_id:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Standalone card enrollment is unsupported on this Razorpay merchant account ({cust_err or 'vault disabled'}).",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            tok_probe = await client.get(
+                f"https://api.razorpay.com/v1/customers/{cust_id}/tokens",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+            )
+            if tok_probe.status_code >= 400:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Standalone card saving is disabled on the current Razorpay merchant account.",
+                )
+            ord_resp = await client.post(
+                "https://api.razorpay.com/v1/orders",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                json={
+                    "amount": 100,
+                    "currency": "INR",
+                    "receipt": f"cardtok_{user.id[:8]}_{int(datetime.now(timezone.utc).timestamp())}",
+                    "notes": {"purpose": "rbi_coft_card_enrollment", "customer_id": cust_id},
+                },
+            )
+        if ord_resp.status_code not in (200, 201):
+            raise HTTPException(status_code=502, detail="Could not initialize Razorpay card verification order.")
+        rzp_order = ord_resp.json()
+        return {
+            "key_id": settings.RESOLVED_RAZORPAY_KEY_ID,
+            "razorpay_order_id": rzp_order.get("id"),
+            "razorpay_customer_id": cust_id,
+            "amount": 100,
+            "currency": "INR",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Card enrollment order error: %s", exc)
+        raise HTTPException(status_code=502, detail="Card tokenization service temporarily unavailable.")
+
+
+@router.post("/card-enrollment/verify")
+async def verify_card_enrollment(
+    req: CardEnrollmentVerifyRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Verifies Razorpay signature, checks generated CoFT token_id, and auto-refunds the ₹1 authorization charge."""
+    if not is_razorpay_configured():
+        raise HTTPException(status_code=503, detail="Online payment gateway is not configured.")
+
+    expected_sig = hmac.new(
+        settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
+        f"{req.razorpay_order_id}|{req.razorpay_payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected_sig, (req.razorpay_signature or "").strip()):
+        raise HTTPException(status_code=400, detail="Invalid Razorpay signature for card verification.")
+
+    token_id = None
+    refunded = False
+    refund_id = None
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            pay_resp = await client.get(
+                f"https://api.razorpay.com/v1/payments/{req.razorpay_payment_id}",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+            )
+            if pay_resp.status_code == 200:
+                pay_data = pay_resp.json() or {}
+                token_id = pay_data.get("token_id")
+            ref_resp = await client.post(
+                f"https://api.razorpay.com/v1/payments/{req.razorpay_payment_id}/refund",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                json={"amount": 100, "notes": {"purpose": "card_enrollment_auto_refund"}},
+            )
+            if ref_resp.status_code in (200, 201):
+                refunded = True
+                refund_id = ref_resp.json().get("id")
+    except Exception as exc:
+        logger.warning("Card enrollment verify/refund warning: %s", exc)
+
+    if token_id:
+        return {
+            "status": "SAVED",
+            "token_saved": True,
+            "token_id": token_id,
+            "refunded": refunded,
+            "refund_id": refund_id,
+            "message": "Card tokenized securely via Razorpay. Your ₹1 verification charge has been refunded.",
+        }
+    return {
+        "status": "TOKENIZATION_UNAVAILABLE",
+        "token_saved": False,
+        "token_id": None,
+        "refunded": refunded,
+        "refund_id": refund_id,
+        "message": "Razorpay merchant account did not generate a reusable CoFT card token. Your ₹1 authorization has been refunded.",
+    }
 
 
 @router.delete("/saved-cards/{token_id}")

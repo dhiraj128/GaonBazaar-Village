@@ -1,3 +1,12 @@
+DateTime parseApiDateTimeToLocal(dynamic raw) {
+  final str = (raw ?? '').toString().trim();
+  if (str.isEmpty) return DateTime.now();
+  final hasOffset = str.endsWith('Z') ||
+      str.endsWith('z') ||
+      RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(str);
+  return DateTime.parse(hasOffset ? str : '${str}Z').toLocal();
+}
+
 class GBOrderItem {
   final String id;
   final String productId;
@@ -54,7 +63,7 @@ class GBOrderTimelineItem {
       status: json['status'] as String,
       title: json['title'] as String,
       description: json['description'] as String?,
-      timestamp: DateTime.parse(json['timestamp'] as String),
+      timestamp: parseApiDateTimeToLocal(json['timestamp']),
     );
   }
 }
@@ -180,8 +189,8 @@ class GBOrder {
       deductionPolicyVersion: json['deduction_policy_version'] as String?,
       deliveryOtp: json['delivery_otp'] as String? ?? '',
       runnerPayout: (json['runner_payout'] as num?)?.toDouble() ?? _deriveRunnerPayout((json['delivery_fee'] as num).toDouble()),
-      placedAt: DateTime.parse(json['placed_at'] as String),
-      cancelUntil: DateTime.parse(json['cancel_until'] as String),
+      placedAt: parseApiDateTimeToLocal(json['placed_at']),
+      cancelUntil: parseApiDateTimeToLocal(json['cancel_until']),
       canCancel: json['can_cancel'] as bool? ?? false,
       cancelSecondsRemaining: (json['cancel_seconds_remaining'] as num?)?.toInt() ?? 0,
       items: (json['items'] as List<dynamic>?)
@@ -298,7 +307,7 @@ class GBOrderMessage {
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
       locationTitle: json['location_title'] as String?,
-      createdAt: DateTime.parse(json['created_at'] as String),
+      createdAt: parseApiDateTimeToLocal(json['created_at']),
     );
   }
 

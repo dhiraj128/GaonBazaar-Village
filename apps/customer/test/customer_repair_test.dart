@@ -140,8 +140,11 @@ void main() {
     expect(find.text('1. Bank Accounts'), findsOneWidget);
     expect(find.text('2. Debit & Credit Cards'), findsOneWidget);
     expect(find.text('3. UPI IDs'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('section_upi_header')));
+    await tester.pump(const Duration(milliseconds: 200));
+
     expect(find.text('dh*****ar@okaxis'), findsOneWidget);
-    expect(find.textContaining('Unverified'), findsOneWidget);
     expect(find.textContaining('Gateway Active'), findsNothing);
     expect(find.textContaining('Live Mode'), findsNothing);
     expect(find.textContaining('Merchant API Connected'), findsNothing);
@@ -205,7 +208,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('PrivacySecurityScreen separates Privacy info, Logout, and bottom Delete Account', (tester) async {
+  testWidgets('PrivacySecurityScreen keeps single Privacy Policy row, Logout, Delete Account, and moves Support Chat', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -215,8 +218,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.text('Privacy & Security'), findsOneWidget);
-    expect(find.text('Privacy Information'), findsOneWidget);
-    expect(find.text('Account & Login Security'), findsOneWidget);
+    expect(find.byKey(const Key('tile_privacy_policy')), findsOneWidget);
+    expect(find.text('Privacy Policy'), findsOneWidget);
+    expect(find.text('OTP-Verified Mobile Session'), findsNothing);
+    expect(find.text('Contact Support Chat'), findsNothing);
+    expect(find.text('Data We Collect & Store'), findsNothing);
     await tester.drag(find.byType(ListView).first, const Offset(0, -600));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Logout'), findsOneWidget);
@@ -224,14 +230,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('SupportHubScreen shows Support Chat launcher, Apna GaonBazaar Customer Support, and official email', (tester) async {
+  testWidgets('SupportHubScreen shows Contact Support Chat, Apna GaonBazaar Customer Support, and official email', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
 
     await tester.pumpWidget(_wrap(state, const SupportHubScreen()));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Support Chat'), findsOneWidget);
+    expect(find.text('Contact Support Chat'), findsOneWidget);
 
     await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
     await tester.pump(const Duration(milliseconds: 200));

@@ -431,9 +431,20 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   }
 
   String _formatTime(DateTime dt) {
-    final hr = dt.hour > 12 ? dt.hour - 12 : (dt.hour == 0 ? 12 : dt.hour);
-    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
-    return '$hr:${dt.minute.toString().padLeft(2, '0')} $ampm';
+    final local = dt.toLocal();
+    final hr = local.hour > 12 ? local.hour - 12 : (local.hour == 0 ? 12 : local.hour);
+    final ampm = local.hour >= 12 ? 'PM' : 'AM';
+    return '$hr:${local.minute.toString().padLeft(2, '0')} $ampm';
+  }
+
+  String _formatLocalDateTime(DateTime dt, bool isHi, {bool includeYear = true}) {
+    final local = dt.toLocal();
+    final month = _getMonthName(local.month, isHi);
+    final time = _formatTime(local);
+    if (!includeYear) {
+      return '${local.day} $month, $time';
+    }
+    return '${local.day} $month ${local.year}, $time';
   }
 
 
@@ -599,7 +610,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                               children: [
                                 const Text('Date & Time', style: TextStyle(fontSize: 10, color: Colors.grey)),
                                 Text(
-                                  '${_order.placedAt.day} ${_getMonthName(_order.placedAt.month, loc.isHindi)} ${_order.placedAt.year}, ${_formatTime(_order.placedAt)}',
+                                  _formatLocalDateTime(_order.placedAt, loc.isHindi),
                                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
                                 ),
                               ],
@@ -1389,7 +1400,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                                 ),
                                 if (ts != null)
                                   Text(
-                                    _formatTime(ts.toLocal()),
+                                    _formatLocalDateTime(ts, loc.isHindi, includeYear: false),
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w600,
@@ -1456,7 +1467,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    '${loc.isHindi ? "ऑर्डर का समय" : "Order Placed"}: ${_order.placedAt.day} ${_getMonthName(_order.placedAt.month, loc.isHindi)} ${_order.placedAt.year}, ${_formatTime(_order.placedAt)}',
+                    '${loc.isHindi ? "ऑर्डर का समय" : "Order Placed"}: ${_formatLocalDateTime(_order.placedAt, loc.isHindi)}',
                     style: TextStyle(fontSize: 12, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700),
                   ),
                   const Divider(height: 18),

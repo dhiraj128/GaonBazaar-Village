@@ -154,7 +154,7 @@ class AccountTab extends StatelessWidget {
                     context: context,
                     icon: Icons.person_outline_rounded,
                     title: loc.tr('menu_profile'),
-                    subtitle: loc.isHindi ? 'नाम, मोबाइल व ईमेल जानकारी' : 'Name, mobile and contact details',
+                    subtitle: loc.isHindi ? 'यूज़रनेम और ईमेल पता' : 'Username and email address',
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const ProfileScreen()),
@@ -263,8 +263,8 @@ class AccountTab extends StatelessWidget {
                     icon: Icons.security_outlined,
                     title: loc.tr('menu_privacy'),
                     subtitle: loc.isHindi
-                        ? 'गोपनीयता जानकारी, सत्र लॉग आउट व खाता सुरक्षा'
-                        : 'Privacy info, login security, logout & account deletion',
+                        ? 'गोपनीयता नीति, लॉगआउट व खाता हटाना'
+                        : 'Privacy policy, logout & account deletion',
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const PrivacySecurityScreen()),

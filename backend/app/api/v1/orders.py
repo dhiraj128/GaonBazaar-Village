@@ -1443,8 +1443,12 @@ async def _format_order_response(
         return None
         
     now = datetime.now(timezone.utc)
-    cancel_deadline = order.cancel_until.replace(tzinfo=timezone.utc) if order.cancel_until.tzinfo is None else order.cancel_until
-    
+    def _ensure_utc(dt: datetime) -> datetime:
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+    placed_utc = _ensure_utc(order.placed_at)
+    cancel_deadline = _ensure_utc(order.cancel_until)
+
     seconds_remaining = max(0, int((cancel_deadline - now).total_seconds()))
     can_cancel = (order.status == "PLACED" and seconds_remaining > 0)
     
@@ -1477,7 +1481,7 @@ async def _format_order_response(
             status=t.status,
             title=t.title,
             description=t.description,
-            timestamp=t.timestamp
+            timestamp=_ensure_utc(t.timestamp)
         )
         for t in order.timeline
     ]
@@ -1499,7 +1503,7 @@ async def _format_order_response(
     else:
         deliv_addr = (
             f"{order.delivery_address.village}, {order.delivery_address.landmark + ', ' if order.delivery_address.landmark else ''}{order.delivery_address.block}, {order.delivery_address.district}"
-            if order.delivery_address else "Minapur, Muzaffarpur"
+            if order.delivery_address else "Delivery address unavailable"
         )
     
     runner_base = getattr(order, "runner_payout", None) if getattr(order, "runner_payout", None) is not None else round((order.delivery_fee or 0.0) * 0.80, 2)
@@ -1555,8 +1559,8 @@ async def _format_order_response(
         razorpay_refund_id=getattr(order, "razorpay_refund_id", None),
         delivery_otp=exposed_otp,
         runner_payout=payout_val,
-        placed_at=order.placed_at,
-        cancel_until=order.cancel_until,
+        placed_at=placed_utc,
+        cancel_until=cancel_deadline,
         can_cancel=can_cancel,
         cancel_seconds_remaining=seconds_remaining,
         items=items_out,

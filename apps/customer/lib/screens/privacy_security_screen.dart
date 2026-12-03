@@ -4,7 +4,6 @@ import 'package:localization/localization.dart';
 import '../state/app_state.dart';
 import 'language_selection_screen.dart';
 import 'policies_screen.dart';
-import 'support_chat_screen.dart';
 
 class PrivacySecurityScreen extends StatefulWidget {
   const PrivacySecurityScreen({super.key});
@@ -115,7 +114,6 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
     final loc = GBLocalizations.of(context);
     final isHi = loc.isHindi;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final userPhone = state.currentUser?.phone ?? '';
 
     return Scaffold(
       appBar: AppBar(
@@ -127,135 +125,7 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // 1. Privacy Information
-          _SectionHeader(title: isHi ? 'गोपनीयता जानकारी' : 'Privacy Information'),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: _cardDecoration(isDark),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _InfoTile(
-                  icon: Icons.verified_user_outlined,
-                  title: isHi ? 'कौन-सा डेटा सहेजा जाता है' : 'Data We Collect & Store',
-                  body: isHi
-                      ? 'ऑर्डर व डिलीवरी के लिए आपका मोबाइल नंबर, नाम, वैकल्पिक ईमेल, डिलीवरी पते और ऑर्डर इतिहास सहेजे जाते हैं।'
-                      : 'We store only what is needed to fulfill deliveries and support: your mobile number, name, optional email, delivery addresses, and order history.',
-                ),
-                const Divider(height: 22),
-                _InfoTile(
-                  icon: Icons.location_on_outlined,
-                  title: isHi ? 'लोकेशन का उपयोग' : 'Location Usage',
-                  body: isHi
-                      ? 'जीपीएस या चुना हुआ पता केवल नजदीकी उपलब्ध दुकानें दिखाने और ऑर्डर डिलीवरी के लिए उपयोग होता है।'
-                      : 'Location is used strictly to check nearby available stores and deliver your orders accurately.',
-                ),
-                const Divider(height: 22),
-                _InfoTile(
-                  icon: Icons.lock_outline,
-                  title: isHi ? 'भुगतान गोपनीयता' : 'Payment Protection',
-                  body: isHi
-                      ? 'कार्ड नंबर, CVV या UPI पिन कभी भी हमारे सर्वर या फ़ोन में सहेजे नहीं जाते। ऑनलाइन भुगतान सुरक्षित गेटवे के माध्यम से होता है।'
-                      : 'Raw card numbers, CVVs, and UPI PINs are never collected or stored by the app. Online payments are processed securely by Razorpay.',
-                ),
-                const Divider(height: 22),
-                _InfoTile(
-                  icon: Icons.mail_outline,
-                  title: isHi ? 'डेटा और सहायता संपर्क' : 'Data & Privacy Inquiries',
-                  body: isHi
-                      ? 'गोपनीयता संबंधी किसी प्रश्न के लिए contact@apnagaonbazaar.in पर संपर्क करें।'
-                      : 'For any privacy questions or data inquiries, write to contact@apnagaonbazaar.in.',
-                ),
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const PoliciesScreen()),
-                      );
-                    },
-                    icon: const Icon(Icons.policy_outlined, size: 18),
-                    label: Text(isHi ? 'पूरी नीतियां व शर्तें पढ़ें' : 'View Full Policies & Terms'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // 2. Account & Login Security
-          _SectionHeader(title: isHi ? 'खाता और लॉगिन सुरक्षा' : 'Account & Login Security'),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: _cardDecoration(isDark),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(9),
-                      decoration: BoxDecoration(
-                        color: GBColors.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.phonelink_lock_outlined, color: GBColors.primary, size: 22),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            isHi ? 'OTP सत्यापित मोबाइल सत्र' : 'OTP-Verified Mobile Session',
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            userPhone.isNotEmpty
-                                ? (isHi ? 'साइन-इन नंबर: +91 $userPhone' : 'Signed-in phone: +91 $userPhone')
-                                : (isHi ? 'मोबाइल OTP लॉगिन सक्रिय' : 'Mobile OTP login active'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  isHi
-                      ? 'अपने खाते की सुरक्षा के लिए अपना OTP किसी के साथ साझा न करें। यदि आपको अनधिकृत गतिविधि का संदेह हो तो तुरंत नीचे से लॉग आउट करें या सहायता चैट पर संपर्क करें।'
-                      : 'Never share your SMS OTP with anyone, including delivery or store staff. If you notice unfamiliar activity, log out below or reach Support Chat immediately.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.4,
-                    color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const SupportChatScreen()),
-                    );
-                  },
-                  icon: const Icon(Icons.support_agent_outlined, size: 18),
-                  label: Text(isHi ? 'लॉगिन / सुरक्षा सहायता खोलें' : 'Contact Support Chat'),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // 3. Session Control (Logout)
-          _SectionHeader(title: isHi ? 'सत्र नियंत्रण' : 'Session Controls'),
+          // 1. Privacy Policy (single clean clickable row opening dedicated document screen)
           Material(
             color: isDark ? GBColors.cardDark : Colors.white,
             shape: RoundedRectangleBorder(
@@ -264,7 +134,41 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
             ),
             clipBehavior: Clip.antiAlias,
             child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              key: const Key('tile_privacy_policy'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              leading: Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: GBColors.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.privacy_tip_outlined, color: GBColors.primary),
+              ),
+              title: Text(
+                isHi ? 'गोपनीयता नीति' : 'Privacy Policy',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
+                );
+              },
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // 2. Session Control (Logout)
+          Material(
+            color: isDark ? GBColors.cardDark : Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               leading: Container(
                 padding: const EdgeInsets.all(9),
                 decoration: BoxDecoration(
@@ -291,9 +195,9 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
             ),
           ),
 
-          const SizedBox(height: 28),
+          const SizedBox(height: 24),
 
-          // 4. Delete Account & Data (Safely at bottom with clear warning)
+          // 3. Account & Data Deletion
           _SectionHeader(title: isHi ? 'खाता स्थायी रूप से हटाएं' : 'Danger Zone'),
           Container(
             padding: const EdgeInsets.all(16),
@@ -364,12 +268,117 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
       ),
     );
   }
+}
 
-  BoxDecoration _cardDecoration(bool isDark) {
-    return BoxDecoration(
-      color: isDark ? GBColors.cardDark : Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+class PrivacyPolicyScreen extends StatelessWidget {
+  const PrivacyPolicyScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = GBLocalizations.of(context);
+    final isHi = loc.isHindi;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final sections = [
+      {
+        'icon': Icons.verified_user_outlined,
+        'title': isHi ? '1. एकत्र किया जाने वाला डेटा' : '1. Information We Collect',
+        'body': isHi
+            ? 'हम केवल आपके ऑर्डर और डिलीवरी सेवाओं के लिए आवश्यक जानकारी सहेजते हैं: आपका सत्यापित मोबाइल नंबर, नाम, वैकल्पिक ईमेल पता, सहेजे गए डिलीवरी पते, तथा ऑर्डर व सहायता इतिहास।'
+            : 'Apna GaonBazaar collects only information required to provide local store discovery, order fulfillment, and customer support: your verified mobile number, username, optional email address, saved delivery addresses, and order history.',
+      },
+      {
+        'icon': Icons.location_on_outlined,
+        'title': isHi ? '2. लोकेशन व जीपीएस का उपयोग' : '2. Location & Delivery Coordinates',
+        'body': isHi
+            ? 'आपके डिवाइस की लोकेशन व मानचित्र पिन निर्देशांक का उपयोग केवल 8.0 किमी सेवा क्षेत्र के भीतर नजदीकी दुकानें दिखाने और डिलीवरी साथी को सटीक पते तक पहुँचाने के लिए किया जाता है। लाइव लोकेशन शेयरिंग आपकी स्पष्ट सहमति से ही चालू होती है और डिलीवरी पूर्ण होने पर स्वतः बंद हो जाती है।'
+            : 'Device GPS and confirmed map-pin coordinates are used solely to show nearby serviceable stores within 8.0 km and to route assigned delivery runners accurately. Optional live location sharing activates only with your confirmation during active delivery and stops automatically once delivered.',
+      },
+      {
+        'icon': Icons.lock_outline,
+        'title': isHi ? '3. भुगतान और कार्ड सुरक्षा' : '3. Payment & Card Security',
+        'body': isHi
+            ? 'ऐप कभी भी आपका पूरा डेबिट/क्रेडिट कार्ड नंबर, CVV, बैंक खाता नंबर या UPI पिन संग्रहीत नहीं करता। सभी ऑनलाइन भुगतान RBI दिशानिर्देशों के अनुरूप अधिकृत भुगतान गेटवे (Razorpay) द्वारा एन्क्रिप्टेड तरीके से प्रोसेस होते हैं।'
+            : 'Apna GaonBazaar never collects or stores raw Debit/Credit Card numbers, CVVs, full bank account numbers, or UPI PINs. Online transactions are processed securely through Razorpay in compliance with RBI tokenization rules.',
+      },
+      {
+        'icon': Icons.shield_outlined,
+        'title': isHi ? '4. डेटा साझा न करना एवं खाता हटाना' : '4. Data Protection & Deletion Rights',
+        'body': isHi
+            ? 'आपका व्यक्तिगत डेटा कभी किसी तीसरे पक्ष को बेचा या विपणन के लिए साझा नहीं किया जाता। आप गोपनीयता और सुरक्षा स्क्रीन से जब चाहें अपना खाता व पते स्थायी रूप से हटाने का अनुरोध कर सकते हैं।'
+            : 'We never sell or rent your personal information to third-party advertisers. Legal billing and tax transaction records are retained only as mandated by Indian law. You may permanently delete your profile and saved addresses anytime from Privacy & Security.',
+      },
+      {
+        'icon': Icons.mail_outline,
+        'title': isHi ? '5. गोपनीयता संपर्क' : '5. Privacy Contact',
+        'body': isHi
+            ? 'डेटा सुरक्षा या गोपनीयता संबंधी प्रश्नों के लिए ईमेल करें: contact@apnagaonbazaar.in'
+            : 'For privacy inquiries, data correction requests, or grievance redressal, contact: contact@apnagaonbazaar.in',
+      },
+    ];
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          isHi ? 'गोपनीयता नीति' : 'Privacy Policy',
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: GBColors.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: GBColors.primary.withValues(alpha: 0.25)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isHi ? 'अपना गाँव बाज़ार — गोपनीयता नीति' : 'Apna GaonBazaar — Privacy Policy',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: GBColors.primary),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isHi ? 'अंतिम अद्यतन: दिसंबर 2026' : 'Effective Date: December 2026',
+                  style: TextStyle(fontSize: 12, color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          ...sections.map(
+            (s) => Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: isDark ? GBColors.cardDark : Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+              ),
+              child: _InfoTile(
+                icon: s['icon'] as IconData,
+                title: s['title'] as String,
+                body: s['body'] as String,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const PoliciesScreen()),
+              );
+            },
+            icon: const Icon(Icons.policy_outlined, size: 18),
+            label: Text(isHi ? 'सभी सेवा शर्तें व नीतियां देखें' : 'View Full Marketplace Terms & Policies'),
+          ),
+          const SizedBox(height: 20),
+        ],
+      ),
     );
   }
 }
@@ -415,12 +424,12 @@ class _InfoTile extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-              const SizedBox(height: 3),
+              const SizedBox(height: 4),
               Text(
                 body,
                 style: TextStyle(
-                  fontSize: 12,
-                  height: 1.4,
+                  fontSize: 12.5,
+                  height: 1.45,
                   color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
                 ),
               ),

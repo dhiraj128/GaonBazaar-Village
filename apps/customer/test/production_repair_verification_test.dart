@@ -7,6 +7,10 @@ import 'package:customer/screens/map_picker_screen.dart';
 import 'package:customer/screens/order_chat_screen.dart';
 import 'package:customer/screens/order_tracking_screen.dart';
 import 'package:customer/screens/orders_tab.dart';
+import 'package:customer/screens/payment_settings_screen.dart';
+import 'package:customer/screens/privacy_security_screen.dart';
+import 'package:customer/screens/profile_screen.dart';
+import 'package:customer/screens/support_hub_screen.dart';
 import 'package:customer/state/app_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -24,18 +28,41 @@ class _MockApiResponse {
 typedef _RequestHandler = _MockApiResponse Function(Uri uri, String method);
 
 class _FakeHttpHeaders extends Fake implements HttpHeaders {
+  final Map<String, List<String>> _map = {};
+
   @override
-  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {
+    _map[name.toLowerCase()] = [value.toString()];
+  }
+
   @override
-  void add(String name, Object value, {bool preserveHeaderCase = false}) {}
+  void add(String name, Object value, {bool preserveHeaderCase = false}) {
+    _map.putIfAbsent(name.toLowerCase(), () => []).add(value.toString());
+  }
+
   @override
-  String? value(String name) => null;
+  void forEach(void Function(String name, List<String> values) action) {
+    _map.forEach(action);
+  }
+
+  @override
+  List<String>? operator [](String name) => _map[name.toLowerCase()];
+
+  @override
+  String? value(String name) => _map[name.toLowerCase()]?.firstOrNull;
+
+  @override
+  ContentType? contentType = ContentType.json;
 }
 
-class _FakeHttpClientResponse extends Fake implements HttpClientResponse {
+class _FakeHttpClientResponse extends Stream<List<int>> implements HttpClientResponse {
   @override
   final int statusCode;
   final List<int> _bytes;
+  @override
+  final HttpHeaders headers = _FakeHttpHeaders()
+    ..set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8');
+
   _FakeHttpClientResponse(this.statusCode, this._bytes);
 
   @override
@@ -44,6 +71,39 @@ class _FakeHttpClientResponse extends Fake implements HttpClientResponse {
 
   @override
   int get contentLength => _bytes.length;
+
+  @override
+  bool get isRedirect => false;
+
+  @override
+  bool get persistentConnection => false;
+
+  @override
+  String get reasonPhrase => statusCode == 200 ? 'OK' : 'Error';
+
+  @override
+  List<RedirectInfo> get redirects => const [];
+
+  @override
+  X509Certificate? get certificate => null;
+
+  @override
+  HttpConnectionInfo? get connectionInfo => null;
+
+  @override
+  List<Cookie> get cookies => const [];
+
+  @override
+  Future<Socket> detachSocket() =>
+      Future.error(UnsupportedError('detachSocket not implemented in test fake'));
+
+  @override
+  Future<HttpClientResponse> redirect([
+    String? method,
+    Uri? url,
+    bool? followLoops,
+  ]) =>
+      Future.value(this);
 
   @override
   StreamSubscription<List<int>> listen(
@@ -504,6 +564,294 @@ void main() {
       expect(tester.getRect(district).bottom, lessThan(tester.getRect(stateField).top));
       expect(tester.getRect(stateField).bottom, lessThan(tester.getRect(pinField).top));
       expect(tester.getRect(pinField).bottom, lessThan(tester.getRect(saveBtn).top));
+      expect(tester.takeException(), isNull);
+    }, createHttpClient: (_) => _FakeHttpClient(handler));
+  });
+
+  testWidgets('ProfileScreen displays only Username and Email Address without delivery-address fields', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.currentUser = GBUser(
+      id: 'usr_p1',
+      phone: '9800000000',
+      name: 'Anita Devi',
+      email: 'anita@example.com',
+      primaryVillage: 'Chaturshi',
+      primaryPanchayat: 'Chaturshi',
+      role: 'customer',
+    );
+
+    await tester.pumpWidget(_wrapWithState(state, const ProfileScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Username'), findsOneWidget);
+    expect(find.text('Email Address'), findsOneWidget);
+    expect(find.byKey(const Key('field_profile_username')), findsOneWidget);
+    expect(find.byKey(const Key('field_profile_email')), findsOneWidget);
+    expect(find.text('Primary Village & Tola'), findsNothing);
+    expect(find.text('Gram Panchayat'), findsNothing);
+    expect(find.text('Mobile Number'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PrivacySecurityScreen opens dedicated PrivacyPolicyScreen and removes OTP/Support clutter', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.currentUser = GBUser(id: 'usr_ps1', phone: '9800000000', role: 'customer');
+
+    await tester.pumpWidget(_wrapWithState(state, const PrivacySecurityScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('tile_privacy_policy')), findsOneWidget);
+    expect(find.text('OTP-Verified Mobile Session'), findsNothing);
+    expect(find.text('Contact Support Chat'), findsNothing);
+    expect(find.text('Information We Collect'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('tile_privacy_policy')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Apna GaonBazaar — Privacy Policy'), findsOneWidget);
+    expect(find.text('1. Information We Collect'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('SupportHubScreen exposes Contact Support Chat under Help & Support', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.currentUser = GBUser(id: 'usr_sup1', phone: '9800000000', role: 'customer');
+
+    await tester.pumpWidget(_wrapWithState(state, const SupportHubScreen()));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const Key('tile_help_contact_support_chat')), findsOneWidget);
+    expect(find.text('Contact Support Chat'), findsOneWidget);
+  });
+
+  testWidgets('PaymentSettingsScreen inline dropdowns support Bank+IFSC save/delete, Card limitation, and UPI save/delete',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.authToken = 'tok_inline_pay';
+    state.currentUser = GBUser(id: 'usr_pay', phone: '9800000000', name: 'Ramesh', role: 'customer');
+
+    final banks = <Map<String, dynamic>>[];
+    final upis = <Map<String, dynamic>>[];
+
+    _MockApiResponse handler(Uri uri, String method) {
+      if (uri.path.endsWith('/customer-preferences')) {
+        if (method == 'PUT') {
+          if (upis.isEmpty) {
+            upis.add({
+              'id': 'upi_new_1',
+              'masked_vpa': 'ra***h@okaxis',
+              'label': 'Personal',
+              'verified': false,
+              'is_default': true,
+            });
+          } else {
+            upis.clear();
+          }
+        }
+        return _MockApiResponse(200, {'preferred_payment_method': 'UPI_GPAY', 'saved_upi_ids': upis});
+      }
+      if (uri.path.endsWith('/ifsc/SBIN0001234')) {
+        return const _MockApiResponse(200, {'valid': true, 'ifsc': 'SBIN0001234', 'bank': 'State Bank of India', 'branch': 'Muzaffarpur'});
+      }
+      if (uri.path.endsWith('/saved-banks')) {
+        if (method == 'POST') {
+          banks.add({
+            'id': 'bank_new_1',
+            'account_holder_name': 'Ramesh Kumar',
+            'masked_account': '••••7890',
+            'last4': '7890',
+            'ifsc_code': 'SBIN0001234',
+            'bank_name': 'State Bank of India',
+            'account_type': 'SAVINGS',
+            'is_default': true,
+          });
+        }
+        return _MockApiResponse(200, {'banks': banks});
+      }
+      if (uri.path.contains('/saved-banks/') && method == 'DELETE') {
+        banks.clear();
+        return _MockApiResponse(200, {'banks': banks});
+      }
+      if (uri.path.endsWith('/saved-cards')) {
+        return const _MockApiResponse(200, {
+          'cards': [],
+          'tokenized_cards_supported': false,
+          'standalone_enrollment_supported': false,
+          'note': 'Standalone card saving is disabled on this Razorpay merchant account.',
+        });
+      }
+      return const _MockApiResponse(200, <String, dynamic>{});
+    }
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(_wrapWithState(state, const PaymentSettingsScreen()));
+      await tester.pumpAndSettle();
+
+      // Expand 1. Bank Accounts inline
+      await tester.tap(find.byKey(const Key('section_banks_header')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_add_saved_bank')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byKey(const Key('inline_bank_form')), findsOneWidget);
+
+      await tester.enterText(find.widgetWithText(TextField, 'Account Holder Name'), 'Ramesh Kumar');
+      await tester.enterText(find.widgetWithText(TextField, 'Account Number (9-18 digits)'), '1234567890');
+      await tester.enterText(find.widgetWithText(TextField, 'IFSC Code'), 'SBIN0001234');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('State Bank of India'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_submit_inline_bank')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('State Bank of India ••••7890'), findsOneWidget);
+
+      // Expand 2. Debit & Credit Cards -> shows honest unsupported notice without redirect/dialog
+      await tester.tap(find.byKey(const Key('section_cards_header')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('panel_card_unsupported')), findsOneWidget);
+      expect(find.textContaining('Open Card Checkout'), findsNothing);
+
+      // Expand 3. UPI IDs -> save & delete inline
+      await tester.tap(find.byKey(const Key('section_upi_header')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_add_saved_upi')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('inline_upi_form')), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'UPI ID (VPA)'), 'ramesh@okaxis');
+      await tester.tap(find.byKey(const Key('btn_submit_inline_upi')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ra***h@okaxis'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    }, createHttpClient: (_) => _FakeHttpClient(handler));
+  });
+
+  testWidgets('Order placedAt UTC ISO string converts to identical local time on OrdersTab and OrderTrackingScreen',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final parsedPlaced = parseApiDateTimeToLocal('2026-12-03T07:36:00Z');
+    final expectedHr = parsedPlaced.hour > 12 ? parsedPlaced.hour - 12 : (parsedPlaced.hour == 0 ? 12 : parsedPlaced.hour);
+    final expectedAmPm = parsedPlaced.hour >= 12 ? 'PM' : 'AM';
+    final expectedTimeToken = '$expectedHr:${parsedPlaced.minute.toString().padLeft(2, '0')} $expectedAmPm';
+
+    final order = GBOrder.fromJson({
+      'id': 'ord_tz_check_1',
+      'customer_id': 'usr_tz',
+      'store_id': 'str_01',
+      'store_name': 'Sharda Kirana',
+      'delivery_address': 'Chaturshi, Minapur',
+      'status': 'PLACED',
+      'subtotal': 100.0,
+      'delivery_fee': 15.0,
+      'platform_fee': 3.0,
+      'total_amount': 118.0,
+      'payment_method': 'COD',
+      'payment_status': 'PENDING',
+      'delivery_otp': '9911',
+      'placed_at': '2026-12-03T07:36:00',
+      'cancel_until': '2026-12-03T07:39:00Z',
+      'can_cancel': false,
+      'cancel_seconds_remaining': 0,
+      'items': [
+        {
+          'id': 'oi_1',
+          'product_id': 'prd_1',
+          'name_en': 'Milk',
+          'name_hi': 'दूध',
+          'unit': '500 ml',
+          'unit_price': 50.0,
+          'quantity': 2,
+          'total_price': 100.0,
+        }
+      ],
+      'timeline': [
+        {
+          'status': 'PLACED',
+          'title': 'Order Placed',
+          'timestamp': '2026-12-03T07:36:00+00:00',
+        }
+      ],
+    });
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.currentUser = GBUser(id: 'usr_tz', phone: '9800000000', role: 'customer');
+    state.authToken = 'tok_tz';
+    state.upsertOrder(order);
+
+    await tester.pumpWidget(_wrapWithState(state, OrdersTab(onTabChange: (_) {})));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.textContaining(expectedTimeToken), findsOneWidget);
+
+    await tester.pumpWidget(_wrapWithState(state, OrderTrackingScreen(order: order)));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining(expectedTimeToken), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MapPickerScreen extracts Chaturshi from SubCentre POI and never promotes Minapur block into village',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.authToken = 'tok_map_rural';
+    state.currentUser = GBUser(id: 'cust_r', phone: '9800000000', name: 'Ramesh', role: 'customer');
+
+    _MockApiResponse handler(Uri uri, String method) {
+      if (uri.path.contains('/reverse-geocode')) {
+        return const _MockApiResponse(200, {
+          'display_name': 'SubCentre, Chatursi, NH527C, Minapur, Muzaffarpur, Bihar, 843129, India',
+          'formatted_address': 'SubCentre, Chatursi, NH527C, Minapur, Muzaffarpur, Bihar, 843129, India',
+          'village': '',
+          'block': 'Minapur',
+          'district': 'Muzaffarpur',
+          'state': 'Bihar',
+          'pin_code': '843129',
+          'landmark': '',
+        });
+      }
+      return const _MockApiResponse(200, {'is_serviceable': false, 'distance_km': 14.3, 'nearby_store_count': 0});
+    }
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(_wrapWithState(state, const MapPickerScreen()));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('btn_edit_address_manually')));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(TextFormField, 'Chaturshi'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });

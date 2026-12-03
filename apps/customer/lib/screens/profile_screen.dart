@@ -15,8 +15,6 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   late TextEditingController _nameController;
   late TextEditingController _emailController;
-  late TextEditingController _villageController;
-  late TextEditingController _panchayatController;
   bool _isSaving = false;
 
   @override
@@ -24,14 +22,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.initState();
     _nameController = TextEditingController();
     _emailController = TextEditingController();
-    _villageController = TextEditingController();
-    _panchayatController = TextEditingController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final state = AppStateProvider.of(context);
       _nameController.text = state.currentUser?.name ?? '';
       _emailController.text = state.currentUser?.email ?? '';
-      _villageController.text = state.currentUser?.primaryVillage ?? '';
-      _panchayatController.text = state.currentUser?.primaryPanchayat ?? '';
     });
   }
 
@@ -39,8 +33,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void dispose() {
     _nameController.dispose();
     _emailController.dispose();
-    _villageController.dispose();
-    _panchayatController.dispose();
     super.dispose();
   }
 
@@ -85,7 +77,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (mounted) {
         setState(() => _isSaving = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(loc.isHindi ? 'फोटो चुनने में समस्या हुई। कृपया पुनः प्रयास करें।' : 'Could not select photo. Please try again.'), backgroundColor: GBColors.error),
+          SnackBar(
+            content: Text(loc.isHindi ? 'फोटो चुनने में समस्या हुई। कृपया पुनः प्रयास करें।' : 'Could not select photo. Please try again.'),
+            backgroundColor: GBColors.error,
+          ),
         );
       }
     }
@@ -99,8 +94,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final success = await state.updateProfile(
       name: _nameController.text.trim(),
       email: _emailController.text.trim(),
-      primaryVillage: _villageController.text.trim(),
-      primaryPanchayat: _panchayatController.text.trim(),
     );
     setState(() => _isSaving = false);
 
@@ -157,7 +150,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           children: [
-            // Avatar with Active Camera Icon
             Center(
               child: Stack(
                 children: [
@@ -212,16 +204,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const SizedBox(height: 24),
 
-            // Form Fields
+            // Username
             Text(
-              loc.tr('personal_info'),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 14),
-
-            // Full Name Input
-            Text(
-              loc.tr('full_name'),
+              loc.isHindi ? 'यूज़रनेम' : 'Username',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
@@ -230,8 +215,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const SizedBox(height: 6),
             TextField(
+              key: const Key('field_profile_username'),
               controller: _nameController,
               decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.person_outline),
                 hintText: loc.isHindi ? 'उदा. अनीता देवी' : 'e.g. Anita Devi',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -239,52 +226,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const SizedBox(height: 18),
 
-            // Mobile Number (Verified & Read-Only)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  loc.tr('mobile_number'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-                  ),
-                ),
-                Text(
-                  loc.tr('mobile_verified'),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: GBColors.primary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.surfaceDark : Colors.grey.withAlpha(25),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.verified, color: GBColors.primary, size: 18),
-                  const SizedBox(width: 10),
-                  Text(
-                    phone.isNotEmpty ? '+91 $phone' : '+91 (Not Signed In)',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-
-            // Email Address (Optional)
+            // Email Address
             Text(
-              loc.tr('email_address'),
+              loc.isHindi ? 'ईमेल पता' : 'Email Address',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
@@ -293,56 +237,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const SizedBox(height: 6),
             TextField(
+              key: const Key('field_profile_email'),
               controller: _emailController,
               keyboardType: TextInputType.emailAddress,
               decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.email_outlined),
                 hintText: 'user@example.com',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               ),
             ),
-            const SizedBox(height: 18),
-
-            // Primary Village & Panchayat (Rural Identity - Fully Editable)
-            Text(
-              loc.isHindi ? 'प्राथमिक गाँव व टोला' : 'Primary Village & Tola',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-              ),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _villageController,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.holiday_village_outlined),
-                hintText: loc.isHindi ? 'अपना गाँव या मोहल्ला लिखें' : 'Enter your village or locality',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            Text(
-              loc.isHindi ? 'ग्राम पंचायत' : 'Gram Panchayat',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-              ),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _panchayatController,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.account_balance_outlined),
-                hintText: loc.isHindi ? 'अपनी ग्राम पंचायत या क्षेत्र लिखें' : 'Enter your panchayat or area',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              ),
-            ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 28),
 
             // Save Changes Button
             GBPrimaryButton(

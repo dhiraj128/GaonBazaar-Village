@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as osm;
@@ -35,6 +37,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
   gmaps.GoogleMapController? _googleMapController;
   final MapController _osmMapController = MapController();
+  final TileProvider _osmTileProvider = NetworkTileProvider(
+    headers: {
+      'User-Agent': 'ApnaGaonBazaar/1.0 (+https://www.apnagaonbazaar.in)',
+    },
+  );
 
   bool _isLocating = false;
   bool _isSearching = false;
@@ -58,6 +65,50 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     final trimmed = raw.trim();
     if (trimmed.isEmpty || _highwayPattern.hasMatch(trimmed)) return '';
     return trimmed;
+  }
+
+  static final RegExp _poiPrefixPattern = RegExp(
+    r'^(?:sub[\s-]*cent(?:re|er)|aphc|phc|hwc|health\s+sub[\s-]*cent(?:re|er)|'
+    r'primary\s+school|middle\s+school|high\s+school|govt\.?\s+school|'
+    r'anganwadi(?:\s+cent(?:re|er))?|gram\s+panchayat|panchayat\s+bhavan|post\s+office)'
+    r'[\s,:\-]*',
+    caseSensitive: false,
+  );
+
+  static const Map<String, String> _ruralVillageSpellings = {
+    'chatursi': 'Chaturshi',
+    'benaghara': 'Banghara',
+    'tubanaghara': 'Banghara',
+    'tubnaghara': 'Banghara',
+    'bangiyara': 'Banghara',
+    'bangiyra': 'Banghara',
+    'dubangra': 'Banghara',
+    'sivay patti': 'Siwaipatti',
+  };
+
+  String _normalizeVillageName(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return _ruralVillageSpellings[trimmed.toLowerCase()] ?? trimmed;
+  }
+
+  String _extractVillageHintFromDisplay(String displayName, String blockName, String districtName) {
+    if (displayName.trim().isEmpty) return '';
+    var text = displayName.trim();
+    // Handle POI prefix such as "SubCentre, Chatursi, NH527C, Minapur..."
+    text = text.replaceFirst(_poiPrefixPattern, '');
+    final tokens = text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    for (final tok in tokens) {
+      if (_highwayPattern.hasMatch(tok)) continue;
+      if (RegExp(r'^\d{6}$').hasMatch(tok)) continue;
+      final lower = tok.toLowerCase();
+      if (lower == 'india' || lower == 'bihar') continue;
+      if (blockName.isNotEmpty && lower == blockName.toLowerCase()) continue;
+      if (districtName.isNotEmpty && lower == districtName.toLowerCase()) continue;
+      if (lower == 'subcentre' || lower == 'sub centre' || lower == 'subcenter') continue;
+      return _normalizeVillageName(tok);
+    }
+    return '';
   }
 
   List<String> _dedupeParts(List<String> parts) {
@@ -91,10 +142,12 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   // Selected Pin Coordinates & Live Store Serviceability
-  double _currentLat = 26.2230;
-  double _currentLng = 85.3520;
+  double _currentLat = 26.2650;
+  double _currentLng = 85.3200;
   double? _gpsAccuracyMeters;
   String? _editingAddressId;
+  bool _programmaticMapMove = false;
+  bool _isMapDragging = false;
   String _selectedPlaceLabel = '';
   String _selectedVillage = '';
   String _tola = '';
@@ -174,12 +227,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         _syncFormControllersFromState(force: true);
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _calculateServiceability();
-          if (seed == null || _selectedVillage.isEmpty) {
-            _reverseGeocodePin(_currentLat, _currentLng);
-          }
-        }
+        if (!mounted) return;
+        _initializeLocationOnOpen(seed);
       });
     }
     if (_nameController.text.isEmpty && state.currentUser != null) {
@@ -194,8 +243,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   void _loadAddressIntoState(GBAddress addr, {required bool editExisting}) {
     _editingAddressId = editExisting ? addr.id : null;
     _addressLabel = addr.title.isNotEmpty ? addr.title : 'Home';
-    _currentLat = addr.latitude != 0.0 ? addr.latitude : 26.2230;
-    _currentLng = addr.longitude != 0.0 ? addr.longitude : 85.3520;
+    _currentLat = addr.latitude != 0.0 ? addr.latitude : 26.2650;
+    _currentLng = addr.longitude != 0.0 ? addr.longitude : 85.3200;
     _selectedVillage = addr.village;
     _tola = addr.tola ?? '';
     _street = addr.street ?? '';
@@ -241,6 +290,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _reverseDebounce?.cancel();
+    _osmTileProvider.dispose();
+    _osmMapController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     _nameController.dispose();
@@ -300,39 +351,53 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (!mounted || seq != _reverseSeq) return;
       if (res.isSuccess && res.data != null) {
         final d = res.data!;
-        final village = (d['village'] ?? '').toString().trim();
+        final block = (d['block'] ?? '').toString().trim();
+        final district = (d['district'] ?? '').toString().trim();
+        final rawFormatted = (d['formatted_address'] ?? d['display_name'] ?? '').toString().trim();
+        var village = _normalizeVillageName((d['village'] ?? '').toString());
+        if (village.isNotEmpty && block.isNotEmpty && village.toLowerCase() == block.toLowerCase()) {
+          // Reject block-level Minapur masking the actual rural village
+          village = '';
+        }
+        if (village.isEmpty) {
+          village = _extractVillageHintFromDisplay(rawFormatted, block, district);
+        }
         final tola = (d['tola'] ?? '').toString().trim();
         final panchayat = (d['panchayat'] ?? '').toString().trim();
         final postOffice = (d['post_office'] ?? '').toString().trim();
-        final block = (d['block'] ?? '').toString().trim();
-        final district = (d['district'] ?? '').toString().trim();
         final st = (d['state'] ?? '').toString().trim();
         final pin = (d['pin_code'] ?? '').toString().trim();
         final stName = (d['street'] ?? '').toString().trim();
         final lm = _sanitizeClientLandmark((d['landmark'] ?? '').toString());
-        final formatted = (d['formatted_address'] ?? d['display_name'] ?? '').toString().trim();
         final rawOffices = d['postal_post_offices'];
         final offices = rawOffices is List
             ? rawOffices.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
             : <Map<String, dynamic>>[];
 
         setState(() {
-          if (village.isNotEmpty && !_userEditedFields.contains('village')) _selectedVillage = village;
-          if (tola.isNotEmpty && !_userEditedFields.contains('tola')) _tola = tola;
-          if (stName.isNotEmpty && !_userEditedFields.contains('street')) _street = stName;
-          if (panchayat.isNotEmpty && !_userEditedFields.contains('panchayat')) _panchayat = panchayat;
-          if (postOffice.isNotEmpty && !_userEditedFields.contains('post_office')) _postOffice = postOffice;
+          if (village.isNotEmpty && !_userEditedFields.contains('village')) {
+            _selectedVillage = village;
+          } else if (!_userEditedFields.contains('village')) {
+            _selectedVillage = '';
+          }
+          if (!_userEditedFields.contains('tola')) _tola = tola;
+          if (!_userEditedFields.contains('street')) _street = stName;
+          if (!_userEditedFields.contains('panchayat')) _panchayat = panchayat;
+          if (!_userEditedFields.contains('post_office')) _postOffice = postOffice;
           if (block.isNotEmpty && !_userEditedFields.contains('block')) _block = block;
           if (district.isNotEmpty && !_userEditedFields.contains('district')) _district = district;
           if (st.isNotEmpty && !_userEditedFields.contains('state')) _state = st;
           if (pin.isNotEmpty && !_userEditedFields.contains('pin_code')) _pinCode = pin;
           if (!_userEditedFields.contains('landmark')) _landmark = lm;
           if (offices.isNotEmpty) _postalOffices = offices;
-          if (formatted.isNotEmpty) {
-            _selectedPlaceLabel = formatted;
+          if (rawFormatted.isNotEmpty) {
+            _selectedPlaceLabel = rawFormatted;
           }
           _syncFormControllersFromState();
         });
+        if (pin.length == 6 && _postalOffices.isEmpty) {
+          unawaited(_lookupPostalPin(pin));
+        }
       }
     } catch (_) {
     } finally {
@@ -349,34 +414,75 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     try {
       final state = AppStateProvider.of(context);
       final res = await state.apiClient.lookupPostalPincode(pin);
-      if (!mounted) return;
+      List<Map<String, dynamic>> offices = <Map<String, dynamic>>[];
       if (res.isSuccess && res.data != null) {
         final rawOffices = res.data!['post_offices'];
-        final offices = rawOffices is List
-            ? rawOffices.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-            : <Map<String, dynamic>>[];
+        if (rawOffices is List) {
+          offices = rawOffices.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      } else {
+        // Direct India Post fallback if staging backend doesn't yet expose /postal-pincode
+        try {
+          final poResp = await http
+              .get(Uri.parse('https://api.postalpincode.in/pincode/$pin'))
+              .timeout(const Duration(seconds: 6));
+          if (poResp.statusCode == 200) {
+            final decoded = jsonDecode(poResp.body);
+            if (decoded is List && decoded.isNotEmpty && decoded[0]['Status'] == 'Success') {
+              final rawPo = decoded[0]['PostOffice'];
+              if (rawPo is List) {
+                offices = rawPo
+                    .whereType<Map>()
+                    .map((po) => {
+                          'name': (po['Name'] ?? '').toString(),
+                          'block': (po['Block'] ?? '').toString(),
+                          'district': (po['District'] ?? '').toString(),
+                          'state': (po['State'] ?? '').toString(),
+                        })
+                    .where((e) => e['name']!.isNotEmpty)
+                    .toList();
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      if (offices.isNotEmpty) {
+        final vLow = _selectedVillage.trim().toLowerCase();
+        Map<String, dynamic>? matchedPo;
+        if (offices.length == 1) {
+          matchedPo = offices.first;
+        } else if (vLow.isNotEmpty) {
+          for (final po in offices) {
+            final poLow = _normalizeVillageName((po['name'] ?? '').toString()).toLowerCase();
+            if (poLow == vLow || poLow.contains(vLow) || vLow.contains(poLow)) {
+              matchedPo = po;
+              break;
+            }
+          }
+        }
+        final metaPo = matchedPo ?? offices.first;
         setState(() {
           _postalOffices = offices;
-          if (offices.isNotEmpty) {
-            final first = offices.first;
-            if (!_userEditedFields.contains('post_office') && (first['name'] ?? '').toString().isNotEmpty) {
-              _postOffice = first['name'].toString();
-              _postOfficeController.text = _postOffice;
-            }
-            if (!_userEditedFields.contains('block') &&
-                (first['block'] ?? '').toString().isNotEmpty &&
-                first['block'].toString() != 'NA') {
-              _block = first['block'].toString();
-              _blockController.text = _block;
-            }
-            if (!_userEditedFields.contains('district') && (first['district'] ?? '').toString().isNotEmpty) {
-              _district = first['district'].toString();
-              _districtController.text = _district;
-            }
-            if (!_userEditedFields.contains('state') && (first['state'] ?? '').toString().isNotEmpty) {
-              _state = first['state'].toString();
-              _stateController.text = _state;
-            }
+          if (matchedPo != null &&
+              !_userEditedFields.contains('post_office') &&
+              (matchedPo['name'] ?? '').toString().isNotEmpty) {
+            _postOffice = matchedPo['name'].toString();
+            _postOfficeController.text = _postOffice;
+          }
+          if (!_userEditedFields.contains('block') &&
+              (metaPo['block'] ?? '').toString().isNotEmpty &&
+              metaPo['block'].toString() != 'NA') {
+            _block = metaPo['block'].toString();
+            _blockController.text = _block;
+          }
+          if (!_userEditedFields.contains('district') && (metaPo['district'] ?? '').toString().isNotEmpty) {
+            _district = metaPo['district'].toString();
+            _districtController.text = _district;
+          }
+          if (!_userEditedFields.contains('state') && (metaPo['state'] ?? '').toString().isNotEmpty) {
+            _state = metaPo['state'].toString();
+            _stateController.text = _state;
           }
         });
       }
@@ -400,6 +506,19 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     _searchDebounce = Timer(const Duration(milliseconds: 450), () => _performPlaceSearch(trimmed));
   }
 
+  String? _alternatePlaceQuery(String q) {
+    final low = q.toLowerCase();
+    for (final entry in _ruralVillageSpellings.entries) {
+      if (low.contains(entry.key)) {
+        return q.replaceAll(RegExp(RegExp.escape(entry.key), caseSensitive: false), entry.value);
+      }
+      if (low.contains(entry.value.toLowerCase())) {
+        return q.replaceAll(RegExp(RegExp.escape(entry.value), caseSensitive: false), entry.key);
+      }
+    }
+    return null;
+  }
+
   Future<void> _performPlaceSearch([String? overrideQuery]) async {
     final q = (overrideQuery ?? _searchController.text).trim();
     if (q.length < 2) return;
@@ -409,11 +528,34 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     });
     try {
       final state = AppStateProvider.of(context);
-      final res = await state.apiClient.searchAddressPlaces(q, lat: _currentLat, lng: _currentLng);
+      var res = await state.apiClient.searchAddressPlaces(q, lat: _currentLat, lng: _currentLng);
+      var list = res.data ?? <Map<String, dynamic>>[];
+      if (res.isSuccess && list.isEmpty) {
+        final alt = _alternatePlaceQuery(q);
+        if (alt != null && alt.toLowerCase() != q.toLowerCase()) {
+          final altRes = await state.apiClient.searchAddressPlaces(alt, lat: _currentLat, lng: _currentLng);
+          if (altRes.isSuccess && altRes.data != null && altRes.data!.isNotEmpty) {
+            res = altRes;
+            list = altRes.data!;
+          }
+        }
+      }
       if (!mounted) return;
-      if (res.isSuccess && res.data != null) {
+      if (res.isSuccess) {
+        final cleaned = list.map((raw) {
+          final item = Map<String, dynamic>.from(raw);
+          final blk = (item['block'] ?? '').toString().trim();
+          final dist = (item['district'] ?? '').toString().trim();
+          var v = _normalizeVillageName((item['village'] ?? '').toString());
+          if (v.isEmpty || (blk.isNotEmpty && v.toLowerCase() == blk.toLowerCase())) {
+            final hint = _extractVillageHintFromDisplay((item['display_name'] ?? '').toString(), blk, dist);
+            if (hint.isNotEmpty) v = hint;
+          }
+          if (v.isNotEmpty) item['village'] = v;
+          return item;
+        }).toList();
         setState(() {
-          _searchResults = res.data!;
+          _searchResults = cleaned;
           if (_searchResults.isEmpty) {
             _searchWarning = 'No matching village or place found. Try a nearby town/PIN or tap directly on the map.';
           }
@@ -465,11 +607,37 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     _movePinToCoordinates(lat, lng, triggerReverseGeocode: false, targetZoom: 16.5);
   }
 
+  Future<void> _initializeLocationOnOpen(GBAddress? seed) async {
+    if (widget.existingAddress != null) {
+      await _calculateServiceability();
+      return;
+    }
+
+    // Attempt device GPS first whenever no specific address is being edited or if seeded location was empty/defaulted to Minapur
+    final seedIsEmptyOrBlockFallback = seed == null ||
+        seed.village.trim().isEmpty ||
+        seed.village.trim().toLowerCase() == 'minapur';
+
+    bool gpsUsed = false;
+    if (seedIsEmptyOrBlockFallback) {
+      gpsUsed = await _fetchDeviceGpsLocation(quietIfUnavailable: true);
+    }
+
+    if (!mounted) return;
+    if (!gpsUsed) {
+      await _calculateServiceability();
+      if (seed == null || _selectedVillage.isEmpty) {
+        await _reverseGeocodePin(_currentLat, _currentLng);
+      }
+    }
+  }
+
   void _movePinToCoordinates(
     double lat,
     double lng, {
     bool triggerReverseGeocode = true,
     double? targetZoom,
+    bool recenterOsmMap = true,
   }) {
     setState(() {
       _currentLat = lat;
@@ -486,12 +654,18 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       } catch (_) {}
     }
 
-    try {
-      _osmMapController.move(
-        osm.LatLng(lat, lng),
-        targetZoom ?? _osmMapController.camera.zoom,
-      );
-    } catch (_) {}
+    if (recenterOsmMap) {
+      _programmaticMapMove = true;
+      try {
+        _osmMapController.move(
+          osm.LatLng(lat, lng),
+          targetZoom ?? _osmMapController.camera.zoom,
+        );
+      } catch (_) {}
+      Future.delayed(const Duration(milliseconds: 120), () {
+        _programmaticMapMove = false;
+      });
+    }
 
     _calculateServiceability();
     if (triggerReverseGeocode) {
@@ -502,12 +676,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     }
   }
 
-  Future<void> _fetchDeviceGpsLocation() async {
+  Future<bool> _fetchDeviceGpsLocation({bool quietIfUnavailable = false}) async {
+    if (!mounted) return false;
     setState(() => _isLocating = true);
     try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled()
+          .timeout(const Duration(seconds: 2), onTimeout: () => false);
       if (!serviceEnabled) {
-        if (mounted) {
+        if (!quietIfUnavailable && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('Device GPS is turned off. Please enable location in phone settings.'),
@@ -515,14 +691,16 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
           );
         }
-        return;
+        return false;
       }
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
+      LocationPermission permission = await Geolocator.checkPermission()
+          .timeout(const Duration(seconds: 2), onTimeout: () => LocationPermission.denied);
+      if (permission == LocationPermission.denied && !quietIfUnavailable) {
+        permission = await Geolocator.requestPermission()
+            .timeout(const Duration(seconds: 15), onTimeout: () => LocationPermission.denied);
       }
       if (permission == LocationPermission.deniedForever) {
-        if (mounted) {
+        if (!quietIfUnavailable && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('Location permission is permanently denied. Enable it in App Settings.'),
@@ -530,40 +708,56 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
           );
         }
-        return;
+        return false;
       }
       if (permission == LocationPermission.whileInUse || permission == LocationPermission.always) {
-        final pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 12),
-          ),
-        );
+        Position? pos;
+        try {
+          pos = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              timeLimit: Duration(seconds: 8),
+            ),
+          ).timeout(const Duration(seconds: 9));
+        } catch (_) {
+          pos = await Geolocator.getLastKnownPosition()
+              .timeout(const Duration(seconds: 2), onTimeout: () => null);
+        }
+        if (pos == null || (pos.latitude == 0.0 && pos.longitude == 0.0)) {
+          return false;
+        }
         if (mounted) {
-          setState(() => _gpsAccuracyMeters = pos.accuracy);
+          setState(() => _gpsAccuracyMeters = pos!.accuracy);
+        }
+        if (!quietIfUnavailable) {
+          _userEditedFields.clear();
         }
         _movePinToCoordinates(
           pos.latitude,
           pos.longitude,
           triggerReverseGeocode: false,
-          targetZoom: 17.0,
+          targetZoom: 16.0,
         );
         await _reverseGeocodePin(pos.latitude, pos.longitude);
         await _calculateServiceability();
-        if (mounted) {
+        if (!quietIfUnavailable && mounted) {
+          final detected = _selectedVillage.trim().isNotEmpty
+              ? _selectedVillage.trim()
+              : '${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}';
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'GPS pinned (±${pos.accuracy.round()}m): ${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}',
+                'GPS location detected: $detected (±${pos.accuracy.round()}m)',
               ),
               backgroundColor: _isServiceable ? GBColors.success : GBColors.warning,
               duration: const Duration(seconds: 3),
             ),
           );
         }
+        return true;
       }
     } catch (e) {
-      if (mounted) {
+      if (!quietIfUnavailable && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Could not obtain GPS location: $e'),
@@ -576,6 +770,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         setState(() => _isLocating = false);
       }
     }
+    return false;
   }
 
   void _proceedToAddressDetails() {
@@ -615,8 +810,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       _villageController.text = _selectedVillage;
     } else if (_villageController.text.trim().isEmpty && _tola.isNotEmpty) {
       _villageController.text = _tola;
-    } else if (_villageController.text.trim().isEmpty && _block.isNotEmpty) {
-      _villageController.text = _block;
     }
     if (_streetController.text.trim().isEmpty && _street.isNotEmpty) {
       _streetController.text = _street;
@@ -1413,10 +1606,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         : (_tileLayerMode == 'osm'
             ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
             : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}');
-    final fallbackTemplate = _tileLayerMode == 'osm'
-        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
-        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-    final attributionText = _tileLayerMode == 'osm' ? '© OpenStreetMap contributors' : '© Esri, OpenStreetMap';
+    final attributionText = _tileLayerMode == 'osm' ? '© OpenStreetMap' : '© Esri, OpenStreetMap';
+    final maxNativeZoom = _tileLayerMode == 'satellite' ? 17 : 16;
 
     return Stack(
       children: [
@@ -1425,62 +1616,127 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           mapController: _osmMapController,
           options: MapOptions(
             initialCenter: center,
-            initialZoom: 15.5,
+            initialZoom: 15.0,
+            maxZoom: 18.5,
+            minZoom: 4.0,
             onTap: (_, latLng) => _movePinToCoordinates(latLng.latitude, latLng.longitude),
+            onMapEvent: (event) {
+              if (_programmaticMapMove) return;
+              if (event is MapEventMoveStart && !_isMapDragging) {
+                if (mounted) setState(() => _isMapDragging = true);
+              } else if (event is MapEventMoveEnd) {
+                if (mounted && _isMapDragging) {
+                  setState(() => _isMapDragging = false);
+                }
+                final movedCenter = event.camera.center;
+                final moved = (movedCenter.latitude - _currentLat).abs() > 0.00015 ||
+                    (movedCenter.longitude - _currentLng).abs() > 0.00015;
+                if (moved) {
+                  _gpsAccuracyMeters = null;
+                  _movePinToCoordinates(
+                    movedCenter.latitude,
+                    movedCenter.longitude,
+                    recenterOsmMap: false,
+                  );
+                }
+              }
+            },
           ),
           children: [
             TileLayer(
               urlTemplate: urlTemplate,
-              fallbackUrl: fallbackTemplate,
+              maxNativeZoom: maxNativeZoom,
+              maxZoom: 18.5,
+              keepBuffer: 4,
               userAgentPackageName: 'com.gaonbazaar.customer',
-              tileProvider: NetworkTileProvider(
-                headers: {
-                  'User-Agent': 'ApnaGaonBazaar/1.0 (+https://www.apnagaonbazaar.in)',
-                },
-              ),
+              tileProvider: _osmTileProvider,
               errorTileCallback: (_, __, ___) {
-                if (mounted && _tileErrorCount < 6) {
+                _tileErrorCount++;
+                if (mounted && _tileErrorCount == 4) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) {
-                      setState(() => _tileErrorCount++);
-                    }
+                    if (mounted) setState(() {});
                   });
                 }
               },
             ),
-            MarkerLayer(
-              markers: [
-                Marker(
-                  point: center,
-                  width: 56,
-                  height: 56,
-                  child: const Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.location_on, size: 42, color: GBColors.primary),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+            if (_tileLayerMode == 'satellite') ...[
+              TileLayer(
+                urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+                maxNativeZoom: 16,
+                maxZoom: 18.5,
+                userAgentPackageName: 'com.gaonbazaar.customer',
+                tileProvider: _osmTileProvider,
+              ),
+              TileLayer(
+                urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+                maxNativeZoom: 16,
+                maxZoom: 18.5,
+                userAgentPackageName: 'com.gaonbazaar.customer',
+                tileProvider: _osmTileProvider,
+              ),
+            ],
           ],
         ),
-        // Map layer switcher (Street / Satellite / OSM) so rural areas never stay blank
+        // Flipkart-style fixed center pin crosshair so dragging the map positions the exact drop point
+        IgnorePointer(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 36),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedScale(
+                    scale: _isMapDragging ? 1.15 : 1.0,
+                    duration: const Duration(milliseconds: 140),
+                    child: const Icon(Icons.location_on, size: 46, color: GBColors.primary),
+                  ),
+                  Container(
+                    width: _isMapDragging ? 10 : 6,
+                    height: _isMapDragging ? 10 : 6,
+                    decoration: BoxDecoration(
+                      color: GBColors.primary.withValues(alpha: 0.45),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        // Map layer switcher (Street / Satellite / OSM) + Floating GPS Locate button
         Positioned(
           right: 12,
           bottom: 18,
-          child: Material(
-            elevation: 2,
-            borderRadius: BorderRadius.circular(10),
-            color: isDark ? GBColors.cardDark.withValues(alpha: 0.95) : Colors.white.withValues(alpha: 0.95),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildLayerChip('street', 'Street'),
-                _buildLayerChip('satellite', 'Satellite'),
-                _buildLayerChip('osm', 'OSM'),
-              ],
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Material(
+                elevation: 3,
+                shape: const CircleBorder(),
+                color: isDark ? GBColors.cardDark : Colors.white,
+                child: IconButton(
+                  tooltip: 'Locate me using GPS',
+                  icon: _isLocating
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.my_location, color: GBColors.primary, size: 20),
+                  onPressed: _isLocating ? null : _fetchDeviceGpsLocation,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Material(
+                elevation: 2,
+                borderRadius: BorderRadius.circular(10),
+                color: isDark ? GBColors.cardDark.withValues(alpha: 0.95) : Colors.white.withValues(alpha: 0.95),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildLayerChip('street', 'Street'),
+                    _buildLayerChip('satellite', 'Satellite'),
+                    _buildLayerChip('osm', 'OSM'),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
         if (_tileErrorCount >= 4 && !_tileErrorDismissed)
@@ -1609,9 +1865,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
     return Form(
       key: _formKey,
-      child: ListView(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           // 1. Selected Delivery Location summary (Readable summary, NO prominent raw lat/lng coordinates)
           Container(
             key: const Key('card_step1_selected_location'),
@@ -1882,8 +2140,17 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           Wrap(
             spacing: 8,
             children: ['Home', 'Work', 'Shop', 'Other'].map((lbl) {
+              final displayLabel = loc.isHindi
+                  ? (lbl == 'Home'
+                      ? 'घर'
+                      : lbl == 'Work'
+                          ? 'कार्यस्थल'
+                          : lbl == 'Shop'
+                              ? 'दुकान'
+                              : 'अन्य')
+                  : lbl;
               return ChoiceChip(
-                label: Text(lbl),
+                label: Text(displayLabel),
                 selected: _addressLabel == lbl,
                 onSelected: (_) => setState(() => _addressLabel = lbl),
               );
@@ -1916,7 +2183,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
           ),
           const SizedBox(height: 20),
-        ],
+          ],
+        ),
       ),
     );
   }

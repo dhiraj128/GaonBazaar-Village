@@ -2082,4 +2082,97 @@ class GBApiClient {
       return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
     }
   }
+
+  Future<ApiResponse<Map<String, dynamic>>> lookupIfscDetails(String ifscCode) async {
+    final clean = ifscCode.trim().toUpperCase();
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.lookupIfsc(clean)}'), headers: _headers())
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      if (response.statusCode == 404) {
+        // Fallback directly to Razorpay IFSC public directory if backend route is not yet deployed
+        try {
+          final rzpIfsc = await http
+              .get(Uri.parse('https://ifsc.razorpay.com/$clean'))
+              .timeout(const Duration(seconds: 8));
+          if (rzpIfsc.statusCode == 200) {
+            final meta = jsonDecode(rzpIfsc.body) as Map<String, dynamic>;
+            return ApiResponse(
+              isSuccess: true,
+              data: {
+                'valid': true,
+                'ifsc': clean,
+                'bank': meta['BANK'] ?? '',
+                'branch': meta['BRANCH'] ?? '',
+                'city': meta['CITY'] ?? '',
+                'state': meta['STATE'] ?? '',
+              },
+              statusCode: 200,
+            );
+          }
+          if (rzpIfsc.statusCode == 404) {
+            return ApiResponse(isSuccess: false, errorMessage: 'IFSC not found in bank directory.', statusCode: 404);
+          }
+        } catch (_) {}
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> createCardEnrollmentOrder() async {
+    try {
+      final response = await http
+          .post(Uri.parse('$baseUrl${Endpoints.cardEnrollmentCreate}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> verifyCardEnrollment({
+    required String razorpayOrderId,
+    required String razorpayPaymentId,
+    required String razorpaySignature,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.cardEnrollmentVerify}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'razorpay_order_id': razorpayOrderId,
+              'razorpay_payment_id': razorpayPaymentId,
+              'razorpay_signature': razorpaySignature,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
 }
