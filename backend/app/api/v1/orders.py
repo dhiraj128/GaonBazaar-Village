@@ -64,6 +64,7 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
             subtotal=0.0,
             delivery_fee=0.0,
             platform_fee=0.0,
+            cod_fee=0.0,
             total_amount=0.0,
             is_serviceable=is_serv,
             distance_km=distance_km,
@@ -80,7 +81,8 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
         if prod:
             subtotal += prod.price * itm.quantity
             
-    totals = calculate_order_totals(subtotal, distance_km)
+    sync_pm = (data.payment_method or "ONLINE").strip().upper()
+    totals = calculate_order_totals(subtotal, distance_km, payment_method="COD" if sync_pm == "COD" else "ONLINE")
     
     max_km = settings.MAX_DELIVERY_RADIUS_KM
     max_km_label = int(max_km) if float(max_km).is_integer() else max_km
@@ -92,6 +94,7 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
         subtotal=totals["subtotal"],
         delivery_fee=totals["delivery_fee"],
         platform_fee=totals["platform_fee"], # Strict ₹3.00
+        cod_fee=totals["cod_fee"],
         total_amount=totals["total_amount"],
         is_serviceable=is_serv,
         distance_km=distance_km,
@@ -248,15 +251,18 @@ async def create_order(
             detail="Order subtotal must be greater than zero."
         )
 
-    totals = calculate_order_totals(subtotal, dist_km)
+    # Genuine payment methods: COD or ONLINE (map UPI/CARD/NETBANKING -> ONLINE)
+    raw_method = (data.payment_method or "COD").strip().upper()
+    payment_method = (
+        "ONLINE"
+        if (raw_method in ["ONLINE", "UPI", "CARD", "NETBANKING"] or raw_method.startswith("UPI_"))
+        else "COD"
+    )
+    totals = calculate_order_totals(subtotal, dist_km, payment_method=payment_method)
     
     now = datetime.now(timezone.utc)
     cancel_until = now + timedelta(seconds=settings.CUSTOMER_CANCEL_WINDOW_SECONDS)
     delivery_otp = str(random.randint(1000, 9999)) # 4-digit OTP
-    
-    # Genuine payment methods: COD or ONLINE (map legacy UPI label -> ONLINE)
-    raw_method = (data.payment_method or "COD").strip().upper()
-    payment_method = "ONLINE" if raw_method in ["ONLINE", "UPI"] else "COD"
     # Legacy 3% column remains 0.0; Razorpay vendor deduction applies only upon confirmed payment capture
     online_gw_fee = 0.0
 
@@ -275,6 +281,7 @@ async def create_order(
         delivery_fee=totals["delivery_fee"],
         runner_payout=calculate_runner_payout(dist_km),
         platform_fee=totals["platform_fee"], # Strict ₹3.00
+        cod_fee=totals["cod_fee"], # Strict ₹10.00 only for COD
         total_amount=totals["total_amount"],
         payment_method=payment_method,
         payment_status="PENDING",
@@ -1478,6 +1485,7 @@ async def _format_order_response(
         subtotal=order.subtotal,
         delivery_fee=order.delivery_fee,
         platform_fee=order.platform_fee,
+        cod_fee=float(getattr(order, "cod_fee", None) or 0.0),
         total_amount=order.total_amount,
         payment_method=order.payment_method,
         payment_status=order.payment_status,
@@ -1797,10 +1805,19 @@ async def switch_order_to_cod(
             logging.getLogger(__name__).warning(f"switch-to-cod payment check failed cleanly: {exc}")
 
     # Invalidate any superseded online payment attempts to prevent duplicate collection
+    from app.services.pricing_service import COD_HANDLING_FEE_PAISE
+
     previous_payment_method = order.payment_method
+    subtotal_paise = int(round((order.subtotal or 0.0) * 100))
+    delivery_paise = int(round((order.delivery_fee or 0.0) * 100))
+    platform_paise = int(round((order.platform_fee if order.platform_fee is not None else settings.PLATFORM_FEE) * 100))
+    cod_paise = COD_HANDLING_FEE_PAISE
+
     order.payment_method = "COD"
     order.payment_status = "PENDING"
     order.collection_mode = "CASH"
+    order.cod_fee = round(cod_paise / 100.0, 2)
+    order.total_amount = round((subtotal_paise + delivery_paise + platform_paise + cod_paise) / 100.0, 2)
     order.payment_order_id = None
     order.transaction_id = None
     order.vendor_processing_deduction = 0.0
@@ -1813,7 +1830,7 @@ async def switch_order_to_cod(
         order_id=order.id,
         status=order.status,
         title="भुगतान माध्यम बदलकर COD किया गया (Switched to COD)",
-        description=f"Customer selected Cash on Delivery for fulfillment handover. Previous payment method ({previous_payment_method}) invalidated to prevent duplicate collection.",
+        description=f"Customer selected Cash on Delivery for fulfillment handover. COD handling fee ₹{order.cod_fee:.2f} applied; previous payment method ({previous_payment_method}) invalidated.",
         timestamp=datetime.now(timezone.utc)
     )
     db.add(timeline_entry)
@@ -1824,5 +1841,7 @@ async def switch_order_to_cod(
         "order_id": order.id,
         "payment_method": "COD",
         "payment_status": "PENDING",
+        "cod_fee": order.cod_fee,
+        "total_amount": order.total_amount,
         "message": "Order successfully switched to Cash on Delivery"
     }

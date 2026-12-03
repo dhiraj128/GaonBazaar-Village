@@ -82,6 +82,7 @@ class GBOrder {
   final double subtotal;
   final double deliveryFee;
   final double platformFee;
+  final double codFee;
   final double totalAmount;
   final String paymentMethod;
   final String paymentStatus;
@@ -123,6 +124,7 @@ class GBOrder {
     required this.subtotal,
     required this.deliveryFee,
     required this.platformFee,
+    this.codFee = 0.0,
     required this.totalAmount,
     required this.paymentMethod,
     required this.paymentStatus,
@@ -166,6 +168,7 @@ class GBOrder {
       subtotal: (json['subtotal'] as num).toDouble(),
       deliveryFee: (json['delivery_fee'] as num).toDouble(),
       platformFee: (json['platform_fee'] as num).toDouble(),
+      codFee: (json['cod_fee'] as num?)?.toDouble() ?? 0.0,
       totalAmount: (json['total_amount'] as num).toDouble(),
       paymentMethod: json['payment_method'] as String,
       paymentStatus: json['payment_status'] as String,
@@ -194,6 +197,8 @@ class GBOrder {
 
   GBOrder copyWith({
     String? status,
+    double? codFee,
+    double? totalAmount,
     String? paymentMethod,
     String? paymentStatus,
     String? collectionMode,
@@ -223,7 +228,8 @@ class GBOrder {
       subtotal: subtotal,
       deliveryFee: deliveryFee,
       platformFee: platformFee,
-      totalAmount: totalAmount,
+      codFee: codFee ?? this.codFee,
+      totalAmount: totalAmount ?? this.totalAmount,
       paymentMethod: paymentMethod ?? this.paymentMethod,
       paymentStatus: paymentStatus ?? this.paymentStatus,
       collectionMode: collectionMode ?? this.collectionMode,

@@ -336,8 +336,8 @@ async def process_ai_query(
                 )
 
             if gem_intent in ("ADD_TO_CART", "UPDATE_QUANTITY") and not valid_items:
-                reply_en = "That item is currently not available or out of stock at nearby stores."
-                reply_hi = "यह सामान नजदीकी दुकानों में अभी उपलब्ध नहीं है।"
+                reply_en = "Sorry, this product is currently unavailable."
+                reply_hi = "माफ़ कीजिए, यह प्रोडक्ट अभी उपलब्ध नहीं है।"
                 gem_intent = "UNAVAILABLE_ITEM"
             else:
                 reply_en = str(gem_res.get("reply_en") or "").strip()
@@ -410,10 +410,8 @@ async def process_ai_query(
     if result["intent"] == "ADD_TO_CART" and raw_items and not final_items:
         result["intent"] = "UNAVAILABLE_ITEM"
         result["matched_product"] = None
-        first_name_en = (raw_items[0].get("product") or {}).get("name_en", "Requested item")
-        first_name_hi = (raw_items[0].get("product") or {}).get("name_hi", first_name_en)
-        result["reply_en"] = f"{first_name_en} is currently out of stock at nearby stores."
-        result["reply_hi"] = f"{first_name_hi} अभी नजदीकी दुकान में स्टॉक में नहीं है।"
+        result["reply_en"] = "Sorry, this product is currently unavailable."
+        result["reply_hi"] = "माफ़ कीजिए, यह प्रोडक्ट अभी उपलब्ध नहीं है।"
         result["quantity"] = 0
     elif final_items:
         result["matched_product"] = final_items[0]["product"]

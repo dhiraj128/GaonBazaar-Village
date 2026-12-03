@@ -1945,4 +1945,76 @@ class GBApiClient {
       return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
     }
   }
+
+  Future<ApiResponse<Map<String, dynamic>>> getSavedBanks() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.customerSavedBanks}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> addSavedBank({
+    required String accountHolderName,
+    required String accountNumber,
+    required String ifscCode,
+    String? bankName,
+    String accountType = 'SAVINGS',
+    bool isDefault = false,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.customerSavedBanks}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'account_holder_name': accountHolderName,
+              'account_number': accountNumber,
+              'ifsc_code': ifscCode,
+              if (bankName != null && bankName.trim().isNotEmpty) 'bank_name': bankName.trim(),
+              'account_type': accountType,
+              'is_default': isDefault,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> deleteSavedBank(String bankId) async {
+    try {
+      final response = await http
+          .delete(Uri.parse('$baseUrl${Endpoints.deleteSavedBank(bankId)}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
 }

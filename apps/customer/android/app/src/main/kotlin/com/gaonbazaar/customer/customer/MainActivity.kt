@@ -8,16 +8,73 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.speech.tts.TextToSpeech
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     private val upiAppsChannel = "com.gaonbazaar.customer/upi_apps"
+    private val ttsChannel = "com.gaonbazaar.customer/tts"
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+
+    private fun ensureTts(onReady: (() -> Unit)? = null) {
+        if (tts != null) {
+            if (ttsReady) onReady?.invoke()
+            return
+        }
+        tts = TextToSpeech(this) { status ->
+            ttsReady = (status == TextToSpeech.SUCCESS)
+            if (ttsReady) {
+                onReady?.invoke()
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ttsChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "speak" -> {
+                        val text = call.argument<String>("text")?.trim().orEmpty()
+                        val isHindi = call.argument<Boolean>("isHindi") ?: false
+                        if (text.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            ensureTts {
+                                val targetLocale = if (isHindi) Locale("hi", "IN") else Locale("en", "IN")
+                                tts?.language = targetLocale
+                                tts?.setSpeechRate(0.95f)
+                                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "gb_assistant_tts")
+                            }
+                            if (ttsReady) {
+                                val targetLocale = if (isHindi) Locale("hi", "IN") else Locale("en", "IN")
+                                tts?.language = targetLocale
+                                tts?.setSpeechRate(0.95f)
+                                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "gb_assistant_tts")
+                            }
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "stop" -> {
+                        try {
+                            tts?.stop()
+                        } catch (_: Exception) {
+                        }
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, upiAppsChannel)
             .setMethodCallHandler { call, result ->
@@ -135,5 +192,16 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             false
         }
+    }
+
+    override fun onDestroy() {
+        try {
+            tts?.stop()
+            tts?.shutdown()
+            tts = null
+            ttsReady = false
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
     }
 }

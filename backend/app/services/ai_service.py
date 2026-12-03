@@ -541,8 +541,8 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
             "items": [],
             "candidate_products": [],
             "unavailable_items": [raw_text],
-            "reply_hi": f"'{raw_text}' नजदीकी दुकानों में अभी उपलब्ध नहीं है। कृपया कोई अन्य सामान बोलें या लिखें।",
-            "reply_en": f"'{raw_text}' is currently not available in your nearby stores. Try searching another grocery or household item.",
+            "reply_hi": "माफ़ कीजिए, यह प्रोडक्ट अभी उपलब्ध नहीं है।",
+            "reply_en": "Sorry, this product is currently unavailable.",
             "confidence": 0.85,
         }
 

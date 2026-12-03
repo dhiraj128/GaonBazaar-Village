@@ -161,6 +161,7 @@ class RazorpayOrderResponse(BaseModel):
     description: str = "GaonBazaar Order Payment"
     razorpay_order_id: Optional[str] = None
     order_id: Optional[str] = None
+    customer_id: Optional[str] = None
 
 class RazorpayVerifyRequest(BaseModel):
     order_id: str
@@ -436,17 +437,22 @@ async def create_razorpay_order(
                 status_code=400,
                 detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
             )
-        # Recalculate subtotal, delivery fee, platform fee, and total amount
+        # Recalculate subtotal, delivery fee, platform fee, and online total amount (₹0 COD handling fee)
         subtotal = sum((itm.customer_price if itm.customer_price is not None else itm.unit_price) * itm.quantity for itm in order.items) if order.items else order.subtotal
         delivery_fee = calculate_delivery_fee(dist_km)
-        platform_fee = 3.0
+        platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
         recalculated_total = round(subtotal + delivery_fee + platform_fee, 2)
         order.subtotal = round(subtotal, 2)
         order.delivery_fee = delivery_fee
         order.platform_fee = platform_fee
+        order.cod_fee = 0.0
         order.total_amount = recalculated_total
         order.runner_payout = calculate_runner_payout(dist_km)
         order.platform_delivery_share = calculate_platform_delivery_share(dist_km)
+    else:
+        platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
+        order.cod_fee = 0.0
+        order.total_amount = round(float(order.subtotal or 0.0) + float(order.delivery_fee or 0.0) + platform_fee, 2)
 
     amount_paise = int(round(order.total_amount * 100))
     if amount_paise <= 0:
@@ -541,6 +547,8 @@ async def create_razorpay_order(
             payment_order_id=rzp_order_id,
             payment_method="ONLINE",
             collection_mode="RAZORPAY",
+            cod_fee=0.0,
+            total_amount=order.total_amount,
             payment_status=case((Order.payment_status == "FAILED", "PENDING"), else_=Order.payment_status),
             transaction_id=None,
         )
@@ -557,7 +565,8 @@ async def create_razorpay_order(
         currency="INR",
         key_id=settings.RESOLVED_RAZORPAY_KEY_ID,
         name="Apna GaonBazaar",
-        description=f"Order #{order.id[:8]} payment"
+        description=f"Order #{order.id[:8]} payment",
+        customer_id=rzp_cust_id,
     )
 
 async def _fetch_and_validate_razorpay_payment(
@@ -2212,4 +2221,191 @@ async def delete_customer_saved_card(
         raise HTTPException(status_code=502, detail="Could not remove saved card right now")
 
     return {"status": "deleted", "token_id": token_id}
+
+
+_IFSC_CODE_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+
+
+class SavedBankAccountCreateRequest(BaseModel):
+    account_holder_name: str
+    account_number: str
+    ifsc_code: str
+    bank_name: Optional[str] = None
+    account_type: str = "SAVINGS"
+    is_default: bool = False
+
+
+class SavedBankAccountItem(BaseModel):
+    id: str
+    account_holder_name: str
+    masked_account: str
+    last4: str
+    ifsc_code: str
+    bank_name: Optional[str] = None
+    account_type: str = "SAVINGS"
+    verified: bool = False
+    is_default: bool = False
+    purpose: str = "refunds_only"
+
+
+class SavedBankAccountsResponse(BaseModel):
+    banks: List[SavedBankAccountItem] = []
+    supported_purpose: str = "refunds_only"
+    note: str = "Saved bank accounts can be used for supported refund credits. Checkout online payments use UPI or Debit/Credit Cards."
+
+
+def _parse_saved_bank_accounts(user: User) -> List[Dict[str, Any]]:
+    raw = getattr(user, "saved_bank_accounts", None)
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(parsed, list):
+            return []
+        entries: List[Dict[str, Any]] = []
+        for idx, item in enumerate(parsed):
+            if not isinstance(item, dict):
+                continue
+            masked = str(item.get("masked_account") or "").strip()
+            last4 = str(item.get("last4") or "").strip()
+            ifsc = str(item.get("ifsc_code") or "").strip().upper()
+            holder = str(item.get("account_holder_name") or "").strip()
+            if not masked or not last4 or not ifsc or not holder:
+                continue
+            entries.append(
+                {
+                    "id": str(item.get("id") or f"bank_{idx + 1}"),
+                    "account_holder_name": holder,
+                    "masked_account": masked,
+                    "last4": last4,
+                    "ifsc_code": ifsc,
+                    "bank_name": (str(item.get("bank_name")).strip()[:80] if item.get("bank_name") else None),
+                    "account_type": "CURRENT" if str(item.get("account_type") or "").upper() == "CURRENT" else "SAVINGS",
+                    "verified": False,
+                    "is_default": bool(item.get("is_default", False)),
+                    "purpose": "refunds_only",
+                }
+            )
+        if entries and not any(e["is_default"] for e in entries):
+            entries[0]["is_default"] = True
+        return entries
+    except Exception:
+        return []
+
+
+@router.get("/saved-banks", response_model=SavedBankAccountsResponse)
+async def get_customer_saved_banks(
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns masked customer bank accounts saved for refund/supported purposes (never stores full account numbers)."""
+    user_id = payload.get("sub")
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return SavedBankAccountsResponse(
+        banks=[SavedBankAccountItem(**b) for b in _parse_saved_bank_accounts(user)],
+    )
+
+
+@router.post("/saved-banks", response_model=SavedBankAccountsResponse)
+async def add_customer_saved_bank(
+    req: SavedBankAccountCreateRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Validates IFSC and account digits, stores strictly masked bank metadata for supported refund purposes."""
+    import secrets
+
+    user_id = payload.get("sub")
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    holder = (req.account_holder_name or "").strip()
+    if len(holder) < 2:
+        raise HTTPException(status_code=400, detail="Please enter the account holder name.")
+
+    digits = re.sub(r"\s+", "", req.account_number or "")
+    if not digits.isdigit() or len(digits) < 9 or len(digits) > 18:
+        raise HTTPException(status_code=400, detail="Bank account number must be 9 to 18 digits.")
+
+    ifsc = (req.ifsc_code or "").strip().upper()
+    if not _IFSC_CODE_RE.fullmatch(ifsc):
+        raise HTTPException(status_code=400, detail="Invalid IFSC code (must be 11 characters, e.g. SBIN0001234).")
+
+    resolved_bank_name = (req.bank_name or "").strip() or None
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            ifsc_resp = await client.get(f"https://ifsc.razorpay.com/{ifsc}")
+        if ifsc_resp.status_code == 404:
+            raise HTTPException(status_code=400, detail="IFSC code not recognized by RBI bank directory.")
+        if ifsc_resp.status_code == 200:
+            bank_meta = ifsc_resp.json()
+            if isinstance(bank_meta, dict) and bank_meta.get("BANK"):
+                resolved_bank_name = str(bank_meta.get("BANK")).strip()[:80]
+    except HTTPException:
+        raise
+    except Exception:
+        # Offline fallback: preserve validated syntax cleanly without blocking when directory lookup times out
+        pass
+
+    existing = _parse_saved_bank_accounts(user)
+    if len(existing) >= 5:
+        raise HTTPException(status_code=400, detail="You can save up to 5 bank accounts.")
+
+    last4 = digits[-4:]
+    masked_acc = f"••••{last4}"
+    make_default = bool(req.is_default or not existing)
+    if make_default:
+        for entry in existing:
+            entry["is_default"] = False
+
+    new_entry = {
+        "id": f"bank_{secrets.token_hex(4)}",
+        "account_holder_name": holder[:100],
+        "masked_account": masked_acc,
+        "last4": last4,
+        "ifsc_code": ifsc,
+        "bank_name": resolved_bank_name,
+        "account_type": "CURRENT" if (req.account_type or "").strip().upper() == "CURRENT" else "SAVINGS",
+        "verified": False,
+        "is_default": make_default,
+        "purpose": "refunds_only",
+    }
+    existing.append(new_entry)
+    user.saved_bank_accounts = json.dumps(existing)
+    await db.commit()
+    await db.refresh(user)
+
+    return SavedBankAccountsResponse(
+        banks=[SavedBankAccountItem(**b) for b in _parse_saved_bank_accounts(user)],
+    )
+
+
+@router.delete("/saved-banks/{bank_id}", response_model=SavedBankAccountsResponse)
+async def delete_customer_saved_bank(
+    bank_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    user_id = payload.get("sub")
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    existing = _parse_saved_bank_accounts(user)
+    filtered = [b for b in existing if b.get("id") != bank_id]
+    if len(filtered) == len(existing):
+        raise HTTPException(status_code=404, detail="Saved bank account not found")
+
+    if filtered and not any(b["is_default"] for b in filtered):
+        filtered[0]["is_default"] = True
+
+    user.saved_bank_accounts = json.dumps(filtered)
+    await db.commit()
+    await db.refresh(user)
+    return SavedBankAccountsResponse(
+        banks=[SavedBankAccountItem(**b) for b in _parse_saved_bank_accounts(user)],
+    )
 

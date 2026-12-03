@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -7,6 +8,7 @@ class VoiceService {
   static final VoiceService instance = VoiceService._internal();
   VoiceService._internal();
 
+  static const MethodChannel _ttsChannel = MethodChannel('com.gaonbazaar.customer/tts');
   final stt.SpeechToText _speech = stt.SpeechToText();
   bool _isInitialized = false;
   bool _isStarting = false;
@@ -78,10 +80,61 @@ class VoiceService {
 
   void _handleError(SpeechRecognitionError error) {
     _lastError = error.errorMsg;
-    _activeOnError?.call(error.errorMsg);
     if (!_finalDelivered && _latestTranscript.trim().isNotEmpty) {
       _finalDelivered = true;
       _activeOnResult?.call(_latestTranscript.trim(), true);
+      return;
+    }
+    if (_latestTranscript.trim().isEmpty) {
+      _activeOnError?.call(error.errorMsg);
+    }
+  }
+
+  /// Translates low-level SpeechRecognizer engine codes into clear, localized user prompts.
+  static String formatFriendlySpeechError(String rawError, {required bool isHi}) {
+    final lower = rawError.toLowerCase();
+    if (lower.contains('permission') || lower.contains('audio') || lower.contains('not_allowed')) {
+      return isHi
+          ? 'आवाज़ से खरीदारी के लिए माइक्रोफ़ोन अनुमति आवश्यक है। कृपया सेटिंग्स में अनुमति दें या नीचे लिखें।'
+          : 'Microphone permission is required for voice shopping. Please allow access in Settings or type below.';
+    }
+    if (lower.contains('no_match') ||
+        lower.contains('no match') ||
+        lower.contains('timeout') ||
+        lower.contains('speech_timeout') ||
+        lower.contains('client')) {
+      return isHi
+          ? 'मैं आपकी बात स्पष्ट रूप से नहीं सुन पाया। कृपया दोबारा बोलें।'
+          : "I couldn't hear that clearly. Please try again.";
+    }
+    if (lower.contains('network') || lower.contains('unavailable') || lower.contains('server')) {
+      return isHi
+          ? 'वॉइस सेवा अभी उपलब्ध नहीं है। कृपया दोबारा बोलें या नीचे लिखें।'
+          : 'Voice recognition is temporarily unavailable. Please try again or type your items below.';
+    }
+    return isHi
+        ? 'मैं आपकी बात स्पष्ट रूप से नहीं सुन पाया। कृपया दोबारा बोलें।'
+        : "I couldn't hear that clearly. Please try again.";
+  }
+
+  Future<void> speak(String text, {bool isHindi = false}) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    try {
+      await _ttsChannel.invokeMethod('speak', {
+        'text': clean,
+        'isHindi': isHindi,
+      });
+    } catch (_) {
+      // Safe no-op in headless widget tests or unsupported platforms
+    }
+  }
+
+  Future<void> stopSpeaking() async {
+    try {
+      await _ttsChannel.invokeMethod('stop');
+    } catch (_) {
+      // Safe no-op
     }
   }
 
@@ -90,13 +143,14 @@ class VoiceService {
     String localeId = 'hi_IN',
     void Function(String status)? onStatus,
     void Function(String error)? onError,
-    stt.ListenMode listenMode = stt.ListenMode.dictation,
-    Duration listenFor = const Duration(seconds: 25),
-    Duration pauseFor = const Duration(seconds: 3),
+    stt.ListenMode listenMode = stt.ListenMode.search,
+    Duration listenFor = const Duration(seconds: 30),
+    Duration pauseFor = const Duration(seconds: 4),
   }) async {
     if (_isStarting) return false;
     _isStarting = true;
     try {
+      await stopSpeaking();
       _activeSessionId += 1;
       final sessionId = _activeSessionId;
 

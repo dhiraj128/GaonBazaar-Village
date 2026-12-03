@@ -10,12 +10,14 @@ class CartSyncRequest(BaseModel):
     store_id: str
     delivery_latitude: Optional[float] = None
     delivery_longitude: Optional[float] = None
+    payment_method: Optional[str] = None
     items: List[OrderItemInput] = Field(default_factory=list, description="Cart items (can be empty when clearing cart)")
 
 class CartPriceBreakdown(BaseModel):
     subtotal: float
     delivery_fee: float
     platform_fee: float # ₹3.00
+    cod_fee: float = 0.0
     total_amount: float
     is_serviceable: bool
     distance_km: Optional[float]
@@ -76,6 +78,7 @@ class OrderResponse(BaseModel):
     subtotal: float
     delivery_fee: float
     platform_fee: float
+    cod_fee: float = 0.0
     total_amount: float
     payment_method: str
     payment_status: str
