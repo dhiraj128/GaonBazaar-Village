@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'order_chat_screen.dart';
 import 'package:localization/localization.dart';
@@ -22,9 +23,20 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   late GBOrder _order;
   int _secondsRemaining = 0;
   Timer? _timer;
+  Timer? _orderRefreshTimer;
+  Timer? _liveLocationTimer;
+  Timer? _liveExpiryTimer;
   bool _isCancelling = false;
   bool _isProcessingPayment = false;
+  bool _isBuyingAgain = false;
+  bool _isSharingLiveLocation = false;
+  bool _isStartingLiveLocation = false;
   final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
+
+  bool get _isOrderClosed =>
+      const {'DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'}.contains(_order.status.toUpperCase());
+
+  bool get _hasAssignedRunner => (_order.runnerId ?? '').trim().isNotEmpty;
 
   @override
   void initState() {
@@ -41,13 +53,48 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         }
       });
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _refreshOrderDetails();
+      if (!_isOrderClosed) {
+        _orderRefreshTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+          if (mounted) _refreshOrderDetails();
+        });
+      }
+    });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _orderRefreshTimer?.cancel();
+    _liveLocationTimer?.cancel();
+    _liveExpiryTimer?.cancel();
+    _liveLocationTimer = null;
+    _liveExpiryTimer = null;
+    _isSharingLiveLocation = false;
     _razorpayHelper.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshOrderDetails() async {
+    if (!mounted) return;
+    final state = AppStateProvider.of(context);
+    if (state.authToken == null) return;
+    final res = await state.apiClient.getOrderDetails(_order.id);
+    if (!mounted) return;
+    if (res.isSuccess && res.data != null) {
+      setState(() {
+        _order = res.data!;
+      });
+      state.upsertOrder(_order);
+      if (_isOrderClosed && _isSharingLiveLocation) {
+        await _stopLiveLocationInternal(notifyBackend: true);
+      }
+      if (_isOrderClosed) {
+        _orderRefreshTimer?.cancel();
+      }
+    }
   }
 
   Future<void> _retryOnlinePayment() async {
@@ -168,155 +215,30 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     }
   }
 
-  void _openOrderHelpDialog() {
+  Future<void> _callRunner() async {
     final loc = GBLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final state = AppStateProvider.of(context);
-
-    final issues = [
-      loc.isHindi ? 'डिलीवरी में देरी (Delayed delivery)' : 'Delayed delivery',
-      loc.isHindi ? 'सामान कम मिला (Missing item)' : 'Missing item',
-      loc.isHindi ? 'गलत सामान मिला (Wrong item)' : 'Wrong item',
-      loc.isHindi ? 'सामान खराब या टूटा मिला (Damaged item)' : 'Damaged item',
-      loc.isHindi ? 'भुगतान से जुड़ी समस्या (Payment problem)' : 'Payment problem',
-      loc.isHindi ? 'डिलीवरी साथी से जुड़ी समस्या (Delivery partner issue)' : 'Delivery partner issue',
-      loc.isHindi ? 'रद्दीकरण या रिफ़ंड अनुरोध (Refund request)' : 'Refund request',
-    ];
-
-    String selectedCategory = issues[0];
-    final messageController = TextEditingController();
-    bool isSubmitting = false;
-
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (dialogCtx, setDialogState) {
-            return AlertDialog(
-              backgroundColor: isDark ? GBColors.surfaceDark : Colors.white,
-              title: Row(
-                children: [
-                  const Icon(Icons.help_outline, color: GBColors.primary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${loc.tr('need_help')} (#${_order.id.length > 6 ? _order.id.substring(_order.id.length - 6) : _order.id})',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      loc.tr('ticket_subject'),
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                    ),
-                    const SizedBox(height: 6),
-                    DropdownButtonFormField<String>(
-                      initialValue: selectedCategory,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      ),
-                      items: issues.map((cat) {
-                        return DropdownMenuItem(value: cat, child: Text(cat, style: const TextStyle(fontSize: 12)));
-                      }).toList(),
-                      onChanged: (val) {
-                        if (val != null) setDialogState(() => selectedCategory = val);
-                      },
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      loc.tr('ticket_message'),
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: messageController,
-                      maxLines: 3,
-                      decoration: InputDecoration(
-                        hintText: loc.isHindi ? 'अपनी समस्या का विवरण यहाँ लिखें...' : 'Describe your issue in detail...',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.all(10),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: Text(loc.tr('cancel')),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: GBColors.primary,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: isSubmitting
-                      ? null
-                      : () async {
-                          final msg = messageController.text.trim();
-                          if (msg.isEmpty) return;
-
-                          setDialogState(() => isSubmitting = true);
-                          final res = await state.apiClient.createSupportTicket(
-                            orderId: _order.id,
-                            subject: selectedCategory,
-                            message: msg,
-                          );
-                          setDialogState(() => isSubmitting = false);
-
-                          if (res.isSuccess && mounted) {
-                            Navigator.of(ctx).pop();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(loc.tr('ticket_created_success'))),
-                            );
-                          }
-                        },
-                  child: isSubmitting
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : Text(loc.tr('submit_ticket')),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Future<void> _callStore() async {
-    final phone = (_order.storePhone ?? '').trim();
-    if (phone.isEmpty) {
+    final isHi = loc.isHindi;
+    if (!_hasAssignedRunner) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Store contact number is unavailable')),
+          SnackBar(
+            content: Text(
+              isHi ? 'अभी कोई डिलीवरी पार्टनर असाइन नहीं हुआ है।' : 'Assigned runner not available yet.',
+            ),
+          ),
         );
       }
       return;
     }
-    final uri = Uri.parse('tel:$phone');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Calling ${_order.storeName}...')),
-      );
-    }
-  }
-
-  Future<void> _callRunner() async {
     final phone = (_order.runnerPhone ?? '').trim();
     if (phone.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Delivery partner phone number is not available yet')),
+          SnackBar(
+            content: Text(
+              isHi ? 'डिलीवरी पार्टनर का फ़ोन नंबर उपलब्ध नहीं है।' : 'Delivery partner phone number is unavailable.',
+            ),
+          ),
         );
       }
       return;
@@ -341,9 +263,165 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
           currentRole: 'customer',
           partnerName: _order.runnerName ?? 'Delivery Partner',
           partnerPhone: _order.runnerPhone,
+          allowLocationSharing: _hasAssignedRunner,
+          isOrderActive: !_isOrderClosed,
         ),
       ),
-    );
+    ).then((_) => _refreshOrderDetails());
+  }
+
+  Future<void> _stopLiveLocationInternal({required bool notifyBackend}) async {
+    _liveLocationTimer?.cancel();
+    _liveExpiryTimer?.cancel();
+    _liveLocationTimer = null;
+    _liveExpiryTimer = null;
+    final wasSharing = _isSharingLiveLocation;
+    if (mounted) {
+      setState(() => _isSharingLiveLocation = false);
+    } else {
+      _isSharingLiveLocation = false;
+    }
+    if (notifyBackend && wasSharing && mounted) {
+      final state = AppStateProvider.of(context);
+      final isHi = GBLocalizations.of(context).isHindi;
+      await state.apiClient.sendOrderMessage(
+        _order.id,
+        messageType: 'LIVE_LOCATION_STOP',
+        content: isHi ? 'लाइव लोकेशन साझा करना बंद किया गया' : 'Live location sharing stopped',
+      );
+    }
+  }
+
+  Future<void> _sendLiveLocationPulse() async {
+    if (!mounted || _isOrderClosed || !_hasAssignedRunner) {
+      await _stopLiveLocationInternal(notifyBackend: true);
+      return;
+    }
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 6),
+      );
+      if (!mounted) return;
+      final state = AppStateProvider.of(context);
+      final res = await state.apiClient.sendOrderMessage(
+        _order.id,
+        messageType: 'LIVE_LOCATION',
+        content: 'Customer live location update',
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        locationTitle: 'Live Customer Location',
+      );
+      if (!res.isSuccess && (res.statusCode == 400 || res.statusCode == 403)) {
+        await _stopLiveLocationInternal(notifyBackend: false);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleLiveLocationSharing() async {
+    final loc = GBLocalizations.of(context);
+    final isHi = loc.isHindi;
+
+    if (_isSharingLiveLocation) {
+      await _stopLiveLocationInternal(notifyBackend: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(isHi ? 'लाइव लोकेशन बंद कर दी गई' : 'Live location sharing stopped')),
+      );
+      return;
+    }
+
+    if (_isOrderClosed || !_hasAssignedRunner) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _isOrderClosed
+                ? (isHi ? 'ऑर्डर पूर्ण होने के बाद लाइव लोकेशन शेयर नहीं की जा सकती।' : 'Live location sharing ends once the order completes.')
+                : (isHi ? 'डिलीवरी पार्टनर असाइन होने के बाद ही लाइव लोकेशन शेयर कर सकते हैं।' : 'Live location sharing becomes active once a delivery partner is assigned.'),
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isStartingLiveLocation = true);
+    try {
+      LocationPermission perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        setState(() => _isStartingLiveLocation = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isHi ? 'लाइव लोकेशन के लिए लोकेशन अनुमति आवश्यक है।' : 'Location permission is required to share live location.'),
+            backgroundColor: GBColors.warning,
+          ),
+        );
+        return;
+      }
+
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(loc.tr('share_live_location'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          content: Text(
+            isHi
+                ? 'क्या आप इस सक्रिय ऑर्डर के असाइन किए गए डिलीवरी पार्टनर (${_order.runnerName ?? "रनर"}) के साथ अपनी लाइव लोकेशन साझा करना चाहते हैं? डिलीवरी पूरी होते ही यह अपने आप बंद हो जाएगी।'
+                : 'Share your live location strictly with the assigned runner (${_order.runnerName ?? "Partner"}) for this active order? It stops automatically on delivery or when you tap Stop.',
+            style: const TextStyle(fontSize: 13),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(isHi ? 'रद्द करें' : 'Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(loc.tr('share_live_location')),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true || !mounted) {
+        if (mounted) setState(() => _isStartingLiveLocation = false);
+        return;
+      }
+
+      setState(() {
+        _isStartingLiveLocation = false;
+        _isSharingLiveLocation = true;
+      });
+      await _sendLiveLocationPulse();
+      _liveLocationTimer?.cancel();
+      _liveLocationTimer = Timer.periodic(const Duration(seconds: 15), (_) => _sendLiveLocationPulse());
+      _liveExpiryTimer?.cancel();
+      _liveExpiryTimer = Timer(const Duration(minutes: 30), () {
+        _stopLiveLocationInternal(notifyBackend: true);
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(loc.tr('live_location_active')),
+          backgroundColor: GBColors.success,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isStartingLiveLocation = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isHi ? 'GPS लोकेशन प्राप्त करने में असमर्थ।' : 'Unable to obtain GPS location.'),
+            backgroundColor: GBColors.error,
+          ),
+        );
+      }
+    }
   }
 
   String _getMonthName(int month, bool isHi) {
@@ -358,107 +436,33 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     return '$hr:${dt.minute.toString().padLeft(2, '0')} $ampm';
   }
 
-  void _shareDeliveryLocation() {
-    final loc = GBLocalizations.of(context);
-    final isHi = loc.isHindi;
-    final mapLink = 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(_order.deliveryAddress)}';
-
-    Clipboard.setData(ClipboardData(text: mapLink));
-
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.share_location, color: GBColors.primary, size: 26),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    isHi ? 'डिलीवरी लोकेशन शेयर करें' : 'Share Delivery Location',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              isHi
-                  ? 'डिलीवरी पार्टनर को सटीक ग्रामीण पते पर पहुँचने हेतु यह Google Maps लिंक शेयर करें:'
-                  : 'Share this Google Maps directions link with your delivery partner for exact rural doorstep delivery:',
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: GBColors.primary.withAlpha(20),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: GBColors.primary.withAlpha(60)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.link, color: GBColors.primary, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      mapLink,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GBColors.primary),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Icon(Icons.check_circle, color: GBColors.success, size: 18),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.white),
-                    icon: const Icon(Icons.message, size: 18),
-                    label: Text(isHi ? 'व्हाट्सएप शेयर' : 'Share WhatsApp'),
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(isHi ? 'लोकेशन लिंक क्लिपबोर्ड पर कॉपी हो गया!' : 'Location link copied to clipboard!')),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.copy, size: 18),
-                    label: Text(isHi ? 'लिंक कॉपी करें' : 'Copy Link'),
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(isHi ? 'Google Maps लिंक कॉपी हो गया!' : 'Google Maps link copied!')),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
 
   void _showCommercialReceiptModal() {
     final loc = GBLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pm = _order.paymentMethod.trim().toUpperCase();
+    final ps = _order.paymentStatus.trim().toUpperCase();
+
+    if (pm != 'COD' && ps != 'PAID' && ps != 'REFUNDED' && ps != 'PARTIALLY_REFUNDED') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            loc.isHindi
+                ? 'ऑनलाइन भुगतान पूर्ण होने के बाद ही रसीद उपलब्ध होती है।'
+                : 'A paid receipt is available only once online payment is confirmed.',
+          ),
+          backgroundColor: GBColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final isPaidReceipt = ps == 'PAID' || ps == 'REFUNDED' || ps == 'PARTIALLY_REFUNDED';
+    final receiptBadgeText = isPaidReceipt
+        ? (loc.isHindi ? 'आधिकारिक भुगतान रसीद' : 'OFFICIAL PAID RECEIPT')
+        : (loc.isHindi
+            ? 'कैश ऑन डिलीवरी सारांश — भुगतान शेष'
+            : 'CASH ON DELIVERY — PAYMENT PENDING UPON DELIVERY');
 
     showModalBottomSheet(
       context: context,
@@ -562,12 +566,17 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: Colors.green.withAlpha(25),
+                                  color: (isPaidReceipt ? Colors.green : Colors.orange).withAlpha(25),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
-                                child: const Text(
-                                  'OFFICIAL ITEMISED RECEIPT',
-                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF2E7D32)),
+                                child: Text(
+                                  receiptBadgeText,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    color: isPaidReceipt ? const Color(0xFF2E7D32) : Colors.orange.shade900,
+                                  ),
                                 ),
                               ),
                             ],
@@ -708,8 +717,23 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('Payment Method: ${_order.paymentMethod}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                              Text('Status: ${_order.paymentStatus}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _order.paymentStatus == 'PAID' ? GBColors.success : GBColors.warning)),
+                              Text(
+                                'Payment: ${_order.paymentMethod == "COD" ? "Cash on Delivery (COD)" : _order.paymentMethod}',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  isPaidReceipt
+                                      ? loc.tr('payment_status_paid')
+                                      : loc.tr('payment_status_cod_pending'),
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: isPaidReceipt ? GBColors.success : GBColors.warning,
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -725,68 +749,162 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     );
   }
 
-  void _buyAgain() {
+  Future<void> _buyAgain() async {
+    if (_isBuyingAgain) return;
     final loc = GBLocalizations.of(context);
     final state = AppStateProvider.of(context);
-    state.clearCart();
-    for (final item in _order.items) {
-      final product = GBProduct(
-        id: item.productId,
-        storeId: _order.storeId,
-        nameEn: item.nameEn,
-        nameHi: item.nameHi,
-        category: 'Grocery',
-        unit: item.unit,
-        price: item.unitPrice,
-        mrp: item.unitPrice * 1.15,
-        imageUrl: item.imageUrl ?? '',
+    if (_order.items.isEmpty) return;
+
+    setState(() => _isBuyingAgain = true);
+    final res = await state.apiClient.getStoreProducts(_order.storeId);
+    if (!mounted) return;
+    setState(() => _isBuyingAgain = false);
+
+    if (!res.isSuccess || res.data == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            loc.isHindi
+                ? 'वर्तमान स्टोर स्टॉक जांचने में त्रुटि। कृपया पुनः प्रयास करें।'
+                : 'Unable to verify current store availability. Please try again.',
+          ),
+          backgroundColor: GBColors.warning,
+        ),
       );
-      for (int q = 0; q < item.quantity; q++) {
-        state.addToCart(product, _order.storeName);
-      }
+      return;
     }
+
+    final liveCatalog = <String, GBProduct>{};
+    for (final p in res.data!) {
+      liveCatalog[p.id] = p;
+    }
+
+    final eligibleToAdd = <Map<String, dynamic>>[];
+    int skippedCount = 0;
+    for (final item in _order.items) {
+      final liveProd = liveCatalog[item.productId];
+      if (liveProd == null || !liveProd.inStock || liveProd.stockQuantity <= 0) {
+        skippedCount++;
+        continue;
+      }
+      final desiredQty = item.quantity.clamp(1, liveProd.stockQuantity);
+      eligibleToAdd.add({'product': liveProd, 'qty': desiredQty});
+    }
+
+    if (eligibleToAdd.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            loc.isHindi
+                ? 'इस ऑर्डर का कोई भी सामान अभी स्टोर में उपलब्ध नहीं है।'
+                : 'None of the items from this order are currently in stock at this store.',
+          ),
+          backgroundColor: GBColors.warning,
+        ),
+      );
+      return;
+    }
+
+    state.clearCart();
+    int addedItems = 0;
+    for (final entry in eligibleToAdd) {
+      final prod = entry['product'] as GBProduct;
+      final qty = entry['qty'] as int;
+      for (int q = 0; q < qty; q++) {
+        state.addToCart(prod, _order.storeName);
+      }
+      addedItems++;
+    }
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          loc.isHindi ? 'सभी सामग्री कार्ट में जोड़ दी गई है!' : 'All items added to your cart!',
+          skippedCount > 0
+              ? (loc.isHindi
+                  ? '$addedItems उपलब्ध सामग्री कार्ट में जोड़ी गई ($skippedCount स्टॉक में नहीं)'
+                  : 'Added $addedItems available items to cart ($skippedCount unavailable). Check cart before checkout.')
+              : (loc.isHindi
+                  ? 'उपलब्ध सामग्री वर्तमान मूल्य पर कार्ट में जोड़ दी गई है।'
+                  : 'Added $addedItems available items at current store prices to your cart.'),
         ),
         backgroundColor: GBColors.success,
       ),
     );
   }
 
+  DateTime? _timelineTimestampForStage(String stageStatus) {
+    final normalizedTarget = stageStatus.toUpperCase();
+    for (final entry in _order.timeline) {
+      final s = entry.status.trim().toUpperCase();
+      if (normalizedTarget == 'PLACED' && (s == 'PLACED' || s == 'PENDING')) {
+        return entry.timestamp;
+      }
+      if (normalizedTarget == 'PACKED' && (s == 'PACKED' || s == 'READY_FOR_PICKUP')) {
+        return entry.timestamp;
+      }
+      if (normalizedTarget == 'RUNNER_ASSIGNED' && (s == 'RUNNER_ASSIGNED' || s == 'ASSIGNED')) {
+        return entry.timestamp;
+      }
+      if (s == normalizedTarget) {
+        return entry.timestamp;
+      }
+    }
+    if (normalizedTarget == 'PLACED') return _order.placedAt;
+    return null;
+  }
+
+  int _resolvedStageIndex(String status) {
+    switch (status.trim().toUpperCase()) {
+      case 'PLACED':
+      case 'PENDING':
+      case 'CONFIRMED':
+        return 0;
+      case 'ACCEPTED':
+      case 'PREPARING':
+        return 1;
+      case 'PACKED':
+      case 'READY_FOR_PICKUP':
+        return 2;
+      case 'RUNNER_ASSIGNED':
+      case 'ASSIGNED':
+        return 3;
+      case 'PICKED_UP':
+        return 4;
+      case 'OUT_FOR_DELIVERY':
+        return 5;
+      case 'DELIVERED':
+        return 6;
+      default:
+        return 0;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = GBLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final normStatus = _order.status.trim().toUpperCase();
+    final isExceptionalStatus =
+        normStatus == 'CANCELLED' || normStatus == 'REJECTED' || normStatus == 'RETURNED';
 
     final stages = [
-      {'status': 'PLACED', 'label': loc.tr('order_status_placed')},
-      if (_order.status == 'CONFIRMED' || _order.paymentMethod != 'COD')
-        {
-          'status': 'CONFIRMED',
-          'label': loc.isHindi ? 'भुगतान की पुष्टि हुई' : 'Payment Confirmed',
-        },
-      {'status': 'ACCEPTED', 'label': loc.tr('order_status_accepted')},
-      {'status': 'PACKED', 'label': loc.tr('order_status_packed')},
-      {'status': 'RUNNER_ASSIGNED', 'label': loc.tr('order_status_assigned')},
-      {'status': 'PICKED_UP', 'label': loc.tr('order_status_picked')},
-      {'status': 'OUT_FOR_DELIVERY', 'label': loc.tr('order_status_out')},
-      {'status': 'DELIVERED', 'label': loc.tr('order_status_delivered')},
+      {'status': 'PLACED', 'label': loc.tr('stage_order_placed'), 'icon': Icons.shopping_bag_outlined},
+      {'status': 'ACCEPTED', 'label': loc.tr('stage_store_accepted'), 'icon': Icons.storefront_outlined},
+      {'status': 'PACKED', 'label': loc.tr('stage_package_ready'), 'icon': Icons.inventory_2_outlined},
+      {'status': 'RUNNER_ASSIGNED', 'label': loc.tr('stage_runner_assigned'), 'icon': Icons.person_pin_circle_outlined},
+      {'status': 'PICKED_UP', 'label': loc.tr('stage_picked_up'), 'icon': Icons.local_shipping_outlined},
+      {'status': 'OUT_FOR_DELIVERY', 'label': loc.tr('stage_out_for_delivery'), 'icon': Icons.delivery_dining},
+      {'status': 'DELIVERED', 'label': loc.tr('stage_delivered'), 'icon': Icons.check_circle_outline},
     ];
 
-    int currentStageIndex = 0;
-    for (int i = 0; i < stages.length; i++) {
-      if (stages[i]['status'] == _order.status) {
-        currentStageIndex = i;
-        break;
-      }
-    }
-    if (_order.status == 'DELIVERED') currentStageIndex = stages.length - 1;
+    final currentStageIndex = _resolvedStageIndex(_order.status);
 
     final isOutForDelivery = _order.status == 'OUT_FOR_DELIVERY' ||
         _order.status == 'RUNNER_ASSIGNED' ||
         _order.status == 'PICKED_UP';
+    final canShowDeliveryPin = !_isOrderClosed &&
+        (_order.paymentMethod.trim().toUpperCase() == 'COD' ||
+            _order.paymentStatus.trim().toUpperCase() == 'PAID');
 
     return Scaffold(
       appBar: AppBar(
@@ -857,9 +975,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
 
             const SizedBox(height: 16),
 
-            // 4-Digit Delivery Verification PIN Card
-            if (_order.status != 'DELIVERED' && _order.status != 'CANCELLED')
+            // Section 1: 4-Digit Delivery Verification PIN Card
+            if (canShowDeliveryPin)
               Container(
+                key: const Key('section_delivery_verification_pin'),
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: GBColors.primary.withAlpha(20),
@@ -869,8 +988,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                 child: Column(
                   children: [
                     Text(
-                      loc.tr('delivery_otp_code'),
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: GBColors.primary),
+                      loc.tr('delivery_verification_pin'),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: GBColors.primary),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -886,92 +1005,207 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     Text(
                       loc.tr('show_otp_to_runner'),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 12, color: Colors.black87),
+                      style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.black87),
                     ),
                   ],
                 ),
               ),
 
-            const SizedBox(height: 16),
+            if (canShowDeliveryPin) const SizedBox(height: 16),
 
-            // Real Customer - Runner Chat & Location Sharing Card
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.cardDark : Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark ? GBColors.borderDark : GBColors.borderLight,
+            // Section 2: Contact Runner with two divided tabs ([Chat] | [Call])
+            if (!_isOrderClosed)
+              Container(
+                key: const Key('section_contact_runner'),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: isDark ? GBColors.cardDark : Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isDark ? GBColors.borderDark : GBColors.borderLight,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.support_agent_outlined, color: GBColors.primary, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            loc.tr('contact_runner'),
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _hasAssignedRunner
+                          ? (_order.runnerName?.isNotEmpty == true
+                              ? _order.runnerName!
+                              : (loc.isHindi ? 'डिलीवरी पार्टनर असाइन किया गया' : 'Assigned Delivery Partner'))
+                          : (loc.isHindi
+                              ? 'डिलीवरी पार्टनर असाइन होने के बाद कॉल उपलब्ध होगा'
+                              : 'Direct Call unlocks once a runner is assigned'),
+                      style: TextStyle(fontSize: 12, color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: GBColors.primary.withValues(alpha: 0.35)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              key: const Key('tab_contact_runner_chat'),
+                              onTap: _openChatWithPartner,
+                              borderRadius: const BorderRadius.horizontal(left: Radius.circular(9)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.chat_bubble_outline, size: 17, color: GBColors.primary),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      loc.tr('chat'),
+                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: GBColors.primary),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Container(width: 1, height: 38, color: GBColors.primary.withValues(alpha: 0.25)),
+                          Expanded(
+                            child: InkWell(
+                              key: const Key('tab_contact_runner_call'),
+                              onTap: _hasAssignedRunner ? _callRunner : null,
+                              borderRadius: const BorderRadius.horizontal(right: Radius.circular(9)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.phone_in_talk,
+                                      size: 17,
+                                      color: _hasAssignedRunner ? GBColors.primary : Colors.grey,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      loc.tr('call'),
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13.5,
+                                        color: _hasAssignedRunner ? GBColors.primary : Colors.grey,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.chat_bubble_outline, color: GBColors.primary, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          loc.isHindi ? 'डिलीवरी साथी से संपर्क एवं लाइव लोकेशन' : 'Contact Runner & Share Live Location',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.share_location, size: 20, color: GBColors.primary),
-                        tooltip: loc.isHindi ? 'लोकेशन लिंक साझा करें' : 'Share Map Link',
-                        onPressed: _shareDeliveryLocation,
-                      ),
-                    ],
+
+            if (!_isOrderClosed) ...[
+              const SizedBox(height: 16),
+              // Section 3: Share Live Location (Standalone section underneath Contact Runner)
+              Container(
+                key: const Key('section_share_live_location'),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: _isSharingLiveLocation
+                      ? GBColors.success.withValues(alpha: 0.08)
+                      : (isDark ? GBColors.cardDark : Colors.white),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _isSharingLiveLocation
+                        ? GBColors.success
+                        : (isDark ? GBColors.borderDark : GBColors.borderLight),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    loc.isHindi
-                        ? 'सटीक घर/टोला पर डिलीवरी के लिए साथी को संदेश या वास्तविक जीपीएस पिन भेजें।'
-                        : 'Chat with runner or share your exact live GPS pin for doorstep rural delivery.',
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: GBColors.primary,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 11),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          icon: const Icon(Icons.chat, size: 17),
-                          label: Text(
-                            loc.isHindi ? 'साथी से चैट / जीपीएस पिन' : 'Chat & Share GPS Pin',
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                          ),
-                          onPressed: _openChatWithPartner,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.share_location,
+                          size: 20,
+                          color: _isSharingLiveLocation ? GBColors.success : GBColors.primary,
                         ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _isSharingLiveLocation ? loc.tr('live_location_active') : loc.tr('share_live_location'),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                              color: _isSharingLiveLocation ? GBColors.success : null,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _isSharingLiveLocation
+                          ? (loc.isHindi
+                              ? 'केवल इस सक्रिय ऑर्डर के डिलीवरी पार्टनर के साथ साझा किया जा रहा है। डिलीवरी पूर्ण होने पर यह स्वतः बंद हो जाएगा।'
+                              : 'Shared strictly with the assigned runner for this order. Automatically ends on delivery.')
+                          : (_hasAssignedRunner
+                              ? (loc.isHindi
+                                  ? 'सटीक ग्रामीण डिलीवरी के लिए असाइन किए गए डिलीवरी पार्टनर को लाइव लोकेशन साझा करें।'
+                                  : 'Share your live location only with your assigned runner for accurate doorstep delivery.')
+                              : (loc.isHindi
+                                  ? 'डिलीवरी पार्टनर असाइन होने के बाद लाइव लोकेशन शेयर विकल्प सक्रिय होगा।'
+                                  : 'Becomes available once a delivery partner is assigned to this order.')),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
                       ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: GBColors.primary,
-                          side: const BorderSide(color: GBColors.primary),
-                          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        key: const Key('btn_share_live_location_toggle'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _isSharingLiveLocation ? GBColors.error : GBColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
-                        icon: const Icon(Icons.phone_in_talk, size: 17),
+                        onPressed: _isStartingLiveLocation
+                            ? null
+                            : (_isSharingLiveLocation || _hasAssignedRunner ? _toggleLiveLocationSharing : null),
+                        icon: _isStartingLiveLocation
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : Icon(_isSharingLiveLocation ? Icons.stop_circle_outlined : Icons.share_location, size: 18),
                         label: Text(
-                          loc.isHindi ? 'कॉल' : 'Call',
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                          _isSharingLiveLocation ? loc.tr('stop_live_location') : loc.tr('share_live_location'),
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                         ),
-                        onPressed: _callRunner,
                       ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
-            ),
+            ],
 
             if (isOutForDelivery) ...[
               const SizedBox(height: 16),
@@ -981,14 +1215,14 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [
-                      GBColors.primary.withOpacity(0.08),
-                      GBColors.primary.withOpacity(0.03),
+                      GBColors.primary.withValues(alpha: 0.08),
+                      GBColors.primary.withValues(alpha: 0.03),
                     ],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: GBColors.primary.withOpacity(0.3)),
+                  border: Border.all(color: GBColors.primary.withValues(alpha: 0.3)),
                 ),
                 child: Row(
                   children: [
@@ -1016,9 +1250,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                           Text(
                             _order.runnerPhone != null && _order.runnerPhone!.trim().isNotEmpty
                                 ? (loc.isHindi
-                                    ? 'मोबाइल: ${_order.runnerPhone} • ⭐ 4.9 सत्यापित साथी'
-                                    : 'Phone: ${_order.runnerPhone} • ⭐ 4.9 Verified Partner')
-                                : (loc.isHindi ? 'सत्यापित गाँव मित्र डिलीवरी साथी • ⭐ 4.9' : 'Verified Gaon Mitra Partner • ⭐ 4.9'),
+                                    ? 'मोबाइल: ${_order.runnerPhone} • सत्यापित साथी'
+                                    : 'Phone: ${_order.runnerPhone} • Verified Partner')
+                                : (loc.isHindi ? 'सत्यापित गाँव मित्र डिलीवरी साथी' : 'Verified Gaon Mitra Partner'),
                             style: const TextStyle(fontSize: 12, color: Colors.grey),
                           ),
                           const SizedBox(height: 4),
@@ -1029,10 +1263,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         ],
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.phone_in_talk, color: GBColors.primary, size: 24),
-                      onPressed: _callRunner,
-                    ),
                   ],
                 ),
               ),
@@ -1040,8 +1270,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
 
             const SizedBox(height: 16),
 
-            // Vertical Timeline of Order Lifecycle
+            // Live Order Timeline — Exact 7 Standard Operational Stages Only (No Payment Confirmed stage)
             Container(
+              key: const Key('section_live_order_timeline'),
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: isDark ? GBColors.cardDark : Colors.white,
@@ -1053,16 +1284,56 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Timeline',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  Text(
+                    loc.tr('live_order_timeline'),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
+                  if (isExceptionalStatus) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: GBColors.error.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: GBColors.error.withValues(alpha: 0.35)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline, color: GBColors.error, size: 22),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  normStatus == 'CANCELLED'
+                                      ? (loc.isHindi ? 'ऑर्डर रद्द किया गया' : 'Order Cancelled')
+                                      : (normStatus == 'REJECTED'
+                                          ? (loc.isHindi ? 'ऑर्डर अस्वीकार किया गया' : 'Order Rejected')
+                                          : (loc.isHindi ? 'ऑर्डर वापस किया गया' : 'Order Returned')),
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: GBColors.error),
+                                ),
+                                if ((_order.cancellationReason ?? '').trim().isNotEmpty)
+                                  Text(
+                                    _order.cancellationReason!,
+                                    style: const TextStyle(fontSize: 12, color: GBColors.error),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   ...List.generate(stages.length, (index) {
                     final stage = stages[index];
-                    final isCompleted = index <= currentStageIndex;
-                    final isCurrent = index == currentStageIndex;
+                    final stageStatus = stage['status'] as String;
                     final label = stage['label'] as String;
+                    final icon = stage['icon'] as IconData;
+                    final ts = _timelineTimestampForStage(stageStatus);
+                    final isCompleted = !isExceptionalStatus && (index <= currentStageIndex || ts != null);
+                    final isCurrent = !isExceptionalStatus && index == currentStageIndex;
 
                     return Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1070,37 +1341,62 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         Column(
                           children: [
                             Container(
-                              width: 22,
-                              height: 22,
+                              width: 28,
+                              height: 28,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: isCompleted ? GBColors.primary : Colors.grey.withAlpha(60),
+                                color: isCompleted
+                                    ? GBColors.primary
+                                    : (isDark ? Colors.white10 : Colors.grey.shade200),
+                                border: isCurrent
+                                    ? Border.all(color: GBColors.primary.withValues(alpha: 0.45), width: 3)
+                                    : null,
                               ),
-                              child: isCompleted
-                                  ? const Icon(Icons.check, size: 14, color: Colors.white)
-                                  : null,
+                              child: Icon(
+                                isCompleted ? Icons.check : icon,
+                                size: 15,
+                                color: isCompleted ? Colors.white : Colors.grey,
+                              ),
                             ),
                             if (index < stages.length - 1)
                               Container(
                                 width: 2,
                                 height: 32,
-                                color: index < currentStageIndex ? GBColors.primary : Colors.grey.withAlpha(60),
+                                color: !isExceptionalStatus && index < currentStageIndex
+                                    ? GBColors.primary
+                                    : Colors.grey.withAlpha(60),
                               ),
                           ],
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              label,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w500,
-                                color: isCompleted
-                                    ? (isDark ? Colors.white : Colors.black87)
-                                    : Colors.grey,
-                              ),
+                            padding: const EdgeInsets.only(top: 4, bottom: 8),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: isCurrent ? FontWeight.w800 : (isCompleted ? FontWeight.w600 : FontWeight.w500),
+                                      color: isCompleted
+                                          ? (isDark ? Colors.white : Colors.black87)
+                                          : Colors.grey,
+                                    ),
+                                  ),
+                                ),
+                                if (ts != null)
+                                  Text(
+                                    _formatTime(ts.toLocal()),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isCompleted ? GBColors.primary : Colors.grey,
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
@@ -1126,44 +1422,37 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          loc.isHindi ? 'ऑर्डर सामग्री एवं बिल विवरण' : 'Order Items & Bill Details',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: _order.paymentStatus == 'PAID'
-                              ? GBColors.success.withAlpha(25)
+                  Text(
+                    loc.isHindi ? 'ऑर्डर सामग्री एवं बिल विवरण' : 'Order Items & Bill Details',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: _order.paymentStatus == 'PAID'
+                          ? GBColors.success.withAlpha(25)
+                          : (_order.paymentStatus == 'FAILED'
+                              ? GBColors.error.withAlpha(25)
+                              : GBColors.warning.withAlpha(25)),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      _order.paymentStatus == 'PAID'
+                          ? loc.tr('payment_status_paid')
+                          : (_order.paymentMethod == 'COD'
+                              ? loc.tr('payment_status_cod_pending')
                               : (_order.paymentStatus == 'FAILED'
-                                  ? GBColors.error.withAlpha(25)
-                                  : GBColors.warning.withAlpha(25)),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          _order.paymentStatus == 'PAID'
-                              ? (loc.isHindi ? 'भुगतान संपन्न (PAID)' : 'PAID')
-                              : (_order.paymentStatus == 'FAILED'
-                                  ? (loc.isHindi ? 'भुगतान विफल (FAILED)' : 'PAYMENT FAILED')
-                                  : (loc.isHindi ? 'भुगतान बकाया (PENDING)' : 'PENDING')),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: _order.paymentStatus == 'PAID'
-                                ? GBColors.success
-                                : (_order.paymentStatus == 'FAILED' ? GBColors.error : GBColors.warning),
-                          ),
-                        ),
+                                  ? loc.tr('payment_incomplete')
+                                  : loc.tr('payment_verification_pending'))),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: _order.paymentStatus == 'PAID'
+                            ? GBColors.success
+                            : (_order.paymentStatus == 'FAILED' ? GBColors.error : GBColors.warning),
                       ),
-                    ],
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Text(
@@ -1437,74 +1726,57 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
 
             const SizedBox(height: 24),
 
-            // Commercial Order Action Buttons (Part 2.6)
-            Row(
+            // Bottom Actions: Strictly View Receipt and Buy Again stacked vertically full-width
+            Column(
+              key: const Key('section_order_bottom_actions'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
+                SizedBox(
+                  width: double.infinity,
                   child: ElevatedButton.icon(
+                    key: const Key('btn_order_view_receipt'),
                     onPressed: _showCommercialReceiptModal,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: GBColors.primary,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    icon: const Icon(Icons.receipt_long, size: 18),
+                    icon: const Icon(Icons.receipt_long, size: 19),
                     label: Text(
                       loc.isHindi ? 'रसीद देखें' : 'View Receipt',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
                   child: OutlinedButton.icon(
-                    onPressed: _buyAgain,
+                    key: const Key('btn_order_buy_again'),
+                    onPressed: _isBuyingAgain ? null : _buyAgain,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: GBColors.primary,
-                      side: const BorderSide(color: GBColors.primary),
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      side: const BorderSide(color: GBColors.primary, width: 1.4),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    icon: const Icon(Icons.replay, size: 18),
+                    icon: _isBuyingAgain
+                        ? const SizedBox(
+                            width: 17,
+                            height: 17,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.replay, size: 19),
                     label: Text(
                       loc.isHindi ? 'पुनः ऑर्डर करें' : 'Buy Again',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-
-            // Contextual Contact Actions (Prioritizes Runner when Out for Delivery)
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: isOutForDelivery ? _callRunner : _callStore,
-                    icon: const Icon(Icons.phone, size: 18),
-                    label: Text(
-                      isOutForDelivery ? loc.tr('call_runner') : loc.tr('call_store'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _openOrderHelpDialog,
-                    icon: const Icon(Icons.help_outline, size: 18),
-                    label: Text(
-                      loc.tr('need_help'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            const SizedBox(height: 16),
           ],
         ),
       ),

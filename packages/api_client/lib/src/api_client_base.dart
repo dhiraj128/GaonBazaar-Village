@@ -454,11 +454,16 @@ class GBApiClient {
     required String paymentMethod,
     required List<Map<String, dynamic>> items,
     String? customerNotes,
+    String? idempotencyKey,
   }) async {
     try {
+      final headers = Map<String, String>.from(_headers());
+      if (idempotencyKey != null && idempotencyKey.trim().isNotEmpty) {
+        headers['X-Idempotency-Key'] = idempotencyKey.trim();
+      }
       final response = await http.post(
         Uri.parse('$baseUrl${Endpoints.createOrder}'),
-        headers: _headers(),
+        headers: headers,
         body: jsonEncode({
           'store_id': storeId,
           'delivery_address_id': deliveryAddressId,
@@ -654,6 +659,22 @@ class GBApiClient {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> lookupPostalPincode(String pinCode) async {
+    try {
+      final cleanPin = pinCode.replaceAll(RegExp(r'[^0-9]'), '');
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.postalPincode(cleanPin)}'), headers: _headers())
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
       }
       return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
     } catch (e) {
@@ -1223,6 +1244,50 @@ class GBApiClient {
           .get(Uri.parse('$baseUrl${Endpoints.upiStatus(orderId)}'), headers: _headers())
           .timeout(const Duration(seconds: 25));
 
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> markRazorpayFailed({
+    required String orderId,
+    String? reason,
+    bool pendingVerification = false,
+    bool abandon = false,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.razorpayMarkFailed}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'order_id': orderId,
+              if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+              'pending_verification': pendingVerification,
+              'abandon': abandon,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> getPendingVerifications() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.pendingVerifications}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
         return ApiResponse(isSuccess: true, data: data, statusCode: 200);

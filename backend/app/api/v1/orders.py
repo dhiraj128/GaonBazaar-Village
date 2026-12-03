@@ -42,6 +42,37 @@ from app.core.ws import ws_manager
 
 router = APIRouter(tags=["Orders & Checkout"])
 
+CONFIRMED_ONLINE_PAYMENT_STATUSES = ("PAID", "REFUNDED", "PARTIALLY_REFUNDED")
+
+
+def _is_confirmed_order(order: Order) -> bool:
+    """COD orders confirm on placement; online orders confirm only once paid."""
+    pm = (getattr(order, "payment_method", None) or "COD").strip().upper()
+    if pm == "COD":
+        return True
+    ps = (getattr(order, "payment_status", None) or "").strip().upper()
+    return ps in CONFIRMED_ONLINE_PAYMENT_STATUSES
+
+
+def _confirmed_order_filter():
+    """SQLAlchemy filter excluding unconfirmed/unpaid online payment attempts."""
+    return (Order.payment_method == "COD") | (Order.payment_status.in_(CONFIRMED_ONLINE_PAYMENT_STATUSES))
+
+
+async def _restore_order_inventory(db: AsyncSession, order: Order) -> None:
+    """Atomically restores store inventory quantities for a cancelled/abandoned order."""
+    items = getattr(order, "items", None) or []
+    for itm in items:
+        await db.execute(
+            update(StoreProduct)
+            .where(StoreProduct.id == itm.product_id, StoreProduct.stock_quantity.is_not(None))
+            .values(
+                stock_quantity=StoreProduct.stock_quantity + itm.quantity,
+                in_stock=True,
+            )
+        )
+
+
 @router.post("/cart/sync", response_model=CartPriceBreakdown)
 async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
     # 1. Fetch store
@@ -341,19 +372,21 @@ async def create_order(
 
     await db.refresh(order)
 
-    try:
-        await ws_manager.emit_new_order({
-            "order_id": order.id,
-            "status": order.status,
-            "store_id": order.store_id,
-            "store_name": store.shop_name,
-            "total_amount": totals["total_amount"],
-            "distance_km": dist_km,
-            "items_count": len(order_items_to_create),
-            "placed_at": now.isoformat()
-        })
-    except Exception:
-        pass
+    # Notify vendor / dispatch ONLY once an order is confirmed (COD on placement; ONLINE upon verified capture)
+    if order.payment_method == "COD":
+        try:
+            await ws_manager.emit_new_order({
+                "order_id": order.id,
+                "status": order.status,
+                "store_id": order.store_id,
+                "store_name": store.shop_name,
+                "total_amount": totals["total_amount"],
+                "distance_km": dist_km,
+                "items_count": len(order_items_to_create),
+                "placed_at": now.isoformat()
+            })
+        except Exception:
+            pass
     
     return await _format_order_response(order.id, db, current_user_id=customer_id, role="customer")
 
@@ -364,7 +397,9 @@ async def list_customer_orders(
 ):
     user_id = payload.get("sub")
     res = await db.execute(
-        select(Order.id).where(Order.customer_id == user_id).order_by(Order.placed_at.desc())
+        select(Order.id)
+        .where(Order.customer_id == user_id, _confirmed_order_filter())
+        .order_by(Order.placed_at.desc())
     )
     order_ids = res.scalars().all()
     
@@ -428,6 +463,11 @@ async def get_order_delivery_otp(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Only the verified order customer can view this delivery verification code"
         )
+    if not _is_confirmed_order(order):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Delivery verification PIN is unavailable until online payment is confirmed."
+        )
     return {
         "order_id": order.id,
         "delivery_otp": order.delivery_otp,
@@ -464,6 +504,11 @@ async def track_order_delivery(
 
     if order.customer_id != user_id and role != "admin":
         raise HTTPException(status_code=403, detail="Not authorized to track this order")
+    if not _is_confirmed_order(order):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Live tracking is unavailable until online payment is confirmed."
+        )
 
     runner = order.runner
     is_live = order.status in ["ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"] and runner is not None
@@ -596,15 +641,7 @@ async def cancel_order(
         return {"message": "Order successfully cancelled within 180s window", "status": "CANCELLED"}
 
     # Restore inventory atomically once upon winning transition to CANCELLED
-    for itm in order.items:
-        await db.execute(
-            update(StoreProduct)
-            .where(StoreProduct.id == itm.product_id, StoreProduct.stock_quantity.is_not(None))
-            .values(
-                stock_quantity=StoreProduct.stock_quantity + itm.quantity,
-                in_stock=True,
-            )
-        )
+    await _restore_order_inventory(db, order)
     db.add(OrderTimeline(
         order_id=order.id,
         status="CANCELLED",
@@ -627,7 +664,9 @@ async def list_vendor_orders(
         return []
     
     orders_res = await db.execute(
-        select(Order.id).where(Order.store_id == store.id).order_by(Order.placed_at.desc())
+        select(Order.id)
+        .where(Order.store_id == store.id, _confirmed_order_filter())
+        .order_by(Order.placed_at.desc())
     )
     order_ids = orders_res.scalars().all()
     out = []
@@ -777,10 +816,12 @@ async def list_runner_jobs(
     # Available jobs (PACKED and unassigned, OR assigned to this runner)
     if runner:
         query = select(Order.id).where(
+            _confirmed_order_filter(),
             ((Order.status.in_(["PACKED", "READY_FOR_PICKUP"])) & (Order.runner_id.is_(None))) | (Order.runner_id == runner.id)
         ).order_by(Order.placed_at.desc())
     else:
         query = select(Order.id).where(
+            _confirmed_order_filter(),
             (Order.status.in_(["PACKED", "READY_FOR_PICKUP"])) & (Order.runner_id.is_(None))
         ).order_by(Order.placed_at.desc())
         
@@ -1171,7 +1212,13 @@ async def vendor_order_action(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Store is currently offline")
         if order.store_id != store.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: You cannot modify orders belonging to another vendor's store")
-        
+
+    if not _is_confirmed_order(order):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot process an unconfirmed online order before payment confirmation."
+        )
+
     act = action_data.action.upper()
     now = datetime.now(timezone.utc)
     
@@ -1253,7 +1300,13 @@ async def runner_job_action(
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-        
+
+    if not _is_confirmed_order(order):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot accept or update an unconfirmed online order before payment confirmation."
+        )
+
     act = action_data.action.upper()
     now = datetime.now(timezone.utc)
     
@@ -1538,6 +1591,11 @@ async def _authorize_order_messaging(order_id: str, payload: dict, db: AsyncSess
 
     if not (is_cust or is_owner or is_runner or is_admin):
         raise HTTPException(status_code=403, detail=denied_detail)
+    if not _is_confirmed_order(order):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order communication is unavailable until online payment is confirmed."
+        )
     return order, user_id, role or "customer", is_cust, is_runner
 
 
@@ -1547,12 +1605,21 @@ async def get_order_messages(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    await _authorize_order_messaging(order_id, payload, db, "Not authorized to access messages for this order")
+    order, user_id, role, is_cust, _is_runner = await _authorize_order_messaging(
+        order_id, payload, db, "Not authorized to access messages for this order"
+    )
+    is_assigned_runner = bool(order.runner and order.runner.user_id == user_id)
+    is_admin = (role or "").lower() in ("admin", "super_admin", "hub_manager")
 
     msg_res = await db.execute(
         select(OrderMessage).where(OrderMessage.order_id == order_id).order_by(OrderMessage.created_at.asc())
     )
-    return msg_res.scalars().all()
+    msgs = msg_res.scalars().all()
+    if order.status in ("DELIVERED", "CANCELLED"):
+        msgs = [m for m in msgs if (m.message_type or "").upper() != "LIVE_LOCATION"]
+    elif not (is_cust or is_assigned_runner or is_admin):
+        msgs = [m for m in msgs if (m.message_type or "").upper() != "LIVE_LOCATION"]
+    return msgs
 
 @router.post("/orders/{order_id}/messages", response_model=OrderMessageResponse, status_code=status.HTTP_201_CREATED)
 async def send_order_message(
@@ -1564,6 +1631,27 @@ async def send_order_message(
     _order, user_id, role, is_cust, is_runner = await _authorize_order_messaging(
         order_id, payload, db, "Not authorized to send messages for this order"
     )
+    msg_type = (req.message_type or "TEXT").strip().upper()
+    if msg_type == "LIVE_LOCATION":
+        if _order.status in ("DELIVERED", "CANCELLED"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Live location sharing ends once the order is delivered or cancelled."
+            )
+        if not _order.runner_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Live location can only be shared once a delivery partner is assigned."
+            )
+        # Strict scoping: replace any previous active live-location pin so only latest live point exists for this active order
+        await db.execute(
+            update(OrderMessage)
+            .where(
+                OrderMessage.order_id == order_id,
+                OrderMessage.message_type == "LIVE_LOCATION",
+            )
+            .values(message_type="LIVE_LOCATION_EXPIRED")
+        )
 
     u_res = await db.execute(select(User).where(User.id == user_id))
     user = u_res.scalars().first()
@@ -1835,6 +1923,22 @@ async def switch_order_to_cod(
     )
     db.add(timeline_entry)
     await db.commit()
+
+    if previous_payment_method != "COD":
+        try:
+            cust_res = await db.execute(select(User.name).where(User.id == order.customer_id))
+            cust_name = cust_res.scalars().first() or "Rural Customer"
+            await ws_manager.emit_new_order({
+                "id": order.id,
+                "store_id": order.store_id,
+                "customer_name": cust_name,
+                "total_amount": order.total_amount,
+                "payment_method": order.payment_method,
+                "status": order.status,
+                "distance_km": order.distance_km,
+            })
+        except Exception:
+            pass
 
     return {
         "success": True,

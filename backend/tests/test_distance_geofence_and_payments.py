@@ -324,18 +324,48 @@ async def test_order_persists_real_distance_and_runner_payout_and_blocks_unpaid_
         assert order["runner_payout"] == 16.0
 
         order_id = order["id"]
-        otp = order["delivery_otp"]
+
+        # Unpaid ONLINE order must be blocked before Vendor or Runner workflows start
+        blocked_vendor = await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v_headers, json={"action": "ACCEPT"})
+        assert blocked_vendor.status_code == 400
+        assert "unconfirmed" in blocked_vendor.json()["detail"].lower()
+
+        blocked_runner = await client.post(
+            f"/api/v1/runner/jobs/{order_id}/action",
+            headers=r_headers,
+            json={"action": "DELIVER", "delivery_otp": "0000", "cash_collected": False},
+        )
+        assert blocked_runner.status_code == 400
+
+        # Verify payment via valid HMAC signature -> now activates Vendor & Runner workflow
+        create_rzp = await client.post("/api/v1/payments/create-order", headers=c_headers, json={"order_id": order_id})
+        assert create_rzp.status_code == 200
+        rzp_order_id = create_rzp.json()["razorpay_order_id"]
+        rzp_payment_id = f"pay_tier2_{order_id[:8]}"
+        valid_sig = hmac.new(
+            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
+            f"{rzp_order_id}|{rzp_payment_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        verify_res = await client.post("/api/v1/payments/verify", headers=c_headers, json={
+            "order_id": order_id,
+            "razorpay_order_id": rzp_order_id,
+            "razorpay_payment_id": rzp_payment_id,
+            "razorpay_signature": valid_sig,
+        })
+        assert verify_res.status_code == 200
+
+        otp_res = await client.get(f"/api/v1/orders/{order_id}/delivery-otp", headers=c_headers)
+        assert otp_res.status_code == 200
+        otp = otp_res.json()["delivery_otp"]
+
         assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v_headers, json={"action": "ACCEPT"})).status_code == 200
         assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v_headers, json={"action": "PACK"})).status_code == 200
         assert (await client.post(f"/api/v1/runner/jobs/{order_id}/action", headers=r_headers, json={"action": "ACCEPT"})).status_code == 200
         assert (await client.post(f"/api/v1/runner/jobs/{order_id}/action", headers=r_headers, json={"action": "PICKUP"})).status_code == 200
         assert (await client.post(f"/api/v1/runner/jobs/{order_id}/action", headers=r_headers, json={"action": "OUT_FOR_DELIVERY"})).status_code == 200
-
-        # Unpaid ONLINE order cannot be completed as DELIVERED
-        blocked_deliv = await client.post(
+        assert (await client.post(
             f"/api/v1/runner/jobs/{order_id}/action",
             headers=r_headers,
             json={"action": "DELIVER", "delivery_otp": otp, "cash_collected": False},
-        )
-        assert blocked_deliv.status_code == 400
-        assert "not confirmed" in blocked_deliv.json()["detail"].lower()
+        )).status_code == 200

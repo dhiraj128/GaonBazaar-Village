@@ -12,6 +12,7 @@ from app.services.geo_service import (
     is_within_service_radius,
     search_places,
     reverse_geocode_location,
+    lookup_indian_pincode,
 )
 from app.core.config import settings
 
@@ -68,6 +69,12 @@ async def reverse_geocode_coordinates(
 ):
     """Reverse geocode map coordinates into village, tola, block, district, state, and PIN code."""
     return await reverse_geocode_location(lat, lng)
+
+
+@router.get("/postal-pincode/{pin_code}")
+async def get_postal_pincode_details(pin_code: str):
+    """Returns India Post offices, block, district, and state for a 6-digit Indian PIN code."""
+    return await lookup_indian_pincode(pin_code)
 
 
 @router.get("", response_model=List[AddressResponse])

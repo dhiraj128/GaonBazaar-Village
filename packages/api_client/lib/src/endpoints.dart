@@ -42,6 +42,7 @@ class Endpoints {
   static const String pilotLocalities = '/addresses/pilot-localities';
   static const String searchPlaces = '/addresses/search';
   static const String reverseGeocode = '/addresses/reverse-geocode';
+  static String postalPincode(String pin) => '/addresses/postal-pincode/$pin';
 
   // Cart & Orders
   static const String syncCart = '/cart/sync';
@@ -89,6 +90,8 @@ class Endpoints {
   static String deleteSavedBank(String bankId) => '/payments/saved-banks/$bankId';
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
+  static const String razorpayMarkFailed = '/payments/razorpay/mark-failed';
+  static const String pendingVerifications = '/payments/pending-verifications';
   static const String verifyUpi = '/payments/verify-upi';
   static String upiStatus(String id) => '/payments/upi-status/$id';
   static String switchToCod(String id) => '/orders/$id/switch-to-cod';

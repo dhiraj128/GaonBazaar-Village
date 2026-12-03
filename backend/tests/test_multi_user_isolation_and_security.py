@@ -589,8 +589,27 @@ async def test_payment_and_payout_idor_and_runner_chat_isolation():
         assert (await client.get(f"/api/v1/payments/upi-status/{order_id}", headers=cust_b)).status_code == 403
         assert (await client.get(f"/api/v1/payments/upi-status/{order_id}", headers=cust_a)).status_code == 200
 
-        # Unapproved runner blocked from unassigned order chat; assigned runner exclusively allowed
+        # Unpaid online order cannot trigger vendor workflow; verify payment first
         assert (await client.get(f"/api/v1/orders/{order_id}/messages", headers=unapproved_runner)).status_code == 403
+        assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v1, json={"action": "ACCEPT"})).status_code == 400
+
+        rzp_res = await client.post("/api/v1/payments/create-order", headers=cust_a, json={"order_id": order_id})
+        assert rzp_res.status_code == 200
+        rzp_order_id = rzp_res.json()["razorpay_order_id"]
+        rzp_payment_id = f"pay_iso_{order_id[:8]}"
+        rzp_sig = hmac.new(
+            settings.RESOLVED_RAZORPAY_KEY_SECRET.encode("utf-8"),
+            f"{rzp_order_id}|{rzp_payment_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        assert (await client.post("/api/v1/payments/verify", headers=cust_a, json={
+            "order_id": order_id,
+            "razorpay_order_id": rzp_order_id,
+            "razorpay_payment_id": rzp_payment_id,
+            "razorpay_signature": rzp_sig,
+        })).status_code == 200
+
+        # Once verified paid, Vendor processes order; unapproved runner still blocked; assigned runner allowed
         assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v1, json={"action": "ACCEPT"})).status_code == 200
         assert (await client.post(f"/api/v1/vendor/orders/{order_id}/action", headers=v1, json={"action": "PACK"})).status_code == 200
         assert (await client.post(f"/api/v1/runner/jobs/{order_id}/action", headers=approved_runner, json={"action": "ACCEPT"})).status_code == 200

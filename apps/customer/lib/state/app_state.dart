@@ -52,8 +52,16 @@ class CustomerAppState extends ChangeNotifier {
 
   // Orders
   List<GBOrder> myOrders = [];
+  List<Map<String, dynamic>> pendingVerificationOrders = [];
   bool isLoadingOrders = false;
   List<GBOrder> get orders => myOrders;
+
+  bool isOrderConfirmedForDisplay(GBOrder order) {
+    final pm = order.paymentMethod.trim().toUpperCase();
+    if (pm == 'COD') return true;
+    final ps = order.paymentStatus.trim().toUpperCase();
+    return ps == 'PAID' || ps == 'REFUNDED' || ps == 'PARTIALLY_REFUNDED';
+  }
 
   // Notifications (Part 1 & Part 2.2)
   List<GBNotification> notifications = [];
@@ -246,6 +254,7 @@ class CustomerAppState extends ChangeNotifier {
     currentCartStoreId = null;
     currentCartStoreName = null;
     myOrders.clear();
+    pendingVerificationOrders.clear();
     savedAddresses.clear();
     notifyListeners();
 
@@ -347,9 +356,26 @@ class CustomerAppState extends ChangeNotifier {
     final res = await apiClient.getCustomerOrders();
     isLoadingOrders = false;
     if (res.isSuccess && res.data != null) {
-      myOrders = res.data!;
+      myOrders = res.data!.where(isOrderConfirmedForDisplay).toList();
     }
     notifyListeners();
+  }
+
+  Future<void> fetchPendingPaymentVerifications() async {
+    if (authToken == null) return;
+    final res = await apiClient.getPendingVerifications();
+    if (res.isSuccess && res.data != null) {
+      final rawPending = res.data!['pending_orders'];
+      pendingVerificationOrders = rawPending is List
+          ? rawPending.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          : [];
+      final reconciledIds = res.data!['reconciled_paid_order_ids'];
+      if (reconciledIds is List && reconciledIds.isNotEmpty) {
+        await fetchOrders();
+      } else {
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> fetchAddresses() async {
@@ -757,6 +783,11 @@ class CustomerAppState extends ChangeNotifier {
   }
 
   void upsertOrder(GBOrder order) {
+    if (!isOrderConfirmedForDisplay(order)) {
+      myOrders.removeWhere((o) => o.id == order.id);
+      notifyListeners();
+      return;
+    }
     final idx = myOrders.indexWhere((o) => o.id == order.id);
     if (idx >= 0) {
       myOrders[idx] = order;

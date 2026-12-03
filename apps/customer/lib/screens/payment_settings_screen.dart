@@ -2,6 +2,7 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_models/shared_models.dart';
 import '../state/app_state.dart';
+import 'checkout_screen.dart';
 
 class PaymentSettingsScreen extends StatefulWidget {
   const PaymentSettingsScreen({super.key});
@@ -465,6 +466,87 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
     );
   }
 
+  Future<void> _openAddNewCardGuidanceDialog(bool isHi) async {
+    final state = AppStateProvider.of(context);
+    bool consentChecked = true;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              const Icon(Icons.add_card_outlined, color: GBColors.primary, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isHi ? 'नया कार्ड जोड़ें (Razorpay टोकन)' : 'Add New Card via Razorpay',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _tokenizedCardsSupported
+                    ? (isHi
+                        ? 'RBI नियम (Card-on-File Tokenization) के तहत नया डेबिट/क्रेडिट कार्ड सुरक्षित Razorpay चेकआउट पर भुगतान के साथ टोकनाइज़ किया जाता है। हम कभी आपका पूरा कार्ड नंबर या CVV संग्रहीत नहीं करते।'
+                        : 'Per RBI tokenization rules, new Debit/Credit cards are securely added and tokenized inside Razorpay Checkout with your consent. Apna GaonBazaar never collects or stores raw card numbers or CVVs.')
+                    : (isHi
+                        ? 'वर्तमान मर्चेंट खाते पर सेव्ड कार्ड वॉल्ट सीमित है। आप सीधे चेकआउट पर Razorpay कार्ड भुगतान का उपयोग कर सकते हैं।'
+                        : 'Saved card tokenization vault is currently limited on this merchant account, though direct Razorpay card entry works at checkout.'),
+                style: const TextStyle(fontSize: 12.5, height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                activeColor: GBColors.primary,
+                value: consentChecked,
+                onChanged: (v) => setDialogState(() => consentChecked = v ?? false),
+                title: Text(
+                  isHi
+                      ? 'मैं Razorpay द्वारा कार्ड टोकनाइज़ करने की सहमति देता हूँ'
+                      : 'I consent to secure RBI card tokenization via Razorpay',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(isHi ? 'बंद करें' : 'Close'),
+            ),
+            OutlinedButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await _loadPreferences();
+              },
+              child: Text(isHi ? 'कार्ड रिफ़्रेश करें' : 'Refresh Saved Cards'),
+            ),
+            if (state.cartItems.isNotEmpty)
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CheckoutScreen(initialSection: 'CARD', openAddCardImmediately: consentChecked),
+                    ),
+                  ).then((_) => _loadPreferences());
+                },
+                child: Text(isHi ? 'कार्ड चेकआउट खोलें' : 'Open Card Checkout'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _removeSavedCard(String tokenId, bool isHi) async {
     final state = AppStateProvider.of(context);
     final res = await state.apiClient.deleteSavedCard(tokenId);
@@ -638,6 +720,9 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
                   // 2. Debit & Credit Cards (Strictly tokenized metadata via Razorpay — zero raw card storage)
                   _SectionHeading(
                     title: isHi ? '2. डेबिट और क्रेडिट कार्ड' : '2. Debit & Credit Cards',
+                    actionLabel: isHi ? 'नया कार्ड जोड़ें' : 'Add New Card',
+                    actionKey: const Key('btn_saved_cards_add_new'),
+                    onAction: () => _openAddNewCardGuidanceDialog(isHi),
                   ),
                   const SizedBox(height: 8),
                   Container(
@@ -652,89 +737,91 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
                             padding: EdgeInsets.all(16),
                             child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
                           )
-                        : !_tokenizedCardsSupported
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Icon(Icons.info_outline, color: Colors.orange, size: 22),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Text(
-                                      _cardsNote ??
-                                          (isHi
-                                              ? 'व्यापारी Razorpay खाते पर सेव्ड कार्ड टोकनाइजेशन सक्रिय नहीं है। कृपया चेकआउट पर UPI या कार्ड द्वारा सुरक्षित भुगतान करें।'
-                                              : 'Saved card tokenization is currently disabled on the Razorpay merchant account. Please pay securely with UPI or Card directly at checkout.'),
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        height: 1.4,
-                                        color: Colors.orange.shade900,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              )
-                        : _savedCards.isEmpty
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Icon(Icons.credit_card_outlined, color: GBColors.textSecondaryLight, size: 22),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Text(
-                                      _cardsNote ??
-                                          (isHi
-                                              ? 'अभी कोई टोकनाइज़्ड कार्ड सहेजा नहीं गया है। चेकआउट पर कार्ड भुगतान करते समय नया कार्ड सुरक्षित रूप से टोकनाइज़ किया जा सकता है।'
-                                              : 'No saved cards yet. Choose "Add New Card" during checkout to tokenize your card securely with Razorpay.'),
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        height: 1.4,
-                                        color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : Column(
-                                children: [
-                                  for (int i = 0; i < _savedCards.length; i++) ...[
-                                    if (i > 0) const Divider(height: 16),
-                                    Row(
-                                      children: [
-                                        const Icon(Icons.credit_card, color: GBColors.primary, size: 22),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                '${_savedCards[i]['network'] ?? 'Card'} •••• ${_savedCards[i]['last4'] ?? '****'}',
-                                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-                                              ),
-                                              Text(
-                                                [
-                                                  if (_savedCards[i]['issuer'] != null) _savedCards[i]['issuer'],
-                                                  if (_savedCards[i]['expiry_month'] != null && _savedCards[i]['expiry_year'] != null)
-                                                    'Exp ${_savedCards[i]['expiry_month']}/${_savedCards[i]['expiry_year']}',
-                                                ].join(' • '),
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (!_tokenizedCardsSupported)
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(Icons.info_outline, color: Colors.orange, size: 22),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        _cardsNote ??
+                                            (isHi
+                                                ? 'व्यापारी Razorpay खाते पर सेव्ड कार्ड टोकनाइजेशन सक्रिय नहीं है। कृपया चेकआउट पर UPI या कार्ड द्वारा सुरक्षित भुगतान करें।'
+                                                : 'Saved card tokenization is currently disabled on the Razorpay merchant account. Please pay securely with UPI or Card directly at checkout.'),
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          height: 1.4,
+                                          color: Colors.orange.shade900,
+                                          fontWeight: FontWeight.w600,
                                         ),
-                                        IconButton(
-                                          tooltip: isHi ? 'हटाएं' : 'Remove',
-                                          icon: const Icon(Icons.delete_outline, color: GBColors.error, size: 20),
-                                          onPressed: () => _removeSavedCard(_savedCards[i]['token_id']?.toString() ?? '', isHi),
-                                        ),
-                                      ],
+                                      ),
                                     ),
                                   ],
+                                )
+                              else if (_savedCards.isEmpty)
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(Icons.credit_card_outlined, color: GBColors.textSecondaryLight, size: 22),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        _cardsNote ??
+                                            (isHi
+                                                ? 'अभी कोई टोकनाइज़्ड कार्ड सहेजा नहीं गया है। चेकआउट पर कार्ड भुगतान करते समय नया कार्ड सुरक्षित रूप से टोकनाइज़ किया जा सकता है।'
+                                                : 'No saved cards yet. Choose "Add New Card" above or during checkout to tokenize your card securely with Razorpay.'),
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          height: 1.4,
+                                          color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              else
+                                for (int i = 0; i < _savedCards.length; i++) ...[
+                                  if (i > 0) const Divider(height: 16),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.credit_card, color: GBColors.primary, size: 22),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${_savedCards[i]['network'] ?? 'Card'} •••• ${_savedCards[i]['last4'] ?? '****'}',
+                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                                            ),
+                                            Text(
+                                              [
+                                                if (_savedCards[i]['issuer'] != null) _savedCards[i]['issuer'],
+                                                if (_savedCards[i]['expiry_month'] != null && _savedCards[i]['expiry_year'] != null)
+                                                  'Exp ${_savedCards[i]['expiry_month']}/${_savedCards[i]['expiry_year']}',
+                                              ].join(' • '),
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: isHi ? 'हटाएं' : 'Remove',
+                                        icon: const Icon(Icons.delete_outline, color: GBColors.error, size: 20),
+                                        onPressed: () => _removeSavedCard(_savedCards[i]['token_id']?.toString() ?? '', isHi),
+                                      ),
+                                    ],
+                                  ),
                                 ],
-                              ),
+                            ],
+                          ),
                   ),
 
                   const SizedBox(height: 22),
@@ -910,18 +997,32 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
 class _SectionHeading extends StatelessWidget {
   final String title;
   final String? actionLabel;
+  final Key? actionKey;
   final VoidCallback? onAction;
 
-  const _SectionHeading({required this.title, this.actionLabel, this.onAction});
+  const _SectionHeading({required this.title, this.actionLabel, this.actionKey, this.onAction});
 
   @override
   Widget build(BuildContext context) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
+        ),
         if (actionLabel != null)
           TextButton(
+            key: actionKey,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             onPressed: onAction,
             child: Text(actionLabel!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
           ),

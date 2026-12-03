@@ -18,9 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from app.db.session import get_db
-from app.models.base import Order, OrderTimeline, Refund, Store, Address, User, Runner, PayoutAccount
+from app.models.base import Order, OrderTimeline, Refund, Store, StoreProduct, Address, User, Runner, PayoutAccount
 from app.core.security import get_current_user_payload
 from app.core.config import settings
+from app.core.ws import ws_manager
 from app.services.geo_service import calculate_haversine_distance
 from app.services.pricing_service import (
     calculate_delivery_fee,
@@ -29,7 +30,7 @@ from app.services.pricing_service import (
     is_distance_deliverable,
     apply_vendor_online_deduction,
 )
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 router = APIRouter(prefix="/payments", tags=["Payments & Checkout"])
 
@@ -136,9 +137,28 @@ async def _mark_order_paid_atomic(
     ))
     await db.commit()
     refreshed = (
-        await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order.id))
+        await db.execute(
+            select(Order)
+            .options(selectinload(Order.items), selectinload(Order.store))
+            .where(Order.id == order.id)
+        )
     ).scalars().first()
-    return True, (refreshed or order)
+    final_ord = refreshed or order
+    try:
+        placed_iso = final_ord.placed_at.isoformat() if final_ord.placed_at else now.isoformat()
+        await ws_manager.emit_new_order({
+            "order_id": final_ord.id,
+            "status": final_ord.status,
+            "store_id": final_ord.store_id,
+            "store_name": final_ord.store.shop_name if final_ord.store else "Store",
+            "total_amount": final_ord.total_amount,
+            "distance_km": final_ord.distance_km,
+            "items_count": len(final_ord.items or []),
+            "placed_at": placed_iso,
+        })
+    except Exception:
+        pass
+    return True, final_ord
 
 
 def get_razorpay_client():
@@ -914,7 +934,7 @@ async def get_upi_status(
     role = (payload.get("role") or "").lower()
     res = await db.execute(
         select(Order)
-        .options(selectinload(Order.store), selectinload(Order.runner))
+        .options(selectinload(Order.items), selectinload(Order.store), selectinload(Order.runner))
         .where((Order.id == order_id) | (Order.order_id == order_id))
     )
     order = res.scalars().first()
@@ -931,6 +951,8 @@ async def get_upi_status(
             detail="Not authorized to view payment status for this order"
         )
 
+    await _reconcile_order_with_razorpay(db, order)
+
     return UpiStatusResponse(
         order_id=order.id,
         payment_status=order.payment_status or "PENDING",
@@ -939,6 +961,189 @@ async def get_upi_status(
         transaction_id=order.transaction_id,
         message=f"Order payment status is {order.payment_status}"
     )
+
+
+async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Order:
+    """Safely reconciles an unpaid online order with Razorpay Orders Payments API."""
+    if (
+        (order.payment_method or "COD").upper() == "COD"
+        or (order.payment_status or "").upper() in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED")
+        or not order.payment_order_id
+        or not is_razorpay_configured()
+        or not razorpay
+    ):
+        return order
+
+    try:
+        client = get_razorpay_client()
+        rzp_res = client.order.payments(order.payment_order_id) or {}
+        items_list = rzp_res.get("items") if isinstance(rzp_res, dict) else []
+        expected_paise = int(round((order.total_amount or 0.0) * 100))
+        now = datetime.now(timezone.utc)
+
+        for p_ent in (items_list or []):
+            if (
+                p_ent.get("status") == "captured"
+                and int(p_ent.get("amount") or 0) == expected_paise
+                and (p_ent.get("currency") or "INR") == "INR"
+            ):
+                _upd, final_ord = await _mark_order_paid_atomic(
+                    db,
+                    order,
+                    razorpay_payment_id=p_ent.get("id"),
+                    razorpay_order_id=order.payment_order_id,
+                    timeline_title="ऑनलाइन भुगतान पुष्ट (Reconciled via Razorpay)",
+                    timeline_description=f"Captured Razorpay Payment ID: {p_ent.get('id')}",
+                    now=now,
+                    fee_paise=p_ent.get("fee"),
+                    tax_paise=p_ent.get("tax"),
+                )
+                return final_ord
+
+        if any(p_ent.get("status") == "authorized" for p_ent in (items_list or [])):
+            if order.payment_status != "PENDING_VERIFICATION":
+                order.payment_status = "PENDING_VERIFICATION"
+                await db.commit()
+        elif items_list and all(p_ent.get("status") == "failed" for p_ent in items_list):
+            if order.payment_status != "FAILED":
+                order.payment_status = "FAILED"
+                await db.commit()
+    except Exception as exc:
+        logger.warning(f"Razorpay status reconciliation skipped cleanly for order {order.id}: {exc}")
+    return order
+
+
+class RazorpayMarkFailedRequest(BaseModel):
+    order_id: str
+    reason: Optional[str] = None
+    pending_verification: bool = False
+    abandon: bool = False
+
+
+@router.post("/razorpay/mark-failed")
+async def mark_razorpay_payment_failed(
+    req: RazorpayMarkFailedRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Records an incomplete/cancelled/failed online payment attempt without confirming the order.
+    First checks Razorpay Orders API so any completed capture is never marked failed.
+    """
+    user_id = payload.get("sub")
+    role = (payload.get("role") or "").lower()
+    res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items), selectinload(Order.store))
+        .where((Order.id == req.order_id) | (Order.order_id == req.order_id))
+    )
+    order = res.scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.customer_id != user_id and role not in ("admin", "super_admin", "hub_manager"):
+        raise HTTPException(status_code=403, detail="Not authorized to update this order")
+
+    order = await _reconcile_order_with_razorpay(db, order)
+    if (order.payment_status or "").upper() == "PAID":
+        return {
+            "order_id": order.id,
+            "payment_status": "PAID",
+            "status": order.status,
+            "already_paid": True,
+            "transaction_id": order.transaction_id,
+        }
+    if (order.payment_method or "COD").upper() == "COD":
+        return {
+            "order_id": order.id,
+            "payment_status": order.payment_status,
+            "status": order.status,
+            "already_paid": False,
+        }
+
+    now = datetime.now(timezone.utc)
+    next_payment_status = "PENDING_VERIFICATION" if req.pending_verification else "FAILED"
+    order.payment_status = next_payment_status
+    reason_text = (req.reason or "").strip() or (
+        "Bank confirmation pending verification" if req.pending_verification else "Online payment cancelled or failed"
+    )
+    db.add(OrderTimeline(
+        order_id=order.id,
+        status=order.status,
+        title="भुगतान लंबित (Verification Pending)" if req.pending_verification else "भुगतान विफल (Payment Incomplete)",
+        description=reason_text[:240],
+        timestamp=now,
+    ))
+
+    final_order_id = order.id
+    final_status = order.status
+    if req.abandon and order.status not in ("CANCELLED", "DELIVERED"):
+        res_cancel = await db.execute(
+            update(Order)
+            .where(Order.id == order.id, Order.payment_status != "PAID", Order.status != "CANCELLED")
+            .values(status="CANCELLED", payment_status=next_payment_status)
+        )
+        if res_cancel.rowcount > 0:
+            for itm in (order.items or []):
+                await db.execute(
+                    update(StoreProduct)
+                    .where(StoreProduct.id == itm.product_id, StoreProduct.stock_quantity.is_not(None))
+                    .values(stock_quantity=StoreProduct.stock_quantity + itm.quantity, in_stock=True)
+                )
+            final_status = "CANCELLED"
+
+    await db.commit()
+    return {
+        "order_id": final_order_id,
+        "payment_status": next_payment_status,
+        "status": final_status,
+        "already_paid": False,
+    }
+
+
+@router.get("/pending-verifications")
+async def get_pending_payment_verifications(
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Reconciles recent unpaid/pending ONLINE payment intents for the logged-in customer.
+    Prevents silent payment loss across timeouts/app restarts without exposing unconfirmed orders in My Orders.
+    """
+    user_id = payload.get("sub")
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items), selectinload(Order.store))
+        .where(
+            Order.customer_id == user_id,
+            Order.payment_method == "ONLINE",
+            Order.status != "CANCELLED",
+            Order.payment_status.in_(["PENDING", "PENDING_VERIFICATION"]),
+            Order.placed_at >= cutoff,
+        )
+        .order_by(Order.placed_at.desc())
+        .limit(5)
+    )
+    candidates = res.scalars().all()
+    pending_out: List[Dict[str, Any]] = []
+    reconciled_paid_ids: List[str] = []
+    for ord_obj in candidates:
+        reconciled = await _reconcile_order_with_razorpay(db, ord_obj)
+        if (reconciled.payment_status or "").upper() == "PAID":
+            reconciled_paid_ids.append(reconciled.id)
+        elif (reconciled.payment_status or "").upper() == "PENDING_VERIFICATION" or reconciled.payment_order_id:
+            if (reconciled.payment_status or "").upper() != "FAILED":
+                pending_out.append({
+                    "order_id": reconciled.id,
+                    "store_name": reconciled.store.shop_name if reconciled.store else "Store",
+                    "amount": reconciled.total_amount,
+                    "payment_status": reconciled.payment_status,
+                    "placed_at": reconciled.placed_at.isoformat() if reconciled.placed_at else None,
+                })
+    return {
+        "pending_orders": pending_out,
+        "reconciled_paid_order_ids": reconciled_paid_ids,
+    }
 
 @router.post("/razorpay/webhook")
 async def razorpay_webhook(

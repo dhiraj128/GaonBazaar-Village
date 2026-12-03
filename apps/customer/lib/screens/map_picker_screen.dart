@@ -40,6 +40,55 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   bool _isSearching = false;
   bool _isReverseGeocoding = false;
   bool _isSaving = false;
+  bool _lookingUpPin = false;
+
+  // Map Tile Layer & Diagnostics State
+  String _tileLayerMode = 'street'; // 'street' | 'satellite' | 'osm'
+  int _tileErrorCount = 0;
+  bool _tileErrorDismissed = false;
+  int _mapTileVersion = 0;
+  List<Map<String, dynamic>> _postalOffices = [];
+
+  static final RegExp _highwayPattern = RegExp(
+    r'(?:^|\b)(?:NH|SH|MDR|AH|NE)[-\s]*\d+[A-Z]?(?:\b|$)|\b(?:national\s+highway|state\s+highway|expressway)\b',
+    caseSensitive: false,
+  );
+
+  String _sanitizeClientLandmark(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || _highwayPattern.hasMatch(trimmed)) return '';
+    return trimmed;
+  }
+
+  List<String> _dedupeParts(List<String> parts) {
+    final out = <String>[];
+    for (final p in parts) {
+      final t = p.trim();
+      if (t.isEmpty) continue;
+      if (!out.any((existing) => existing.toLowerCase() == t.toLowerCase())) {
+        out.add(t);
+      }
+    }
+    return out;
+  }
+
+  String _readableLocationSummary(GBLocalizations loc) {
+    final parts = _dedupeParts([
+      _tolaController.text.isNotEmpty ? _tolaController.text : _tola,
+      _villageController.text.isNotEmpty ? _villageController.text : _selectedVillage,
+      _blockController.text.isNotEmpty ? _blockController.text : _block,
+      _districtController.text.isNotEmpty ? _districtController.text : _district,
+      _stateController.text.isNotEmpty ? _stateController.text : _state,
+    ]);
+    final pin = (_pinController.text.isNotEmpty ? _pinController.text : _pinCode).trim();
+    if (parts.isNotEmpty) {
+      return pin.isNotEmpty ? '${parts.join(', ')} - $pin' : parts.join(', ');
+    }
+    if (_selectedPlaceLabel.trim().isNotEmpty) {
+      return _selectedPlaceLabel.trim();
+    }
+    return loc.isHindi ? 'मानचित्र पर चयनित स्थान' : 'Selected Map Delivery Location';
+  }
 
   // Selected Pin Coordinates & Live Store Serviceability
   double _currentLat = 26.2230;
@@ -260,8 +309,12 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         final st = (d['state'] ?? '').toString().trim();
         final pin = (d['pin_code'] ?? '').toString().trim();
         final stName = (d['street'] ?? '').toString().trim();
-        final lm = (d['landmark'] ?? '').toString().trim();
+        final lm = _sanitizeClientLandmark((d['landmark'] ?? '').toString());
         final formatted = (d['formatted_address'] ?? d['display_name'] ?? '').toString().trim();
+        final rawOffices = d['postal_post_offices'];
+        final offices = rawOffices is List
+            ? rawOffices.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            : <Map<String, dynamic>>[];
 
         setState(() {
           if (village.isNotEmpty && !_userEditedFields.contains('village')) _selectedVillage = village;
@@ -273,7 +326,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           if (district.isNotEmpty && !_userEditedFields.contains('district')) _district = district;
           if (st.isNotEmpty && !_userEditedFields.contains('state')) _state = st;
           if (pin.isNotEmpty && !_userEditedFields.contains('pin_code')) _pinCode = pin;
-          if (lm.isNotEmpty && !_userEditedFields.contains('landmark')) _landmark = lm;
+          if (!_userEditedFields.contains('landmark')) _landmark = lm;
+          if (offices.isNotEmpty) _postalOffices = offices;
           if (formatted.isNotEmpty) {
             _selectedPlaceLabel = formatted;
           }
@@ -285,6 +339,50 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (mounted && seq == _reverseSeq) {
         setState(() => _isReverseGeocoding = false);
       }
+    }
+  }
+
+  Future<void> _lookupPostalPin(String rawPin) async {
+    final pin = rawPin.replaceAll(RegExp(r'[^0-9]'), '');
+    if (pin.length != 6 || _lookingUpPin) return;
+    setState(() => _lookingUpPin = true);
+    try {
+      final state = AppStateProvider.of(context);
+      final res = await state.apiClient.lookupPostalPincode(pin);
+      if (!mounted) return;
+      if (res.isSuccess && res.data != null) {
+        final rawOffices = res.data!['post_offices'];
+        final offices = rawOffices is List
+            ? rawOffices.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            : <Map<String, dynamic>>[];
+        setState(() {
+          _postalOffices = offices;
+          if (offices.isNotEmpty) {
+            final first = offices.first;
+            if (!_userEditedFields.contains('post_office') && (first['name'] ?? '').toString().isNotEmpty) {
+              _postOffice = first['name'].toString();
+              _postOfficeController.text = _postOffice;
+            }
+            if (!_userEditedFields.contains('block') &&
+                (first['block'] ?? '').toString().isNotEmpty &&
+                first['block'].toString() != 'NA') {
+              _block = first['block'].toString();
+              _blockController.text = _block;
+            }
+            if (!_userEditedFields.contains('district') && (first['district'] ?? '').toString().isNotEmpty) {
+              _district = first['district'].toString();
+              _districtController.text = _district;
+            }
+            if (!_userEditedFields.contains('state') && (first['state'] ?? '').toString().isNotEmpty) {
+              _state = first['state'].toString();
+              _stateController.text = _state;
+            }
+          }
+        });
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _lookingUpPin = false);
     }
   }
 
@@ -360,7 +458,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (st.isNotEmpty) _state = st;
       _pinCode = (item['pin_code'] ?? '').toString();
       _street = (item['street'] ?? '').toString();
-      _landmark = (item['landmark'] ?? '').toString();
+      _landmark = _sanitizeClientLandmark((item['landmark'] ?? '').toString());
       _gpsAccuracyMeters = null;
       _syncFormControllersFromState(force: true);
     });
@@ -835,15 +933,15 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         _hasValidGoogleMapsKey &&
         (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
-    final localityPrimary = [
-      if (_tola.isNotEmpty) _tola,
-      if (_selectedVillage.isNotEmpty) _selectedVillage,
-    ].join(', ');
-    final districtStateLine = [
-      if (_block.isNotEmpty) _block,
-      if (_district.isNotEmpty) _district,
-      if (_state.isNotEmpty) _state,
-    ].join(', ');
+    final localityPrimary = _dedupeParts([
+      _tola,
+      _selectedVillage,
+    ]).join(', ');
+    final districtStateLine = _dedupeParts([
+      _block,
+      _district,
+      _state,
+    ]).join(', ');
     final districtPinLine = _pinCode.isNotEmpty
         ? (districtStateLine.isNotEmpty ? '$districtStateLine - $_pinCode' : 'PIN: $_pinCode')
         : districtStateLine;
@@ -1310,20 +1408,45 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
   Widget _buildInteractiveOsmMap(bool isDark) {
     final center = osm.LatLng(_currentLat, _currentLng);
+    final urlTemplate = _tileLayerMode == 'satellite'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : (_tileLayerMode == 'osm'
+            ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+            : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}');
+    final fallbackTemplate = _tileLayerMode == 'osm'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
+        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    final attributionText = _tileLayerMode == 'osm' ? '© OpenStreetMap contributors' : '© Esri, OpenStreetMap';
+
     return Stack(
       children: [
         FlutterMap(
+          key: ValueKey('gb_map_${_tileLayerMode}_$_mapTileVersion'),
           mapController: _osmMapController,
           options: MapOptions(
             initialCenter: center,
-            initialZoom: 15.0,
+            initialZoom: 15.5,
             onTap: (_, latLng) => _movePinToCoordinates(latLng.latitude, latLng.longitude),
           ),
           children: [
             TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              urlTemplate: urlTemplate,
+              fallbackUrl: fallbackTemplate,
               userAgentPackageName: 'com.gaonbazaar.customer',
-              errorTileCallback: (_, __, ___) {},
+              tileProvider: NetworkTileProvider(
+                headers: {
+                  'User-Agent': 'ApnaGaonBazaar/1.0 (+https://www.apnagaonbazaar.in)',
+                },
+              ),
+              errorTileCallback: (_, __, ___) {
+                if (mounted && _tileErrorCount < 6) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) {
+                      setState(() => _tileErrorCount++);
+                    }
+                  });
+                }
+              },
             ),
             MarkerLayer(
               markers: [
@@ -1342,6 +1465,67 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
           ],
         ),
+        // Map layer switcher (Street / Satellite / OSM) so rural areas never stay blank
+        Positioned(
+          right: 12,
+          bottom: 18,
+          child: Material(
+            elevation: 2,
+            borderRadius: BorderRadius.circular(10),
+            color: isDark ? GBColors.cardDark.withValues(alpha: 0.95) : Colors.white.withValues(alpha: 0.95),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildLayerChip('street', 'Street'),
+                _buildLayerChip('satellite', 'Satellite'),
+                _buildLayerChip('osm', 'OSM'),
+              ],
+            ),
+          ),
+        ),
+        if (_tileErrorCount >= 4 && !_tileErrorDismissed)
+          Positioned(
+            left: 12,
+            right: 12,
+            top: 56,
+            child: Material(
+              elevation: 3,
+              borderRadius: BorderRadius.circular(10),
+              color: Colors.amber.shade50,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.wifi_off_rounded, size: 18, color: Colors.amber.shade900),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Map tiles are slow to load. Retry or switch layer.',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.amber.shade900),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _tileErrorCount = 0;
+                          _tileErrorDismissed = false;
+                          _tileLayerMode = _tileLayerMode == 'street' ? 'osm' : 'street';
+                          _mapTileVersion++;
+                        });
+                      },
+                      child: const Text('Retry', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 16),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () => setState(() => _tileErrorDismissed = true),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         // Zoom controls
         Positioned(
           left: 14,
@@ -1379,9 +1563,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   color: Colors.white.withValues(alpha: 0.85),
                   borderRadius: BorderRadius.circular(4),
                 ),
-                child: const Text(
-                  '© OpenStreetMap contributors',
-                  style: TextStyle(fontSize: 9, color: Colors.black87),
+                child: Text(
+                  attributionText,
+                  style: const TextStyle(fontSize: 9, color: Colors.black87),
                 ),
               ),
             ],
@@ -1391,64 +1575,102 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     );
   }
 
-  // STEP 1: Manual Rural Address Form (House, Tola, Village, Panchayat, PO, Block, District, State, PIN)
+  Widget _buildLayerChip(String mode, String label) {
+    final selected = _tileLayerMode == mode;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => setState(() {
+        _tileLayerMode = mode;
+        _tileErrorCount = 0;
+        _tileErrorDismissed = false;
+        _mapTileVersion++;
+      }),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? GBColors.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : GBColors.primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // STEP 1: Strict Single-Column Vertical Manual Address Form (16 items in exact sequence)
   Widget _buildStep1AddressDetails(GBLocalizations loc, bool isDark) {
+    final locationSummary = _readableLocationSummary(loc);
+
     return Form(
       key: _formKey,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Selected Pin Summary Card
+          // 1. Selected Delivery Location summary (Readable summary, NO prominent raw lat/lng coordinates)
           Container(
-            padding: const EdgeInsets.all(12),
+            key: const Key('card_step1_selected_location'),
+            padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: GBColors.primary.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: GBColors.primary.withValues(alpha: 0.3)),
             ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.pin_drop, color: GBColors.primary, size: 22),
+                const Icon(Icons.location_on, color: GBColors.primary, size: 22),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _villageController.text.trim().isNotEmpty
-                            ? _villageController.text.trim()
-                            : (_selectedVillage.isNotEmpty ? _selectedVillage : 'Selected Coordinates'),
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        loc.tr('selected_delivery_location'),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: GBColors.primary),
                       ),
+                      const SizedBox(height: 3),
                       Text(
-                        '${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)}',
-                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        locationSummary,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                       ),
                     ],
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => setState(() => _step = 0),
-                  child: Text(
-                    loc.isHindi ? 'पिन बदलें' : 'Change Pin',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
-
-          Text(
-            loc.isHindi ? 'प्राप्तकर्ता का विवरण' : 'Recipient Details',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-          ),
           const SizedBox(height: 10),
 
+          // 2. Change Location button
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('btn_step1_change_location'),
+              onPressed: () => setState(() => _step = 0),
+              icon: const Icon(Icons.edit_location_alt_outlined, size: 18),
+              label: Text(
+                loc.tr('change_location'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 3. Full Name
           TextFormField(
             controller: _nameController,
             decoration: InputDecoration(
-              labelText: loc.tr('contact_name'),
+              labelText: loc.tr('full_name_label'),
               prefixIcon: const Icon(Icons.person_outline),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
@@ -1456,11 +1678,12 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ),
           const SizedBox(height: 12),
 
+          // 4. Mobile Number
           TextFormField(
             controller: _phoneController,
             keyboardType: TextInputType.phone,
             decoration: InputDecoration(
-              labelText: loc.tr('contact_phone'),
+              labelText: loc.tr('mobile_number_label'),
               prefixIcon: const Icon(Icons.phone_outlined),
               prefixText: '+91 ',
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1471,42 +1694,39 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               return null;
             },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
 
-          Text(
-            loc.isHindi ? 'गांव, टोला व घर का पूरा पता' : 'Village, Tola & Local Directions',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-          ),
-          const SizedBox(height: 10),
-
+          // 5. House / Flat / Building
           TextFormField(
             controller: _houseController,
             decoration: InputDecoration(
-              labelText: loc.isHindi ? 'मकान / फ्लैट / बिल्डिंग नं.' : 'House No. / Flat / Floor / Building',
-              hintText: loc.isHindi ? 'जैसे: घर सं. 14, पीपल पेड़ के सामने' : 'e.g. House 14, opposite Peepal tree',
+              labelText: loc.tr('house_flat_building_label'),
+              hintText: loc.isHindi ? 'जैसे: घर सं. 14' : 'e.g. House 14',
               prefixIcon: const Icon(Icons.home_outlined),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
           ),
           const SizedBox(height: 12),
 
+          // 6. Road / Street
           TextFormField(
             controller: _streetController,
             onChanged: (_) => _userEditedFields.add('street'),
             decoration: InputDecoration(
-              labelText: loc.isHindi ? 'सड़क / गली का नाम (Road / Street)' : 'Road / Street',
-              hintText: loc.isHindi ? 'जैसे: मेन मार्केट रोड, शिव मंदिर गली' : 'e.g. Main Market Road, Temple Lane',
+              labelText: loc.tr('road_street_label'),
+              hintText: loc.isHindi ? 'जैसे: मेन मार्केट रोड' : 'e.g. Main Market Road',
               prefixIcon: const Icon(Icons.add_road_outlined),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
           ),
           const SizedBox(height: 12),
 
+          // 7. Tola / Ward / Mohalla
           TextFormField(
             controller: _tolaController,
             onChanged: (_) => _userEditedFields.add('tola'),
             decoration: InputDecoration(
-              labelText: loc.isHindi ? 'टोला / वार्ड / मोहल्ला' : 'Tola / Ward / Mohalla',
+              labelText: loc.tr('tola_ward_mohalla_label'),
               hintText: loc.isHindi ? 'जैसे: पूरब टोला, वार्ड 4' : 'e.g. Purab Tola, Ward 4',
               prefixIcon: const Icon(Icons.holiday_village_outlined),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1514,120 +1734,145 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ),
           const SizedBox(height: 12),
 
+          // 8. Village / Locality
           TextFormField(
             controller: _villageController,
             onChanged: (_) => _userEditedFields.add('village'),
             decoration: InputDecoration(
-              labelText: loc.tr('village_name'),
+              labelText: loc.tr('village_locality_label'),
               prefixIcon: const Icon(Icons.location_city_outlined),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            validator: (val) => (val == null || val.trim().isEmpty) ? 'Village / Town name is required' : null,
+            validator: (val) => (val == null || val.trim().isEmpty) ? 'Village / Locality is required' : null,
           ),
           const SizedBox(height: 12),
 
+          // 9. Nearby Landmark
           TextFormField(
             controller: _landmarkController,
             onChanged: (_) => _userEditedFields.add('landmark'),
             decoration: InputDecoration(
-              labelText: loc.tr('landmark'),
+              labelText: loc.tr('nearby_landmark_label'),
               prefixIcon: const Icon(Icons.place_outlined),
-              hintText: 'e.g. Near Middle School / Shiv Mandir',
+              hintText: loc.isHindi ? 'जैसे: शिव मंदिर के पास' : 'e.g. Near Middle School / Shiv Mandir',
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
           ),
           const SizedBox(height: 12),
 
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _panchayatController,
-                  onChanged: (_) => _userEditedFields.add('panchayat'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'ग्राम पंचायत' : 'Gram Panchayat',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextFormField(
-                  controller: _postOfficeController,
-                  onChanged: (_) => _userEditedFields.add('post_office'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'डाकघर' : 'Post Office',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-            ],
+          // 10. Gram Panchayat (Full-width single row)
+          TextFormField(
+            controller: _panchayatController,
+            onChanged: (_) => _userEditedFields.add('panchayat'),
+            decoration: InputDecoration(
+              labelText: loc.tr('gram_panchayat_label'),
+              prefixIcon: const Icon(Icons.account_balance_outlined),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
           ),
           const SizedBox(height: 12),
 
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _blockController,
-                  onChanged: (_) => _userEditedFields.add('block'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('block'),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextFormField(
-                  controller: _districtController,
-                  onChanged: (_) => _userEditedFields.add('district'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('district'),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-            ],
+          // 11. Post Office (Full-width single row + official India Post quick choices when available)
+          TextFormField(
+            controller: _postOfficeController,
+            onChanged: (_) => _userEditedFields.add('post_office'),
+            decoration: InputDecoration(
+              labelText: loc.tr('post_office_label'),
+              prefixIcon: const Icon(Icons.local_post_office_outlined),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+          if (_postalOffices.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: _postalOffices.take(4).map((po) {
+                final poName = (po['name'] ?? '').toString();
+                if (poName.isEmpty) return const SizedBox.shrink();
+                return ChoiceChip(
+                  label: Text(poName, style: const TextStyle(fontSize: 11)),
+                  selected: _postOfficeController.text.trim().toLowerCase() == poName.toLowerCase(),
+                  onSelected: (_) => setState(() {
+                    _userEditedFields.add('post_office');
+                    _postOffice = poName;
+                    _postOfficeController.text = poName;
+                  }),
+                );
+              }).toList(),
+            ),
+          ],
+          const SizedBox(height: 12),
+
+          // 12. Block (Full-width single row)
+          TextFormField(
+            controller: _blockController,
+            onChanged: (_) => _userEditedFields.add('block'),
+            decoration: InputDecoration(
+              labelText: loc.tr('block_label'),
+              prefixIcon: const Icon(Icons.map_outlined),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
           ),
           const SizedBox(height: 12),
 
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _stateController,
-                  onChanged: (_) => _userEditedFields.add('state'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'राज्य' : 'State',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextFormField(
-                  controller: _pinController,
-                  keyboardType: TextInputType.number,
-                  maxLength: 6,
-                  onChanged: (_) => _userEditedFields.add('pin_code'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('pincode'),
-                    counterText: '',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  validator: (val) {
-                    final v = (val ?? '').trim();
-                    if (v.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(v)) {
-                      return '6-digit PIN';
-                    }
-                    return null;
-                  },
-                ),
-              ),
-            ],
+          // 13. District (Full-width single row)
+          TextFormField(
+            controller: _districtController,
+            onChanged: (_) => _userEditedFields.add('district'),
+            decoration: InputDecoration(
+              labelText: loc.tr('district_label'),
+              prefixIcon: const Icon(Icons.location_searching),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+
+          // 14. State (Full-width single row)
+          TextFormField(
+            controller: _stateController,
+            onChanged: (_) => _userEditedFields.add('state'),
+            decoration: InputDecoration(
+              labelText: loc.tr('state_label'),
+              prefixIcon: const Icon(Icons.flag_outlined),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 15. PIN Code (Full-width single row; triggers India Post lookup on 6 digits)
+          TextFormField(
+            controller: _pinController,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            onChanged: (val) {
+              _userEditedFields.add('pin_code');
+              final digits = val.replaceAll(RegExp(r'[^0-9]'), '');
+              if (digits.length == 6) {
+                _lookupPostalPin(digits);
+              }
+            },
+            decoration: InputDecoration(
+              labelText: loc.tr('pin_code_label'),
+              prefixIcon: const Icon(Icons.pin_outlined),
+              suffixIcon: _lookingUpPin
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                    )
+                  : null,
+              counterText: '',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            validator: (val) {
+              final v = (val ?? '').trim();
+              if (v.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(v)) {
+                return 'Enter a valid 6-digit PIN code';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 14),
 
           Text(
             loc.tr('address_label'),
@@ -1644,12 +1889,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               );
             }).toList(),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 20),
 
+          // 16. Save Address button
           SizedBox(
             width: double.infinity,
             height: 50,
             child: ElevatedButton(
+              key: const Key('btn_save_address'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: GBColors.primary,
                 foregroundColor: Colors.white,
@@ -1663,7 +1910,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
                     )
                   : Text(
-                      loc.tr('confirm_save_address'),
+                      loc.tr('save_address_label'),
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                     ),
             ),

@@ -409,6 +409,7 @@ async def get_critical_exception_alerts(
     orders_res = await db.execute(
         select(Order).options(selectinload(Order.store), selectinload(Order.runner))
         .where(
+            (Order.payment_method == "COD") | (Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))),
             Order.status.notin_(["DELIVERED", "CANCELLED"]),
             Order.placed_at >= twelve_hours_ago
         )
@@ -1754,7 +1755,10 @@ async def get_demand_heatmaps(
     """
     res_orders = await db.execute(
         select(Order).options(selectinload(Order.store), selectinload(Order.delivery_address))
-        .where(Order.status.in_(["PLACED", "ACCEPTED", "PACKED", "RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"]))
+        .where(
+            (Order.payment_method == "COD") | (Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))),
+            Order.status.in_(["PLACED", "ACCEPTED", "PACKED", "RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"]),
+        )
     )
     active_orders = res_orders.scalars().all()
 

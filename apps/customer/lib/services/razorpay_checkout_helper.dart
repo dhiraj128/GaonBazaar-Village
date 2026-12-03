@@ -331,9 +331,15 @@ class RazorpayCheckoutHelper {
     String? preferredMethod,
     String? targetUpiPackageName,
     String? savedCardTokenId,
+    bool saveCard = false,
     bool forceStandardFallback = false,
   }) async {
     dispose();
+
+    final digitsOnlyPhone = customerPhone.replaceAll(RegExp(r'[^0-9]'), '');
+    final cleanPhone = digitsOnlyPhone.length >= 10
+        ? digitsOnlyPhone.substring(digitsOnlyPhone.length - 10)
+        : '9999999999';
 
     // 1. Create verified Razorpay order on FastAPI backend (authoritative amount calculation & geofence validation)
     final rzpOrderRes = await apiClient.createRazorpayOrder(order.id);
@@ -392,6 +398,8 @@ class RazorpayCheckoutHelper {
 
       try {
         customUi.initilizeSDK(keyId);
+        // Yield briefly so platform channel SDK initialization finishes before direct intent submit
+        await Future<void>.delayed(const Duration(milliseconds: 60));
         final resolvedEmail = (customerEmail != null && customerEmail.contains('@'))
             ? customerEmail.trim()
             : 'customer@apnagaonbazaar.in';
@@ -402,7 +410,7 @@ class RazorpayCheckoutHelper {
           'currency': currency,
           'name': 'Apna GaonBazaar',
           'description': description,
-          'contact': customerPhone.trim().isNotEmpty ? customerPhone.trim() : '9999999999',
+          'contact': cleanPhone,
           'email': resolvedEmail,
           'method': 'upi',
           '_[flow]': 'intent',
@@ -442,7 +450,7 @@ class RazorpayCheckoutHelper {
       'timeout': 300,
       'retry': {'enabled': true, 'max_count': 2},
       'prefill': {
-        if (customerPhone.isNotEmpty) 'contact': customerPhone,
+        'contact': cleanPhone,
         if (customerName.isNotEmpty) 'name': customerName,
         'method': prefillMethod,
       },
@@ -452,7 +460,7 @@ class RazorpayCheckoutHelper {
     if (prefillMethod == 'card') {
       if (savedCardTokenId != null && savedCardTokenId.isNotEmpty) {
         options['token'] = savedCardTokenId;
-      } else if (rzpCustomerId.isNotEmpty) {
+      } else if (saveCard && rzpCustomerId.isNotEmpty) {
         options['save'] = 1;
       }
       options['config'] = {
@@ -554,6 +562,27 @@ class RazorpayCheckoutHelper {
                 lowerMsg.contains('invalid options') ||
                 rawCode == rzp_custom.Razorpay.INVALID_OPTIONS));
 
+    if (apiClient != null && orderId != null) {
+      final failRes = await apiClient.markRazorpayFailed(
+        orderId: orderId,
+        reason: msg,
+        pendingVerification: false,
+      );
+      if (failRes.isSuccess && failRes.data?['already_paid'] == true) {
+        final freshOrder = await apiClient.getOrderDetails(orderId);
+        dispose();
+        completer.complete(
+          RazorpayFlowOutcome(
+            paid: true,
+            paymentId: failRes.data?['transaction_id'] as String?,
+            updatedOrder: freshOrder.isSuccess ? freshOrder.data : null,
+            message: 'Payment confirmed.',
+          ),
+        );
+        return;
+      }
+    }
+
     dispose();
     completer.complete(
       RazorpayFlowOutcome(
@@ -624,6 +653,12 @@ class RazorpayCheckoutHelper {
       return;
     }
 
+    await apiClient.markRazorpayFailed(
+      orderId: orderId,
+      reason: verifyRes.errorMessage ?? 'Pending bank/Razorpay confirmation',
+      pendingVerification: true,
+    );
+
     dispose();
     completer.complete(
       RazorpayFlowOutcome(
@@ -661,6 +696,14 @@ class RazorpayCheckoutHelper {
     final errMsg = isCancelled
         ? 'Payment cancelled. You can retry payment or switch to Cash on Delivery (COD).'
         : (response.message?.isNotEmpty == true ? response.message! : 'Payment failed. Please retry or choose Cash on Delivery.');
+
+    if (apiClient != null && orderId != null) {
+      await apiClient.markRazorpayFailed(
+        orderId: orderId,
+        reason: errMsg,
+        pendingVerification: false,
+      );
+    }
 
     dispose();
     completer.complete(

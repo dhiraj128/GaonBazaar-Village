@@ -13,6 +13,8 @@ class OrderChatScreen extends StatefulWidget {
   final String currentRole; // 'customer' or 'runner'
   final String partnerName;
   final String? partnerPhone;
+  final bool allowLocationSharing;
+  final bool isOrderActive;
 
   const OrderChatScreen({
     super.key,
@@ -21,6 +23,8 @@ class OrderChatScreen extends StatefulWidget {
     required this.currentRole,
     required this.partnerName,
     this.partnerPhone,
+    this.allowLocationSharing = true,
+    this.isOrderActive = true,
   });
 
   @override
@@ -36,6 +40,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
   bool _isSharingLiveLocation = false;
   Timer? _pollTimer;
   Timer? _liveLocationTimer;
+  Timer? _liveSessionExpiryTimer;
 
   @override
   void initState() {
@@ -49,6 +54,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
   void dispose() {
     _pollTimer?.cancel();
     _liveLocationTimer?.cancel();
+    _liveSessionExpiryTimer?.cancel();
     _msgController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -111,152 +117,108 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
     }
   }
 
-  Future<void> _attachGpsPin() async {
+  Future<void> _toggleLiveLocation() async {
     final loc = GBLocalizations.of(context);
     final isHi = loc.isHindi;
+
+    if (_isSharingLiveLocation) {
+      _liveLocationTimer?.cancel();
+      _liveSessionExpiryTimer?.cancel();
+      setState(() => _isSharingLiveLocation = false);
+      await widget.apiClient.sendOrderMessage(
+        widget.orderId,
+        messageType: 'LIVE_LOCATION_STOP',
+        content: isHi ? 'लाइव लोकेशन साझा करना बंद किया गया' : 'Live location sharing stopped',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(isHi ? 'लाइव लोकेशन बंद कर दी गई' : 'Live location sharing stopped')),
+      );
+      return;
+    }
+
+    if (!widget.isOrderActive || !widget.allowLocationSharing) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            !widget.isOrderActive
+                ? (isHi ? 'डिलीवरी पूर्ण होने के बाद लाइव लोकेशन शेयर नहीं की जा सकती।' : 'Live location sharing is unavailable for completed orders.')
+                : (isHi ? 'डिलीवरी पार्टनर असाइन होने के बाद ही लाइव लोकेशन शेयर कर सकते हैं।' : 'Live location sharing is available once a runner is assigned.'),
+          ),
+        ),
+      );
+      return;
+    }
 
     try {
       LocationPermission perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
       }
-      if (perm == LocationPermission.deniedForever || perm == LocationPermission.denied) {
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(isHi ? 'स्थान की अनुमति आवश्यक है' : 'Location permission required to share GPS pin'),
+            content: Text(isHi ? 'लाइव लोकेशन शेयर करने के लिए लोकेशन अनुमति आवश्यक है।' : 'Location permission is required to share live location.'),
             backgroundColor: GBColors.warning,
           ),
         );
         return;
       }
 
-      final pos = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 8),
-      );
-
       if (!mounted) return;
-
-      // Show preview confirmation bottom sheet
-      final confirmed = await showModalBottomSheet<bool>(
+      final confirmed = await showDialog<bool>(
         context: context,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-        builder: (ctx) => Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.pin_drop, color: GBColors.primary, size: 28),
-                  const SizedBox(width: 10),
-                  Text(
-                    isHi ? 'वर्तमान जीपीएस पिन साझा करें' : 'Share GPS Location Pin',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.grey.shade300),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${pos.latitude.toStringAsFixed(5)}, ${pos.longitude.toStringAsFixed(5)}',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      isHi ? 'यह पिन डिलीवरी साथी को वास्तविक स्थान तक पहुंचने में मदद करेगा।' : 'This precise GPS pin guides the partner directly to your exact spot.',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.of(ctx).pop(false),
-                      child: Text(isHi ? 'रद्द करें' : 'Cancel'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
-                      onPressed: () => Navigator.of(ctx).pop(true),
-                      child: Text(isHi ? 'भेजें' : 'Send Pin'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(loc.tr('share_live_location'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          content: Text(
+            isHi
+                ? 'क्या आप इस ऑर्डर के असाइन किए गए डिलीवरी पार्टनर के साथ अपनी लाइव लोकेशन साझा करना चाहते हैं? डिलीवरी पूर्ण होने पर यह अपने आप बंद हो जाएगी।'
+                : 'Share your live location only with the assigned runner for this active order? Sharing stops automatically when delivery completes.',
+            style: const TextStyle(fontSize: 13),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(isHi ? 'रद्द करें' : 'Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(loc.tr('share_live_location')),
+            ),
+          ],
         ),
       );
 
-      if (confirmed == true && mounted) {
-        setState(() => _isSending = true);
-        final res = await widget.apiClient.sendOrderMessage(
-          widget.orderId,
-          messageType: 'LOCATION_PIN',
-          content: isHi ? 'ग्राहक का वर्तमान जीपीएस पिन' : 'Customer live GPS pin',
-          latitude: pos.latitude,
-          longitude: pos.longitude,
-          locationTitle: 'Accurate Delivery GPS Pin',
-        );
-        setState(() => _isSending = false);
-        if (res.isSuccess && res.data != null) {
-          setState(() => _messages.add(res.data!));
-          _scrollToBottom();
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(isHi ? 'स्थान प्राप्त करने में असमर्थ। कृपया जीपीएस जांचें।' : 'Unable to acquire location. Please check GPS settings.'), backgroundColor: GBColors.error),
-        );
-      }
-    }
-  }
-
-  void _toggleLiveLocation() {
-    final loc = GBLocalizations.of(context);
-    final isHi = loc.isHindi;
-
-    if (_isSharingLiveLocation) {
-      // Stop live location
-      _liveLocationTimer?.cancel();
-      setState(() => _isSharingLiveLocation = false);
-      widget.apiClient.sendOrderMessage(
-        widget.orderId,
-        messageType: 'LIVE_LOCATION_STOP',
-        content: isHi ? 'लाइव लोकेशन साझा करना समाप्त किया' : 'Live location sharing stopped',
-      );
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(isHi ? 'लाइव लोकेशन बंद कर दी गई' : 'Live location sharing stopped')),
-      );
-    } else {
-      // Start live location
+      if (confirmed != true || !mounted) return;
       setState(() => _isSharingLiveLocation = true);
-      _sendLiveLocationUpdate();
+      await _sendLiveLocationUpdate();
+      _liveLocationTimer?.cancel();
       _liveLocationTimer = Timer.periodic(const Duration(seconds: 15), (_) => _sendLiveLocationUpdate());
+      _liveSessionExpiryTimer?.cancel();
+      _liveSessionExpiryTimer = Timer(const Duration(minutes: 30), () {
+        if (mounted && _isSharingLiveLocation) {
+          _toggleLiveLocation();
+        }
+      });
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isHi ? 'लाइव लोकेशन सक्रिय (15 सेकंड पर अपडेट)' : 'Live location sharing active'),
+          content: Text(loc.tr('live_location_active')),
           backgroundColor: GBColors.success,
         ),
       );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isHi ? 'लोकेशन प्राप्त करने में असमर्थ। कृपया GPS जांचें।' : 'Unable to access GPS location.'),
+            backgroundColor: GBColors.error,
+          ),
+        );
+      }
     }
   }
 
@@ -266,14 +228,20 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
         desiredAccuracy: LocationAccuracy.high,
         timeLimit: const Duration(seconds: 5),
       );
-      await widget.apiClient.sendOrderMessage(
+      final res = await widget.apiClient.sendOrderMessage(
         widget.orderId,
-        messageType: 'LIVE_LOCATION_START',
-        content: 'Live location stream active',
+        messageType: 'LIVE_LOCATION',
+        content: 'Customer live location update',
         latitude: pos.latitude,
         longitude: pos.longitude,
-        locationTitle: 'Moving Live Pin',
+        locationTitle: 'Live Customer Location',
       );
+      if (!res.isSuccess && (res.statusCode == 400 || res.statusCode == 403)) {
+        _liveLocationTimer?.cancel();
+        _liveSessionExpiryTimer?.cancel();
+        if (mounted) setState(() => _isSharingLiveLocation = false);
+        return;
+      }
       _fetchMessages(silent: true);
     } catch (_) {}
   }
@@ -288,26 +256,6 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
           const SnackBar(content: Text('Could not open Google Maps')),
         );
       }
-    }
-  }
-
-  Future<void> _callPartner() async {
-    final phone = (widget.partnerPhone ?? '').trim();
-    if (phone.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Partner contact number is unavailable')),
-        );
-      }
-      return;
-    }
-    final uri = Uri.parse('tel:$phone');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Calling $phone...')),
-      );
     }
   }
 
@@ -343,8 +291,8 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                   ),
                   Text(
                     widget.currentRole == 'customer'
-                        ? (isHi ? 'डिलीवरी साथी • ऑनलाइन' : 'Delivery Partner • Online')
-                        : (isHi ? 'ग्राहक • ऑनलाइन' : 'Customer • Online'),
+                        ? (isHi ? 'डिलीवरी पार्टनर चैट' : 'Delivery Partner Chat')
+                        : (isHi ? 'ग्राहक चैट' : 'Customer Chat'),
                     style: const TextStyle(fontSize: 11, color: GBColors.success, fontWeight: FontWeight.w600),
                   ),
                 ],
@@ -352,13 +300,6 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.phone_in_talk, color: GBColors.primary),
-            tooltip: isHi ? 'कॉल करें' : 'Call',
-            onPressed: _callPartner,
-          ),
-        ],
       ),
       body: SafeArea(
         child: Column(
@@ -411,8 +352,8 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                               const SizedBox(height: 4),
                               Text(
                                 isHi
-                                    ? 'पते या लैंडमार्क के बारे में संदेश या जीपीएस पिन भेजें'
-                                    : 'Send instructions or attach an exact GPS pin for drop-off',
+                                    ? 'पते या लैंडमार्क के बारे में संदेश भेजें'
+                                    : 'Send delivery instructions or share live location when runner is assigned',
                                 style: const TextStyle(fontSize: 12, color: Colors.grey),
                               ),
                             ],
@@ -440,39 +381,31 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Location Attachment Quick Actions
-                  Row(
-                    children: [
-                      ActionChip(
-                        avatar: const Icon(Icons.pin_drop, size: 16, color: GBColors.primary),
-                        label: Text(
-                          isHi ? 'जीपीएस पिन भेजें' : 'Attach GPS Pin',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                        ),
-                        onPressed: _attachGpsPin,
-                      ),
-                      const SizedBox(width: 8),
-                      ActionChip(
-                        avatar: Icon(
-                          _isSharingLiveLocation ? Icons.stop_circle : Icons.share_location,
-                          size: 16,
-                          color: _isSharingLiveLocation ? GBColors.error : GBColors.primary,
-                        ),
-                        label: Text(
-                          _isSharingLiveLocation
-                              ? (isHi ? 'लाइव शेयर रोकें' : 'Stop Live Share')
-                              : (isHi ? 'लाइव शेयर करें' : 'Share Live Location'),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: _isSharingLiveLocation ? GBColors.error : null,
+                  if (widget.isOrderActive && widget.allowLocationSharing) ...[
+                    Row(
+                      children: [
+                        ActionChip(
+                          avatar: Icon(
+                            _isSharingLiveLocation ? Icons.stop_circle : Icons.share_location,
+                            size: 16,
+                            color: _isSharingLiveLocation ? GBColors.error : GBColors.primary,
                           ),
+                          label: Text(
+                            _isSharingLiveLocation
+                                ? loc.tr('stop_live_location')
+                                : loc.tr('share_live_location'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: _isSharingLiveLocation ? GBColors.error : null,
+                            ),
+                          ),
+                          onPressed: _toggleLiveLocation,
                         ),
-                        onPressed: _toggleLiveLocation,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                  ],
                   Row(
                     children: [
                       Expanded(
@@ -517,7 +450,9 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
   }
 
   Widget _buildMessageBubble(GBOrderMessage m, bool isMe, bool isDark, bool isHi) {
-    if (m.messageType == 'LOCATION_PIN' || m.messageType == 'LIVE_LOCATION_START') {
+    if (m.messageType == 'LOCATION_PIN' ||
+        m.messageType == 'LIVE_LOCATION' ||
+        m.messageType == 'LIVE_LOCATION_START') {
       return Align(
         alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
