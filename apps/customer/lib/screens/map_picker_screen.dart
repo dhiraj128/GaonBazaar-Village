@@ -1666,7 +1666,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               labelText: loc.tr('pincode'),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            validator: (val) { final v = (val ?? '').trim(); if (v.isNotEmpty && !RegExp(r'^\d{6}
+            validator: (val) { final v = (val ?? '').trim(); if (v.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(v)) return '6-digit PIN'; return null; },
           ),
           const SizedBox(height: 12),
 ).hasMatch(v)) return '6-digit PIN'; return null; },
