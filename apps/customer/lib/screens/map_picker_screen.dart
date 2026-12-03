@@ -32,6 +32,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   // Step 0: Choose Delivery Location on Map
   // Step 1: Add / Edit Address Details
   int _step = 0;
+  // A default map camera is never a confirmed delivery pin.
+  bool _hasSelectedPin = false;
+  bool _mapTilesFailed = false;
+  int _mapTileRetryId = 0;
 
   gmaps.GoogleMapController? _googleMapController;
   final MapController _osmMapController = MapController();
@@ -42,8 +46,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   bool _isSaving = false;
 
   // Selected Pin Coordinates & Live Store Serviceability
-  double _currentLat = 26.2230;
-  double _currentLng = 85.3520;
+  // Neutral viewport only; never saved or reverse-geocoded as the user's address.
+  double _currentLat = 23.5937;
+  double _currentLng = 78.9629;
   double? _gpsAccuracyMeters;
   String? _editingAddressId;
   String _selectedPlaceLabel = '';
@@ -55,7 +60,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   String _landmark = '';
   String _block = '';
   String _district = '';
-  String _state = 'Bihar';
+  String _state = '';
   String _pinCode = '';
   double _distanceKm = 0.0;
   int _nearbyStoreCount = 0;
@@ -87,7 +92,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   final _postOfficeController = TextEditingController();
   final _blockController = TextEditingController();
   final _districtController = TextEditingController();
-  final _stateController = TextEditingController(text: 'Bihar');
+  final _stateController = TextEditingController();
   final _pinController = TextEditingController();
   String _addressLabel = 'Home';
 
@@ -96,7 +101,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   @override
   void initState() {
     super.initState();
-    _calculateServiceability();
   }
 
   @override
@@ -105,7 +109,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     final state = AppStateProvider.of(context);
     if (!_coordsInitialized) {
       _coordsInitialized = true;
-      final seed = widget.existingAddress ?? (state.hasConfirmedAddress ? state.selectedAddress : null);
+      // Adding an address must not silently reuse the previous address or village.
+      final seed = widget.existingAddress;
       if (widget.existingAddress != null) {
         _loadAddressIntoState(widget.existingAddress!, editExisting: true);
       } else if (seed != null) {
@@ -124,14 +129,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         _selectedPlaceLabel = seed.readableAddress;
         _syncFormControllersFromState(force: true);
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _calculateServiceability();
-          if (seed == null || _selectedVillage.isEmpty) {
-            _reverseGeocodePin(_currentLat, _currentLng);
-          }
-        }
-      });
+      if (seed != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _calculateServiceability();
+        });
+      }
     }
     if (_nameController.text.isEmpty && state.currentUser != null) {
       final currentUserName = state.currentUser?.name;
@@ -143,10 +145,13 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   void _loadAddressIntoState(GBAddress addr, {required bool editExisting}) {
+    _hasSelectedPin = addr.latitude != 0.0 && addr.longitude != 0.0;
     _editingAddressId = editExisting ? addr.id : null;
     _addressLabel = addr.title.isNotEmpty ? addr.title : 'Home';
-    _currentLat = addr.latitude != 0.0 ? addr.latitude : 26.2230;
-    _currentLng = addr.longitude != 0.0 ? addr.longitude : 85.3520;
+    if (_hasSelectedPin) {
+      _currentLat = addr.latitude;
+      _currentLng = addr.longitude;
+    }
     _selectedVillage = addr.village;
     _tola = addr.tola ?? '';
     _street = addr.street ?? '';
@@ -289,17 +294,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   void _onSearchQueryChanged(String value) {
-    _searchDebounce?.cancel();
-    final trimmed = value.trim();
-    if (trimmed.length < 2) {
-      setState(() {
-        _searchResults = [];
-        _searchWarning = null;
-        _isSearching = false;
-      });
-      return;
-    }
-    _searchDebounce = Timer(const Duration(milliseconds: 450), () => _performPlaceSearch(trimmed));
+    // Search only on explicit submission; don't overload map/geocoding services.
+    setState(() {
+      _searchResults = [];
+      _searchWarning = null;
+    });
   }
 
   Future<void> _performPlaceSearch([String? overrideQuery]) async {
@@ -365,6 +364,22 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       _syncFormControllersFromState(force: true);
     });
     _movePinToCoordinates(lat, lng, triggerReverseGeocode: false, targetZoom: 16.5);
+    _reverseGeocodePin(lat, lng);
+  }
+
+  void _clearAutoDetectedAddress() {
+    if (!_userEditedFields.contains('village')) _selectedVillage = '';
+    if (!_userEditedFields.contains('tola')) _tola = '';
+    if (!_userEditedFields.contains('street')) _street = '';
+    if (!_userEditedFields.contains('landmark')) _landmark = '';
+    if (!_userEditedFields.contains('panchayat')) _panchayat = '';
+    if (!_userEditedFields.contains('post_office')) _postOffice = '';
+    if (!_userEditedFields.contains('block')) _block = '';
+    if (!_userEditedFields.contains('district')) _district = '';
+    if (!_userEditedFields.contains('state')) _state = '';
+    if (!_userEditedFields.contains('pin_code')) _pinCode = '';
+    _selectedPlaceLabel = '';
+    _syncFormControllersFromState();
   }
 
   void _movePinToCoordinates(
@@ -373,9 +388,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     bool triggerReverseGeocode = true,
     double? targetZoom,
   }) {
+    if (!lat.isFinite || !lng.isFinite || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+    _reverseSeq++; // Prevent a stale geocoder response from replacing the new pin.
     setState(() {
+      if (triggerReverseGeocode) _clearAutoDetectedAddress();
+      _hasSelectedPin = true;
       _currentLat = lat;
       _currentLng = lng;
+      if (triggerReverseGeocode) _gpsAccuracyMeters = null;
     });
 
     if (_googleMapController != null) {
@@ -423,6 +443,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
       }
+      if (permission == LocationPermission.denied) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Location permission denied. You can still search or place the pin manually.')),
+          );
+        }
+        return;
+      }
       if (permission == LocationPermission.deniedForever) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -437,26 +465,28 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (permission == LocationPermission.whileInUse || permission == LocationPermission.always) {
         final pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 12),
+            accuracy: LocationAccuracy.best,
+            timeLimit: Duration(seconds: 20),
           ),
         );
-        if (mounted) {
-          setState(() => _gpsAccuracyMeters = pos.accuracy);
-        }
+        if (!mounted) return;
+        setState(() => _clearAutoDetectedAddress());
         _movePinToCoordinates(
           pos.latitude,
           pos.longitude,
           triggerReverseGeocode: false,
-          targetZoom: 17.0,
+          targetZoom: 17.5,
         );
+        if (mounted) setState(() => _gpsAccuracyMeters = pos.accuracy);
         await _reverseGeocodePin(pos.latitude, pos.longitude);
         await _calculateServiceability();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'GPS pinned (±${pos.accuracy.round()}m): ${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}',
+                pos.accuracy > 100
+                    ? 'Approximate GPS accuracy ±${pos.accuracy.round()}m. Move the pin to your doorstep.'
+                    : 'Location found (accuracy ±${pos.accuracy.round()}m). Please confirm the delivery pin.',
               ),
               backgroundColor: _isServiceable ? GBColors.success : GBColors.warning,
               duration: const Duration(seconds: 3),
@@ -481,7 +511,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   void _proceedToAddressDetails() {
-    if (_currentLat == 0.0 && _currentLng == 0.0) {
+    if (!_hasSelectedPin || (_currentLat == 0.0 && _currentLng == 0.0)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please select a valid location on the map.'),
@@ -495,7 +525,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   Future<void> _confirmPinDirectlyOrEdit(GBLocalizations loc) async {
-    if (_currentLat == 0.0 && _currentLng == 0.0) {
+    if (!_hasSelectedPin || (_currentLat == 0.0 && _currentLng == 0.0)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(loc.isHindi ? 'कृपया मानचित्र पर एक मान्य स्थान चुनें।' : 'Please select a valid location on the map.'),
@@ -515,10 +545,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
     if (_villageController.text.trim().isEmpty && _selectedVillage.isNotEmpty) {
       _villageController.text = _selectedVillage;
-    } else if (_villageController.text.trim().isEmpty && _tola.isNotEmpty) {
-      _villageController.text = _tola;
-    } else if (_villageController.text.trim().isEmpty && _block.isNotEmpty) {
-      _villageController.text = _block;
     }
     if (_streetController.text.trim().isEmpty && _street.isNotEmpty) {
       _streetController.text = _street;
@@ -539,15 +565,17 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     final validPhone = RegExp(r'^[6-9]\d{9}$').hasMatch(resolvedPhone);
     final hasVillage = _villageController.text.trim().isNotEmpty;
 
-    if (!validPhone || !hasVillage) {
+    final validPin = RegExp(r'^\d{6}$').hasMatch(_pinController.text.trim());
+
+    if (!validPhone || !hasVillage || !validPin) {
       _syncFormControllersFromState();
       setState(() => _step = 1);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             loc.isHindi
-                ? 'पता सहेजने से पहले कृपया मोबाइल नंबर और गाँव/शहर की पुष्टि करें।'
-                : 'Please complete the required Village/Locality and 10-digit Phone before saving.',
+                ? 'पता सेव करने से पहले गाँव/शहर, मोबाइल नंबर और सही 6 अंकों वाला पिन कोड भरें।'
+                : 'Please confirm Village/Locality, a 10-digit phone and the correct 6-digit PIN code before saving.',
           ),
           backgroundColor: GBColors.warning,
         ),
@@ -561,6 +589,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   Future<void> _saveAndConfirmAddress() async {
+    if (!_hasSelectedPin) { setState(() => _step = 0); return; }
     if (!_formKey.currentState!.validate()) return;
     final state = AppStateProvider.of(context);
     final phoneVal = _phoneController.text.trim().isNotEmpty
@@ -847,10 +876,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     final districtPinLine = _pinCode.isNotEmpty
         ? (districtStateLine.isNotEmpty ? '$districtStateLine - $_pinCode' : 'PIN: $_pinCode')
         : districtStateLine;
-    final landmarkStreetLine = [
-      if (_street.isNotEmpty) _street,
-      if (_landmark.isNotEmpty) _landmark,
-    ].join(' • ');
+    final landmarkStreetLine = _landmark; // Road IDs are not confirmed landmarks.
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1008,76 +1034,21 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     zoom: 15.0,
                   ),
                   onMapCreated: (ctrl) => _googleMapController = ctrl,
-                  markers: {
+                  markers: _hasSelectedPin ? {
                     gmaps.Marker(
                       markerId: const gmaps.MarkerId('delivery_pin'),
                       position: gmaps.LatLng(_currentLat, _currentLng),
                       draggable: true,
                       onDragEnd: (pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
                     ),
-                  },
+                  } : <gmaps.Marker>{},
                   onTap: (pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
-                  myLocationEnabled: true,
+                  myLocationEnabled: false,
                   myLocationButtonEnabled: false,
                   zoomControlsEnabled: false,
                 )
               else
                 _buildInteractiveOsmMap(isDark),
-
-              // Store Serviceability Badge (8.0 km from approved online stores)
-              Positioned(
-                left: 12,
-                top: 12,
-                right: 12,
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: isDark ? GBColors.cardDark.withValues(alpha: 0.95) : Colors.white.withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: _isServiceable ? GBColors.success : GBColors.warning,
-                        width: 1.5,
-                      ),
-                      boxShadow: const [
-                        BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2)),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _isServiceable ? Icons.check_circle : Icons.info_outline,
-                          size: 16,
-                          color: _isServiceable ? GBColors.success : GBColors.warning,
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            _isServiceable
-                                ? (_nearbyStoreCount > 0
-                                    ? (loc.isHindi
-                                        ? '$_nearbyStoreCount दुकान यहाँ डिलीवरी के लिए उपलब्ध'
-                                        : '$_nearbyStoreCount store(s) delivering here')
-                                    : (loc.isHindi ? 'इस स्थान पर डिलीवरी उपलब्ध है' : 'Delivery available here'))
-                                : (loc.isHindi
-                                    ? '8 किमी में अभी कोई दुकान नहीं (आप पता सहेज सकते हैं)'
-                                    : 'No store within 8 km yet (you can still save address)'),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: _isServiceable ? GBColors.success : Colors.orange.shade800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
 
               // Live Search Results Dropdown
               if (_searchResults.isNotEmpty)
@@ -1238,18 +1209,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                               ),
                             ),
                           const SizedBox(height: 3),
-                          Text(
-                            _isServiceable
-                                ? (_serviceabilityMessage ?? 'Delivery distance: ${_distanceKm.toStringAsFixed(1)} km')
-                                : (_serviceabilityMessage ?? 'Outside current 8 km store delivery zone (address still savable)'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: _isServiceable ? GBColors.success : Colors.orange.shade800,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -1263,7 +1222,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   height: 44,
                   child: OutlinedButton.icon(
                     key: const Key('btn_edit_address_manually'),
-                    onPressed: _proceedToAddressDetails,
+                    onPressed: _hasSelectedPin ? _proceedToAddressDetails : null,
                     icon: const Icon(Icons.edit_outlined, size: 17),
                     label: Text(
                       loc.tr('edit_address_manually'),
@@ -1287,7 +1246,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    onPressed: _isSaving ? null : () => _confirmPinDirectlyOrEdit(loc),
+                    onPressed: _isSaving || !_hasSelectedPin ? null : () => _confirmPinDirectlyOrEdit(loc),
                     child: _isSaving
                         ? const SizedBox(
                             width: 20,
@@ -1313,6 +1272,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     return Stack(
       children: [
         FlutterMap(
+          key: ValueKey(_mapTileRetryId),
           mapController: _osmMapController,
           options: MapOptions(
             initialCenter: center,
@@ -1323,11 +1283,18 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             TileLayer(
               urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
               userAgentPackageName: 'com.gaonbazaar.customer',
-              errorTileCallback: (_, __, ___) {},
+              errorTileCallback: (_, __, ___) {
+                // Network, provider throttling or blocked tile requests must be visible.
+                if (!_mapTilesFailed && mounted) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && !_mapTilesFailed) setState(() => _mapTilesFailed = true);
+                  });
+                }
+              },
             ),
             MarkerLayer(
               markers: [
-                Marker(
+                if (_hasSelectedPin) Marker(
                   point: center,
                   width: 56,
                   height: 56,
@@ -1342,6 +1309,38 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
           ],
         ),
+        if (_mapTilesFailed)
+          Positioned(
+            top: 54,
+            left: 14,
+            right: 14,
+            child: Material(
+              elevation: 3,
+              color: isDark ? GBColors.cardDark : Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Map images could not load. Check your network, or retry. You can still search and edit the address.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: isDark ? Colors.white : Colors.black87),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => setState(() {
+                        _mapTilesFailed = false;
+                        _mapTileRetryId++;
+                      }),
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Retry map'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         // Zoom controls
         Positioned(
           left: 14,
@@ -1421,7 +1420,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                       ),
                       Text(
-                        '${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)}',
+                        loc.isHindi ? 'मैप पर चुना हुआ पिन' : 'Delivery pin selected on the map',
                         style: const TextStyle(fontSize: 11, color: Colors.grey),
                       ),
                     ],
@@ -1440,7 +1439,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           const SizedBox(height: 16),
 
           Text(
-            loc.isHindi ? 'प्राप्तकर्ता का विवरण' : 'Recipient Details',
+            loc.isHindi ? 'संपर्क विवरण' : 'Delivery Contact',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
           ),
           const SizedBox(height: 10),
@@ -1538,95 +1537,123 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ),
           const SizedBox(height: 12),
 
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _panchayatController,
-                  onChanged: (_) => _userEditedFields.add('panchayat'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'ग्राम पंचायत' : 'Gram Panchayat',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextFormField(
-                  controller: _postOfficeController,
-                  onChanged: (_) => _userEditedFields.add('post_office'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'डाकघर' : 'Post Office',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-            ],
+          TextFormField(
+            controller: _panchayatController,
+            onChanged: (_) => _userEditedFields.add('panchayat'),
+            
+            decoration: InputDecoration(
+              labelText: loc.isHindi ? 'ग्राम पंचायत' : 'Gram Panchayat',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
           ),
           const SizedBox(height: 12),
-
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _blockController,
-                  onChanged: (_) => _userEditedFields.add('block'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('block'),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextFormField(
-                  controller: _districtController,
-                  onChanged: (_) => _userEditedFields.add('district'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('district'),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-            ],
+          TextFormField(
+            controller: _postOfficeController,
+            onChanged: (_) => _userEditedFields.add('post_office'),
+            
+            decoration: InputDecoration(
+              labelText: loc.isHindi ? 'डाकघर' : 'Post Office',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
           ),
           const SizedBox(height: 12),
-
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _stateController,
-                  onChanged: (_) => _userEditedFields.add('state'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'राज्य' : 'State',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextFormField(
-                  controller: _pinController,
-                  keyboardType: TextInputType.number,
-                  maxLength: 6,
-                  onChanged: (_) => _userEditedFields.add('pin_code'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('pincode'),
-                    counterText: '',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  validator: (val) {
-                    final v = (val ?? '').trim();
-                    if (v.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(v)) {
-                      return '6-digit PIN';
-                    }
-                    return null;
-                  },
-                ),
-              ),
-            ],
+          TextFormField(
+            controller: _blockController,
+            onChanged: (_) => _userEditedFields.add('block'),
+            
+            decoration: InputDecoration(
+              labelText: loc.tr('block'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
           ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _districtController,
+            onChanged: (_) => _userEditedFields.add('district'),
+            
+            decoration: InputDecoration(
+              labelText: loc.tr('district'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _stateController,
+            onChanged: (_) => _userEditedFields.add('state'),
+            
+            decoration: InputDecoration(
+              labelText: loc.isHindi ? 'राज्य' : 'State',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _pinController,
+            onChanged: (_) => _userEditedFields.add('pin_code'),
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            decoration: InputDecoration(
+              labelText: loc.tr('pincode'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            validator: (val) { final v = (val ?? '').trim(); return RegExp(r'^\d{6}
+          ),
+          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+
+          Text(
+            loc.tr('address_label'),
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: ['Home', 'Work', 'Shop', 'Other'].map((lbl) {
+              return ChoiceChip(
+                label: Text(lbl),
+                selected: _addressLabel == lbl,
+                onSelected: (_) => setState(() => _addressLabel = lbl),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 22),
+
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: GBColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _isSaving ? null : _saveAndConfirmAddress,
+              child: _isSaving
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                    )
+                  : Text(
+                      loc.tr('confirm_save_address'),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+}
+).hasMatch(v) ? null : (loc.isHindi ? 'सही 6 अंकों वाला पिन कोड डालें' : 'Enter a valid 6-digit PIN code'); },
+          ),
+          const SizedBox(height: 12),
           const SizedBox(height: 16),
 
           Text(

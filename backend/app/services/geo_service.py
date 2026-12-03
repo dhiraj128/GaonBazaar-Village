@@ -77,13 +77,12 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
     addr = item.get("address") or {}
     lat = float(item.get("lat") or 0.0)
     lng = float(item.get("lon") or 0.0)
+    # A nearby hamlet/suburb must not be labeled as a verified village.
     village = (
         addr.get("village")
-        or addr.get("hamlet")
         or addr.get("town")
         or addr.get("city")
         or addr.get("municipality")
-        or addr.get("suburb")
         or ""
     )
     tola = (
@@ -97,8 +96,9 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
         tola = addr.get("hamlet") or ""
     block = addr.get("county") or addr.get("subdistrict") or addr.get("state_district") or ""
     district = addr.get("state_district") or addr.get("city_district") or addr.get("county") or ""
-    panchayat = addr.get("village") or addr.get("suburb") or ""
-    post_office = addr.get("suburb") or addr.get("town") or ""
+    # Nominatim does not validate Gram Panchayat / Post Office boundaries.
+    panchayat = ""
+    post_office = ""
     state = addr.get("state") or ""
     pin_code = addr.get("postcode") or ""
     display_name = item.get("display_name") or ", ".join(
@@ -118,7 +118,8 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
         "state": state,
         "pin_code": pin_code,
         "street": addr.get("road") or addr.get("pedestrian") or addr.get("street") or addr.get("residential") or "",
-        "landmark": addr.get("road") or addr.get("amenity") or "",
+        # A nearby road/highway is not a confirmed doorstep landmark.
+        "landmark": "",
         "source": "nominatim",
     }
 
@@ -137,14 +138,13 @@ def _parse_google_result(result: Dict[str, Any]) -> Dict[str, Any]:
         return ""
 
     tola = _find("sublocality_level_2", "neighborhood", "sublocality_level_3")
-    village = _find("locality", "sublocality_level_1", "administrative_area_level_4")
+    village = _find("locality", "administrative_area_level_4")
     block = _find("administrative_area_level_3")
     district = _find("administrative_area_level_2")
     state = _find("administrative_area_level_1")
     pin_code = _find("postal_code")
     formatted = result.get("formatted_address") or result.get("name") or ""
-    if not village and result.get("name"):
-        village = result.get("name")
+    # Place result name could be a shop, temple, or school, not a village.
     return {
         "display_name": formatted,
         "formatted_address": formatted,
@@ -153,13 +153,13 @@ def _parse_google_result(result: Dict[str, Any]) -> Dict[str, Any]:
         "village": village,
         "tola": tola,
         "panchayat": "",
-        "post_office": _find("sublocality_level_1"),
+        "post_office": "",
         "block": block,
         "district": district,
         "state": state,
         "pin_code": pin_code,
         "street": _find("street_address", "route"),
-        "landmark": _find("route", "point_of_interest"),
+        "landmark": "",
         "source": "google",
     }
 

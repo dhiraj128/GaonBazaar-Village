@@ -350,6 +350,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+
+  testWidgets('Fresh address never accepts a hardcoded map center as delivery pin', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final state = CustomerAppState();
+    state.currentLocale = 'en';
+
+    await tester.pumpWidget(_wrap(state, const MapPickerScreen()));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Selected Delivery Location'), findsOneWidget);
+    final saveButton = tester.widget<ElevatedButton>(
+      find.byKey(const Key('btn_confirm_save_address')),
+    );
+    expect(saveButton.onPressed, isNull,
+        reason: 'Customer must select current GPS or manually place a pin');
+    expect(find.textContaining('GPS pinned'), findsNothing);
+    expect(find.textContaining('Selected Coordinates'), findsNothing);
+  });
+
+  testWidgets('Saved payment methods explain card enrollment via Razorpay', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final state = CustomerAppState();
+    state.currentLocale = 'en';
+    await tester.pumpWidget(_wrap(state, const PaymentSettingsScreen()));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final action = find.text('How to Save a Card');
+    await tester.scrollUntilVisible(action, 150, scrollable: find.byType(Scrollable).first);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(find.text('How to save a card securely'), findsOneWidget);
+    expect(find.textContaining('Razorpay'), findsWidgets);
+  });
+
   testWidgets('MapPickerScreen shows place search and Tola field without hardcoded Tubanaghara/Tulsi Ganj chips', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
