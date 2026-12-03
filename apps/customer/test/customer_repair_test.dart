@@ -347,6 +347,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+
+  testWidgets('New delivery address requires explicit GPS or manual location choice', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final state = CustomerAppState();
+    state.currentLocale = 'en';
+
+    await tester.pumpWidget(_wrap(state, const MapPickerScreen()));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Where do you want us to deliver?'), findsOneWidget);
+    expect(find.text('Use Current Location'), findsOneWidget);
+    expect(find.text('Choose Another Location'), findsOneWidget);
+    expect(find.text('Confirm Pin & Add Address'), findsNothing);
+
+    await tester.tap(find.text('Choose Another Location'));
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Confirm Pin & Add Address'), findsOneWidget);
+    final continueButton = tester.widget<ElevatedButton>(
+      find.widgetWithText(ElevatedButton, 'Confirm Pin & Add Address'),
+    );
+    expect(continueButton.onPressed, isNull,
+        reason: 'A default map viewport must not be accepted as a delivery address');
+    expect(find.textContaining('No store within 8 km'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('MapPickerScreen shows place search and Tola field without hardcoded Tubanaghara/Tulsi Ganj chips', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
@@ -377,9 +404,9 @@ void main() {
 
     expect(find.textContaining('Tubanaghara'), findsNothing);
     expect(find.textContaining('Tulsi Ganj'), findsNothing);
-    expect(find.text('Enter Address Details'), findsOneWidget);
+    expect(find.text('Confirm Pin & Add Address'), findsOneWidget);
 
-    await tester.tap(find.text('Enter Address Details'));
+    await tester.tap(find.text('Confirm Pin & Add Address'));
     await tester.pump(const Duration(milliseconds: 300));
 
     await tester.scrollUntilVisible(find.text('Tola / Ward / Mohalla'), 200, scrollable: find.byType(Scrollable).first);
