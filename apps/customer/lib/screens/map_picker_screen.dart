@@ -545,10 +545,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
     if (_villageController.text.trim().isEmpty && _selectedVillage.isNotEmpty) {
       _villageController.text = _selectedVillage;
-    } else if (_villageController.text.trim().isEmpty && _tola.isNotEmpty) {
-      _villageController.text = _tola;
-    } else if (_villageController.text.trim().isEmpty && _block.isNotEmpty) {
-      _villageController.text = _block;
     }
     if (_streetController.text.trim().isEmpty && _street.isNotEmpty) {
       _streetController.text = _street;
@@ -591,6 +587,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   Future<void> _saveAndConfirmAddress() async {
+    if (!_hasSelectedPin) { setState(() => _step = 0); return; }
     if (!_formKey.currentState!.validate()) return;
     final state = AppStateProvider.of(context);
     final phoneVal = _phoneController.text.trim().isNotEmpty
@@ -877,10 +874,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     final districtPinLine = _pinCode.isNotEmpty
         ? (districtStateLine.isNotEmpty ? '$districtStateLine - $_pinCode' : 'PIN: $_pinCode')
         : districtStateLine;
-    final landmarkStreetLine = [
-      if (_street.isNotEmpty) _street,
-      if (_landmark.isNotEmpty) _landmark,
-    ].join(' • ');
+    final landmarkStreetLine = _landmark; // Road IDs are not confirmed landmarks.
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1038,16 +1032,16 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     zoom: 15.0,
                   ),
                   onMapCreated: (ctrl) => _googleMapController = ctrl,
-                  markers: {
+                  markers: _hasSelectedPin ? {
                     gmaps.Marker(
                       markerId: const gmaps.MarkerId('delivery_pin'),
                       position: gmaps.LatLng(_currentLat, _currentLng),
                       draggable: true,
                       onDragEnd: (pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
                     ),
-                  },
+                  } : <gmaps.Marker>{},
                   onTap: (pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
-                  myLocationEnabled: true,
+                  myLocationEnabled: false,
                   myLocationButtonEnabled: false,
                   zoomControlsEnabled: false,
                 )
@@ -1293,7 +1287,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   height: 44,
                   child: OutlinedButton.icon(
                     key: const Key('btn_edit_address_manually'),
-                    onPressed: _proceedToAddressDetails,
+                    onPressed: _hasSelectedPin ? _proceedToAddressDetails : null,
                     icon: const Icon(Icons.edit_outlined, size: 17),
                     label: Text(
                       loc.tr('edit_address_manually'),
@@ -1317,7 +1311,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    onPressed: _isSaving ? null : () => _confirmPinDirectlyOrEdit(loc),
+                    onPressed: _isSaving || !_hasSelectedPin ? null : () => _confirmPinDirectlyOrEdit(loc),
                     child: _isSaving
                         ? const SizedBox(
                             width: 20,
@@ -1357,7 +1351,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
             MarkerLayer(
               markers: [
-                Marker(
+                if (_hasSelectedPin) Marker(
                   point: center,
                   width: 56,
                   height: 56,
@@ -1451,7 +1445,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                       ),
                       Text(
-                        '${_currentLat.toStringAsFixed(4)}, ${_currentLng.toStringAsFixed(4)}',
+                        loc.isHindi ? 'मैप पर चुना हुआ पिन' : 'Delivery pin selected on the map',
                         style: const TextStyle(fontSize: 11, color: Colors.grey),
                       ),
                     ],
@@ -1470,7 +1464,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           const SizedBox(height: 16),
 
           Text(
-            loc.isHindi ? 'प्राप्तकर्ता का विवरण' : 'Recipient Details',
+            loc.isHindi ? 'संपर्क विवरण' : 'Delivery Contact',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
           ),
           const SizedBox(height: 10),
@@ -1568,95 +1562,76 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ),
           const SizedBox(height: 12),
 
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _panchayatController,
-                  onChanged: (_) => _userEditedFields.add('panchayat'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'ग्राम पंचायत' : 'Gram Panchayat',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextFormField(
-                  controller: _postOfficeController,
-                  onChanged: (_) => _userEditedFields.add('post_office'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'डाकघर' : 'Post Office',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-            ],
+          TextFormField(
+            controller: _panchayatController,
+            onChanged: (_) => _userEditedFields.add('panchayat'),
+            
+            decoration: InputDecoration(
+              labelText: loc.isHindi ? 'ग्राम पंचायत' : 'Gram Panchayat',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
           ),
           const SizedBox(height: 12),
-
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _blockController,
-                  onChanged: (_) => _userEditedFields.add('block'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('block'),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextFormField(
-                  controller: _districtController,
-                  onChanged: (_) => _userEditedFields.add('district'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('district'),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-            ],
+          TextFormField(
+            controller: _postOfficeController,
+            onChanged: (_) => _userEditedFields.add('post_office'),
+            
+            decoration: InputDecoration(
+              labelText: loc.isHindi ? 'डाकघर' : 'Post Office',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
           ),
           const SizedBox(height: 12),
-
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _stateController,
-                  onChanged: (_) => _userEditedFields.add('state'),
-                  decoration: InputDecoration(
-                    labelText: loc.isHindi ? 'राज्य' : 'State',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextFormField(
-                  controller: _pinController,
-                  keyboardType: TextInputType.number,
-                  maxLength: 6,
-                  onChanged: (_) => _userEditedFields.add('pin_code'),
-                  decoration: InputDecoration(
-                    labelText: loc.tr('pincode'),
-                    counterText: '',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  validator: (val) {
-                    final v = (val ?? '').trim();
-                    if (v.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(v)) {
-                      return '6-digit PIN';
-                    }
-                    return null;
-                  },
-                ),
-              ),
-            ],
+          TextFormField(
+            controller: _blockController,
+            onChanged: (_) => _userEditedFields.add('block'),
+            
+            decoration: InputDecoration(
+              labelText: loc.tr('block'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
           ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _districtController,
+            onChanged: (_) => _userEditedFields.add('district'),
+            
+            decoration: InputDecoration(
+              labelText: loc.tr('district'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _stateController,
+            onChanged: (_) => _userEditedFields.add('state'),
+            
+            decoration: InputDecoration(
+              labelText: loc.isHindi ? 'राज्य' : 'State',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _pinController,
+            onChanged: (_) => _userEditedFields.add('pin_code'),
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            decoration: InputDecoration(
+              labelText: loc.tr('pincode'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            validator: (val) { final v = (val ?? '').trim(); if (v.isNotEmpty && !RegExp(r'^\d{6}).hasMatch(v)) return '6-digit PIN'; return null; },
+          ),
+          const SizedBox(height: 12),
+).hasMatch(v)) return '6-digit PIN'; return null; },
+          ),
+          const SizedBox(height: 12),
           const SizedBox(height: 16),
 
           Text(
