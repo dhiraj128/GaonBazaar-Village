@@ -1666,7 +1666,60 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               labelText: loc.tr('pincode'),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            validator: (val) { final v = (val ?? '').trim(); if (v.isNotEmpty && !RegExp(r'^\d{6}).hasMatch(v)) return '6-digit PIN'; return null; },
+            validator: (val) { final v = (val ?? '').trim(); if (v.isNotEmpty && !RegExp(r'^\d{6}
+          ),
+          const SizedBox(height: 12),
+).hasMatch(v)) return '6-digit PIN'; return null; },
+          ),
+          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+
+          Text(
+            loc.tr('address_label'),
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: ['Home', 'Work', 'Shop', 'Other'].map((lbl) {
+              return ChoiceChip(
+                label: Text(lbl),
+                selected: _addressLabel == lbl,
+                onSelected: (_) => setState(() => _addressLabel = lbl),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 22),
+
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: GBColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _isSaving ? null : _saveAndConfirmAddress,
+              child: _isSaving
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                    )
+                  : Text(
+                      loc.tr('confirm_save_address'),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+}
+).hasMatch(v)) return '6-digit PIN'; return null; },
           ),
           const SizedBox(height: 12),
 ).hasMatch(v)) return '6-digit PIN'; return null; },
