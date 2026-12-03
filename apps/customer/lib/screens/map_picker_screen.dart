@@ -1669,7 +1669,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             validator: (val) { final v = (val ?? '').trim(); if (v.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(v)) return '6-digit PIN'; return null; },
           ),
           const SizedBox(height: 12),
-).hasMatch(v)) return '6-digit PIN'; return null; },
           ),
           const SizedBox(height: 12),
           const SizedBox(height: 16),
@@ -1719,10 +1718,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     );
   }
 }
-).hasMatch(v)) return '6-digit PIN'; return null; },
           ),
           const SizedBox(height: 12),
-).hasMatch(v)) return '6-digit PIN'; return null; },
           ),
           const SizedBox(height: 12),
           const SizedBox(height: 16),
