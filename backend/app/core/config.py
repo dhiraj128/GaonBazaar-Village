@@ -22,7 +22,7 @@ def clean_and_normalize_database_url(
         return url
 
     # Handle SQLite
-    if "sqlite" in url:
+    if url.strip().lower().startswith("sqlite"):
         if is_async:
             if url.startswith("sqlite:///"):
                 return url.replace("sqlite:///", "sqlite+aiosqlite:///", 1)
@@ -173,15 +173,25 @@ class Settings(BaseSettings):
     
     # Database (Default to SQLite file for robust local testing without external daemon)
     DATABASE_URL: str = "sqlite+aiosqlite:///./gaonbazaar.db"
-    SYNC_DATABASE_URL: str = "sqlite:///./gaonbazaar.db"
-    
+    SYNC_DATABASE_URL: Optional[str] = None
+
     @property
     def ASYNC_DATABASE_URL(self) -> str:
         return clean_and_normalize_database_url(self.DATABASE_URL, is_async=True)
 
     @property
     def RESOLVED_SYNC_DATABASE_URL(self) -> str:
-        url = self.SYNC_DATABASE_URL or self.DATABASE_URL
+        explicit_sync = (self.SYNC_DATABASE_URL or "").strip()
+        base_db = (self.DATABASE_URL or "").strip()
+        if not explicit_sync or (
+            explicit_sync.lower()
+            in {"sqlite:///./gaonbazaar.db", "sqlite+aiosqlite:///./gaonbazaar.db"}
+            and base_db
+            and not base_db.lower().startswith("sqlite")
+        ):
+            url = base_db
+        else:
+            url = explicit_sync
         return clean_and_normalize_database_url(url, is_async=False)
     
     # Rural Hyperlocal Configuration

@@ -59,6 +59,7 @@ def test_backend_production_rejects_insecure_defaults_and_testing_mode():
     backend_dir = str(Path(__file__).resolve().parents[1] / "backend")
     if backend_dir not in sys.path:
         sys.path.insert(0, backend_dir)
+    from app.core.config import Settings
     from app.main import validate_production_configuration
 
     base_pg = dict(
@@ -88,6 +89,27 @@ def test_backend_production_rejects_insecure_defaults_and_testing_mode():
         validate_production_configuration(SimpleNamespace(**{**base_pg, "TESTING": True}))
 
     validate_production_configuration(SimpleNamespace(**base_pg))
+
+    real_prod_settings = Settings(
+        ENVIRONMENT="production",
+        SECRET_KEY=base_pg["SECRET_KEY"],
+        ADMIN_API_KEY=base_pg["ADMIN_API_KEY"],
+        TESTING=False,
+        DATABASE_URL="postgresql://postgres.rxomrimztenhwqbpirho:Secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+    )
+    assert real_prod_settings.RESOLVED_SYNC_DATABASE_URL.startswith("postgresql://postgres.rxomrimztenhwqbpirho:")
+    validate_production_configuration(real_prod_settings)
+
+    with pytest.raises(RuntimeError, match="PostgreSQL"):
+        validate_production_configuration(
+            Settings(
+                ENVIRONMENT="production",
+                SECRET_KEY=base_pg["SECRET_KEY"],
+                ADMIN_API_KEY=base_pg["ADMIN_API_KEY"],
+                TESTING=False,
+                DATABASE_URL="sqlite+aiosqlite:///./gaonbazaar.db",
+            )
+        )
 
 
 def test_admin_authorization_checks_authoritative_user():

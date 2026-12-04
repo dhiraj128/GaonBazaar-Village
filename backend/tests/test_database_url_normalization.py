@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 import pytest
 from httpx import AsyncClient, ASGITransport
-from app.core.config import clean_and_normalize_database_url
+from app.core.config import Settings, clean_and_normalize_database_url
 from app.main import app, validate_production_configuration
 
 def test_supabase_direct_to_pooler_normalization():
@@ -84,3 +84,77 @@ def test_production_configuration_requires_postgresql():
 
     dev_sqlite = SimpleNamespace(**{**sqlite_fallback.__dict__, "ENVIRONMENT": "development"})
     validate_production_configuration(dev_sqlite)
+
+
+def test_settings_derives_sync_url_from_postgres_database_url_without_sqlite_fallback(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("SYNC_DATABASE_URL", raising=False)
+    prod_settings = Settings(
+        ENVIRONMENT="production",
+        SECRET_KEY="prod-jwt-secret-key-secure-32bytes",
+        ADMIN_API_KEY="prod-admin-api-key-secure-32bytes",
+        TESTING=False,
+        DATABASE_URL="postgresql://postgres.rxomrimztenhwqbpirho:P%40ss#1@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+    )
+    assert prod_settings.SYNC_DATABASE_URL is None
+    assert prod_settings.ASYNC_DATABASE_URL == (
+        "postgresql+asyncpg://postgres.rxomrimztenhwqbpirho:P%40ss%231@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+    )
+    assert prod_settings.RESOLVED_SYNC_DATABASE_URL == (
+        "postgresql://postgres.rxomrimztenhwqbpirho:P%40ss%231@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+    )
+    validate_production_configuration(prod_settings)
+
+    # Legacy default SYNC_DATABASE_URL placeholder must not override valid PostgreSQL DATABASE_URL
+    prod_with_legacy_placeholder = Settings(
+        ENVIRONMENT="production",
+        SECRET_KEY="prod-jwt-secret-key-secure-32bytes",
+        ADMIN_API_KEY="prod-admin-api-key-secure-32bytes",
+        TESTING=False,
+        DATABASE_URL="postgresql://postgres.rxomrimztenhwqbpirho:Secret123@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+        SYNC_DATABASE_URL="sqlite:///./gaonbazaar.db",
+    )
+    assert prod_with_legacy_placeholder.RESOLVED_SYNC_DATABASE_URL.startswith(
+        "postgresql://postgres.rxomrimztenhwqbpirho:"
+    )
+    validate_production_configuration(prod_with_legacy_placeholder)
+
+    # Explicit production SYNC_DATABASE_URL (e.g. session pooler port 5432) is preserved
+    prod_with_explicit_sync = Settings(
+        ENVIRONMENT="production",
+        SECRET_KEY="prod-jwt-secret-key-secure-32bytes",
+        ADMIN_API_KEY="prod-admin-api-key-secure-32bytes",
+        TESTING=False,
+        DATABASE_URL="postgresql://postgres.rxomrimztenhwqbpirho:Secret123@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+        SYNC_DATABASE_URL="postgresql://postgres.rxomrimztenhwqbpirho:Secret123@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
+    )
+    assert prod_with_explicit_sync.RESOLVED_SYNC_DATABASE_URL.endswith(":5432/postgres")
+    validate_production_configuration(prod_with_explicit_sync)
+
+    # Custom explicit non-default SQLite SYNC_DATABASE_URL in production must still fail closed
+    prod_with_explicit_bad_sync = Settings(
+        ENVIRONMENT="production",
+        SECRET_KEY="prod-jwt-secret-key-secure-32bytes",
+        ADMIN_API_KEY="prod-admin-api-key-secure-32bytes",
+        TESTING=False,
+        DATABASE_URL="postgresql://postgres.rxomrimztenhwqbpirho:Secret123@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+        SYNC_DATABASE_URL="sqlite:///./forbidden_override.db",
+    )
+    with pytest.raises(RuntimeError, match="PostgreSQL"):
+        validate_production_configuration(prod_with_explicit_bad_sync)
+
+    # Local dev defaults still use SQLite cleanly when ENVIRONMENT != production
+    local_defaults = Settings(ENVIRONMENT="development")
+    assert local_defaults.ASYNC_DATABASE_URL == "sqlite+aiosqlite:///./gaonbazaar.db"
+    assert local_defaults.RESOLVED_SYNC_DATABASE_URL == "sqlite:///./gaonbazaar.db"
+    validate_production_configuration(local_defaults)
+
+    # Production without DATABASE_URL still fails closed on SQLite default
+    prod_default_sqlite = Settings(
+        ENVIRONMENT="production",
+        SECRET_KEY="prod-jwt-secret-key-secure-32bytes",
+        ADMIN_API_KEY="prod-admin-api-key-secure-32bytes",
+        TESTING=False,
+    )
+    with pytest.raises(RuntimeError, match="PostgreSQL"):
+        validate_production_configuration(prod_default_sqlite)
