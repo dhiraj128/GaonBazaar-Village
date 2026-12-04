@@ -536,13 +536,23 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       _qrErrorMessage = null;
       _needsPdfPassword = false;
     });
-    await Future<void>.delayed(const Duration(milliseconds: 120));
-    if (!mounted) return;
-    setState(() => _qrStatus = AadhaarQrScanStatus.verifyingSignature);
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!mounted) return;
+      setState(() => _qrStatus = AadhaarQrScanStatus.verifyingSignature);
 
-    final res = await state.verifyAadhaarQr(qrData: rawQr.trim(), consentAccepted: true);
-    if (!mounted) return;
-    _handleQrVerifyResult(res, isHi);
+      final res = await state.verifyAadhaarQr(qrData: rawQr.trim(), consentAccepted: true);
+      if (!mounted) return;
+      _handleQrVerifyResult(res, isHi);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _qrStatus = AadhaarQrScanStatus.verificationFailed;
+        _qrErrorMessage = isHi
+            ? 'आधार QR सत्यापन के दौरान नेटवर्क समस्या आई। कृपया पुनः प्रयास करें।'
+            : 'Unable to verify Aadhaar QR right now. Please check your connection and retry.';
+      });
+    }
   }
 
   Future<void> _handleUploadAadhaarFile() async {
@@ -556,20 +566,41 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     }
 
     PickedKycFile? picked;
-    if (widget.onPickDocumentFile != null) {
-      picked = await widget.onPickDocumentFile!();
-    } else {
-      final result = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
-      );
-      if (result != null) {
-        final bytes = await result.readAsBytes();
-        picked = PickedKycFile(fileName: result.name, bytes: bytes);
+    try {
+      if (widget.onPickDocumentFile != null) {
+        picked = await widget.onPickDocumentFile!();
+      } else {
+        final result = await FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
+        );
+        if (result != null) {
+          final bytes = await result.readAsBytes();
+          picked = PickedKycFile(fileName: result.name, bytes: bytes);
+        }
       }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _qrStatus = AadhaarQrScanStatus.verificationFailed;
+        _qrErrorMessage = isHi
+            ? 'चयनित फ़ाइल पढ़ी नहीं जा सकी। कृपया दूसरी स्पष्ट फोटो या PDF चुनें।'
+            : 'Could not read the selected file. Please choose another clear photo or e-Aadhaar PDF.';
+      });
+      return;
     }
 
     if (!mounted || picked == null) return;
+    if (picked.bytes.length > 14 * 1024 * 1024) {
+      setState(() {
+        _selectedKycFileName = picked!.fileName;
+        _qrStatus = AadhaarQrScanStatus.verificationFailed;
+        _qrErrorMessage = isHi
+            ? 'फ़ाइल का आकार 14 MB से अधिक है। कृपया स्पष्ट क्रॉप की गई फोटो या ई-आधार PDF अपलोड करें।'
+            : 'Selected file exceeds 14 MB. Please upload a clearer cropped QR photo or e-Aadhaar PDF.';
+      });
+      return;
+    }
     _pendingEncryptedPdfFile = picked;
     _pdfPasswordCtrl.clear();
     await _submitPickedFile(picked, pdfPassword: null);
@@ -584,14 +615,24 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       _qrErrorMessage = null;
     });
 
-    final res = await state.verifyAadhaarQr(
-      fileBytes: file.bytes,
-      fileName: file.fileName,
-      pdfPassword: pdfPassword,
-      consentAccepted: true,
-    );
-    if (!mounted) return;
-    _handleQrVerifyResult(res, isHi, uploadedFile: file);
+    try {
+      final res = await state.verifyAadhaarQr(
+        fileBytes: file.bytes,
+        fileName: file.fileName,
+        pdfPassword: pdfPassword,
+        consentAccepted: true,
+      );
+      if (!mounted) return;
+      _handleQrVerifyResult(res, isHi, uploadedFile: file);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _qrStatus = AadhaarQrScanStatus.verificationFailed;
+        _qrErrorMessage = isHi
+            ? 'आधार फ़ाइल सत्यापन विफल रहा। कृपया इंटरनेट जांचें और पुनः प्रयास करें।'
+            : 'Aadhaar file verification failed. Please check your connection and retry.';
+      });
+    }
   }
 
   void _handleQrVerifyResult(

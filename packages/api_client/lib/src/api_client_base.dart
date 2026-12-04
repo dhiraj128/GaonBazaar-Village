@@ -62,6 +62,9 @@ class GBApiClient {
     if (str.contains("socketexception") ||
         str.contains("operation not permitted") ||
         str.contains("connection refused") ||
+        str.contains("connection closed") ||
+        str.contains("handshakeexception") ||
+        str.contains("httpexception") ||
         str.contains("clientexception") ||
         str.contains("network is unreachable") ||
         str.contains("failed host lookup")) {
@@ -130,7 +133,9 @@ class GBApiClient {
       case 502:
       case 503:
       case 504:
-        return isEn ? "Service temporarily busy. Please retry shortly." : "सर्वर सेवा वर्तमान में व्यस्त है। कृपया कुछ देर बाद प्रयास करें।";
+        return isEn
+            ? "Service unavailable. Please check your connection and retry shortly."
+            : "सेवा अस्थायी रूप से अनुपलब्ध है। कृपया थोड़ी देर बाद पुनः प्रयास करें।";
       default:
         return isEn ? "Unable to complete request. Please try again." : "अनपेक्षित समस्या हुई। कृपया दोबारा प्रयास करें।";
     }
@@ -495,7 +500,7 @@ class GBApiClient {
               'content_base64': base64Encode(bytes),
             }),
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 50));
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -2464,7 +2469,7 @@ class GBApiClient {
               'consent_accepted': consentAccepted,
             }),
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 50));
       if (response.statusCode == 200) {
         return ApiResponse(
           isSuccess: true,

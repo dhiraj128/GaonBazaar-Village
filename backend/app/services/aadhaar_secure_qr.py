@@ -940,30 +940,34 @@ def _ensure_bounded_grayscale(img) -> Any:
     return img
 
 
-def _decode_qr_variants(img) -> Optional[str]:
+def _decode_qr_variants(img, *, skip_roi: bool = False) -> Optional[str]:
     detector = cv2.QRCodeDetector()
     found: List[str] = []
 
-    def _collect(mat) -> Optional[str]:
+    def _collect(mat, *, try_multi: bool = False) -> Optional[str]:
         if mat is None or mat.size == 0:
             return None
         try:
-            ok, multi_vals, _, _ = detector.detectAndDecodeMulti(mat)
-            if ok and multi_vals:
-                for item in multi_vals:
-                    s = (item or "").strip()
-                    if s:
-                        found.append(s)
-                        if _score_qr_candidate(s) >= 90:
-                            return s
+            val, _, _ = detector.detectAndDecode(mat)
+            if val and val.strip():
+                s = val.strip()
+                found.append(s)
+                if _score_qr_candidate(s) >= 90:
+                    return s
         except Exception:
             pass
-        val, _, _ = detector.detectAndDecode(mat)
-        if val and val.strip():
-            s = val.strip()
-            found.append(s)
-            if _score_qr_candidate(s) >= 90:
-                return s
+        if try_multi:
+            try:
+                ok, multi_vals, _, _ = detector.detectAndDecodeMulti(mat)
+                if ok and multi_vals:
+                    for item in multi_vals:
+                        s = (item or "").strip()
+                        if s:
+                            found.append(s)
+                            if _score_qr_candidate(s) >= 90:
+                                return s
+            except Exception:
+                pass
         return None
 
     gray_base = _ensure_bounded_grayscale(img)
@@ -974,13 +978,13 @@ def _decode_qr_variants(img) -> Optional[str]:
     max_dim = max(h, w)
 
     # Pass 1: fast unbuffered scan on bounded image and padded quiet-zone copy
-    res = _collect(gray_base)
+    res = _collect(gray_base, try_multi=True)
     if res:
         return res
 
     bordered = cv2.copyMakeBorder(gray_base, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=255)
     try:
-        res = _collect(bordered)
+        res = _collect(bordered, try_multi=True)
         if res:
             return res
 
@@ -988,30 +992,32 @@ def _decode_qr_variants(img) -> Optional[str]:
         scale_specs: List[Tuple[float, int]] = []
         if max_dim > 1600:
             scale_specs.append((1400.0 / float(max_dim), cv2.INTER_AREA))
+        if 1200 <= max_dim <= 1850:
+            scale_specs.append((1.5, cv2.INTER_CUBIC))
         if max_dim < 1200:
             for fx, interp in ((2.0, cv2.INTER_NEAREST), (2.0, cv2.INTER_CUBIC), (3.0, cv2.INTER_LINEAR), (3.0, cv2.INTER_NEAREST)):
                 if max_dim * fx <= MAX_QR_WORK_DIM:
                     scale_specs.append((fx, interp))
 
         def _scan_threshold_variants(mat_gray) -> Optional[str]:
-            r = _collect(mat_gray)
+            r = _collect(mat_gray, try_multi=True)
             if r:
                 return r
             _, binary_mid = cv2.threshold(mat_gray, 127, 255, cv2.THRESH_BINARY)
             try:
-                r = _collect(binary_mid)
+                r = _collect(binary_mid, try_multi=True)
                 if r:
                     return r
             finally:
                 del binary_mid
             _, otsu = cv2.threshold(mat_gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
             try:
-                r = _collect(otsu)
+                r = _collect(otsu, try_multi=True)
                 if r:
                     return r
                 inv = cv2.bitwise_not(otsu)
                 try:
-                    r = _collect(inv)
+                    r = _collect(inv, try_multi=True)
                     if r:
                         return r
                 finally:
@@ -1022,7 +1028,7 @@ def _decode_qr_variants(img) -> Optional[str]:
                 mat_gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, 5
             )
             try:
-                r = _collect(adaptive)
+                r = _collect(adaptive, try_multi=True)
                 if r:
                     return r
             finally:
@@ -1065,7 +1071,7 @@ def _decode_qr_variants(img) -> Optional[str]:
         del bordered
 
     # Pass 3: scan dense quadrants with bounded upscale (never exceeding MAX_QR_ROI_UPSCALED_DIM)
-    if h >= 300 and w >= 300:
+    if not skip_roi and h >= 300 and w >= 300:
         rois = [
             gray_base[h // 2:, :],
             gray_base[:, :w // 2],
@@ -1100,74 +1106,278 @@ def _decode_qr_variants(img) -> Optional[str]:
     return _pick_best_qr_candidate(found)
 
 
-def _pil_bytes_to_bounded_gray(image_bytes: bytes) -> Optional[Any]:
-    """Decode image via PIL with EXIF uprighting, JPEG DCT shrink, and white alpha composite."""
-    if not HAS_PIL:
+def _apply_exif_orientation_lightweight(gray_pil: "Image.Image", orientation: int) -> "Image.Image":
+    """Apply EXIF orientation on an already grayscale-converted PIL image to avoid RGB transpose copies."""
+    if orientation == 3:
+        return gray_pil.transpose(Image.Transpose.ROTATE_180)
+    if orientation == 6:
+        return gray_pil.transpose(Image.Transpose.ROTATE_270)
+    if orientation == 8:
+        return gray_pil.transpose(Image.Transpose.ROTATE_90)
+    if orientation == 2:
+        return gray_pil.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    if orientation == 4:
+        return gray_pil.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    if orientation == 5:
+        return gray_pil.transpose(Image.Transpose.TRANSPOSE)
+    if orientation == 7:
+        return gray_pil.transpose(Image.Transpose.TRANSVERSE)
+    return gray_pil
+
+
+def _open_jpeg_reduced_gray_array(image_bytes: bytes, orig_w: int, orig_h: int) -> Optional[Any]:
+    """
+    Decode JPEG directly into reduced grayscale inside OpenCV/libjpeg-turbo C memory
+    (avoiding 144+ MB full-res RGB allocations on 12MP-48MP camera photos while keeping EXIF upright).
+    """
+    max_side = max(orig_w, orig_h)
+    if max_side > 8500:
+        flag = cv2.IMREAD_REDUCED_GRAYSCALE_4
+    elif max_side > 2200:
+        flag = cv2.IMREAD_REDUCED_GRAYSCALE_2
+    else:
+        flag = cv2.IMREAD_GRAYSCALE
+    nparr = np.frombuffer(image_bytes, np.uint8)
+    arr = cv2.imdecode(nparr, flag)
+    if arr is None or getattr(arr, "size", 0) == 0:
         return None
-    pil_img = None
-    bg = None
+    h, w = arr.shape[:2]
+    if max(h, w) > 4096:
+        scale = 3600.0 / float(max(h, w))
+        resized = cv2.resize(arr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        del arr
+        return resized
+    return arr
+
+
+def _find_dense_qr_boxes(gray_arr: Any, max_boxes: int = 6) -> List[Tuple[int, int, int, int]]:
+    """
+    Locate tight square dense-texture candidate regions (e.g., QR code printed on a card or A4 sheet)
+    using a <=1000px preview (<1 MB) so cropped ROIs decode reliably without high-res memory overhead.
+    """
+    mh, mw = gray_arr.shape[:2]
+    max_dim = max(mh, mw)
+    if max_dim < 200:
+        return []
+    prev_scale = min(1.0, 1000.0 / float(max_dim))
+    prev = (
+        cv2.resize(gray_arr, None, fx=prev_scale, fy=prev_scale, interpolation=cv2.INTER_AREA)
+        if prev_scale < 0.99
+        else gray_arr
+    )
+    kernel_bh = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
+    bh = cv2.morphologyEx(prev, cv2.MORPH_BLACKHAT, kernel_bh)
+    _, th = cv2.threshold(bh, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    kernel_close = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
+    closed = cv2.morphologyEx(th, cv2.MORPH_CLOSE, kernel_close)
+    contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    ph, pw = prev.shape[:2]
+    if prev is not gray_arr:
+        del prev
+    del bh, th, closed
+
+    scored: List[Tuple[float, Tuple[int, int, int, int]]] = []
+    inv_s = 1.0 / prev_scale
+    for c in contours:
+        x, y, w, h = cv2.boundingRect(c)
+        if w < 24 or h < 24:
+            continue
+        aspect = w / float(h)
+        if not (0.58 <= aspect <= 1.72):
+            continue
+        area = w * h
+        if area > 0.72 * pw * ph:
+            continue
+        fill = cv2.contourArea(c) / float(area)
+        if fill < 0.42:
+            continue
+        score = fill * area * (1.0 - abs(1.0 - aspect) * 0.5)
+        pad_x = int(w * inv_s * 0.28) + 28
+        pad_y = int(h * inv_s * 0.28) + 28
+        x1 = max(0, int(x * inv_s) - pad_x)
+        y1 = max(0, int(y * inv_s) - pad_y)
+        x2 = min(mw, int((x + w) * inv_s) + pad_x)
+        y2 = min(mh, int((y + h) * inv_s) + pad_y)
+        scored.append((score, (y1, y2, x1, x2)))
+
+    scored.sort(reverse=True, key=lambda t: t[0])
+    return [b for _, b in scored[:max_boxes]]
+
+
+def _decode_gray_master_with_tiles(gray_arr: Any) -> Optional[str]:
+    """Scan bounded full-frame first, then dense-contour QR ROIs, then overlapping quadrant tiles."""
+    candidates: List[str] = []
+    mh, mw = gray_arr.shape[:2]
+    max_dim = max(mh, mw)
+
+    # Pass A: full frame bounded to <= 1800px
+    if max_dim > 1800:
+        scale = 1800.0 / float(max_dim)
+        full_arr = cv2.resize(gray_arr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    else:
+        full_arr = gray_arr
     try:
-        pil_img = Image.open(io.BytesIO(image_bytes))
-        if getattr(pil_img, "format", "") == "JPEG" and max(pil_img.size) > 3000:
-            pil_img.draft("RGB", (MAX_QR_WORK_DIM, MAX_QR_WORK_DIM))
-        pil_img = ImageOps.exif_transpose(pil_img)
-        if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
-            rgba = pil_img.convert("RGBA")
-            if max(rgba.size) > MAX_QR_WORK_DIM:
-                rgba.thumbnail((MAX_QR_WORK_DIM, MAX_QR_WORK_DIM), Image.Resampling.LANCZOS)
-            bg = Image.new("RGB", rgba.size, (255, 255, 255))
-            bg.paste(rgba, (0, 0), rgba)
-            rgba.close()
-            del rgba
-            gray_pil = bg.convert("L")
-        else:
-            if max(pil_img.size) > MAX_QR_WORK_DIM:
-                pil_img.thumbnail((MAX_QR_WORK_DIM, MAX_QR_WORK_DIM), Image.Resampling.LANCZOS)
-            gray_pil = pil_img.convert("L")
-        gray_arr = np.array(gray_pil, dtype=np.uint8)
-        gray_pil.close()
-        del gray_pil
-        return gray_arr
-    except Exception:
-        return None
+        res = _decode_qr_variants(full_arr, skip_roi=max_dim > 1500)
     finally:
-        if bg is not None:
+        if full_arr is not gray_arr:
+            del full_arr
+    if res:
+        if _score_qr_candidate(res) >= 90:
+            return res
+        candidates.append(res)
+
+    # Pass B: tight dense-contour candidate ROIs (solves small/corner QRs on full-page photos in <2 MB)
+    for y1, y2, x1, x2 in _find_dense_qr_boxes(gray_arr):
+        roi = gray_arr[y1:y2, x1:x2]
+        rh, rw = roi.shape[:2]
+        rmax = max(rh, rw)
+        if rmax > MAX_QR_WORK_DIM:
+            rscale = MAX_QR_WORK_DIM / float(rmax)
+            roi_work = cv2.resize(roi, None, fx=rscale, fy=rscale, interpolation=cv2.INTER_AREA)
+        else:
+            roi_work = roi
+        try:
+            r_res = _decode_qr_variants(roi_work, skip_roi=True)
+            if not r_res and max(roi_work.shape[:2]) <= 1400:
+                blur = cv2.GaussianBlur(roi_work, (0, 0), 1.4)
+                sharp = cv2.addWeighted(roi_work, 1.65, blur, -0.65, 0)
+                del blur
+                try:
+                    r_res = _decode_qr_variants(sharp, skip_roi=True)
+                finally:
+                    del sharp
+        finally:
+            if roi_work is not roi:
+                del roi_work
+        if r_res:
+            if _score_qr_candidate(r_res) >= 90:
+                return r_res
+            candidates.append(r_res)
+
+    # Pass C: overlapping quadrants + center crop (no fractional downscaling up to MAX_QR_WORK_DIM)
+    if max_dim > 1500:
+        boxes = [
+            (0, int(mh * 0.55), 0, int(mw * 0.55)),
+            (0, int(mh * 0.55), int(mw * 0.45), mw),
+            (int(mh * 0.45), mh, 0, int(mw * 0.55)),
+            (int(mh * 0.45), mh, int(mw * 0.45), mw),
+            (int(mh * 0.22), int(mh * 0.78), int(mw * 0.22), int(mw * 0.78)),
+        ]
+        for y1, y2, x1, x2 in boxes:
+            tile = gray_arr[y1:y2, x1:x2]
+            th, tw = tile.shape[:2]
+            tmax = max(th, tw)
+            if tmax > MAX_QR_WORK_DIM:
+                tscale = MAX_QR_WORK_DIM / float(tmax)
+                tile_work = cv2.resize(tile, None, fx=tscale, fy=tscale, interpolation=cv2.INTER_AREA)
+            else:
+                tile_work = tile
             try:
-                bg.close()
-            except Exception:
-                pass
-        if pil_img is not None:
-            try:
-                pil_img.close()
-            except Exception:
-                pass
+                t_res = _decode_qr_variants(tile_work, skip_roi=True)
+            finally:
+                if tile_work is not tile:
+                    del tile_work
+            if t_res:
+                if _score_qr_candidate(t_res) >= 90:
+                    return t_res
+                candidates.append(t_res)
+
+    return _pick_best_qr_candidate(candidates)
 
 
 def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
     """
     Detects and decodes the highest-priority QR code string from raw image bytes
-    using a strict memory-bounded grayscale pipeline safe for 512 MiB containers.
+    using a strict memory-bounded grayscale + overlapping-tile pipeline safe for 512 MiB containers.
     """
     if not HAS_OPENCV:
         logger.warning("OpenCV is not available for server-side QR decoding.")
         return None
 
     try:
-        # Prefer EXIF-corrected, DCT-shrunk PIL grayscale first (~<8 MB peak even on 48MP photos)
-        gray = _pil_bytes_to_bounded_gray(image_bytes)
-        if gray is not None:
+        # Fast header inspection (zero pixel decoding) to pick optimal low-RSS decoder
+        if HAS_PIL:
+            pil_img = None
+            bg = None
             try:
-                return _decode_qr_variants(gray)
-            finally:
-                del gray
-                gc.collect()
+                pil_img = Image.open(io.BytesIO(image_bytes))
+                orig_w, orig_h = pil_img.size
+                fmt = getattr(pil_img, "format", "") or ""
+                has_alpha = pil_img.mode in ("RGBA", "LA") or (
+                    pil_img.mode == "P" and "transparency" in pil_img.info
+                )
+                exif_orient = 1
+                try:
+                    exif_orient = int(pil_img.getexif().get(274, 1) or 1)
+                except Exception:
+                    exif_orient = 1
 
-        # Fallback to OpenCV imdecode only if PIL could not parse the bytes
+                if fmt == "JPEG" and not has_alpha:
+                    pil_img.close()
+                    pil_img = None
+                    gray_arr = _open_jpeg_reduced_gray_array(image_bytes, orig_w, orig_h)
+                    if gray_arr is not None:
+                        try:
+                            return _decode_gray_master_with_tiles(gray_arr)
+                        finally:
+                            del gray_arr
+                            gc.collect()
+
+                # PNG / WebP / transparent images
+                if has_alpha:
+                    if max(pil_img.size) > MAX_QR_WORK_DIM:
+                        pil_img.thumbnail((MAX_QR_WORK_DIM, MAX_QR_WORK_DIM), Image.Resampling.LANCZOS)
+                    rgba = pil_img.convert("RGBA")
+                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                    bg.paste(rgba, (0, 0), rgba)
+                    rgba.close()
+                    del rgba
+                    gray_pil = bg.convert("L")
+                    bg.close()
+                    bg = None
+                else:
+                    if max(pil_img.size) > 4096:
+                        pil_img.thumbnail((3600, 3600), Image.Resampling.BILINEAR)
+                    gray_pil = pil_img if pil_img.mode == "L" else pil_img.convert("L")
+
+                pil_img.close()
+                pil_img = None
+
+                rotated = _apply_exif_orientation_lightweight(gray_pil, exif_orient)
+                if rotated is not gray_pil:
+                    gray_pil.close()
+                    gray_pil = rotated
+                gray_arr = np.array(gray_pil, dtype=np.uint8)
+                gray_pil.close()
+                del gray_pil
+                try:
+                    return _decode_gray_master_with_tiles(gray_arr)
+                finally:
+                    del gray_arr
+                    gc.collect()
+            except Exception:
+                pass
+            finally:
+                if bg is not None:
+                    try:
+                        bg.close()
+                    except Exception:
+                        pass
+                if pil_img is not None:
+                    try:
+                        pil_img.close()
+                    except Exception:
+                        pass
+
+        # Fallback to OpenCV bounded grayscale decode if PIL could not parse header
         nparr = np.frombuffer(image_bytes, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_UNCHANGED)
+        fb_flag = cv2.IMREAD_REDUCED_GRAYSCALE_2 if len(image_bytes) > 1_500_000 else cv2.IMREAD_GRAYSCALE
+        img = cv2.imdecode(nparr, fb_flag)
+        if img is None:
+            img = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
         if img is not None:
             try:
-                return _decode_qr_variants(img)
+                return _decode_gray_master_with_tiles(_ensure_bounded_grayscale(img))
             finally:
                 del img
                 gc.collect()
@@ -1205,9 +1415,14 @@ def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = No
             if not dec_ok:
                 raise EncryptedPdfError("PDF is password-protected or the password is incorrect.")
 
-        for page in reader.pages:
+        for page in reader.pages[:5]:
             for img_file in page.images:
-                qr_val = extract_qr_from_image_bytes(img_file.data)
+                img_data = getattr(img_file, "data", None) or b""
+                if not img_data or len(img_data) > 15 * 1024 * 1024:
+                    continue
+                qr_val = extract_qr_from_image_bytes(img_data)
+                del img_data
+                gc.collect()
                 if qr_val:
                     if _score_qr_candidate(qr_val) >= 90:
                         return qr_val

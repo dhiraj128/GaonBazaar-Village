@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import asyncio
 import base64
 import secrets
 import logging
@@ -513,9 +514,17 @@ async def verify_aadhaar_qr(
             fname = (payload.file_name or "").lower()
             is_pdf = fname.endswith(".pdf") or file_bytes.startswith(b"%PDF")
             if is_pdf:
-                qr_string = extract_qr_from_pdf_bytes(file_bytes, pdf_password=payload.pdf_password) or ""
+                qr_string = (
+                    await asyncio.to_thread(
+                        extract_qr_from_pdf_bytes, file_bytes, payload.pdf_password
+                    )
+                    or ""
+                )
             else:
-                qr_string = extract_qr_from_image_bytes(file_bytes) or ""
+                qr_string = (
+                    await asyncio.to_thread(extract_qr_from_image_bytes, file_bytes)
+                    or ""
+                )
             if not qr_string:
                 logger.warning(
                     "Aadhaar QR stage=extract source=file_upload file_type=%s size_bytes=%d reason=no_qr_detected",

@@ -333,3 +333,22 @@ def test_oversized_16mp_phone_photo_decodes_within_strict_memory_budget():
     assert no_qr is None
     assert blank_peak < 120 * 1024 * 1024, f"Blank 16MP fallback peak memory too high: {blank_peak / (1024 * 1024):.1f} MiB"
 
+    # Also verify a 48MP (8000x6000) EXIF-rotated corner QR decodes cleanly via tile scanning
+    c48 = Image.new("RGB", (8000, 6000), (245, 245, 245))
+    c48.paste(Image.fromarray(qr_scaled).convert("RGB"), (500, 4200))
+    exif = c48.getexif()
+    exif[274] = 6
+    b48 = io.BytesIO()
+    c48.save(b48, format="JPEG", quality=82, exif=exif)
+    c48.close()
+
+    tracemalloc.start()
+    try:
+        decoded_48 = extract_qr_from_image_bytes(b48.getvalue())
+        _, peak_48 = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert decoded_48 == qr_payload
+    assert peak_48 < 120 * 1024 * 1024, f"48MP corner peak memory too high: {peak_48 / (1024 * 1024):.1f} MiB"
+

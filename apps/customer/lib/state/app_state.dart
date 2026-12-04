@@ -369,9 +369,28 @@ class CustomerAppState extends ChangeNotifier {
     }
   }
 
+  Future<void> expireSessionForReauth() async {
+    if (authToken == null && currentUser == null) return;
+    currentUser = null;
+    authToken = null;
+    apiClient.clearAuthToken();
+    myOrders.clear();
+    pendingVerificationOrders.clear();
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('gb_auth_token');
+      await prefs.remove('gb_user_data');
+    } catch (_) {}
+  }
+
   Future<void> fetchProfile() async {
     if (authToken == null) return;
     final res = await apiClient.getCurrentUser();
+    if (res.statusCode == 401) {
+      await expireSessionForReauth();
+      return;
+    }
     if (res.isSuccess && res.data != null) {
       currentUser = res.data;
       notifyListeners();

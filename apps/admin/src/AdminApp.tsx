@@ -95,6 +95,16 @@ export function AdminApp() {
       setUnauthorizedRole(user.role || 'customer');
       setUnauthorizedPhone(user.phone || '');
     }
+
+    const handleSessionInvalidated = () => {
+      adminApi.logout();
+      setIsAuthenticated(false);
+      setCurrentUser(null);
+    };
+    window.addEventListener('gb-admin-unauthorized', handleSessionInvalidated);
+    return () => {
+      window.removeEventListener('gb-admin-unauthorized', handleSessionInvalidated);
+    };
   }, []);
 
   const handleToggleLang = () => {

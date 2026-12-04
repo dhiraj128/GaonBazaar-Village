@@ -520,14 +520,47 @@ class VendorAppState extends ChangeNotifier {
     String? pdfPassword,
     bool consentAccepted = true,
   }) async {
-    final res = await apiClient.verifyAadhaarQr(
+    final encodedFile = fileBytes != null ? base64Encode(fileBytes) : null;
+    var res = await apiClient.verifyAadhaarQr(
       qrData: qrData,
-      fileBase64: fileBytes != null ? base64Encode(fileBytes) : null,
+      fileBase64: encodedFile,
       fileName: fileName,
       pdfPassword: pdfPassword,
       role: 'vendor',
       consentAccepted: consentAccepted,
     );
+    if (res.statusCode == 401) {
+      final (refreshed, terminal) = await _tryRefreshTokens();
+      if (refreshed) {
+        res = await apiClient.verifyAadhaarQr(
+          qrData: qrData,
+          fileBase64: encodedFile,
+          fileName: fileName,
+          pdfPassword: pdfPassword,
+          role: 'vendor',
+          consentAccepted: consentAccepted,
+        );
+      } else if (terminal) {
+        await logout(notifyBackend: false);
+        return {
+          'success': false,
+          'error': isHindi
+              ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
+              : 'Session expired. Please sign in again to continue Aadhaar verification.',
+          'statusCode': 401,
+        };
+      }
+      if (res.statusCode == 401) {
+        await logout(notifyBackend: false);
+        return {
+          'success': false,
+          'error': isHindi
+              ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
+              : 'Session expired. Please sign in again to continue Aadhaar verification.',
+          'statusCode': 401,
+        };
+      }
+    }
     if (res.isSuccess && res.data != null) {
       final data = res.data!;
       final extracted = data['extracted_details'] as Map<String, dynamic>? ?? {};

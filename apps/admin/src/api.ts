@@ -108,6 +108,12 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promi
   });
 
   if (!response.ok) {
+    if (response.status === 401) {
+      clearAdminToken();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('gb-admin-unauthorized'));
+      }
+    }
     let errorDetail = `HTTP ${response.status} ${response.statusText}`;
     try {
       const body = await response.json();
