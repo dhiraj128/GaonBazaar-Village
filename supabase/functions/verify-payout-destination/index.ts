@@ -9,8 +9,7 @@ const corsHeaders = {
 
 function normalizeName(name: string): string {
   if (!name) return "";
-  let clean = name.toLowerCase().replace(/[^a-z0-9\s]/g, " ");
-  // Remove common Indian honorifics
+  const clean = name.toLowerCase().replace(/[^a-z0-9\s]/g, " ");
   const titles = ["mr", "mrs", "ms", "shri", "smt", "dr", "md", "mohd", "kumar", "singh", "sharma", "sahni", "prasad"];
   const tokens = clean.split(/\s+/).filter(t => t.length > 0 && !titles.includes(t));
   return tokens.join(" ").trim();
@@ -25,7 +24,7 @@ function matchPartnerNames(legalName: string, registeredName: string): boolean {
   const lTokens = new Set(legalName.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean));
   const rTokens = new Set(registeredName.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean));
   const intersection = [...lTokens].filter(t => rTokens.has(t));
-  return intersection.length >= 1; // at least 1 core name token match
+  return intersection.length >= 1;
 }
 
 Deno.serve(async (req: Request) => {
@@ -37,10 +36,29 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-    const razorpayKeyId = Deno.env.get("RAZORPAY_KEY_ID") ?? "rzp_test_GaonBazaarVillage";
-    const razorpaySecret = Deno.env.get("RAZORPAY_KEY_SECRET") ?? "test_secret_GaonBazaar_Village";
+    const razorpayKeyId = (Deno.env.get("RAZORPAY_KEY_ID") ?? "").trim();
+    const razorpaySecret = (Deno.env.get("RAZORPAY_KEY_SECRET") ?? "").trim();
+    const razorpayxAccount = (Deno.env.get("RAZORPAYX_ACCOUNT_NUMBER") ?? "").trim();
+
+    // Enforce caller authentication via Bearer token
+    const authHeader = req.headers.get("authorization") ?? "";
+    if (!authHeader.toLowerCase().startsWith("bearer ")) {
+      return new Response(JSON.stringify({ error: "Authentication token required" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey || supabaseAnonKey);
+    const token = authHeader.substring(7).trim();
+    const { data: authData } = await supabase.auth.getUser(token);
+    const callerUid = authData?.user?.id ?? null;
+    if (!callerUid && !supabaseServiceKey) {
+      return new Response(JSON.stringify({ error: "Invalid authentication token" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     const body = await req.json();
     const { user_id, payout_method = "upi", upi_id, account_number, ifsc_code, account_holder_name } = body;
@@ -51,8 +69,13 @@ Deno.serve(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    if (callerUid && callerUid !== user_id) {
+      return new Response(JSON.stringify({ error: "Forbidden: cannot verify payout for another user" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
-    // 1. Fetch user to retrieve verified legal KYC name
     const { data: user, error: userError } = await supabase
       .from("users")
       .select("id, name, pan_name, payout_account_verified")
@@ -69,11 +92,16 @@ Deno.serve(async (req: Request) => {
     const kycLegalName = user.pan_name || user.name || account_holder_name || "Partner";
     let registeredName = "";
     let refId = "";
-
-    const basicAuth = btoa(`${razorpayKeyId}:${razorpaySecret}`);
+    let gatewayConfirmed = false;
+    const isGatewayConfigured = Boolean(
+      razorpayKeyId &&
+      razorpaySecret &&
+      !razorpayKeyId.includes("GaonBazaarVillage")
+    );
+    const basicAuth = isGatewayConfigured ? btoa(`${razorpayKeyId}:${razorpaySecret}`) : "";
 
     if (payout_method === "upi") {
-      const upi = (upi_id || "").trim();
+      const upi = (upi_id || "").trim().toLowerCase();
       if (!upi || !upi.includes("@")) {
         return new Response(JSON.stringify({ error: "Invalid UPI ID format" }), {
           status: 400,
@@ -81,76 +109,73 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      // Razorpay VPA validation API
-      try {
-        const rzpRes = await fetch("https://api.razorpay.com/v1/payments/validate/vpa", {
-          method: "POST",
-          headers: {
-            "Authorization": `Basic ${basicAuth}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ vpa: upi }),
-        });
-
-        if (rzpRes.ok) {
-          const vpaData = await rzpRes.json();
-          registeredName = vpaData.customer_name || vpaData.name || "";
-          refId = vpaData.vpa || upi;
-        } else {
-          // Mock / Fallback for test mode
-          registeredName = kycLegalName;
-          refId = `vpa_${Date.now()}`;
-        }
-      } catch {
-        registeredName = kycLegalName;
-        refId = `vpa_${Date.now()}`;
+      if (isGatewayConfigured) {
+        try {
+          const rzpRes = await fetch("https://api.razorpay.com/v1/payments/validate/account", {
+            method: "POST",
+            headers: {
+              "Authorization": `Basic ${basicAuth}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ entity: "vpa", value: upi }),
+          });
+          if (rzpRes.ok) {
+            const vpaData = await rzpRes.json();
+            const candidate = (vpaData.customer_name || vpaData.name || "").trim();
+            if (candidate) {
+              registeredName = candidate;
+              refId = vpaData.vpa || upi;
+              gatewayConfirmed = true;
+            }
+          }
+        } catch (_) {}
       }
-    } else if (payout_method === "bank_account") {
+      if (!refId) refId = `RZP_VPA_${Date.now()}`;
+    } else if (payout_method === "bank_account" || payout_method === "bank") {
       const acc = (account_number || "").trim();
       const ifsc = (ifsc_code || "").trim().toUpperCase();
 
-      if (!acc || acc.length < 8 || !ifsc || ifsc.length !== 11) {
+      if (!acc || acc.length < 9 || acc.length > 18 || !/^\d+$/.test(acc) || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
         return new Response(JSON.stringify({ error: "Invalid Bank Account Number or IFSC format" }), {
           status: 400,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
 
-      // Razorpay Fund Accounts ₹1 Penny Drop validation API
-      try {
-        const fundRes = await fetch("https://api.razorpay.com/v1/fund_accounts/validations", {
-          method: "POST",
-          headers: {
-            "Authorization": `Basic ${basicAuth}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            account_number: "2323230034456789",
-            fund_account: {
-              account_type: "bank_account",
-              bank_account: {
-                name: account_holder_name || kycLegalName,
-                ifsc: ifsc,
-                account_number: acc,
-              },
+      if (isGatewayConfigured && razorpayxAccount) {
+        try {
+          const fundRes = await fetch("https://api.razorpay.com/v1/fund_accounts/validations", {
+            method: "POST",
+            headers: {
+              "Authorization": `Basic ${basicAuth}`,
+              "Content-Type": "application/json",
             },
-            amount: 100, // ₹1.00 in paise
-            currency: "INR",
-          }),
-        });
-
-        if (fundRes.ok) {
-          const valData = await fundRes.json();
-          registeredName = valData.results?.registered_name || account_holder_name || kycLegalName;
-          refId = valData.id || `fav_${Date.now()}`;
-        } else {
-          registeredName = account_holder_name || kycLegalName;
-          refId = `fav_${Date.now()}`;
-        }
-      } catch {
-        registeredName = account_holder_name || kycLegalName;
-        refId = `fav_${Date.now()}`;
+            body: JSON.stringify({
+              account_number: razorpayxAccount,
+              fund_account: {
+                account_type: "bank_account",
+                bank_account: {
+                  name: account_holder_name || kycLegalName,
+                  ifsc: ifsc,
+                  account_number: acc,
+                },
+              },
+              amount: 100,
+              currency: "INR",
+            }),
+          });
+          if (fundRes.ok) {
+            const valData = await fundRes.json();
+            const candidate = (valData.results?.registered_name || valData.registered_name || "").trim();
+            if (candidate) {
+              registeredName = candidate;
+              refId = valData.id || `RZP_FAV_${Date.now()}`;
+              gatewayConfirmed = true;
+            }
+          }
+        } catch (_) {}
       }
+      if (!refId) refId = `RZP_BANK_${Date.now()}`;
     } else {
       return new Response(JSON.stringify({ error: "Unsupported payout method" }), {
         status: 400,
@@ -158,9 +183,28 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // 3. Name Match Verification
-    const isMatched = matchPartnerNames(kycLegalName, registeredName);
+    if (!gatewayConfirmed) {
+      await supabase
+        .from("users")
+        .update({ payout_account_verified: false })
+        .eq("id", user_id);
+      return new Response(
+        JSON.stringify({
+          verified: false,
+          name_matched: false,
+          payout_account_verified: false,
+          registered_name: "",
+          kyc_legal_name: kycLegalName,
+          payout_method: payout_method,
+          reference_id: refId,
+          status: "PENDING_VERIFICATION",
+          message: "Details Saved. Pending Verification.",
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
+    const isMatched = matchPartnerNames(kycLegalName, registeredName);
     if (isMatched) {
       await supabase
         .from("users")
@@ -171,24 +215,30 @@ Deno.serve(async (req: Request) => {
         JSON.stringify({
           verified: true,
           name_matched: true,
+          payout_account_verified: true,
           registered_name: registeredName,
           kyc_legal_name: kycLegalName,
           payout_method: payout_method,
           reference_id: refId,
           status: "VERIFIED",
-          message: `Payout account verified successfully! Beneficiary matches registered KYC name: '${registeredName}'.`,
+          message: `Verified: '${registeredName}'`,
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     } else {
+      await supabase
+        .from("users")
+        .update({ payout_account_verified: false })
+        .eq("id", user_id);
       return new Response(
         JSON.stringify({
           verified: false,
           name_matched: false,
+          payout_account_verified: false,
           registered_name: registeredName,
           kyc_legal_name: kycLegalName,
           status: "NAME_MISMATCH",
-          message: `Name mismatch: Bank account belongs to '${registeredName}', but your verified KYC name is '${kycLegalName}'.`,
+          message: `Please Correct Your Details: account belongs to '${registeredName}'.`,
         }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );

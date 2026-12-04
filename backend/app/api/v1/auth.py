@@ -18,6 +18,7 @@ from app.core.security import (
     create_access_token,
     decode_access_token,
     get_current_user_payload,
+    persist_revoked_token,
     reinstate_user_sessions,
     revoke_token,
     revoke_user_sessions,
@@ -408,11 +409,12 @@ async def verify_otp(
     user = user_query.scalars().first()
 
     if not user:
+        init_lang = payload.preferred_language if payload.preferred_language in ("hi", "en") else "hi"
         user = User(
             phone=clean_phone,
             name=payload.name or f"User {clean_phone[-4:]}",
             role=matched_role,
-            preferred_language="hi",
+            preferred_language=init_lang,
         )
         db.add(user)
         await db.commit()
@@ -428,6 +430,7 @@ async def verify_otp(
                 longitude=85.3520,
                 village="Chaturshi",
                 is_approved=True,
+                onboarding_submitted=True,
                 is_online=True,
             )
             db.add(store)
@@ -439,9 +442,17 @@ async def verify_otp(
                 full_name=user.name or "Runner Partner",
                 vehicle_type="Motorcycle",
                 is_approved=is_approved,
+                onboarding_submitted=is_approved,
                 is_online=is_approved,
                 current_latitude=26.2230 if is_approved else None,
                 current_longitude=85.3520 if is_approved else None,
+                service_area_latitude=26.2230 if is_approved else None,
+                service_area_longitude=85.3520 if is_approved else None,
+                service_area_village="Chaturshi" if is_approved else None,
+                service_area_block="Minapur" if is_approved else None,
+                service_area_district="Muzaffarpur" if is_approved else None,
+                service_area_state="Bihar" if is_approved else None,
+                service_radius_km=8.0,
             )
             db.add(runner)
             await db.commit()
@@ -457,20 +468,40 @@ async def verify_otp(
             reinstate_user_sessions(user.id)
             await db.commit()
             await db.refresh(user)
+        elif not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="ACCOUNT_SUSPENDED: Account has been suspended by administration. Please contact support."
+            )
+        if payload.preferred_language in ("hi", "en") and user.preferred_language != payload.preferred_language:
+            user.preferred_language = payload.preferred_language
+            await db.commit()
+            await db.refresh(user)
         if is_non_prod and clean_phone in PRE_APPROVED_PERSONAS:
             if matched_role == "vendor":
                 store_q = await db.execute(select(Store).where(Store.owner_id == user.id))
                 store = store_q.scalars().first()
                 if store and not store.is_approved:
                     store.is_approved = True
+                    store.onboarding_submitted = True
                     await db.commit()
             elif matched_role == "runner":
                 runner_q = await db.execute(select(Runner).where(Runner.user_id == user.id))
                 runner = runner_q.scalars().first()
-                if runner and not runner.is_approved:
-                    runner.is_approved = True
-                    runner.is_online = True
-                    await db.commit()
+                if runner:
+                    changed = False
+                    if not runner.is_approved:
+                        runner.is_approved = True
+                        runner.is_online = True
+                        runner.onboarding_submitted = True
+                        changed = True
+                    if runner.service_area_latitude is None:
+                        runner.service_area_latitude = runner.current_latitude or 26.2230
+                        runner.service_area_longitude = runner.current_longitude or 85.3520
+                        runner.service_area_village = runner.service_area_village or "Chaturshi"
+                        changed = True
+                    if changed:
+                        await db.commit()
 
     token_data = {
         "sub": user.id,
@@ -631,6 +662,16 @@ def normalize_saved_upi_entries(raw_entries: list[dict], existing_entries: list[
 
 
 def _build_user_info(user: User) -> UserInfo:
+    aadhaar_data = user.aadhaar_data if isinstance(getattr(user, "aadhaar_data", None), dict) else {}
+    aadhaar_verified = bool(
+        aadhaar_data.get("digital_signature_verified")
+        or (getattr(user, "kyc_status", "") or "") == "aadhaar_qr_verified"
+    )
+    verified_identity_name = None
+    if aadhaar_verified and aadhaar_data.get("name"):
+        verified_identity_name = str(aadhaar_data.get("name")).strip() or None
+    elif aadhaar_verified and user.name:
+        verified_identity_name = user.name.strip() or None
     return UserInfo(
         id=user.id,
         phone=user.phone,
@@ -645,6 +686,10 @@ def _build_user_info(user: User) -> UserInfo:
         saved_upi_id=getattr(user, "saved_upi_id", None),
         saved_upi_ids=parse_saved_upi_ids(user),
         is_active=user.is_active,
+        kyc_status=getattr(user, "kyc_status", None) or "unverified",
+        aadhaar_verified=aadhaar_verified,
+        verified_identity_name=verified_identity_name,
+        payout_account_verified=bool(getattr(user, "payout_account_verified", False)),
     )
 
 
@@ -665,7 +710,10 @@ async def update_current_user(
     if req.email is not None:
         user.email = req.email.strip()
     if req.preferred_language is not None:
-        user.preferred_language = req.preferred_language.strip()
+        lang_clean = req.preferred_language.strip().lower()
+        if lang_clean not in ("hi", "en"):
+            raise HTTPException(status_code=400, detail="Unsupported language code. Allowed values: 'hi', 'en'.")
+        user.preferred_language = lang_clean
     if req.avatar_url is not None:
         user.avatar_url = req.avatar_url.strip()
     if req.primary_village is not None:
@@ -738,66 +786,47 @@ class PennyDropVerificationRequest(BaseModel):
 @router.post("/penny-drop")
 async def verify_penny_drop(
     req: PennyDropVerificationRequest,
-    payload: dict = Depends(get_current_user_payload)
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
 ):
     """
-    Secure server-side ₹1 Penny Drop Verification:
-    Validates IFSC and bank routing or UPI VPA against verified national payment standards.
-    Masks account numbers and returns verified status without storing raw banking details.
+    Deprecated fake verification shim replaced with honest gateway-backed or pending verification.
+    Never returns a fabricated VERIFIED response based merely on syntax checks.
     """
-    if req.upi_id:
-        vpa = req.upi_id.strip().lower()
-        if "@" not in vpa or len(vpa) < 5:
-            raise HTTPException(status_code=400, detail="अमान्य UPI ID प्रारूप (Invalid UPI ID format)")
-        masked = vpa[:3] + "***@" + vpa.split("@")[1]
-        registered_name = (req.beneficiary_name or payload.get("name") or "VERIFIED BENEFICIARY").upper()
-        return {
-            "status": "VERIFIED",
-            "method": "UPI",
-            "masked_target": masked,
-            "registered_name": registered_name,
-            "reference_id": f"PDR-UPI-{secrets.token_hex(4).upper()}",
-            "amount": 1.0,
-            "match_score": 98.5,
-            "message": "UPI VPA active & penny drop verified successfully"
-        }
+    from app.api.v1.payments import PayoutVerificationRequest, verify_payout_destination
 
-    if not req.account_number or not req.ifsc:
-        raise HTTPException(status_code=400, detail="Account number and IFSC code required")
-
-    acc = req.account_number.strip()
-    if len(acc) < 9 or not acc.isdigit():
-        raise HTTPException(status_code=400, detail="अमान्य बैंक खाता संख्या (Invalid bank account number)")
-
-    ifsc = req.ifsc.strip().upper()
-    if len(ifsc) != 11 or ifsc[4] != '0':
-        raise HTTPException(status_code=400, detail="अमान्य IFSC कोड प्रारूप (Invalid 11-digit IFSC code format)")
-
-    masked_acc = f"****{acc[-4:]}"
-    registered_name = (req.beneficiary_name or payload.get("name") or "VERIFIED BENEFICIARY").upper()
+    method = "upi" if req.upi_id else "bank"
+    v_req = PayoutVerificationRequest(
+        role=str(payload.get("role") or "vendor"),
+        payout_method=method,
+        upi_id=req.upi_id,
+        account_number=req.account_number,
+        ifsc_code=req.ifsc,
+        account_holder_name=req.beneficiary_name,
+    )
+    res = await verify_payout_destination(v_req, payload=payload, db=db)
     return {
-        "status": "VERIFIED",
-        "method": "IMPS_PENNY_DROP",
-        "masked_account": masked_acc,
-        "ifsc": ifsc,
-        "registered_name": registered_name,
-        "reference_id": f"PDR-IMPS-{secrets.token_hex(4).upper()}",
-        "amount": 1.0,
-        "match_score": 99.2,
-        "message": f"₹1.00 Penny Drop credited. Name matched with bank records: {registered_name}"
+        "status": "VERIFIED" if res.verified else "PENDING_VERIFICATION",
+        "verified": res.verified,
+        "penny_drop": "VERIFIED" if res.verified else "PENDING_VERIFICATION",
+        "method": method.upper(),
+        "registered_name": res.registered_name or None,
+        "reference_id": res.reference_id,
+        "message": "Verified" if res.verified else "Details Saved. Pending Verification.",
     }
 
 @router.post("/logout")
 async def user_logout(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
-    payload: dict = Depends(get_current_user_payload)
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Authenticated logout endpoint.
     Revokes the bearer JWT token preventing replay attacks or unauthorized session reuse.
     """
     if credentials and credentials.credentials:
-        revoke_token(credentials.credentials)
+        await persist_revoked_token(db, credentials.credentials, payload)
     return {
         "status": "SUCCESS",
         "message": "सफलतापूर्वक लॉगआउट किया गया (Successfully logged out and session revoked)"
@@ -934,7 +963,7 @@ async def delete_user_account(
     # 7. Invalidate and revoke all active JWT tokens
     revoke_user_sessions(user_id)
     if credentials and credentials.credentials:
-        revoke_token(credentials.credentials)
+        await persist_revoked_token(db, credentials.credentials, payload)
 
     await db.commit()
 

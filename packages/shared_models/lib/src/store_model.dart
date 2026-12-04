@@ -1,5 +1,21 @@
 class GBStore {
-  String get address => '$village, ${landmark != null && landmark!.isNotEmpty ? "$landmark, " : ""}$block, $district';
+  String get address {
+    final parts = <String>[
+      village,
+      if (panchayat != null && panchayat!.trim().isNotEmpty && panchayat!.trim().toLowerCase() != village.trim().toLowerCase())
+        panchayat!.trim(),
+      if (landmark != null && landmark!.trim().isNotEmpty) landmark!.trim(),
+      if (block.trim().isNotEmpty) block.trim(),
+      if (district.trim().isNotEmpty) district.trim(),
+      if (state.trim().isNotEmpty) state.trim(),
+    ];
+    final joined = parts.where((p) => p.isNotEmpty).join(', ');
+    if (pinCode != null && pinCode!.trim().isNotEmpty) {
+      return '$joined - ${pinCode!.trim()}';
+    }
+    return joined;
+  }
+
   final String id;
   final String ownerId;
   final String shopName;
@@ -8,17 +24,37 @@ class GBStore {
   final double latitude;
   final double longitude;
   final String village;
+  final String? panchayat;
   final String? landmark;
   final String block;
   final String district;
+  final String state;
+  final String? pinCode;
   final bool isOnline;
   final bool isApproved;
+  final bool onboardingSubmitted;
+  final String? rejectionReason;
+  final bool isSuspended;
   final bool isFeatured;
   final double rating;
   final String? bannerUrl;
   final double? distanceKm;
   final String? upiId;
+  final String? payoutMethod;
+  final String? payoutVerificationStatus;
+  final String? payoutAccountSummary;
+  final String? fssaiLicense;
+  final String? gstNumber;
   final double commissionRate;
+
+  bool get isRejected =>
+      !isApproved &&
+      ((rejectionReason != null && rejectionReason!.trim().isNotEmpty) ||
+          (landmark?.trim().toUpperCase() == 'REJECTED'));
+
+  bool get hasPayoutConfigured =>
+      (payoutMethod != null && payoutMethod!.trim().isNotEmpty) ||
+      (upiId != null && upiId!.trim().isNotEmpty && upiId!.trim().toUpperCase() != 'NOT_CONFIGURED');
 
   GBStore({
     required this.id,
@@ -29,16 +65,27 @@ class GBStore {
     required this.latitude,
     required this.longitude,
     required this.village,
+    this.panchayat,
     this.landmark,
     this.block = 'Minapur',
     this.district = 'Muzaffarpur',
+    this.state = 'Bihar',
+    this.pinCode,
     this.isOnline = true,
     this.isApproved = false,
+    this.onboardingSubmitted = true,
+    this.rejectionReason,
+    this.isSuspended = false,
     this.isFeatured = false,
     this.rating = 4.8,
     this.bannerUrl,
     this.distanceKm,
     this.upiId,
+    this.payoutMethod,
+    this.payoutVerificationStatus,
+    this.payoutAccountSummary,
+    this.fssaiLicense,
+    this.gstNumber,
     this.commissionRate = 0.0,
   });
 
@@ -52,16 +99,27 @@ class GBStore {
       latitude: (json['latitude'] as num).toDouble(),
       longitude: (json['longitude'] as num).toDouble(),
       village: json['village'] as String,
+      panchayat: json['panchayat'] as String?,
       landmark: json['landmark'] as String?,
       block: json['block'] as String? ?? '',
       district: json['district'] as String? ?? '',
+      state: json['state'] as String? ?? 'Bihar',
+      pinCode: json['pin_code'] as String?,
       isOnline: json['is_online'] as bool? ?? true,
       isApproved: json['is_approved'] as bool? ?? false,
+      onboardingSubmitted: json['onboarding_submitted'] as bool? ?? true,
+      rejectionReason: json['rejection_reason'] as String?,
+      isSuspended: json['is_suspended'] as bool? ?? false,
       isFeatured: json['is_featured'] as bool? ?? false,
       rating: (json['rating'] as num?)?.toDouble() ?? 4.8,
       bannerUrl: json['banner_url'] as String?,
       distanceKm: (json['distance_km'] as num?)?.toDouble(),
       upiId: json['upi_id'] as String?,
+      payoutMethod: json['payout_method'] as String?,
+      payoutVerificationStatus: json['payout_verification_status'] as String?,
+      payoutAccountSummary: json['payout_account_summary'] as String?,
+      fssaiLicense: json['fssai_license'] as String?,
+      gstNumber: json['gst_number'] as String?,
       commissionRate: (json['commission_rate'] as num?)?.toDouble() ?? 0.0,
     );
   }
@@ -76,16 +134,27 @@ class GBStore {
       'latitude': latitude,
       'longitude': longitude,
       'village': village,
+      'panchayat': panchayat,
       'landmark': landmark,
       'block': block,
       'district': district,
+      'state': state,
+      'pin_code': pinCode,
       'is_online': isOnline,
       'is_approved': isApproved,
+      'onboarding_submitted': onboardingSubmitted,
+      'rejection_reason': rejectionReason,
+      'is_suspended': isSuspended,
       'is_featured': isFeatured,
       'rating': rating,
       'banner_url': bannerUrl,
       'distance_km': distanceKm,
       'upi_id': upiId,
+      'payout_method': payoutMethod,
+      'payout_verification_status': payoutVerificationStatus,
+      'payout_account_summary': payoutAccountSummary,
+      'fssai_license': fssaiLicense,
+      'gst_number': gstNumber,
       'commission_rate': commissionRate,
     };
   }
@@ -99,16 +168,27 @@ class GBStore {
     double? latitude,
     double? longitude,
     String? village,
+    String? panchayat,
     String? landmark,
     String? block,
     String? district,
+    String? state,
+    String? pinCode,
     bool? isOnline,
     bool? isApproved,
+    bool? onboardingSubmitted,
+    String? rejectionReason,
+    bool? isSuspended,
     bool? isFeatured,
     double? rating,
     String? bannerUrl,
     double? distanceKm,
     String? upiId,
+    String? payoutMethod,
+    String? payoutVerificationStatus,
+    String? payoutAccountSummary,
+    String? fssaiLicense,
+    String? gstNumber,
     double? commissionRate,
   }) {
     return GBStore(
@@ -120,16 +200,27 @@ class GBStore {
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
       village: village ?? this.village,
+      panchayat: panchayat ?? this.panchayat,
       landmark: landmark ?? this.landmark,
       block: block ?? this.block,
       district: district ?? this.district,
+      state: state ?? this.state,
+      pinCode: pinCode ?? this.pinCode,
       isOnline: isOnline ?? this.isOnline,
       isApproved: isApproved ?? this.isApproved,
+      onboardingSubmitted: onboardingSubmitted ?? this.onboardingSubmitted,
+      rejectionReason: rejectionReason ?? this.rejectionReason,
+      isSuspended: isSuspended ?? this.isSuspended,
       isFeatured: isFeatured ?? this.isFeatured,
       rating: rating ?? this.rating,
       bannerUrl: bannerUrl ?? this.bannerUrl,
       distanceKm: distanceKm ?? this.distanceKm,
       upiId: upiId ?? this.upiId,
+      payoutMethod: payoutMethod ?? this.payoutMethod,
+      payoutVerificationStatus: payoutVerificationStatus ?? this.payoutVerificationStatus,
+      payoutAccountSummary: payoutAccountSummary ?? this.payoutAccountSummary,
+      fssaiLicense: fssaiLicense ?? this.fssaiLicense,
+      gstNumber: gstNumber ?? this.gstNumber,
       commissionRate: commissionRate ?? this.commissionRate,
     );
   }

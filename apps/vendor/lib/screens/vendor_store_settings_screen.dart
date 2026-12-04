@@ -40,7 +40,17 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
     _districtCtrl = TextEditingController(text: store?.district ?? '');
     _openingTimeCtrl = TextEditingController(text: '07:00 AM');
     _closingTimeCtrl = TextEditingController(text: '09:00 PM');
-    _category = store?.category ?? 'Grocery';
+    const allowedCats = ['Grocery', 'Vegetables', 'Fruits', 'Dairy', 'Snacks', 'Pooja', 'PersonalCare', 'Cleaning', 'Household', 'Kitchen', 'Electrical', 'MobileAccessories', 'Stationery'];
+    final rawCat = store?.category ?? 'Grocery';
+    if (allowedCats.contains(rawCat)) {
+      _category = rawCat;
+    } else if (rawCat.toLowerCase().contains('veg')) {
+      _category = 'Vegetables';
+    } else if (rawCat.toLowerCase().contains('elec') || rawCat.toLowerCase().contains('hard')) {
+      _category = 'Electrical';
+    } else {
+      _category = 'Grocery';
+    }
   }
 
   @override
@@ -184,18 +194,26 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
               const SizedBox(height: 14),
 
               DropdownButtonFormField<String>(
-                value: _category,
+                initialValue: _category,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: isHi ? 'व्यापार श्रेणी' : 'Business Category',
                   prefixIcon: const Icon(Icons.category_outlined),
                 ),
-                items: [
+                items: const [
                   'Grocery',
-                  'General Store',
                   'Vegetables',
+                  'Fruits',
                   'Dairy',
+                  'Snacks',
                   'Pooja',
-                  'Hardware',
+                  'PersonalCare',
+                  'Cleaning',
+                  'Household',
+                  'Kitchen',
+                  'Electrical',
+                  'MobileAccessories',
+                  'Stationery',
                 ].map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
                 onChanged: (v) => setState(() => _category = v ?? 'Grocery'),
               ),

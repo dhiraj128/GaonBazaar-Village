@@ -407,8 +407,9 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
                     }
                     setState(() => _isSaving = true);
                     bool savedOk = false;
+                    String? errMsg;
                     if (state.myStore != null) {
-                      final updated = state.myStore!.copyWith(
+                      final res = await state.updateStoreLocation(
                         latitude: lat,
                         longitude: lng,
                         village: _villageCtrl.text.trim(),
@@ -416,18 +417,8 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
                         block: _blockCtrl.text.trim(),
                         district: _districtCtrl.text.trim(),
                       );
-                      state.updateStore(updated);
-                      savedOk = await state.onboardStore({
-                        'shop_name': updated.shopName,
-                        'owner_name': updated.ownerName,
-                        'category': updated.category,
-                        'latitude': lat,
-                        'longitude': lng,
-                        'village': _villageCtrl.text.trim(),
-                        'landmark': _landmarkCtrl.text.trim(),
-                        'block': _blockCtrl.text.trim(),
-                        'district': _districtCtrl.text.trim(),
-                      });
+                      savedOk = res['success'] == true;
+                      errMsg = res['error']?.toString();
                     }
                     if (mounted) setState(() => _isSaving = false);
                     if (!context.mounted) return;
@@ -436,7 +427,7 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
                         content: Text(
                           savedOk
                               ? (isHi ? 'दुकान का स्थान सहेजा गया' : 'Store location updated')
-                              : (isHi ? 'स्थान सहेजने में त्रुटि' : 'Failed to save store location'),
+                              : (errMsg ?? (isHi ? 'स्थान सहेजने में त्रुटि' : 'Failed to save store location')),
                         ),
                         backgroundColor: savedOk ? GBColors.success : GBColors.error,
                       ),
@@ -462,6 +453,7 @@ class VendorBusinessVerificationScreen extends StatelessWidget {
     final state = VendorStateProvider.of(context);
     final isHi = state.isHindi;
     final isApproved = state.isStoreApproved;
+    final aadhaarVerified = state.isAadhaarVerified;
 
     return Scaffold(
       appBar: AppBar(
@@ -491,8 +483,8 @@ class VendorBusinessVerificationScreen extends StatelessWidget {
                     children: [
                       Text(
                         isApproved
-                            ? (isHi ? '✓ सुपर एडमिन द्वारा सत्यापित दुकान' : '✓ Verified Vendor Account')
-                            : (isHi ? 'सत्यापन समीक्षाधीन' : 'Pending Verification Review'),
+                            ? (isHi ? 'सुपर एडमिन द्वारा स्वीकृत दुकान' : 'Admin Approved Store')
+                            : (isHi ? 'एडमिन समीक्षा लंबित' : 'Pending Admin Review'),
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
@@ -502,8 +494,8 @@ class VendorBusinessVerificationScreen extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         isApproved
-                            ? (isHi ? 'आपकी दुकान पर ग्राहक ऑर्डर दे सकते हैं।' : 'Store is operational and accepting customer orders.')
-                            : (isHi ? 'सुपर एडमिन द्वारा व्यापार रिकॉर्ड सत्यापन के बाद दुकान ऑनलाइन होगी।' : 'Super Admin is reviewing your business documentation.'),
+                            ? (isHi ? 'आपकी दुकान पर ग्राहक ऑर्डर दे सकते हैं।' : 'Store is approved and ready to accept orders.')
+                            : (isHi ? 'सुपर एडमिन समीक्षा के बाद दुकान सक्रिय होगी।' : 'Super Admin review typically takes 1–2 working days.'),
                         style: const TextStyle(fontSize: 12, color: Colors.black87),
                       ),
                     ],
@@ -513,23 +505,25 @@ class VendorBusinessVerificationScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 24),
-          Text(isHi ? 'सत्यापन दस्तावेज' : 'Submitted Verification', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          Text(isHi ? 'सत्यापन रिकॉर्ड' : 'Verification Records', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
           const SizedBox(height: 10),
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
-            leading: const Icon(Icons.badge_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'आधार / व्यापार पहचान पत्र' : 'Aadhaar / Business ID'),
+            leading: const Icon(Icons.qr_code_2_rounded, color: GBColors.primary),
+            title: Text(isHi ? 'आधार सुरक्षित QR पहचान' : 'Aadhaar Secure QR Identity'),
             subtitle: Text(
-              isApproved
-                  ? (isHi ? 'प्रशासन द्वारा सत्यापित केवाईसी' : 'Admin Verified KYC Document')
-                  : (isHi ? 'सत्यापन लंबित' : 'Verification Pending'),
+              aadhaarVerified
+                  ? (state.verifiedIdentityName?.isNotEmpty == true
+                      ? state.verifiedIdentityName!
+                      : (isHi ? 'आधार QR हस्ताक्षर सत्यापित' : 'UIDAI Secure QR Signature Verified'))
+                  : (isHi ? 'QR सत्यापन लंबित' : 'Aadhaar QR Pending'),
             ),
             trailing: Chip(
               label: Text(
-                isApproved ? (isHi ? 'सत्यापित' : 'Verified') : (isHi ? 'लंबित' : 'Pending'),
-                style: TextStyle(fontSize: 11, color: isApproved ? Colors.green : Colors.orange.shade800),
+                aadhaarVerified ? (isHi ? 'सत्यापित' : 'Verified') : (isHi ? 'लंबित' : 'Pending'),
+                style: TextStyle(fontSize: 11, color: aadhaarVerified ? Colors.green : Colors.orange.shade800),
               ),
-              backgroundColor: isApproved ? const Color(0xFFE8F5E9) : Colors.orange.shade50,
+              backgroundColor: aadhaarVerified ? const Color(0xFFE8F5E9) : Colors.orange.shade50,
             ),
           ),
         ],
@@ -549,11 +543,17 @@ class VendorBankPayoutScreen extends StatefulWidget {
 }
 
 class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
-  final _upiCtrl = TextEditingController();
-  final _bankNameCtrl = TextEditingController();
+  bool _isUpiMode = false;
+  final _holderCtrl = TextEditingController();
   final _accountNoCtrl = TextEditingController();
+  final _confirmAccountNoCtrl = TextEditingController();
   final _ifscCtrl = TextEditingController();
+  final _upiCtrl = TextEditingController();
   bool _isSaving = false;
+  bool _isLookingUpIfsc = false;
+  String? _resolvedBank;
+  String? _resolvedBranch;
+  String? _ifscMessage;
   bool _initialized = false;
 
   @override
@@ -562,24 +562,62 @@ class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
     if (_initialized) return;
     _initialized = true;
     final state = VendorStateProvider.of(context);
-    final upi = state.linkedUpiId;
-    _upiCtrl.text = upi;
+    _holderCtrl.text = state.verifiedIdentityName ?? state.myStore?.ownerName ?? state.currentUser?.name ?? '';
+    _upiCtrl.text = state.linkedUpiId;
+    _isUpiMode = state.myStore?.payoutMethod == 'upi' ||
+        (state.linkedUpiId.isNotEmpty && state.myStore?.payoutMethod != 'bank');
   }
 
   @override
   void dispose() {
-    _upiCtrl.dispose();
-    _bankNameCtrl.dispose();
+    _holderCtrl.dispose();
     _accountNoCtrl.dispose();
+    _confirmAccountNoCtrl.dispose();
     _ifscCtrl.dispose();
+    _upiCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _lookupIfsc(VendorAppState state, String rawIfsc) async {
+    final clean = rawIfsc.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(clean)) {
+      if (mounted) {
+        setState(() {
+          _resolvedBank = null;
+          _resolvedBranch = null;
+          _ifscMessage = null;
+        });
+      }
+      return;
+    }
+    setState(() => _isLookingUpIfsc = true);
+    final res = await state.apiClient.lookupIfscDetails(clean);
+    if (!mounted) return;
+    setState(() {
+      _isLookingUpIfsc = false;
+      if (res.isSuccess && res.data != null && res.data!['valid'] == true) {
+        _resolvedBank = (res.data!['bank'] ?? '').toString().trim();
+        _resolvedBranch = (res.data!['branch'] ?? '').toString().trim();
+        _ifscMessage = null;
+      } else {
+        _resolvedBank = null;
+        _resolvedBranch = null;
+        _ifscMessage = state.isHindi
+            ? 'IFSC प्रारूप मान्य है; सत्यापन के बाद बैंक विवरण अपडेट होंगे।'
+            : 'IFSC format valid; saved for Pending Verification.';
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final state = VendorStateProvider.of(context);
     final isHi = state.isHindi;
-    final hasUpi = state.linkedUpiId.isNotEmpty;
+    final hasPayout = state.hasPayoutConfigured;
+    final honestStatus = PartnerPayoutMethodSection.formatHonestStatus(
+      state.payoutVerificationStatus,
+      isHindi: isHi,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -591,106 +629,93 @@ class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: hasUpi ? Colors.green.withValues(alpha: 0.08) : Colors.red.withValues(alpha: 0.08),
+              color: hasPayout ? GBColors.primary.withValues(alpha: 0.08) : Colors.amber.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: hasUpi ? Colors.green.withValues(alpha: 0.3) : Colors.red.withValues(alpha: 0.3)),
+              border: Border.all(
+                color: hasPayout ? GBColors.primary.withValues(alpha: 0.3) : Colors.amber.shade600,
+              ),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(hasUpi ? Icons.account_balance_wallet : Icons.warning_amber_rounded, color: hasUpi ? Colors.green : Colors.red, size: 28),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        hasUpi
-                            ? (isHi ? 'पेआउट खाता सक्रिय (T+1 सेटलमेंट)' : 'Payout Account Active (T+1 Settlement)')
-                            : (isHi ? 'पेआउट खाता अधूरा (सेटअप आवश्यक)' : 'Payout Account Missing (Setup Required)'),
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: hasUpi ? Colors.green : Colors.red),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isHi
-                            ? 'गाँव बाज़ार 0% कमीशन पर सीधे आपके बैंक/यूपीआई में भुगतान ट्रांसफर करता है।'
-                            : 'GaonBazaar transfers 100% of order sales directly to your account with 0% platform fee.',
-                        style: const TextStyle(fontSize: 11, color: Colors.grey),
-                      ),
-                    ],
-                  ),
+                Text(
+                  '${isHi ? "वर्तमान पेआउट स्थिति" : "Current Payout Status"}: ${hasPayout ? honestStatus : (isHi ? "कॉन्फ़िगर नहीं" : "Not Configured")}',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  state.payoutSummaryText,
+                  style: const TextStyle(fontSize: 12.5, color: Colors.grey),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
 
-          Text(isHi ? 'प्राथमिक यूपीआई आईडी *' : 'Primary UPI ID for Payouts *', style: const TextStyle(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _upiCtrl,
-            decoration: InputDecoration(
-              hintText: 'shopkeeper@oksbi',
-              prefixIcon: const Icon(Icons.currency_rupee),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          const Divider(height: 30),
-          Text(isHi ? 'वैकल्पिक बैंक खाता विवरण' : 'Alternative Bank Details (Optional)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _bankNameCtrl,
-            decoration: InputDecoration(
-              labelText: isHi ? 'बैंक का नाम' : 'Bank Name',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _accountNoCtrl,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: isHi ? 'खाता संख्या' : 'Account Number',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _ifscCtrl,
-            textCapitalization: TextCapitalization.characters,
-            decoration: InputDecoration(
-              labelText: isHi ? 'आईएफएससी कोड' : 'IFSC Code',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-            ),
+          PartnerPayoutMethodSection(
+            isHindi: isHi,
+            isUpiMode: _isUpiMode,
+            isBusinessPartner: true,
+            isHolderPrefilledFromAadhaar: (state.verifiedIdentityName ?? '').isNotEmpty,
+            onModeChanged: (isUpi) => setState(() => _isUpiMode = isUpi),
+            holderController: _holderCtrl,
+            accountNumberController: _accountNoCtrl,
+            confirmAccountController: _confirmAccountNoCtrl,
+            ifscController: _ifscCtrl,
+            upiController: _upiCtrl,
+            isLookingUpIfsc: _isLookingUpIfsc,
+            resolvedBankName: _resolvedBank,
+            resolvedBranchName: _resolvedBranch,
+            ifscStatusMessage: _ifscMessage,
+            verificationStatusCode: state.payoutVerificationStatus,
+            onChanged: () {
+              if (_ifscCtrl.text.trim().length == 11) {
+                _lookupIfsc(state, _ifscCtrl.text);
+              } else {
+                setState(() {});
+              }
+            },
           ),
           const SizedBox(height: 24),
 
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, padding: const EdgeInsets.symmetric(vertical: 12)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: GBColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
             onPressed: _isSaving
                 ? null
                 : () async {
-                    final upi = _upiCtrl.text.trim();
-                    if (upi.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(isHi ? 'कृपया वैध यूपीआई आईडी दर्ज करें' : 'Please enter a valid UPI ID'), backgroundColor: GBColors.error),
-                      );
-                      return;
-                    }
                     setState(() => _isSaving = true);
-                    if (state.myStore != null) {
-                      final updated = state.myStore!.copyWith(upiId: upi);
-                      state.updateStore(updated);
-                      await state.onboardStore({'upi_id': upi, 'shop_name': updated.shopName, 'owner_name': updated.ownerName, 'category': updated.category, 'latitude': updated.latitude, 'longitude': updated.longitude, 'village': updated.village});
-                    }
+                    final res = await state.setupPayout(
+                      payoutMethod: _isUpiMode ? 'upi' : 'bank',
+                      accountHolderName: _holderCtrl.text.trim(),
+                      accountNumber: _isUpiMode ? null : _accountNoCtrl.text.trim(),
+                      confirmAccountNumber: _isUpiMode ? null : _confirmAccountNoCtrl.text.trim(),
+                      ifscCode: _isUpiMode ? null : _ifscCtrl.text.trim().toUpperCase(),
+                      upiId: _isUpiMode ? _upiCtrl.text.trim() : null,
+                    );
+                    if (!mounted) return;
                     setState(() => _isSaving = false);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(isHi ? 'पेआउट विवरण सुरक्षित हो गया' : 'Payout settings updated'), backgroundColor: GBColors.success),
+                      SnackBar(
+                        content: Text(
+                          res['success'] == true
+                              ? (isHi ? 'पेआउट विवरण सहेजा गया (सत्यापन लंबित)' : 'Details Saved. Pending Verification.')
+                              : (res['error']?.toString() ?? 'Failed to save payout details'),
+                        ),
+                        backgroundColor: res['success'] == true ? GBColors.success : GBColors.error,
+                      ),
                     );
-                    Navigator.of(context).pop();
+                    if (res['success'] == true) {
+                      Navigator.of(context).pop();
+                    }
                   },
-            child: Text(isHi ? 'पेआउट खाता सुरक्षित करें' : 'Save Payout Details', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            child: Text(
+              isHi ? 'पेआउट विवरण सहेजें' : 'Save Payout Details',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
           ),
         ],
       ),

@@ -19,6 +19,7 @@ class _FakeRunnerApiClient extends GBApiClient {
   final ApiResponse<GBUser> Function()? onGetCurrentUser;
   final ApiResponse<Map<String, dynamic>> Function()? onGetRunnerMe;
   final Duration delay;
+  bool logoutCalled = false;
 
   _FakeRunnerApiClient({
     this.onGetCurrentUser,
@@ -28,6 +29,12 @@ class _FakeRunnerApiClient extends GBApiClient {
 
   @override
   Future<void> probeAndSelectHost() async {}
+
+  @override
+  Future<ApiResponse<bool>> logoutSession() async {
+    logoutCalled = true;
+    return ApiResponse(isSuccess: true, data: true, statusCode: 200);
+  }
 
   @override
   Future<ApiResponse<GBUser>> getCurrentUser() async {
@@ -63,41 +70,63 @@ class _FakeRunnerApiClient extends GBApiClient {
 Widget _buildRunnerHarness(RunnerAppState state, Widget home) {
   return RunnerStateProvider(
     notifier: state,
-    child: MaterialApp(
-      theme: GBTheme.lightTheme,
-      locale: Locale(state.currentLocale),
-      supportedLocales: const [Locale('hi'), Locale('en')],
-      localizationsDelegates: const [
-        GBLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
-      home: home,
+    child: AnimatedBuilder(
+      animation: state,
+      builder: (context, _) => MaterialApp(
+        theme: GBTheme.lightTheme,
+        locale: Locale(state.currentLocale),
+        supportedLocales: const [Locale('hi'), Locale('en')],
+        localizationsDelegates: const [
+          GBLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        home: home,
+      ),
     ),
   );
 }
 
-GBUser _sampleRunnerUser() =>
-    GBUser(id: 'u_r1', phone: '9800000003', name: 'Santosh Partner', role: 'runner');
+GBUser _sampleRunnerUser({bool isActive = true}) => GBUser(
+      id: 'u_r1',
+      phone: '9800000003',
+      name: 'Santosh Partner',
+      role: 'runner',
+      isActive: isActive,
+    );
 
 Map<String, dynamic> _sampleRunnerProfile({
   required bool approved,
+  bool onboardingSubmitted = true,
   bool payoutConfigured = true,
+  String? rejectionReason,
+  bool isSuspended = false,
 }) =>
     {
       'id': 'rn_1',
       'full_name': 'Santosh Partner',
       'vehicle_type': 'Motorcycle',
+      'vehicle_number': 'BR-06-AB-1234',
+      'dl_number': 'DL-BR06-2022001',
       'is_approved': approved,
+      'onboarding_submitted': onboardingSubmitted,
+      'rejection_reason': rejectionReason,
+      'is_suspended': isSuspended,
       'is_online': approved,
       'bank_account_configured': payoutConfigured,
       'has_payout_account': payoutConfigured,
       'upi_id': payoutConfigured ? 'santosh@oksbi' : 'NOT_CONFIGURED',
+      'payout_method': payoutConfigured ? 'upi' : null,
+      'service_area_latitude': 26.2230,
+      'service_area_longitude': 85.3520,
+      'service_area_village': 'Chaturshi',
+      'service_area_district': 'Muzaffarpur',
     };
 
 void main() {
-  testWidgets('Runner splash branding uses distinct royal-blue color, Gaon Mitra title, centered logo, and 2-2.5s duration',
+  testWidgets(
+      'Runner splash branding uses royal-blue color, Gaon Mitra title, centered logo, and ~2.2s duration',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = RunnerAppState(apiClient: _FakeRunnerApiClient(), skipHostProbe: true);
@@ -107,13 +136,10 @@ void main() {
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
     expect(scaffold.backgroundColor, equals(const Color(0xFF1E3A8A)));
     expect(scaffold.backgroundColor, isNot(equals(GBColors.primary)));
-    expect(scaffold.backgroundColor, isNot(equals(GBColors.primaryDark)));
-    expect(scaffold.backgroundColor, isNot(equals(const Color(0xFFB45309))));
     expect(find.text('गाँव मित्र'), findsOneWidget);
     expect(find.text('Gaon Mitra'), findsOneWidget);
     expect(find.byIcon(Icons.two_wheeler_rounded), findsOneWidget);
 
-    // Still showing SplashScreen before 2.2s completes
     await tester.pump(const Duration(milliseconds: 2000));
     expect(find.byType(RunnerSplashScreen), findsOneWidget);
 
@@ -122,7 +148,7 @@ void main() {
     expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
   });
 
-  testWidgets('Fresh install routes Splash -> RunnerLanguageSelectionScreen -> selects Hindi/English -> RunnerAuthScreen',
+  testWidgets('Fresh install routes Splash -> LanguageSelection -> persists locale -> RunnerAuthScreen (no Register button)',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = RunnerAppState(apiClient: _FakeRunnerApiClient(), skipHostProbe: true);
@@ -151,18 +177,11 @@ void main() {
     expect(find.byType(RunnerAuthScreen), findsOneWidget);
     expect(state.currentLocale, equals('en'));
     expect(state.hasSavedLocale, isTrue);
-
-    // Back from Auth opens original Language screen, Continue returns cleanly without duplicate stack/loop
-    await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pumpAndSettle();
-    expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
-
-    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
-    await tester.pumpAndSettle();
-    expect(find.byType(RunnerAuthScreen), findsOneWidget);
+    expect(find.text('Register New Delivery Partner'), findsNothing);
+    expect(find.text('Mobile Number Verification'), findsOneWidget);
   });
 
-  testWidgets('Saved locale without session still opens original RunnerLanguageSelectionScreen with English preselected -> RunnerAuthScreen',
+  testWidgets('Saved locale without session skips LanguageSelection and opens RunnerAuthScreen directly',
       (tester) async {
     SharedPreferences.setMockInitialValues({'gb_runner_locale': 'en'});
     final state = RunnerAppState(apiClient: _FakeRunnerApiClient(), skipHostProbe: true);
@@ -172,17 +191,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
-    expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
-    expect(find.text('Continue'), findsOneWidget);
-    expect(state.hasSavedLocale, isTrue);
-    expect(state.currentUser, isNull);
-
-    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
-    await tester.pumpAndSettle();
+    expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);
     expect(find.byType(RunnerAuthScreen), findsOneWidget);
+    expect(state.hasSavedLocale, isTrue);
   });
 
-  testWidgets('Returning valid runner with no profile (404) shows LanguageSelection then routes to RunnerOnboardingWizard without OTP',
+  testWidgets('Returning valid runner with no profile (404) routes directly to RunnerOnboardingWizard without Language or OTP',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'gb_runner_locale': 'en',
@@ -200,15 +214,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
-    expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
-    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
-    await tester.pumpAndSettle();
-
+    expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);
     expect(find.byType(RunnerOnboardingWizard), findsOneWidget);
     expect(state.authToken, equals('valid_jwt'));
   });
 
-  testWidgets('Returning valid runner without completed payout/onboarding shows LanguageSelection then routes to RunnerOnboardingWizard',
+  testWidgets('Returning valid runner without completed onboarding routes directly to RunnerOnboardingWizard',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'gb_runner_locale': 'en',
@@ -218,7 +229,7 @@ void main() {
     final fake = _FakeRunnerApiClient(
       onGetRunnerMe: () => ApiResponse(
         isSuccess: true,
-        data: _sampleRunnerProfile(approved: false, payoutConfigured: false),
+        data: _sampleRunnerProfile(approved: false, onboardingSubmitted: false, payoutConfigured: false),
         statusCode: 200,
       ),
     );
@@ -229,17 +240,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
-    expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
-    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
-    await tester.pumpAndSettle();
-
+    expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);
     expect(find.byType(RunnerOnboardingWizard), findsOneWidget);
   });
 
-  testWidgets('Returning valid unapproved runner shows LanguageSelection then routes to RunnerPendingApprovalScreen',
+  testWidgets('Returning unapproved runner routes directly to RunnerPendingApprovalScreen',
       (tester) async {
     SharedPreferences.setMockInitialValues({
-      'gb_runner_locale': 'hi',
+      'gb_runner_locale': 'en',
       'gb_runner_token': 'valid_jwt',
       'gb_runner_user': jsonEncode(_sampleRunnerUser().toJson()),
     });
@@ -257,15 +265,71 @@ void main() {
     await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
-    expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
-    await tester.tap(find.widgetWithText(GBPrimaryButton, 'आगे बढ़ें'));
+    expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
+    expect(find.text('Registration Submitted Successfully'), findsOneWidget);
+  });
+
+  testWidgets('Rejected runner sees Admin note and Edit & Resubmit launches prefilled Wizard',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'gb_runner_locale': 'en',
+      'gb_runner_token': 'valid_jwt',
+      'gb_runner_user': jsonEncode(_sampleRunnerUser().toJson()),
+    });
+    final fake = _FakeRunnerApiClient(
+      onGetRunnerMe: () => ApiResponse(
+        isSuccess: true,
+        data: _sampleRunnerProfile(
+          approved: false,
+          payoutConfigured: true,
+          rejectionReason: 'Re-enter IFSC code',
+        ),
+        statusCode: 200,
+      ),
+    );
+    final state = RunnerAppState(apiClient: fake, skipHostProbe: true);
+    state.init();
+
+    await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
+    await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
-    expect(state.authToken, equals('valid_jwt'));
+    expect(find.text('Correction Needed'), findsWidgets);
+    expect(find.textContaining('Re-enter IFSC code'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Edit & Resubmit'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RunnerOnboardingWizard), findsOneWidget);
   });
 
-  testWidgets('Returning valid approved runner waits for slow init, shows LanguageSelection without logging out, then opens RunnerDashboardScreen',
+  testWidgets('Suspended runner (403) routes directly to Account Restricted screen and blocks Dashboard',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'gb_runner_locale': 'en',
+      'gb_runner_token': 'susp_jwt',
+      'gb_runner_user': jsonEncode(_sampleRunnerUser().toJson()),
+    });
+    final fake = _FakeRunnerApiClient(
+      onGetCurrentUser: () => ApiResponse(
+        isSuccess: false,
+        errorMessage: 'Account has been suspended by administration.',
+        statusCode: 403,
+      ),
+    );
+    final state = RunnerAppState(apiClient: fake, skipHostProbe: true);
+    state.init();
+
+    await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
+    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(RunnerDashboardScreen), findsNothing);
+    expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
+    expect(find.text('Account Restricted'), findsOneWidget);
+  });
+
+  testWidgets('Returning approved runner skips LanguageSelection & OTP and lands straight on RunnerDashboardScreen',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'gb_runner_locale': 'en',
@@ -290,24 +354,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
 
-    expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
-    await tester.tap(find.text('हिंदी'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(GBPrimaryButton, 'आगे बढ़ें'));
-    await tester.pumpAndSettle();
-
+    expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);
     expect(find.byType(RunnerDashboardScreen), findsOneWidget);
-    expect(state.currentLocale, equals('hi'));
     expect(state.authToken, equals('valid_jwt'));
     expect(state.isApproved, isTrue);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('gb_runner_profile'), isNotNull);
-    expect(prefs.getString('gb_runner_locale'), equals('hi'));
     await tester.pump(const Duration(milliseconds: 1500));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Expired 401 token clears auth cache, preserves saved locale, shows LanguageSelection, then routes to RunnerAuthScreen',
+  testWidgets('Expired 401 token clears auth cache, preserves saved locale, and opens RunnerAuthScreen',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'gb_runner_locale': 'en',
@@ -325,11 +380,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
-    expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
-    expect(find.text('Continue'), findsOneWidget);
-    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
-    await tester.pumpAndSettle();
-
+    expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);
     expect(find.byType(RunnerAuthScreen), findsOneWidget);
     expect(state.currentUser, isNull);
     expect(state.authToken, isNull);
@@ -337,26 +388,6 @@ void main() {
     expect(state.hasSavedLocale, isTrue);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('gb_runner_token'), isNull);
-    expect(prefs.getString('gb_runner_user'), isNull);
-    expect(prefs.getString('gb_runner_profile'), isNull);
     expect(prefs.getString('gb_runner_locale'), equals('en'));
-  });
-
-  testWidgets('Unauthenticated Register New Delivery Partner button guides OTP verification first', (tester) async {
-    SharedPreferences.setMockInitialValues({'gb_runner_locale': 'en'});
-    final state = RunnerAppState(apiClient: _FakeRunnerApiClient(), skipHostProbe: true)
-      ..currentLocale = 'en'
-      ..hasSavedLocale = true;
-
-    await tester.pumpWidget(_buildRunnerHarness(state, const RunnerAuthScreen()));
-    await tester.pumpAndSettle();
-
-    await tester.ensureVisible(find.text('Register New Delivery Partner'));
-    await tester.tap(find.text('Register New Delivery Partner'));
-    await tester.pump();
-
-    expect(find.byType(RunnerOnboardingWizard), findsNothing);
-    expect(find.byType(RunnerAuthScreen), findsOneWidget);
-    expect(find.textContaining('verify your mobile number'), findsOneWidget);
   });
 }

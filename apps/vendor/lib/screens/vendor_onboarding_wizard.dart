@@ -1,15 +1,24 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:design_system/design_system.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../state/vendor_state.dart';
+import '../widgets/aadhaar_qr_camera_sheet.dart';
+import 'store_location_picker_screen.dart';
 import 'vendor_auth_screen.dart';
 import 'vendor_pending_approval_screen.dart';
-import 'store_location_picker_screen.dart';
 
 class VendorOnboardingWizard extends StatefulWidget {
-  const VendorOnboardingWizard({super.key});
+  final Future<String?> Function()? onCaptureQrWithCamera;
+  final Future<PickedKycFile?> Function()? onPickDocumentFile;
+
+  const VendorOnboardingWizard({
+    super.key,
+    this.onCaptureQrWithCamera,
+    this.onPickDocumentFile,
+  });
 
   @override
   State<VendorOnboardingWizard> createState() => _VendorOnboardingWizardState();
@@ -17,132 +26,210 @@ class VendorOnboardingWizard extends StatefulWidget {
 
 class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
   final PageController _pageController = PageController();
-  final ImagePicker _imagePicker = ImagePicker();
   int _currentPage = 0;
   bool _isSubmitting = false;
   bool _isGpsLoading = false;
+  bool _isSearchingPlace = false;
+  bool _isLookingUpIfsc = false;
 
-  // ---------------------------------------------------------------------------
-  // PDF Page 3: Store Profile (Basic)
-  // Inputs: Store Name, Owner Name, Store Category dropdown (Kirana, Veg, Agri, etc.)
-  // ---------------------------------------------------------------------------
+  // Step 0: Store Details (No manual Owner Name — sourced from Aadhaar QR on Step 2)
   final _shopNameCtrl = TextEditingController();
-  final _ownerNameCtrl = TextEditingController();
-  String _category = 'Kirana';
-  final List<String> _categories = [
-    'Kirana',
-    'Vegetables & Fruits',
-    'Agriculture & Seeds',
-    'Dairy & Milk',
-    'General Store',
-    'Hardware & Electricals',
-    'Pooja Articles',
+  final _fssaiCtrl = TextEditingController();
+  final _gstCtrl = TextEditingController();
+  String _category = 'Grocery';
+
+  static const List<Map<String, String>> _fallbackCategories = [
+    {'id': 'Grocery', 'en': 'Kirana / Grocery', 'hi': 'किराना / राशन'},
+    {'id': 'Vegetables', 'en': 'Vegetables & Produce', 'hi': 'सब्जी व ताज़ा उपज'},
+    {'id': 'Fruits', 'en': 'Fruits', 'hi': 'फल'},
+    {'id': 'Dairy', 'en': 'Dairy & Milk', 'hi': 'डेयरी व दूध'},
+    {'id': 'Snacks', 'en': 'Snacks & Beverages', 'hi': 'नाश्ता व पेय'},
+    {'id': 'Pooja', 'en': 'Pooja & Festivals', 'hi': 'पूजा सामग्री'},
+    {'id': 'PersonalCare', 'en': 'Personal Care', 'hi': 'पर्सनल केयर'},
+    {'id': 'Cleaning', 'en': 'Cleaning & Hygiene', 'hi': 'सफ़ाई व स्वच्छता'},
+    {'id': 'Household', 'en': 'Household & Agri', 'hi': 'घरेलू व कृषि सामान'},
+    {'id': 'Kitchen', 'en': 'Kitchen Essentials', 'hi': 'रसोई सामान'},
+    {'id': 'Electrical', 'en': 'Electrical & Hardware', 'hi': 'इलेक्ट्रिकल व हार्डवेयर'},
+    {'id': 'MobileAccessories', 'en': 'Mobile & Accessories', 'hi': 'मोबाइल एक्सेसरीज़'},
+    {'id': 'Stationery', 'en': 'Stationery & Books', 'hi': 'स्टेशनरी व किताबें'},
   ];
 
-  // ---------------------------------------------------------------------------
-  // PDF Page 4: Location & Pinning
-  // Detect GPS button (lat/lng). Text inputs: District, Village/Panchayat, Landmark.
-  // Raw coordinates display.
-  // ---------------------------------------------------------------------------
+  // Step 1: Store Location
+  final _placeSearchCtrl = TextEditingController();
+  final _stateCtrl = TextEditingController();
   final _districtCtrl = TextEditingController();
   final _blockCtrl = TextEditingController();
   final _villageCtrl = TextEditingController();
+  final _panchayatCtrl = TextEditingController();
   final _landmarkCtrl = TextEditingController();
+  final _pinCodeCtrl = TextEditingController();
+  final Set<String> _userEditedLocFields = <String>{};
+  List<Map<String, dynamic>> _placeResults = <Map<String, dynamic>>[];
+  Timer? _searchDebounce;
   double? _latitude;
   double? _longitude;
-  bool _gpsDetected = false;
+  bool _locationConfirmed = false;
 
-  // ---------------------------------------------------------------------------
-  // PDF Page 5: Basic Identity Proof
-  // Aadhaar Card (Front/Back) upload and live Selfie capture.
-  // ---------------------------------------------------------------------------
-  String? _aadhaarFrontName;
-  String? _aadhaarBackName;
-  String? _selfieName;
+  // Step 2: Aadhaar Secure QR Verification
+  AadhaarQrScanStatus _qrStatus = AadhaarQrScanStatus.readyToScan;
   bool _identityConsent = false;
+  String? _verifiedOwnerName;
+  String? _verifiedMaskedAadhaar;
+  String? _verifiedDob;
+  String? _verifiedGender;
+  String? _verifiedAddressSummary;
+  String? _qrErrorMessage;
+  String? _selectedKycFileName;
+  PickedKycFile? _pendingEncryptedPdfFile;
+  bool _needsPdfPassword = false;
+  final _pdfPasswordCtrl = TextEditingController();
 
-  // ---------------------------------------------------------------------------
-  // Bank / Payout Setup
-  // Account Holder Name, Bank Account Number, IFSC Code OR Business UPI ID.
-  // Pending Manual Review by Super Admin.
-  // ---------------------------------------------------------------------------
+  // Step 3: Payout Setup (Bank Account OR Business UPI ID)
   bool _isUpiMode = false;
   final _accountHolderCtrl = TextEditingController();
   final _accountNumberCtrl = TextEditingController();
+  final _confirmAccountCtrl = TextEditingController();
   final _ifscCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
+  Timer? _ifscDebounce;
+  String? _resolvedBankName;
+  String? _resolvedBranchName;
+  String? _ifscLookupNote;
+  bool _holderEditedManually = false;
 
-  // ---------------------------------------------------------------------------
-  // Optional Business Licenses
-  // FSSAI License, GST Certificate (Optional).
-  // ---------------------------------------------------------------------------
-  final _fssaiCtrl = TextEditingController();
-  final _gstCtrl = TextEditingController();
-  String? _fssaiDocName;
-  String? _gstDocName;
+  // Step 4: Declaration & Review
   bool _authenticityConsent = false;
 
   @override
   void initState() {
     super.initState();
-    _loadSavedDraft();
+    _loadSavedDraftAndStore();
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _ifscDebounce?.cancel();
     _pageController.dispose();
     _shopNameCtrl.dispose();
-    _ownerNameCtrl.dispose();
+    _fssaiCtrl.dispose();
+    _gstCtrl.dispose();
+    _placeSearchCtrl.dispose();
+    _stateCtrl.dispose();
     _districtCtrl.dispose();
     _blockCtrl.dispose();
     _villageCtrl.dispose();
+    _panchayatCtrl.dispose();
     _landmarkCtrl.dispose();
+    _pinCodeCtrl.dispose();
+    _pdfPasswordCtrl.dispose();
     _accountHolderCtrl.dispose();
     _accountNumberCtrl.dispose();
+    _confirmAccountCtrl.dispose();
     _ifscCtrl.dispose();
     _upiCtrl.dispose();
-    _fssaiCtrl.dispose();
-    _gstCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _loadSavedDraft() async {
+  String _normalizeCategoryId(String? raw, List<Map<String, String>> items) {
+    final clean = (raw ?? '').trim();
+    if (clean.isEmpty) return items.first['id']!;
+    if (items.any((e) => e['id'] == clean)) return clean;
+    final low = clean.toLowerCase();
+    if (low.contains('kirana') || low.contains('general')) return 'Grocery';
+    if (low.contains('veg')) return 'Vegetables';
+    if (low.contains('dairy') || low.contains('milk')) return 'Dairy';
+    if (low.contains('pooja')) return 'Pooja';
+    if (low.contains('elec') || low.contains('hard')) return 'Electrical';
+    if (low.contains('agri') || low.contains('house')) return 'Household';
+    return items.first['id']!;
+  }
+
+  List<Map<String, String>> _buildCategoryOptions(VendorAppState state) {
+    if (state.categories.isEmpty) return _fallbackCategories;
+    final seen = <String>{};
+    final out = <Map<String, String>>[];
+    for (final c in state.categories) {
+      if (c.id.trim().isNotEmpty && seen.add(c.id)) {
+        out.add({'id': c.id, 'en': c.nameEn, 'hi': c.nameHi});
+      }
+    }
+    for (final fb in _fallbackCategories) {
+      if (seen.add(fb['id']!)) {
+        out.add(fb);
+      }
+    }
+    return out;
+  }
+
+  Future<void> _loadSavedDraftAndStore() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     final state = VendorStateProvider.of(context);
+    final existing = state.myStore;
 
     setState(() {
-      _shopNameCtrl.text = prefs.getString('gb_v_pdf_shop') ?? '';
-      _ownerNameCtrl.text = prefs.getString('gb_v_pdf_owner') ?? state.currentUser?.name ?? '';
-      _category = prefs.getString('gb_v_pdf_cat') ?? 'Kirana';
+      _shopNameCtrl.text = (prefs.getString('gb_v_pdf_shop') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_shop')!
+          : (existing?.shopName ?? '');
+      final rawCat = prefs.getString('gb_v_pdf_cat') ?? existing?.category;
+      _category = _normalizeCategoryId(rawCat, _buildCategoryOptions(state));
 
-      _districtCtrl.text = prefs.getString('gb_v_pdf_district') ?? '';
-      _blockCtrl.text = prefs.getString('gb_v_pdf_block') ?? '';
-      _villageCtrl.text = prefs.getString('gb_v_pdf_village') ?? '';
-      _landmarkCtrl.text = prefs.getString('gb_v_pdf_landmark') ?? '';
+      _fssaiCtrl.text = (prefs.getString('gb_v_pdf_fssai') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_fssai')!
+          : (existing?.fssaiLicense ?? '');
+      _gstCtrl.text = (prefs.getString('gb_v_pdf_gst') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_gst')!
+          : (existing?.gstNumber ?? '');
 
-      final lat = prefs.getDouble('gb_v_pdf_lat');
-      final lng = prefs.getDouble('gb_v_pdf_lng');
-      if (lat != null && lng != null) {
+      _stateCtrl.text = (prefs.getString('gb_v_pdf_state') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_state')!
+          : (existing?.state ?? '');
+      _districtCtrl.text = (prefs.getString('gb_v_pdf_district') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_district')!
+          : (existing?.district ?? '');
+      _blockCtrl.text = (prefs.getString('gb_v_pdf_block') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_block')!
+          : (existing?.block ?? '');
+      _villageCtrl.text = (prefs.getString('gb_v_pdf_village') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_village')!
+          : (existing?.village ?? '');
+      _panchayatCtrl.text = (prefs.getString('gb_v_pdf_panchayat') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_panchayat')!
+          : (existing?.panchayat ?? '');
+      _landmarkCtrl.text = (prefs.getString('gb_v_pdf_landmark') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_landmark')!
+          : (existing?.landmark ?? '');
+      _pinCodeCtrl.text = (prefs.getString('gb_v_pdf_pin') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_pin')!
+          : (existing?.pinCode ?? '');
+
+      final lat = prefs.getDouble('gb_v_pdf_lat') ?? existing?.latitude;
+      final lng = prefs.getDouble('gb_v_pdf_lng') ?? existing?.longitude;
+      if (lat != null && lng != null && !(lat == 0.0 && lng == 0.0)) {
         _latitude = lat;
         _longitude = lng;
-        _gpsDetected = true;
+        _locationConfirmed = true;
       }
 
-      _aadhaarFrontName = prefs.getString('gb_v_pdf_adh_front');
-      _aadhaarBackName = prefs.getString('gb_v_pdf_adh_back');
-      _selfieName = prefs.getString('gb_v_pdf_selfie');
+      if (state.isAadhaarVerified) {
+        _qrStatus = AadhaarQrScanStatus.verified;
+        _identityConsent = true;
+        _verifiedOwnerName = state.verifiedIdentityName ?? state.currentUser?.name;
+      }
 
-      _isUpiMode = prefs.getBool('gb_v_pdf_is_upi') ?? false;
-      _accountHolderCtrl.text = prefs.getString('gb_v_pdf_holder') ?? _ownerNameCtrl.text;
+      final storedUpi = state.linkedUpiId;
+      final savedIsUpi = prefs.getBool('gb_v_pdf_is_upi');
+      _isUpiMode = savedIsUpi ?? (existing?.payoutMethod == 'upi' || storedUpi.isNotEmpty);
+      _upiCtrl.text = (prefs.getString('gb_v_pdf_upi') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_upi')!
+          : storedUpi;
+      _accountHolderCtrl.text = (prefs.getString('gb_v_pdf_holder') ?? '').isNotEmpty
+          ? prefs.getString('gb_v_pdf_holder')!
+          : (_verifiedOwnerName ?? existing?.ownerName ?? state.currentUser?.name ?? '');
       _accountNumberCtrl.text = prefs.getString('gb_v_pdf_acct') ?? '';
+      _confirmAccountCtrl.text = prefs.getString('gb_v_pdf_acct_confirm') ?? _accountNumberCtrl.text;
       _ifscCtrl.text = prefs.getString('gb_v_pdf_ifsc') ?? '';
-      _upiCtrl.text = prefs.getString('gb_v_pdf_upi') ?? '';
-
-      _fssaiCtrl.text = prefs.getString('gb_v_pdf_fssai') ?? '';
-      _gstCtrl.text = prefs.getString('gb_v_pdf_gst') ?? '';
-      _fssaiDocName = prefs.getString('gb_v_pdf_fssai_doc');
-      _gstDocName = prefs.getString('gb_v_pdf_gst_doc');
 
       final savedPage = prefs.getInt('gb_v_pdf_page');
       if (savedPage != null && savedPage >= 0 && savedPage < 5) {
@@ -157,341 +244,568 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
   }
 
   Future<void> _persistDraft() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('gb_v_pdf_page', _currentPage);
-    await prefs.setString('gb_v_pdf_shop', _shopNameCtrl.text.trim());
-    await prefs.setString('gb_v_pdf_owner', _ownerNameCtrl.text.trim());
-    await prefs.setString('gb_v_pdf_cat', _category);
-    await prefs.setString('gb_v_pdf_district', _districtCtrl.text.trim());
-    await prefs.setString('gb_v_pdf_block', _blockCtrl.text.trim());
-    await prefs.setString('gb_v_pdf_village', _villageCtrl.text.trim());
-    await prefs.setString('gb_v_pdf_landmark', _landmarkCtrl.text.trim());
-    if (_latitude != null) await prefs.setDouble('gb_v_pdf_lat', _latitude!);
-    if (_longitude != null) await prefs.setDouble('gb_v_pdf_lng', _longitude!);
-    await prefs.setBool('gb_v_pdf_gps', _gpsDetected);
-    if (_aadhaarFrontName != null) await prefs.setString('gb_v_pdf_adh_front', _aadhaarFrontName!);
-    if (_aadhaarBackName != null) await prefs.setString('gb_v_pdf_adh_back', _aadhaarBackName!);
-    if (_selfieName != null) await prefs.setString('gb_v_pdf_selfie', _selfieName!);
-    await prefs.setBool('gb_v_pdf_is_upi', _isUpiMode);
-    await prefs.setString('gb_v_pdf_holder', _accountHolderCtrl.text.trim());
-    await prefs.setString('gb_v_pdf_acct', _accountNumberCtrl.text.trim());
-    await prefs.setString('gb_v_pdf_ifsc', _ifscCtrl.text.trim());
-    await prefs.setString('gb_v_pdf_upi', _upiCtrl.text.trim());
-    if (_fssaiCtrl.text.trim().isNotEmpty) await prefs.setString('gb_v_pdf_fssai', _fssaiCtrl.text.trim());
-    if (_gstCtrl.text.trim().isNotEmpty) await prefs.setString('gb_v_pdf_gst', _gstCtrl.text.trim());
-    if (_fssaiDocName != null) await prefs.setString('gb_v_pdf_fssai_doc', _fssaiDocName!);
-    if (_gstDocName != null) await prefs.setString('gb_v_pdf_gst_doc', _gstDocName!);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('gb_v_pdf_page', _currentPage);
+      await prefs.setString('gb_v_pdf_shop', _shopNameCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_cat', _category);
+      await prefs.setString('gb_v_pdf_state', _stateCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_district', _districtCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_block', _blockCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_village', _villageCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_panchayat', _panchayatCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_landmark', _landmarkCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_pin', _pinCodeCtrl.text.trim());
+      if (_latitude != null) await prefs.setDouble('gb_v_pdf_lat', _latitude!);
+      if (_longitude != null) await prefs.setDouble('gb_v_pdf_lng', _longitude!);
+      await prefs.setBool('gb_v_pdf_gps', _locationConfirmed);
+      await prefs.setBool('gb_v_pdf_is_upi', _isUpiMode);
+      await prefs.setString('gb_v_pdf_holder', _accountHolderCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_acct', _accountNumberCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_acct_confirm', _confirmAccountCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_ifsc', _ifscCtrl.text.trim().toUpperCase());
+      await prefs.setString('gb_v_pdf_upi', _upiCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_fssai', _fssaiCtrl.text.trim());
+      await prefs.setString('gb_v_pdf_gst', _gstCtrl.text.trim());
+    } catch (_) {}
   }
 
   Future<void> _clearDraft() async {
-    final prefs = await SharedPreferences.getInstance();
-    final keys = [
-      'gb_v_pdf_page', 'gb_v_pdf_shop', 'gb_v_pdf_owner', 'gb_v_pdf_cat',
-      'gb_v_pdf_district', 'gb_v_pdf_block', 'gb_v_pdf_village', 'gb_v_pdf_landmark', 'gb_v_pdf_lat', 'gb_v_pdf_lng',
-      'gb_v_pdf_gps', 'gb_v_pdf_adh_front', 'gb_v_pdf_adh_back', 'gb_v_pdf_selfie',
-      'gb_v_pdf_is_upi', 'gb_v_pdf_holder', 'gb_v_pdf_acct', 'gb_v_pdf_ifsc',
-      'gb_v_pdf_upi', 'gb_v_pdf_fssai', 'gb_v_pdf_gst', 'gb_v_pdf_fssai_doc', 'gb_v_pdf_gst_doc'
-    ];
-    for (final k in keys) {
-      await prefs.remove(k);
-    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      const keys = [
+        'gb_v_pdf_page',
+        'gb_v_pdf_shop',
+        'gb_v_pdf_cat',
+        'gb_v_pdf_state',
+        'gb_v_pdf_district',
+        'gb_v_pdf_block',
+        'gb_v_pdf_village',
+        'gb_v_pdf_panchayat',
+        'gb_v_pdf_landmark',
+        'gb_v_pdf_pin',
+        'gb_v_pdf_lat',
+        'gb_v_pdf_lng',
+        'gb_v_pdf_gps',
+        'gb_v_pdf_is_upi',
+        'gb_v_pdf_holder',
+        'gb_v_pdf_acct',
+        'gb_v_pdf_acct_confirm',
+        'gb_v_pdf_ifsc',
+        'gb_v_pdf_upi',
+        'gb_v_pdf_fssai',
+        'gb_v_pdf_gst',
+      ];
+      for (final k in keys) {
+        await prefs.remove(k);
+      }
+    } catch (_) {}
   }
 
   void _showError(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: GBColors.error,
-      ),
+      SnackBar(content: Text(message), backgroundColor: GBColors.error),
     );
   }
 
-  void _onNext() {
-    final state = VendorStateProvider.of(context);
-    final isHi = state.isHindi;
+  void _applyGeocodedLocation(Map<String, dynamic> data, {bool forceOverwrite = false}) {
+    final stateName = (data['state'] ?? '').toString().trim();
+    final district = (data['district'] ?? '').toString().trim();
+    final block = (data['block'] ?? '').toString().trim();
+    final village = (data['village'] ?? '').toString().trim();
+    final panchayat = (data['panchayat'] ?? data['gram_panchayat'] ?? '').toString().trim();
+    final landmark = (data['landmark'] ?? '').toString().trim();
+    final pinCode = (data['pin_code'] ?? data['pincode'] ?? '').toString().trim();
 
-    // Validate Page 0 (PDF Page 3: Store Profile)
-    if (_currentPage == 0) {
-      if (_shopNameCtrl.text.trim().isEmpty) {
-        _showError(isHi ? 'कृपया दुकान का नाम दर्ज करें' : 'Please enter Store Name');
-        return;
-      }
-      if (_ownerNameCtrl.text.trim().isEmpty) {
-        _showError(isHi ? 'कृपया दुकानदार का नाम दर्ज करें' : 'Please enter Owner Name');
-        return;
-      }
+    if (forceOverwrite) _userEditedLocFields.clear();
+    if (stateName.isNotEmpty && (forceOverwrite || !_userEditedLocFields.contains('state'))) {
+      _stateCtrl.text = stateName;
     }
-
-    // Validate Page 1 (PDF Page 4: Location & Pinning)
-    if (_currentPage == 1) {
-      if (_districtCtrl.text.trim().isEmpty) {
-        _showError(isHi ? 'कृपया ज़िले का नाम दर्ज करें' : 'Please enter District');
-        return;
-      }
-      if (_villageCtrl.text.trim().isEmpty) {
-        _showError(isHi ? 'कृपया गाँव या पंचायत का नाम दर्ज करें' : 'Please enter Village or Panchayat');
-        return;
-      }
-      if (_landmarkCtrl.text.trim().isEmpty) {
-        _showError(isHi ? 'कृपया मुख्य लैंडमार्क दर्ज करें' : 'Please provide a prominent Landmark');
-        return;
-      }
-      if (!_gpsDetected || _latitude == null || _longitude == null) {
-        _showError(isHi ? 'कृपया जीपीएस स्थान प्राप्त करने के लिए बटन दबाएं' : 'Please detect GPS coordinates');
-        return;
-      }
+    if (district.isNotEmpty && (forceOverwrite || !_userEditedLocFields.contains('district'))) {
+      _districtCtrl.text = district;
     }
-
-    // Validate Page 2 (PDF Page 5: Basic Identity Proof)
-    if (_currentPage == 2) {
-      if (_aadhaarFrontName == null) {
-        _showError(isHi ? 'कृपया आधार कार्ड का अगला भाग अपलोड करें' : 'Please upload Aadhaar Front image');
-        return;
-      }
-      if (_aadhaarBackName == null) {
-        _showError(isHi ? 'कृपया आधार कार्ड का पिछला भाग अपलोड करें' : 'Please upload Aadhaar Back image');
-        return;
-      }
-      if (_selfieName == null) {
-        _showError(isHi ? 'कृपया दुकानदार का लाइव सेल्फ़ी कैप्चर करें' : 'Please capture live Selfie');
-        return;
-      }
-      if (!_identityConsent) {
-        _showError(isHi ? 'कृपया पहचान सत्यापन की सहमति स्वीकार करें' : 'Please accept verification consent');
-        return;
-      }
+    if (block.isNotEmpty && (forceOverwrite || !_userEditedLocFields.contains('block'))) {
+      _blockCtrl.text = block;
     }
-
-    // Validate Page 3 (Bank / Payout Setup)
-    if (_currentPage == 3) {
-      if (_isUpiMode) {
-        final upi = _upiCtrl.text.trim();
-        if (upi.isEmpty || !upi.contains('@') || upi.toLowerCase() == 'vendor@upi') {
-          _showError(isHi ? 'कृपया वैध व्यावसायिक यूपीआई आईडी दर्ज करें' : 'Please enter a valid Business UPI ID');
-          return;
-        }
-      } else {
-        if (_accountHolderCtrl.text.trim().isEmpty) {
-          _showError(isHi ? 'कृपया खाताधारक का नाम दर्ज करें' : 'Please enter Account Holder Name');
-          return;
-        }
-        final acct = _accountNumberCtrl.text.trim();
-        if (acct.length < 9 || acct.length > 18 || !RegExp(r'^\d+$').hasMatch(acct)) {
-          _showError(isHi ? 'कृपया वैध बैंक खाता संख्या दर्ज करें' : 'Please enter valid Bank Account Number');
-          return;
-        }
-        final ifsc = _ifscCtrl.text.trim().toUpperCase();
-        if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) {
-          _showError(isHi ? 'कृपया 11 अक्षरों का वैध आईएफएससी कोड दर्ज करें' : 'Please enter valid 11-character IFSC Code');
-          return;
-        }
-      }
+    if (village.isNotEmpty &&
+        (forceOverwrite ||
+            (!_userEditedLocFields.contains('village') &&
+                (_villageCtrl.text.trim().isEmpty ||
+                    village.toLowerCase() != block.toLowerCase())))) {
+      _villageCtrl.text = village;
     }
+    if (panchayat.isNotEmpty && (forceOverwrite || !_userEditedLocFields.contains('panchayat'))) {
+      _panchayatCtrl.text = panchayat;
+    }
+    if (landmark.isNotEmpty && (forceOverwrite || !_userEditedLocFields.contains('landmark'))) {
+      _landmarkCtrl.text = landmark;
+    }
+    if (pinCode.isNotEmpty && (forceOverwrite || !_userEditedLocFields.contains('pin'))) {
+      _pinCodeCtrl.text = pinCode;
+    }
+  }
 
-    // Validate Page 4 (PDF Page 7: Optional Licenses & Submit)
-    if (_currentPage == 4) {
-      if (!_authenticityConsent) {
-        _showError(isHi ? 'कृपया नियमों एवं सत्यता की घोषणा स्वीकार करें' : 'Please accept the authenticity declaration');
-        return;
-      }
-      _submitApplication();
+  void _onPlaceSearchChanged(String raw) {
+    _searchDebounce?.cancel();
+    final q = raw.trim();
+    if (q.length < 2) {
+      setState(() {
+        _placeResults = <Map<String, dynamic>>[];
+        _isSearchingPlace = false;
+      });
       return;
     }
-
-    _pageController.nextPage(
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () => _searchStorePlace(q));
   }
 
-  void _onBack() {
-    if (_currentPage > 0) {
-      _pageController.previousPage(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
+  Future<void> _searchStorePlace(String query) async {
+    if (!mounted) return;
+    setState(() => _isSearchingPlace = true);
+    final state = VendorStateProvider.of(context);
+    final res = await state.apiClient.searchAddressPlaces(
+      query,
+      lat: _latitude ?? 26.2230,
+      lng: _longitude ?? 85.3520,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isSearchingPlace = false;
+      _placeResults = res.isSuccess && res.data != null ? res.data! : <Map<String, dynamic>>[];
+    });
+  }
+
+  void _pickSearchSuggestion(Map<String, dynamic> item) {
+    final sLat = (item['latitude'] as num?)?.toDouble();
+    final sLng = (item['longitude'] as num?)?.toDouble();
+    setState(() {
+      _placeResults = <Map<String, dynamic>>[];
+      _placeSearchCtrl.text = (item['village'] ?? item['display_name'] ?? '').toString();
+      _applyGeocodedLocation(item, forceOverwrite: true);
+      if (sLat != null && sLng != null && !(sLat == 0.0 && sLng == 0.0)) {
+        _latitude = sLat;
+        _longitude = sLng;
+        _locationConfirmed = true;
+      }
+    });
+    _persistDraft();
+  }
+
+  Future<void> _detectGps() async {
+    final state = VendorStateProvider.of(context);
+    final isHi = state.isHindi;
+    setState(() => _isGpsLoading = true);
+
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (!mounted) return;
+        setState(() => _isGpsLoading = false);
+        _showError(isHi ? 'कृपया मोबाइल लोकेशन (GPS) चालू करें' : 'Please turn on GPS location services');
+        return;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        setState(() => _isGpsLoading = false);
+        _showError(isHi
+            ? 'दुकान पिन करने के लिए लोकेशन अनुमति आवश्यक है या मानचित्र से चुनें।'
+            : 'Location permission denied. Enable permission or choose your store on the map.');
+        return;
+      }
+
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 10),
+        ),
       );
-    } else {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
-      );
+
+      final rev = await state.apiClient.reverseGeocodeCoordinates(pos.latitude, pos.longitude);
+      if (!mounted) return;
+      setState(() {
+        _latitude = pos.latitude;
+        _longitude = pos.longitude;
+        _locationConfirmed = true;
+        _isGpsLoading = false;
+        if (rev.isSuccess && rev.data != null) {
+          _applyGeocodedLocation(rev.data!);
+        }
+      });
+      await _persistDraft();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isGpsLoading = false);
+      _showError(isHi
+          ? 'GPS सिग्नल नहीं मिल पाया। कृपया मानचित्र से स्थान चुनें।'
+          : 'GPS signal unavailable. Please use Choose Location on Map.');
     }
   }
 
-  Future<void> _openMapLocationPicker() async {
+  Future<void> _openPinPicker() async {
     final picked = await Navigator.of(context).push<VendorPickedStoreLocation>(
       MaterialPageRoute(
         builder: (_) => VendorStoreLocationPickerScreen(
           initialLat: _latitude,
           initialLng: _longitude,
           initialVillage: _villageCtrl.text.trim(),
+          initialPanchayat: _panchayatCtrl.text.trim(),
           initialLandmark: _landmarkCtrl.text.trim(),
           initialBlock: _blockCtrl.text.trim(),
           initialDistrict: _districtCtrl.text.trim(),
+          initialState: _stateCtrl.text.trim(),
+          initialPinCode: _pinCodeCtrl.text.trim(),
         ),
       ),
     );
-    if (picked == null || !mounted) return;
-    setState(() {
-      _latitude = picked.latitude;
-      _longitude = picked.longitude;
-      _gpsDetected = true;
-      _villageCtrl.text = picked.village;
-      _landmarkCtrl.text = picked.landmark;
-      if (picked.block.isNotEmpty) _blockCtrl.text = picked.block;
-      if (picked.district.isNotEmpty) _districtCtrl.text = picked.district;
-    });
-    await _persistDraft();
+    if (picked != null && mounted) {
+      setState(() {
+        _latitude = picked.latitude;
+        _longitude = picked.longitude;
+        _locationConfirmed = true;
+        if (picked.village.isNotEmpty) _villageCtrl.text = picked.village;
+        if (picked.panchayat.isNotEmpty) _panchayatCtrl.text = picked.panchayat;
+        if (picked.landmark.isNotEmpty) _landmarkCtrl.text = picked.landmark;
+        if (picked.block.isNotEmpty) _blockCtrl.text = picked.block;
+        if (picked.district.isNotEmpty) _districtCtrl.text = picked.district;
+        if (picked.stateName.isNotEmpty) _stateCtrl.text = picked.stateName;
+        if (picked.pinCode.isNotEmpty) _pinCodeCtrl.text = picked.pinCode;
+      });
+      await _persistDraft();
+    }
   }
 
-  Future<void> _detectGPS() async {
+  Future<void> _onPinChanged(String raw) async {
+    _userEditedLocFields.add('pin');
+    _persistDraft();
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 6) {
+      final state = VendorStateProvider.of(context);
+      final res = await state.apiClient.lookupPostalPincode(digits);
+      if (mounted && res.isSuccess && res.data != null) {
+        setState(() => _applyGeocodedLocation(res.data!));
+        _persistDraft();
+      }
+    }
+  }
+
+  Future<void> _handleScanWithCamera() async {
+    final state = VendorStateProvider.of(context);
+    final isHi = state.isHindi;
+    if (!_identityConsent) {
+      _showError(isHi
+          ? 'कृपया पहले पहचान सत्यापन की सहमति स्वीकार करें।'
+          : 'Please accept the identity verification consent checkbox first.');
+      return;
+    }
+
+    String? rawQr;
+    if (widget.onCaptureQrWithCamera != null) {
+      rawQr = await widget.onCaptureQrWithCamera!();
+    } else {
+      rawQr = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => VendorAadhaarQrCameraScreen(isHindi: isHi),
+        ),
+      );
+    }
+
+    if (!mounted) return;
+    if (rawQr == null || rawQr.trim().isEmpty) {
+      setState(() {
+        _qrStatus = AadhaarQrScanStatus.qrNotDetected;
+        _qrErrorMessage = isHi
+            ? 'कोई QR कोड स्कैन नहीं किया गया। पुनः प्रयास करें या ई-आधार PDF अपलोड करें।'
+            : 'No QR code captured. Retry camera scan or upload your Aadhaar image / e-Aadhaar PDF.';
+      });
+      return;
+    }
+
+    setState(() {
+      _qrStatus = AadhaarQrScanStatus.qrDetected;
+      _qrErrorMessage = null;
+      _needsPdfPassword = false;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (!mounted) return;
+    setState(() => _qrStatus = AadhaarQrScanStatus.verifyingSignature);
+
+    final res = await state.verifyAadhaarQr(qrData: rawQr.trim(), consentAccepted: true);
+    if (!mounted) return;
+    _handleQrVerifyResult(res, isHi);
+  }
+
+  Future<void> _handleUploadAadhaarFile() async {
+    final state = VendorStateProvider.of(context);
+    final isHi = state.isHindi;
+    if (!_identityConsent) {
+      _showError(isHi
+          ? 'कृपया पहले पहचान सत्यापन की सहमति स्वीकार करें।'
+          : 'Please accept the identity verification consent checkbox first.');
+      return;
+    }
+
+    PickedKycFile? picked;
+    if (widget.onPickDocumentFile != null) {
+      picked = await widget.onPickDocumentFile!();
+    } else {
+      final result = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
+      );
+      if (result != null) {
+        final bytes = await result.readAsBytes();
+        picked = PickedKycFile(fileName: result.name, bytes: bytes);
+      }
+    }
+
+    if (!mounted || picked == null) return;
+    _pendingEncryptedPdfFile = picked;
+    _pdfPasswordCtrl.clear();
+    await _submitPickedFile(picked, pdfPassword: null);
+  }
+
+  Future<void> _submitPickedFile(PickedKycFile file, {String? pdfPassword}) async {
+    final state = VendorStateProvider.of(context);
+    final isHi = state.isHindi;
+    setState(() {
+      _selectedKycFileName = file.fileName;
+      _qrStatus = AadhaarQrScanStatus.verifyingSignature;
+      _qrErrorMessage = null;
+    });
+
+    final res = await state.verifyAadhaarQr(
+      fileBytes: file.bytes,
+      fileName: file.fileName,
+      pdfPassword: pdfPassword,
+      consentAccepted: true,
+    );
+    if (!mounted) return;
+    _handleQrVerifyResult(res, isHi, uploadedFile: file);
+  }
+
+  void _handleQrVerifyResult(
+    Map<String, dynamic> res,
+    bool isHi, {
+    PickedKycFile? uploadedFile,
+  }) {
+    if (res['success'] == true) {
+      final data = res['data'] as Map<String, dynamic>? ?? {};
+      final extracted = data['extracted_details'] as Map<String, dynamic>? ?? {};
+      final name = (data['verified_identity_name'] ?? data['name'] ?? extracted['name'] ?? '').toString().trim();
+      final masked = (data['masked_aadhaar'] ?? extracted['masked_aadhaar'] ?? '').toString().trim();
+      final dob = (data['dob'] ?? extracted['dob'] ?? '').toString().trim();
+      final gender = (data['gender'] ?? extracted['gender'] ?? '').toString().trim();
+      final address = (data['address'] ?? extracted['address_summary'] ?? '').toString().trim();
+
+      setState(() {
+        _qrStatus = AadhaarQrScanStatus.verified;
+        _verifiedOwnerName = name.isNotEmpty ? name : _verifiedOwnerName;
+        _verifiedMaskedAadhaar = masked.isNotEmpty ? masked : null;
+        _verifiedDob = dob.isNotEmpty ? dob : null;
+        _verifiedGender = gender.isNotEmpty ? gender : null;
+        _verifiedAddressSummary = address.isNotEmpty ? address : null;
+        _qrErrorMessage = null;
+        _needsPdfPassword = false;
+        _pendingEncryptedPdfFile = null;
+        if (name.isNotEmpty && !_holderEditedManually && _accountHolderCtrl.text.trim().isEmpty) {
+          _accountHolderCtrl.text = name;
+        }
+      });
+      _persistDraft();
+    } else {
+      final err = (res['error'] ?? '').toString();
+      final low = err.toLowerCase();
+      final needsPwd = low.contains('password') || low.contains('protected') || low.contains('पासवर्ड');
+      final noQr = low.contains('no qr') || low.contains('could not detect') || low.contains('नहीं मिला');
+      setState(() {
+        _needsPdfPassword = needsPwd && (uploadedFile != null || _pendingEncryptedPdfFile != null);
+        _qrStatus = noQr
+            ? AadhaarQrScanStatus.qrNotDetected
+            : AadhaarQrScanStatus.verificationFailed;
+        _qrErrorMessage = err.isNotEmpty
+            ? err
+            : (isHi ? 'आधार QR सत्यापित नहीं हो सका।' : 'Could not verify Aadhaar Secure QR.');
+      });
+    }
+  }
+
+  void _onIfscChanged(String val) {
+    _persistDraft();
+    _ifscDebounce?.cancel();
+    final ifsc = val.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) {
+      setState(() {
+        _resolvedBankName = null;
+        _resolvedBranchName = null;
+        _ifscLookupNote = null;
+        _isLookingUpIfsc = false;
+      });
+      return;
+    }
+    _ifscDebounce = Timer(const Duration(milliseconds: 300), () async {
+      if (!mounted) return;
+      setState(() => _isLookingUpIfsc = true);
+      final state = VendorStateProvider.of(context);
+      final res = await state.apiClient.lookupIfscDetails(ifsc);
+      if (!mounted) return;
+      setState(() {
+        _isLookingUpIfsc = false;
+        if (res.isSuccess && res.data != null && res.data!['valid'] == true) {
+          _resolvedBankName = (res.data!['bank'] ?? '').toString().trim();
+          _resolvedBranchName = (res.data!['branch'] ?? '').toString().trim();
+          _ifscLookupNote = null;
+        } else {
+          _resolvedBankName = null;
+          _resolvedBranchName = null;
+          _ifscLookupNote = state.isHindi
+              ? 'IFSC प्रारूप सही है; बैंक नाम की पुष्टि सत्यापन के समय होगी।'
+              : 'IFSC format valid; branch lookup will be checked during Admin review.';
+        }
+      });
+    });
+  }
+
+  void _onNext() {
     final state = VendorStateProvider.of(context);
     final isHi = state.isHindi;
 
-    setState(() => _isGpsLoading = true);
-    try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        setState(() => _isGpsLoading = false);
-        _showError(isHi ? 'डिवाइस लोकेशन सेवा बंद है। कृपया फोन सेटिंग्स में जीपीएस चालू करें।' : 'Location services are disabled on your device. Please enable GPS.');
+    if (_currentPage == 0) {
+      if (_shopNameCtrl.text.trim().length < 2) {
+        _showError(isHi ? 'कृपया दुकान का पूरा नाम दर्ज करें' : 'Please enter your Store Name');
         return;
       }
-
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          setState(() => _isGpsLoading = false);
-          _showError(isHi ? 'लोकेशन अनुमति अस्वीकृत की गई।' : 'Location permission was denied.');
+    } else if (_currentPage == 1) {
+      if (_latitude == null || _longitude == null || !_locationConfirmed) {
+        _showError(isHi
+            ? 'कृपया GPS या मानचित्र पिन से दुकान का स्थान पक्का करें'
+            : 'Please set your store pin using Current Location or Choose Location on Map');
+        return;
+      }
+      if (_districtCtrl.text.trim().isEmpty) {
+        _showError(isHi ? 'कृपया जिले का नाम दर्ज करें' : 'Please enter District');
+        return;
+      }
+      if (_villageCtrl.text.trim().isEmpty) {
+        _showError(isHi ? 'कृपया गाँव या बाज़ार का नाम दर्ज करें' : 'Please enter Village / Market name');
+        return;
+      }
+      if (_landmarkCtrl.text.trim().isEmpty) {
+        _showError(isHi ? 'कृपया प्रमुख पहचान चिह्न (लैंडमार्क) दर्ज करें' : 'Please enter a Landmark near your store');
+        return;
+      }
+    } else if (_currentPage == 2) {
+      if (_qrStatus != AadhaarQrScanStatus.verified && !state.isAadhaarVerified) {
+        _showError(isHi
+            ? 'कृपया आगे बढ़ने के लिए अपना आधार सुरक्षित QR सत्यापित करें'
+            : 'Please complete Aadhaar Secure QR verification before continuing');
+        return;
+      }
+    } else if (_currentPage == 3) {
+      if (_isUpiMode) {
+        final upi = _upiCtrl.text.trim().toLowerCase();
+        if (!RegExp(r'^[a-z0-9._\-]{2,}@[a-z0-9.\-]{2,}$').hasMatch(upi) ||
+            upi == 'vendor@upi' ||
+            upi.contains('example')) {
+          _showError(isHi ? 'कृपया वैध व्यावसायिक यूपीआई आईडी दर्ज करें' : 'Please enter a valid Business UPI ID');
+          return;
+        }
+      } else {
+        if (_accountHolderCtrl.text.trim().length < 2) {
+          _showError(isHi ? 'कृपया खाताधारक का नाम दर्ज करें' : 'Please enter Account Holder Name');
+          return;
+        }
+        final acct = _accountNumberCtrl.text.replaceAll(RegExp(r'\D'), '');
+        final confirmAcct = _confirmAccountCtrl.text.replaceAll(RegExp(r'\D'), '');
+        if (acct.length < 9 || acct.length > 18) {
+          _showError(isHi
+              ? 'कृपया 9 से 18 अंकों की वैध बैंक खाता संख्या दर्ज करें'
+              : 'Please enter a valid 9–18 digit Bank Account Number');
+          return;
+        }
+        if (acct != confirmAcct) {
+          _showError(isHi
+              ? 'दोनों बैंक खाता संख्याएं एक जैसी नहीं हैं'
+              : 'Account Number and Re-enter Account Number must match');
+          return;
+        }
+        final ifsc = _ifscCtrl.text.trim().toUpperCase();
+        if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) {
+          _showError(isHi
+              ? 'कृपया मान्य 11-अंकीय IFSC कोड दर्ज करें (जैसे SBIN0001234)'
+              : 'Please enter a valid 11-character IFSC code (e.g. SBIN0001234)');
           return;
         }
       }
+    }
 
-      if (permission == LocationPermission.deniedForever) {
-        setState(() => _isGpsLoading = false);
-        _showError(isHi ? 'लोकेशन अनुमति स्थायी रूप से अस्वीकृत है। कृपया सेटिंग्स से अनुमति दें।' : 'Location permission is permanently denied.');
-        return;
-      }
+    _persistDraft();
 
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 10)),
+    if (_currentPage < 4) {
+      _pageController.nextPage(
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOut,
       );
-
-      setState(() {
-        _latitude = position.latitude;
-        _longitude = position.longitude;
-        _gpsDetected = true;
-        _isGpsLoading = false;
-      });
-      try {
-        final geo = await state.apiClient.reverseGeocodeCoordinates(position.latitude, position.longitude);
-        if (mounted && geo.isSuccess && geo.data != null) {
-          final data = geo.data!;
-          final blk = (data['block'] ?? '').toString().trim();
-          final vlg = (data['village'] ?? '').toString().trim();
-          final dst = (data['district'] ?? '').toString().trim();
-          final lmk = (data['landmark'] ?? '').toString().trim();
-          setState(() {
-            if (_blockCtrl.text.trim().isEmpty && blk.isNotEmpty) _blockCtrl.text = blk;
-            if (_districtCtrl.text.trim().isEmpty && dst.isNotEmpty) _districtCtrl.text = dst;
-            if (_villageCtrl.text.trim().isEmpty && vlg.isNotEmpty && vlg.toLowerCase() != blk.toLowerCase()) {
-              _villageCtrl.text = vlg;
-            }
-            if (_landmarkCtrl.text.trim().isEmpty && lmk.isNotEmpty) _landmarkCtrl.text = lmk;
-          });
-        }
-      } catch (_) {}
-      _persistDraft();
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              isHi
-                  ? 'जीपीएस निर्देशांक प्राप्त: ${_latitude!.toStringAsFixed(4)}° N, ${_longitude!.toStringAsFixed(4)}° E'
-                  : 'GPS Coordinates fetched: ${_latitude!.toStringAsFixed(4)}° N, ${_longitude!.toStringAsFixed(4)}° E',
-            ),
-            backgroundColor: GBColors.success,
-          ),
-        );
-      }
-    } catch (e) {
-      setState(() => _isGpsLoading = false);
-      _showError(isHi ? 'जीपीएस स्थान प्राप्त करने में असमर्थ: $e' : 'Unable to acquire GPS location: $e');
+      setState(() => _currentPage += 1);
+    } else {
+      _submitApplication(state, isHi);
     }
   }
 
-  Future<void> _pickDocument(String docType) async {
-    try {
-      final XFile? file = await _imagePicker.pickImage(
-        source: docType == 'selfie' ? ImageSource.camera : ImageSource.gallery,
-        imageQuality: 85,
-      );
-      if (file != null) {
-        setState(() {
-          if (docType == 'aadhaar_front') {
-            _aadhaarFrontName = file.name;
-          } else if (docType == 'aadhaar_back') {
-            _aadhaarBackName = file.name;
-          } else if (docType == 'selfie') {
-            _selfieName = file.name;
-          } else if (docType == 'fssai') {
-            _fssaiDocName = file.name;
-          } else if (docType == 'gst') {
-            _gstDocName = file.name;
-          }
-        });
-        _persistDraft();
-      }
-    } catch (e) {
-      if (!mounted) return;
-      final isHi = VendorStateProvider.of(context).isHindi;
-      _showError(isHi ? 'दस्तावेज चुनने में असमर्थ। कृपया पुनः प्रयास करें।' : 'Unable to capture/select image: $e');
-    }
-  }
-
-  Future<void> _submitApplication() async {
-    final state = VendorStateProvider.of(context);
-    final isHi = state.isHindi;
-
-    if (!_gpsDetected || _latitude == null || _longitude == null) {
-      _showError(isHi ? 'कृपया जीपीएस स्थान प्राप्त करें' : 'Please detect your store GPS coordinates');
-      return;
-    }
-    if (_aadhaarFrontName == null || _aadhaarBackName == null || _selfieName == null) {
-      _showError(isHi ? 'कृपया सभी आवश्यक पहचान दस्तावेज़ अपलोड करें' : 'Please upload all required identity documents');
+  Future<void> _submitApplication(VendorAppState state, bool isHi) async {
+    if (!_authenticityConsent) {
+      _showError(isHi
+          ? 'कृपया पंजीकरण जमा करने से पहले घोषणा स्वीकार करें'
+          : 'Please accept the authenticity declaration before submitting');
       return;
     }
 
     setState(() => _isSubmitting = true);
 
-    final cleanUpi = _isUpiMode ? _upiCtrl.text.trim() : null;
+    final acct = _accountNumberCtrl.text.replaceAll(RegExp(r'\D'), '');
+    final confirmAcct = _confirmAccountCtrl.text.replaceAll(RegExp(r'\D'), '');
+    final ifsc = _ifscCtrl.text.trim().toUpperCase();
+    final upi = _upiCtrl.text.trim().toLowerCase();
+    final resolvedOwner = _verifiedOwnerName ??
+        state.verifiedIdentityName ??
+        state.currentUser?.name ??
+        'Store Partner';
 
-    final payload = {
+    final ok = await state.onboardStore({
       'shop_name': _shopNameCtrl.text.trim(),
-      'owner_name': _ownerNameCtrl.text.trim(),
+      if (resolvedOwner.trim().isNotEmpty) 'owner_name': resolvedOwner.trim(),
       'category': _category,
-      'latitude': _latitude!,
-      'longitude': _longitude!,
-      'district': _districtCtrl.text.trim(),
+      'latitude': _latitude ?? 26.2230,
+      'longitude': _longitude ?? 85.3520,
       'village': _villageCtrl.text.trim(),
+      if (_panchayatCtrl.text.trim().isNotEmpty) 'panchayat': _panchayatCtrl.text.trim(),
       'landmark': _landmarkCtrl.text.trim(),
-      'block': _blockCtrl.text.trim(),
-      'upi_id': cleanUpi,
-      'account_holder_name': !_isUpiMode ? _accountHolderCtrl.text.trim() : null,
-      'account_number': !_isUpiMode ? _accountNumberCtrl.text.trim() : null,
-      'ifsc_code': !_isUpiMode ? _ifscCtrl.text.trim().toUpperCase() : null,
-      'aadhaar_front_url': _aadhaarFrontName,
-      'aadhaar_back_url': _aadhaarBackName,
-      'selfie_url': _selfieName,
-      'fssai_license': _fssaiCtrl.text.trim().isNotEmpty ? _fssaiCtrl.text.trim() : null,
-      'gst_certificate': _gstCtrl.text.trim().isNotEmpty ? _gstCtrl.text.trim() : null,
-    };
+      'block': _blockCtrl.text.trim().isNotEmpty ? _blockCtrl.text.trim() : _districtCtrl.text.trim(),
+      'district': _districtCtrl.text.trim(),
+      if (_stateCtrl.text.trim().isNotEmpty) 'state': _stateCtrl.text.trim(),
+      if (_pinCodeCtrl.text.trim().isNotEmpty) 'pin_code': _pinCodeCtrl.text.trim(),
+      if (_fssaiCtrl.text.trim().isNotEmpty) 'fssai_license': _fssaiCtrl.text.trim(),
+      if (_gstCtrl.text.trim().isNotEmpty) 'gst_number': _gstCtrl.text.trim(),
+      'payout_method': _isUpiMode ? 'upi' : 'bank',
+      if (_isUpiMode) 'upi_id': upi,
+      if (!_isUpiMode) ...{
+        'account_holder_name': _accountHolderCtrl.text.trim().isNotEmpty
+            ? _accountHolderCtrl.text.trim()
+            : resolvedOwner,
+        'account_number': acct,
+        'confirm_account_number': confirmAcct,
+        'ifsc_code': ifsc,
+      },
+    });
 
-    final success = await state.onboardStore(payload);
     if (!mounted) return;
     setState(() => _isSubmitting = false);
 
-    if (success) {
+    if (ok) {
       await _clearDraft();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
@@ -499,9 +813,10 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       );
     } else {
       _showError(
-        isHi
-            ? 'पंजीकरण जमा करने में विफल। कृपया पुनः प्रयास करें।'
-            : 'Failed to submit registration. Please try again.',
+        state.lastOnboardingError ??
+            (isHi
+                ? 'पंजीकरण जमा करने में समस्या आई। कृपया सभी विवरण जांचें।'
+                : 'Submission failed. Please check all details and retry.'),
       );
     }
   }
@@ -511,153 +826,193 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     final state = VendorStateProvider.of(context);
     final isHi = state.isHindi;
 
-    final stepTitles = [
-      isHi ? 'दुकान का विवरण' : 'Store Profile (Basic)',
-      isHi ? 'स्थान व जीपीएस' : 'Location & Pinning',
-      isHi ? 'पहचान प्रमाण' : 'Basic Identity Proof',
-      isHi ? 'बैंक व पेआउट' : 'Bank / Payout Setup',
-      isHi ? 'व्यापारिक लाइसेंस' : 'Optional Business Licenses',
-    ];
+    final stepTitles = isHi
+        ? ['दुकान', 'स्थान', 'आधार QR', 'पेआउट', 'सबमिट']
+        : ['Store', 'Location', 'Aadhaar QR', 'Payout', 'Review'];
+
+    String nextCtaLabel() {
+      if (_currentPage == 1) {
+        return isHi ? 'दुकान का स्थान पक्का करें' : 'Confirm Store Location';
+      }
+      if (_currentPage == 4) {
+        return isHi ? 'आवेदन जमा करें' : 'Submit Application';
+      }
+      return isHi ? 'आगे बढ़ें' : 'Next Step';
+    }
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(stepTitles[_currentPage]),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: _onBack,
+        leading: _currentPage > 0
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                onPressed: () {
+                  _pageController.previousPage(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOut,
+                  );
+                  setState(() => _currentPage -= 1);
+                },
+              )
+            : null,
+        automaticallyImplyLeading: false,
+        title: Text(
+          isHi ? 'दुकानदार पंजीकरण' : 'Vendor Onboarding',
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout_rounded),
+            tooltip: isHi ? 'लॉग आउट' : 'Sign Out',
+            onPressed: () async {
+              await state.logout();
+              if (!context.mounted) return;
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
+                (r) => false,
+              );
+            },
+          ),
+        ],
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Top Progress Bar
-            LinearProgressIndicator(
-              value: (_currentPage + 1) / 5.0,
-              backgroundColor: Colors.grey.shade300,
-              valueColor: const AlwaysStoppedAnimation<Color>(GBColors.primary),
-              minHeight: 4,
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    isHi ? 'चरण ${_currentPage + 1} / 5' : 'Step ${_currentPage + 1} of 5',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      stepTitles[_currentPage],
-                      textAlign: TextAlign.end,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.primary),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-
-            // Page Content (Standalone screens via PageView per PDF)
-            Expanded(
-              child: PageView(
-                controller: _pageController,
-                physics: const NeverScrollableScrollPhysics(),
-                onPageChanged: (idx) => setState(() => _currentPage = idx),
-                children: [
-                  _buildPage1StoreProfile(isHi),
-                  _buildPage2LocationPinning(isHi),
-                  _buildPage3IdentityProof(isHi),
-                  _buildPage4BankPayout(isHi),
-                  _buildPage5OptionalLicenses(isHi),
-                ],
-              ),
-            ),
-
-            // Bottom Continue / Submit Button
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Theme.of(context).cardColor,
-                boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, -2))],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: GBColors.primary,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      onPressed: _isSubmitting ? null : _onNext,
-                      child: _isSubmitting
-                          ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                          : Text(
-                              _currentPage == 4
-                                  ? (isHi ? 'आवेदन जमा करें' : 'Submit Application')
-                                  : (isHi ? 'आगे बढ़ें' : 'Continue'),
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+      body: Column(
+        children: [
+          // Step Progress Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            color: GBColors.primary.withValues(alpha: 0.06),
+            child: Column(
+              children: [
+                LinearProgressIndicator(
+                  value: (_currentPage + 1) / 5.0,
+                  backgroundColor: Colors.grey.shade300,
+                  color: GBColors.primary,
+                  minHeight: 5,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: List.generate(5, (idx) {
+                    final isDone = idx < _currentPage;
+                    final isCurr = idx == _currentPage;
+                    return Expanded(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          CircleAvatar(
+                            radius: 9,
+                            backgroundColor: isCurr
+                                ? GBColors.primary
+                                : (isDone ? GBColors.success : Colors.grey.shade300),
+                            child: isDone
+                                ? const Icon(Icons.check, size: 11, color: Colors.white)
+                                : Text(
+                                    '${idx + 1}',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: isCurr ? Colors.white : Colors.black54,
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              stepTitles[idx],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: isCurr ? FontWeight.w800 : FontWeight.w500,
+                                color: isCurr ? GBColors.primary : Colors.grey.shade700,
+                              ),
                             ),
-                    ),
-                  ),
-                  if (_currentPage == 4) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 40,
-                      child: OutlinedButton(
-                        onPressed: _isSubmitting ? null : _submitApplication,
-                        child: Text(
-                          isHi ? 'वैकल्पिक दस्तावेज छोड़ें' : 'Skip Optional Documents',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
-                ],
+                    );
+                  }),
+                ),
+              ],
+            ),
+          ),
+
+          if (state.isRejected && (state.rejectionReason ?? '').trim().isNotEmpty)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.red.shade400),
+              ),
+              child: Text(
+                isHi
+                    ? 'सुधार निर्देश: ${state.rejectionReason}'
+                    : 'Admin Correction Note: ${state.rejectionReason}',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.red.shade900),
               ),
             ),
-          ],
-        ),
+
+          Expanded(
+            child: PageView(
+              controller: _pageController,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                _buildStep0StoreDetails(state, isHi),
+                _buildStep1StoreLocation(isHi),
+                _buildStep2IdentityQr(state, isHi),
+                _buildStep3PayoutMethod(state, isHi),
+                _buildStep4ReviewAndSubmit(state, isHi),
+              ],
+            ),
+          ),
+
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+              child: GBPrimaryButton(
+                label: nextCtaLabel(),
+                isLoading: _isSubmitting,
+                onPressed: _onNext,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // PDF PAGE 3: STORE PROFILE (BASIC)
-  // Store Name, Owner Name, Store Category dropdown
-  // ---------------------------------------------------------------------------
-  Widget _buildPage1StoreProfile(bool isHi) {
+  Widget _buildStep0StoreDetails(VendorAppState state, bool isHi) {
+    final categories = _buildCategoryOptions(state);
+    final selectedCat = _normalizeCategoryId(_category, categories);
+    if (selectedCat != _category) {
+      _category = selectedCat;
+    }
+
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isHi ? 'दुकान व मालिक का विवरण' : 'Basic Store Profile',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              isHi ? 'अपनी स्थानीय ग्रामीण दुकान की बुनियादी जानकारी भरें।' : 'Enter your store name and category.',
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-          ],
+        Text(
+          isHi ? 'अपनी दुकान की जानकारी दें' : 'Tell Us About Your Store',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          isHi
+              ? 'ग्राहकों को दिखने वाला दुकान का नाम और मुख्य श्रेणी चुनें। 0% कमीशन के साथ शुरुआत करें।'
+              : 'Enter your shop name and store category as customers will see it. Enjoy 0% platform commission.',
+          style: const TextStyle(fontSize: 13, color: Colors.grey),
         ),
         const SizedBox(height: 20),
 
         TextField(
+          key: const Key('vendor_shop_name_field'),
           controller: _shopNameCtrl,
           decoration: InputDecoration(
             labelText: isHi ? 'दुकान का नाम *' : 'Store Name *',
-            hintText: isHi ? 'उदा: शर्मा किराना स्टोर' : 'e.g. Sharma Kirana Store',
+            hintText: isHi ? 'जैसे: माँ शारदा किराना स्टोर' : 'e.g. Maa Sharda Kirana Store',
             prefixIcon: const Icon(Icons.storefront_outlined),
             border: const OutlineInputBorder(),
           ),
@@ -665,30 +1020,23 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
         ),
         const SizedBox(height: 16),
 
-        TextField(
-          controller: _ownerNameCtrl,
-          decoration: InputDecoration(
-            labelText: isHi ? 'दुकानदार का नाम *' : 'Owner Name *',
-            hintText: isHi ? 'उदा: रमेश शर्मा' : 'e.g. Ramesh Sharma',
-            prefixIcon: const Icon(Icons.person_outline),
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) => _persistDraft(),
-        ),
-        const SizedBox(height: 16),
-
         DropdownButtonFormField<String>(
-          initialValue: _category,
+          key: const Key('vendor_category_dropdown'),
+          initialValue: selectedCat,
           isExpanded: true,
           decoration: InputDecoration(
             labelText: isHi ? 'दुकान की श्रेणी *' : 'Store Category *',
             prefixIcon: const Icon(Icons.category_outlined),
             border: const OutlineInputBorder(),
           ),
-          items: _categories.map((cat) {
+          items: categories.map((c) {
             return DropdownMenuItem<String>(
-              value: cat,
-              child: Text(cat),
+              value: c['id'],
+              child: Text(
+                isHi ? (c['hi'] ?? c['en']!) : c['en']!,
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+              ),
             );
           }).toList(),
           onChanged: (val) {
@@ -698,536 +1046,515 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
             }
           },
         ),
-      ],
-    );
-  }
+        const SizedBox(height: 18),
 
-  // ---------------------------------------------------------------------------
-  // PDF PAGE 4: LOCATION & PINNING
-  // Detect GPS, District, Village/Panchayat, Landmark, raw coords confirmation
-  // ---------------------------------------------------------------------------
-  Widget _buildPage2LocationPinning(bool isHi) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isHi ? 'दुकान का स्थान एवं जीपीएस पिनिंग' : 'Location & Pinning',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              isHi
-                  ? 'सटीक 8 किमी डिलीवरी क्षेत्र सुनिश्चित करने के लिए जीपीएस प्राप्त करें।'
-                  : 'Detect actual GPS coordinates for 8km local delivery radius.',
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-
-        // Search Store Location & Pin Picker Button
-        ElevatedButton.icon(
-          key: const Key('btn_vendor_wizard_search_pin'),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: GBColors.primary,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: Colors.grey.shade300),
           ),
-          icon: const Icon(Icons.travel_explore),
-          label: Text(
-            isHi ? 'स्थान खोजें और मानचित्र पर पिन चुनें *' : 'Search Store Location & Pick Pin *',
-            style: const TextStyle(fontWeight: FontWeight.w800),
+          collapsedShape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: Colors.grey.shade300),
           ),
-          onPressed: _openMapLocationPicker,
-        ),
-        const SizedBox(height: 10),
-
-        // Detect GPS Button
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            side: BorderSide(color: _gpsDetected ? GBColors.success : GBColors.primary, width: 1.5),
-          ),
-          icon: _isGpsLoading
-              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-              : Icon(
-                  _gpsDetected ? Icons.check_circle : Icons.my_location,
-                  color: _gpsDetected ? GBColors.success : GBColors.primary,
-                ),
-          label: Text(
-            _gpsDetected
-                ? (isHi
-                    ? 'जीपीएस सत्यापित: ${_latitude?.toStringAsFixed(4)}° N, ${_longitude?.toStringAsFixed(4)}° E'
-                    : 'GPS Detected: ${_latitude?.toStringAsFixed(4)}° N, ${_longitude?.toStringAsFixed(4)}° E')
-                : (isHi ? 'जीपीएस से स्थान प्राप्त करें *' : 'Detect GPS *'),
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: _gpsDetected ? GBColors.success : GBColors.primary,
-            ),
-          ),
-          onPressed: _isGpsLoading ? null : _detectGPS,
-        ),
-        const SizedBox(height: 16),
-
-        TextField(
-          controller: _districtCtrl,
-          decoration: InputDecoration(
-            labelText: isHi ? 'ज़िला *' : 'District *',
-            hintText: isHi ? 'उदा: मुजफ्फरपुर, पटना, गया...' : 'e.g. Muzaffarpur, Patna, Gaya...',
-            prefixIcon: const Icon(Icons.location_city_outlined),
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) => _persistDraft(),
-        ),
-        const SizedBox(height: 16),
-
-        TextField(
-          controller: _blockCtrl,
-          decoration: InputDecoration(
-            labelText: isHi ? 'प्रखंड / ब्लॉक' : 'Block / Taluka',
-            hintText: isHi ? 'उदा: मीनापुर, कांटी...' : 'e.g. Minapur, Kanti...',
-            prefixIcon: const Icon(Icons.account_balance_outlined),
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) => _persistDraft(),
-        ),
-        const SizedBox(height: 16),
-
-        TextField(
-          controller: _villageCtrl,
-          decoration: InputDecoration(
-            labelText: isHi ? 'गाँव / पंचायत *' : 'Village / Panchayat *',
-            hintText: isHi ? 'उदा: चतुरसी, रामपुर...' : 'e.g. Chaturshi, Rampur...',
-            prefixIcon: const Icon(Icons.holiday_village_outlined),
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) => _persistDraft(),
-        ),
-        const SizedBox(height: 16),
-
-        TextField(
-          controller: _landmarkCtrl,
-          maxLines: 3,
-          decoration: InputDecoration(
-            labelText: isHi ? 'प्रमुख लैंडमार्क व दुकान का पता *' : 'Prominent Landmark & Address *',
-            hintText: isHi ? 'उदा: पंचायत भवन के सामने, मुख्य बाज़ार' : 'e.g. Opposite Panchayat Bhawan, Main Bazaar',
-            prefixIcon: const Icon(Icons.place_outlined),
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) => _persistDraft(),
-        ),
-
-        // Raw coordinates confirmation
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: Colors.grey.shade100,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.lock_outline, size: 16, color: Colors.grey),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _gpsDetected
-                      ? (isHi
-                          ? 'सत्यापित निर्देशांक: ${_latitude?.toStringAsFixed(6)}, ${_longitude?.toStringAsFixed(6)}'
-                          : 'Confirmed Coordinates: ${_latitude?.toStringAsFixed(6)}, ${_longitude?.toStringAsFixed(6)}')
-                      : (isHi ? 'जीपीएस निर्देशांक अभी तक प्राप्त नहीं हुए' : 'Coordinates: Pending location pin or GPS'),
-                  style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Colors.black87),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // PDF PAGE 5: BASIC IDENTITY PROOF
-  // Aadhaar Front, Aadhaar Back, Live Selfie capture, Consent
-  // ---------------------------------------------------------------------------
-  Widget _buildPage3IdentityProof(bool isHi) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isHi ? 'दुकानदार पहचान प्रमाण' : 'Basic Identity Proof',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              isHi
-                  ? 'आधार कार्ड (आगे-पीछे) और दुकानदार का लाइव सेल्फ़ी फोटो अपलोड करें।'
-                  : 'Upload Aadhaar Card (Front/Back) and capture live selfie photo.',
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-
-        // Aadhaar Front Upload
-        _buildUploadCard(
-          title: isHi ? 'आधार कार्ड — अगला भाग *' : 'Aadhaar Card Front *',
-          fileName: _aadhaarFrontName,
-          icon: Icons.badge_outlined,
-          onTap: () => _pickDocument('aadhaar_front'),
-        ),
-        const SizedBox(height: 14),
-
-        // Aadhaar Back Upload
-        _buildUploadCard(
-          title: isHi ? 'आधार कार्ड — पिछला भाग *' : 'Aadhaar Card Back *',
-          fileName: _aadhaarBackName,
-          icon: Icons.badge_outlined,
-          onTap: () => _pickDocument('aadhaar_back'),
-        ),
-        const SizedBox(height: 14),
-
-        // Live Selfie Capture
-        _buildUploadCard(
-          title: isHi ? 'दुकानदार लाइव सेल्फ़ी *' : 'Live Selfie Photo *',
-          fileName: _selfieName,
-          icon: Icons.camera_alt_outlined,
-          onTap: () => _pickDocument('selfie'),
-        ),
-        const SizedBox(height: 14),
-
-        // Status Badge
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: (_aadhaarFrontName != null && _selfieName != null) ? Colors.blue.shade50 : Colors.amber.shade50,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: (_aadhaarFrontName != null && _selfieName != null) ? Colors.blue : Colors.amber.shade400),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                (_aadhaarFrontName != null && _selfieName != null) ? Icons.info_outline : Icons.pending_outlined,
-                color: (_aadhaarFrontName != null && _selfieName != null) ? Colors.blue.shade700 : Colors.amber.shade800,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  (_aadhaarFrontName != null && _aadhaarBackName != null && _selfieName != null)
-                      ? (isHi ? 'दस्तावेज संलग्न — एडमिन समीक्षा लंबित' : 'Documents Attached — Pending Admin Review')
-                      : (isHi ? 'दस्तावेज अपलोड व सत्यापन लंबित' : 'Documents Pending Upload & Review'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: (_aadhaarFrontName != null && _selfieName != null) ? Colors.blue.shade900 : Colors.amber.shade900,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        CheckboxListTile(
-          value: _identityConsent,
-          contentPadding: EdgeInsets.zero,
           title: Text(
-            isHi
-                ? 'मैं प्रमाणित करता हूँ कि पहचान प्रमाण मेरे नाम पर है और गाँव बाज़ार इसे सत्यापन हेतु उपयोग कर सकता है।'
-                : 'I confirm that this ID proof belongs to me and authorize GaonBazaar to verify my store registration.',
-            style: const TextStyle(fontSize: 12),
+            isHi ? 'वैकल्पिक व्यवसाय पंजीकरण (FSSAI / GST)' : 'Optional Business Registration (FSSAI / GST)',
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
           ),
-          onChanged: (val) {
-            setState(() => _identityConsent = val ?? false);
-          },
+          subtitle: Text(
+            isHi ? 'यदि उपलब्ध हो तो जोड़ें (अनिवार्य नहीं)' : 'Add only if registered (not mandatory)',
+            style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+          ),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 6, 12, 14),
+          children: [
+            TextField(
+              controller: _fssaiCtrl,
+              decoration: InputDecoration(
+                labelText: isHi ? 'FSSAI लाइसेंस नंबर (वैकल्पिक)' : 'FSSAI License Number (Optional)',
+                prefixIcon: const Icon(Icons.restaurant_outlined),
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (_) => _persistDraft(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _gstCtrl,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(
+                labelText: isHi ? 'GST नंबर (वैकल्पिक)' : 'GSTIN Number (Optional)',
+                prefixIcon: const Icon(Icons.receipt_long_outlined),
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (_) => _persistDraft(),
+            ),
+          ],
         ),
       ],
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // PDF PAGE 6: BANK / PAYOUT SETUP
-  // Account Holder, Bank Account, IFSC OR Business UPI ID, ₹1 Penny Drop
-  // ---------------------------------------------------------------------------
-  Widget _buildPage4BankPayout(bool isHi) {
+  Widget _buildStep1StoreLocation(bool isHi) {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isHi ? 'बैंक खाता एवं पेआउट विवरण' : 'Bank & Payout Setup',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              isHi
-                  ? 'वितरित ऑर्डर की वास्तविक कमाई दर्ज होने के बाद प्लेटफ़ॉर्म एडमिन द्वारा मैन्युअल पेआउट भेजा जाता है।'
-                  : 'Vendors receive manual payouts from the platform owner after actual delivered earnings are recorded.',
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-          ],
+        Text(
+          isHi ? 'अपनी दुकान का स्थान चुनें' : 'Set Your Store Location',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
         ),
-        const SizedBox(height: 20),
-
-        // Toggle: Bank Account vs Business UPI ID
-        Row(
-          children: [
-            Expanded(
-              child: ChoiceChip(
-                label: Text(isHi ? 'बैंक खाता' : 'Bank Account'),
-                selected: !_isUpiMode,
-                onSelected: (val) {
-                  if (val) {
-                    setState(() {
-                      _isUpiMode = false;
-                    });
-                    _persistDraft();
-                  }
-                },
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: ChoiceChip(
-                label: Text(isHi ? 'व्यावसायिक UPI ID' : 'Business UPI ID'),
-                selected: _isUpiMode,
-                onSelected: (val) {
-                  if (val) {
-                    setState(() {
-                      _isUpiMode = true;
-                    });
-                    _persistDraft();
-                  }
-                },
-              ),
-            ),
-          ],
+        const SizedBox(height: 4),
+        Text(
+          isHi
+              ? 'ग्राहकों और डिलीवरी साथी को आपकी दुकान तक सही पहुँचने के लिए सटीक स्थान चुनें।'
+              : 'Set your exact store pin so customers within 8 km and Runners find your shop accurately.',
+          style: const TextStyle(fontSize: 13, color: Colors.grey),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
 
-        if (!_isUpiMode) ...[
-          TextField(
-            controller: _accountHolderCtrl,
-            decoration: InputDecoration(
-              labelText: isHi ? 'खाताधारक का नाम *' : 'Account Holder Name *',
-              prefixIcon: const Icon(Icons.person_outline),
-              border: const OutlineInputBorder(),
-            ),
-            onChanged: (_) => _persistDraft(),
+        TextField(
+          key: const Key('vendor_wizard_place_search'),
+          controller: _placeSearchCtrl,
+          onChanged: _onPlaceSearchChanged,
+          decoration: InputDecoration(
+            hintText: isHi ? 'गाँव, बाज़ार या पिन कोड खोजें...' : 'Search Store Location (village, market, PIN)...',
+            prefixIcon: const Icon(Icons.search, color: GBColors.primary),
+            suffixIcon: _isSearchingPlace
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                : null,
+            border: const OutlineInputBorder(),
           ),
-          const SizedBox(height: 14),
-
-          TextField(
-            controller: _accountNumberCtrl,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: isHi ? 'बैंक खाता संख्या *' : 'Bank Account Number *',
-              prefixIcon: const Icon(Icons.account_balance_outlined),
-              border: const OutlineInputBorder(),
-            ),
-            onChanged: (_) => _persistDraft(),
-          ),
-          const SizedBox(height: 14),
-
-          TextField(
-            controller: _ifscCtrl,
-            textCapitalization: TextCapitalization.characters,
-            maxLength: 11,
-            decoration: InputDecoration(
-              labelText: isHi ? 'आईएफएससी कोड *' : 'IFSC Code *',
-              hintText: 'e.g. SBIN0001234',
-              prefixIcon: const Icon(Icons.numbers),
-              border: const OutlineInputBorder(),
-              counterText: '',
-            ),
-            onChanged: (_) => _persistDraft(),
-          ),
-        ] else ...[
-          TextField(
-            controller: _upiCtrl,
-            decoration: InputDecoration(
-              labelText: isHi ? 'व्यावसायिक UPI ID *' : 'Business UPI ID *',
-              hintText: 'name@bank',
-              prefixIcon: const Icon(Icons.payment_outlined),
-              border: const OutlineInputBorder(),
-            ),
-            onChanged: (_) => _persistDraft(),
-          ),
-        ],
-
-        const SizedBox(height: 20),
-
-        // Honest Manual Bank Verification Notice
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.amber.shade50,
+        ),
+        if (_placeResults.isNotEmpty)
+          Material(
+            color: Theme.of(context).cardColor,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: Colors.amber.shade400),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.hourglass_top_rounded, color: Colors.amber.shade800),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isHi ? 'मैन्युअल समीक्षा लंबित रहेगी' : 'Pending Manual Admin Review',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber.shade900),
-                    ),
-                  ),
-                ],
+            child: Container(
+              margin: const EdgeInsets.only(top: 6),
+              constraints: const BoxConstraints(maxHeight: 190),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.grey.shade300),
               ),
-              const SizedBox(height: 6),
-              Text(
-                isHi
-                    ? 'स्वचालित ₹1 बैंक सत्यापन उपलब्ध नहीं है। आपके खाता/UPI विवरण की मैन्युअल जांच सुपर एडमिन द्वारा भुगतान से पहले की जाएगी।'
-                    : 'Automated ₹1 bank verification is unavailable. Your bank/UPI details remain Pending Review and will be manually verified by the Super Admin before payouts.',
-                style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // OPTIONAL BUSINESS LICENSES
-  // FSSAI Licence (Optional), GST Certificate (Optional)
-  // ---------------------------------------------------------------------------
-  Widget _buildPage5OptionalLicenses(bool isHi) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isHi ? 'व्यापारिक लाइसेंस (वैकल्पिक)' : 'Optional Business Licenses',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              isHi
-                  ? 'यदि आपके पास FSSAI या GST प्रमाणपत्र है तो जोड़ें। यह पूर्णतः वैकल्पिक है।'
-                  : 'Upload FSSAI or GST documents if available. Marked strictly as optional.',
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-
-        TextField(
-          controller: _fssaiCtrl,
-          decoration: InputDecoration(
-            labelText: isHi ? 'FSSAI लाइसेंस नंबर (वैकल्पिक)' : 'FSSAI License Number (Optional)',
-            prefixIcon: const Icon(Icons.restaurant_outlined),
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) => _persistDraft(),
-        ),
-        const SizedBox(height: 10),
-        _buildUploadCard(
-          title: isHi ? 'FSSAI प्रमाणपत्र अपलोड (वैकल्पिक)' : 'Upload FSSAI Certificate (Optional)',
-          fileName: _fssaiDocName,
-          icon: Icons.upload_file_outlined,
-          onTap: () => _pickDocument('fssai'),
-        ),
-        const SizedBox(height: 20),
-
-        TextField(
-          controller: _gstCtrl,
-          decoration: InputDecoration(
-            labelText: isHi ? 'GSTIN नंबर (वैकल्पिक)' : 'GSTIN Registration Number (Optional)',
-            prefixIcon: const Icon(Icons.receipt_long_outlined),
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) => _persistDraft(),
-        ),
-        const SizedBox(height: 10),
-        _buildUploadCard(
-          title: isHi ? 'GST प्रमाणपत्र अपलोड (वैकल्पिक)' : 'Upload GST Certificate (Optional)',
-          fileName: _gstDocName,
-          icon: Icons.file_present_outlined,
-          onTap: () => _pickDocument('gst'),
-        ),
-        const SizedBox(height: 20),
-
-        CheckboxListTile(
-          value: _authenticityConsent,
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-            isHi
-                ? 'मैं प्रमाणित करता हूँ कि मेरे द्वारा दी गई सभी व्यावसायिक जानकारी सत्य है।'
-                : 'I declare that all submitted merchant information is authentic and accurate.',
-            style: const TextStyle(fontSize: 12),
-          ),
-          onChanged: (val) {
-            setState(() => _authenticityConsent = val ?? false);
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildUploadCard({
-    required String title,
-    required String? fileName,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    final isUploaded = fileName != null && fileName.isNotEmpty;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isUploaded ? GBColors.success : Colors.grey.shade400,
-            width: isUploaded ? 1.5 : 1.0,
-          ),
-          color: isUploaded ? Colors.green.shade50.withValues(alpha: 0.5) : Colors.transparent,
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: isUploaded ? GBColors.success : Colors.grey.shade700),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                  if (isUploaded)
-                    Text(
-                      fileName,
-                      style: const TextStyle(fontSize: 11, color: GBColors.success, fontWeight: FontWeight.bold),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: _placeResults.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (_, idx) {
+                  final item = _placeResults[idx];
+                  return ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.place_outlined, color: GBColors.primary),
+                    title: Text(
+                      (item['village'] ?? item['display_name'] ?? '').toString(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                ],
+                    subtitle: Text(
+                      [item['block'], item['district'], item['state'], item['pin_code']]
+                          .where((e) => e != null && e.toString().trim().isNotEmpty)
+                          .join(', '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => _pickSearchSuggestion(item),
+                  );
+                },
               ),
             ),
-            Icon(
-              isUploaded ? Icons.check_circle : Icons.upload,
-              color: isUploaded ? GBColors.success : GBColors.primary,
+          ),
+        const SizedBox(height: 12),
+
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            key: const Key('btn_vendor_use_current_location'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: GBColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+            ),
+            onPressed: _isGpsLoading ? null : _detectGps,
+            icon: _isGpsLoading
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.my_location_rounded),
+            label: Text(
+              isHi ? 'मेरा वर्तमान स्थान उपयोग करें' : 'Use My Current Location',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            key: const Key('btn_open_vendor_pin_picker'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: GBColors.primary,
+              side: const BorderSide(color: GBColors.primary, width: 1.4),
+              padding: const EdgeInsets.symmetric(vertical: 13),
+            ),
+            onPressed: _openPinPicker,
+            icon: const Icon(Icons.map_outlined),
+            label: Text(
+              isHi ? 'मानचित्र पर स्थान चुनें' : 'Choose Location on Map',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        if (_locationConfirmed && _latitude != null && _longitude != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              color: GBColors.success.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: GBColors.success.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.check_circle, color: GBColors.success, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isHi ? 'चयनित दुकान स्थान' : 'Selected Store Location',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: GBColors.success),
+                      ),
+                      Text(
+                        '${_villageCtrl.text.trim().isNotEmpty ? "${_villageCtrl.text.trim()} • " : ""}${_latitude!.toStringAsFixed(5)}, ${_longitude!.toStringAsFixed(5)}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        // Vertical readable address fields (no 2-column clipping; preserves user edits)
+        TextField(
+          key: const Key('vendor_state_field'),
+          controller: _stateCtrl,
+          onChanged: (_) {
+            _userEditedLocFields.add('state');
+            _persistDraft();
+          },
+          decoration: InputDecoration(
+            labelText: isHi ? 'राज्य' : 'State',
+            prefixIcon: const Icon(Icons.flag_outlined),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('vendor_district_field'),
+          controller: _districtCtrl,
+          onChanged: (_) {
+            _userEditedLocFields.add('district');
+            _persistDraft();
+          },
+          decoration: InputDecoration(
+            labelText: isHi ? 'जिला *' : 'District *',
+            prefixIcon: const Icon(Icons.map_outlined),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('vendor_block_field'),
+          controller: _blockCtrl,
+          onChanged: (_) {
+            _userEditedLocFields.add('block');
+            _persistDraft();
+          },
+          decoration: InputDecoration(
+            labelText: isHi ? 'प्रखंड / तहसील' : 'Block / Tehsil',
+            prefixIcon: const Icon(Icons.location_city_outlined),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('vendor_village_field'),
+          controller: _villageCtrl,
+          onChanged: (_) {
+            _userEditedLocFields.add('village');
+            _persistDraft();
+          },
+          decoration: InputDecoration(
+            labelText: isHi ? 'गाँव / बाज़ार *' : 'Village / Market *',
+            prefixIcon: const Icon(Icons.home_outlined),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('vendor_panchayat_field'),
+          controller: _panchayatCtrl,
+          onChanged: (_) {
+            _userEditedLocFields.add('panchayat');
+            _persistDraft();
+          },
+          decoration: InputDecoration(
+            labelText: isHi ? 'ग्राम पंचायत' : 'Gram Panchayat',
+            prefixIcon: const Icon(Icons.account_balance_outlined),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('vendor_landmark_field'),
+          controller: _landmarkCtrl,
+          onChanged: (_) {
+            _userEditedLocFields.add('landmark');
+            _persistDraft();
+          },
+          decoration: InputDecoration(
+            labelText: isHi ? 'प्रमुख पहचान चिह्न (लैंडमार्क) *' : 'Landmark / Street *',
+            prefixIcon: const Icon(Icons.place_outlined),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('vendor_pin_field'),
+          controller: _pinCodeCtrl,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          onChanged: _onPinChanged,
+          decoration: InputDecoration(
+            labelText: isHi ? 'पिन कोड' : 'PIN Code',
+            counterText: '',
+            prefixIcon: const Icon(Icons.pin_drop_outlined),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStep2IdentityQr(VendorAppState state, bool isHi) {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        AadhaarQrKycSection(
+          isHindi: isHi,
+          status: _qrStatus,
+          consentAccepted: _identityConsent,
+          onConsentChanged: (val) => setState(() => _identityConsent = val),
+          onScanWithCamera: _handleScanWithCamera,
+          onUploadDocument: _handleUploadAadhaarFile,
+          onRetry: () {
+            setState(() {
+              _qrStatus = AadhaarQrScanStatus.readyToScan;
+              _qrErrorMessage = null;
+              _needsPdfPassword = false;
+            });
+          },
+          verifiedName: _verifiedOwnerName ?? state.verifiedIdentityName,
+          maskedAadhaar: _verifiedMaskedAadhaar,
+          dob: _verifiedDob,
+          gender: _verifiedGender,
+          addressSummary: _verifiedAddressSummary,
+          errorMessage: _qrErrorMessage,
+          selectedFileName: _selectedKycFileName,
+          needsPdfPassword: _needsPdfPassword,
+          pdfPasswordController: _pdfPasswordCtrl,
+          onSubmitPdfPassword: _pendingEncryptedPdfFile == null
+              ? null
+              : () => _submitPickedFile(
+                    _pendingEncryptedPdfFile!,
+                    pdfPassword: _pdfPasswordCtrl.text.trim(),
+                  ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStep3PayoutMethod(VendorAppState state, bool isHi) {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        PartnerPayoutMethodSection(
+          isHindi: isHi,
+          isUpiMode: _isUpiMode,
+          isBusinessPartner: true,
+          isHolderPrefilledFromAadhaar: (_verifiedOwnerName ?? state.verifiedIdentityName ?? '').isNotEmpty,
+          onModeChanged: (isUpi) {
+            setState(() => _isUpiMode = isUpi);
+            _persistDraft();
+          },
+          holderController: _accountHolderCtrl,
+          accountNumberController: _accountNumberCtrl,
+          confirmAccountController: _confirmAccountCtrl,
+          ifscController: _ifscCtrl,
+          upiController: _upiCtrl,
+          isLookingUpIfsc: _isLookingUpIfsc,
+          resolvedBankName: _resolvedBankName,
+          resolvedBranchName: _resolvedBranchName,
+          ifscStatusMessage: _ifscLookupNote,
+          verificationStatusCode: state.payoutVerificationStatus,
+          onChanged: () {
+            if (_accountHolderCtrl.text.trim().isNotEmpty) {
+              _holderEditedManually = true;
+            }
+            if (_ifscCtrl.text.trim().length == 11) {
+              _onIfscChanged(_ifscCtrl.text);
+            } else {
+              _persistDraft();
+              setState(() {});
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStep4ReviewAndSubmit(VendorAppState state, bool isHi) {
+    final ownerName = _verifiedOwnerName ?? state.verifiedIdentityName ?? state.currentUser?.name ?? '';
+    final acctDigits = _accountNumberCtrl.text.replaceAll(RegExp(r'\D'), '');
+    final maskedAcct = acctDigits.length >= 4
+        ? 'XXXX${acctDigits.substring(acctDigits.length - 4)} (${_ifscCtrl.text.trim().toUpperCase()})'
+        : _ifscCtrl.text.trim().toUpperCase();
+
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text(
+          isHi ? 'समीक्षा करें और सबमिट करें' : 'Review & Submit',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          isHi
+              ? 'सबमिट करने से पहले अपनी दुकान, स्थान, पहचान और भुगतान विवरण की जांच कर लें।'
+              : 'Review your store, location, verified Aadhaar identity, and payout details before submitting.',
+          style: const TextStyle(fontSize: 13, color: Colors.grey),
+        ),
+        const SizedBox(height: 16),
+
+        _reviewCard(
+          isHi ? 'दुकान का विवरण' : 'Store Details',
+          [
+            _reviewLine(isHi ? 'दुकान का नाम' : 'Store Name', _shopNameCtrl.text.trim()),
+            _reviewLine(isHi ? 'श्रेणी' : 'Category', _category),
+            if (_fssaiCtrl.text.trim().isNotEmpty) _reviewLine('FSSAI', _fssaiCtrl.text.trim()),
+            if (_gstCtrl.text.trim().isNotEmpty) _reviewLine('GSTIN', _gstCtrl.text.trim()),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        _reviewCard(
+          isHi ? 'दुकान का स्थान' : 'Store Location',
+          [
+            _reviewLine(isHi ? 'गाँव / बाज़ार' : 'Village', _villageCtrl.text.trim()),
+            if (_panchayatCtrl.text.trim().isNotEmpty)
+              _reviewLine(isHi ? 'ग्राम पंचायत' : 'Gram Panchayat', _panchayatCtrl.text.trim()),
+            _reviewLine(isHi ? 'पहचान चिह्न' : 'Landmark', _landmarkCtrl.text.trim()),
+            _reviewLine(
+              isHi ? 'ब्लॉक / जिला' : 'Block / District',
+              '${_blockCtrl.text.trim().isNotEmpty ? "${_blockCtrl.text.trim()}, " : ""}${_districtCtrl.text.trim()}',
+            ),
+            if (_stateCtrl.text.trim().isNotEmpty || _pinCodeCtrl.text.trim().isNotEmpty)
+              _reviewLine(
+                isHi ? 'राज्य / पिन' : 'State / PIN',
+                '${_stateCtrl.text.trim()} ${_pinCodeCtrl.text.trim()}'.trim(),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        _reviewCard(
+          isHi ? 'आधार सुरक्षित QR पहचान' : 'Verified Identity (Aadhaar QR)',
+          [
+            _reviewLine(isHi ? 'कानूनी नाम' : 'Verified Name', ownerName),
+            if (_verifiedMaskedAadhaar != null)
+              _reviewLine(isHi ? 'आधार' : 'Masked Aadhaar', _verifiedMaskedAadhaar!),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        _reviewCard(
+          isHi ? 'भुगतान विवरण' : 'Payout Method',
+          [
+            _reviewLine(
+              isHi ? 'माध्यम' : 'Method',
+              _isUpiMode
+                  ? (isHi ? 'बिजनेस यूपीआई' : 'Business UPI ID')
+                  : (isHi ? 'बैंक खाता' : 'Bank Account'),
+            ),
+            _reviewLine(
+              isHi ? 'खाता / यूपीआई' : 'Destination',
+              _isUpiMode ? _upiCtrl.text.trim() : maskedAcct,
+            ),
+            _reviewLine(
+              isHi ? 'सत्यापन स्थिति' : 'Status',
+              isHi ? 'सत्यापन लंबित' : 'Pending Verification',
             ),
           ],
         ),
+        const SizedBox(height: 16),
+
+        CheckboxListTile(
+          key: const Key('vendor_authenticity_checkbox'),
+          value: _authenticityConsent,
+          contentPadding: EdgeInsets.zero,
+          activeColor: GBColors.primary,
+          title: Text(
+            isHi
+                ? 'मैं प्रमाणित करता हूँ कि मेरे द्वारा दी गई सभी व्यावसायिक एवं पहचान संबंधी जानकारी सत्य है।'
+                : 'I declare that all submitted store, Aadhaar QR identity, and payout details are authentic and accurate.',
+            style: const TextStyle(fontSize: 12.5),
+          ),
+          onChanged: (val) => setState(() => _authenticityConsent = val ?? false),
+        ),
+      ],
+    );
+  }
+
+  Widget _reviewCard(String title, List<Widget> rows) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: GBColors.primary)),
+          const Divider(height: 14),
+          ...rows,
+        ],
+      ),
+    );
+  }
+
+  Widget _reviewLine(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 2, child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey))),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 3,
+            child: Text(
+              value.isEmpty ? '-' : value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
       ),
     );
   }

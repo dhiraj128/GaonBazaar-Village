@@ -14,11 +14,18 @@ from app.db.session import get_db
 from fastapi.security import HTTPAuthorizationCredentials
 from app.models.base import User
 from app.core.config import settings
-from app.core.security import security_bearer, decode_access_token, is_token_revoked, get_current_user_payload
+from app.core.security import (
+    security_bearer,
+    decode_access_token,
+    is_token_revoked_persistent,
+    is_user_suspended,
+    get_current_user_payload,
+)
 from app.services.aadhaar_secure_qr import (
     AadhaarSecureQrParser,
     extract_qr_from_image_bytes,
     extract_qr_from_pdf_bytes,
+    EncryptedPdfError,
     InvalidAadhaarSignatureError,
     MalformedQrPayloadError,
     UnsupportedAadhaarFormatError,
@@ -79,9 +86,10 @@ class AadhaarQrVerifyRequest(BaseModel):
     qr_data: Optional[str] = Field(None, description="Scanned Aadhaar Secure QR code string (decimal or base64)")
     file_base64: Optional[str] = Field(None, description="Uploaded image or PDF document in base64")
     file_name: Optional[str] = Field(None, description="Uploaded document file name (e.g. e-aadhaar.pdf)")
+    pdf_password: Optional[str] = Field(None, description="Optional password for password-protected e-Aadhaar PDFs")
     user_id: Optional[str] = Field(None, description="Authenticated User ID")
     role: Optional[str] = Field("vendor", description="User role: vendor or runner")
-    consent_accepted: bool = Field(True, description="Resident voluntary Aadhaar verification consent")
+    consent_accepted: bool = Field(False, description="Resident voluntary Aadhaar verification consent")
 
 
 class AadhaarQrVerifyResponse(BaseModel):
@@ -93,11 +101,13 @@ class AadhaarQrVerifyResponse(BaseModel):
     gender: str
     dob: str
     address: str
+    split_address: Dict[str, Any] = Field(default_factory=dict)
     last_4_digits: str
     masked_aadhaar: str
     reference_id: str
     kyc_photo_url: Optional[str] = None
     digital_signature_verified: bool
+    holder_review_required: bool = True
     algorithm: str
     message: str
 
@@ -432,8 +442,21 @@ async def verify_aadhaar_qr(
     caller_role = None
     if auth_creds:
         token_payload = decode_access_token(auth_creds.credentials)
-        if token_payload and not is_token_revoked(auth_creds.credentials):
-            caller_id = token_payload.get("sub")
+        if token_payload and not await is_token_revoked_persistent(db, auth_creds.credentials):
+            sub_id = token_payload.get("sub")
+            if sub_id and is_user_suspended(sub_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Account has been suspended by administration."
+                )
+            if sub_id:
+                u_chk = (await db.execute(select(User.id, User.is_active).where(User.id == sub_id))).first()
+                if u_chk is not None and not u_chk[1]:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Account has been suspended by administration."
+                    )
+            caller_id = sub_id
             caller_role = token_payload.get("role")
 
     is_production = getattr(settings, "ENVIRONMENT", "").lower() == "production"
@@ -444,12 +467,13 @@ async def verify_aadhaar_qr(
         )
 
     if caller_id:
-        if payload.user_id and payload.user_id != caller_id and caller_role not in ["admin", "super_admin"]:
+        is_admin_caller = caller_role in ["admin", "super_admin"]
+        if payload.user_id and payload.user_id != caller_id and not is_admin_caller:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Forbidden: You cannot update another user's KYC record."
             )
-        user_id = caller_id
+        user_id = payload.user_id if (is_admin_caller and payload.user_id) else caller_id
     else:
         user_id = payload.user_id or "usr_demo"
 
@@ -465,9 +489,14 @@ async def verify_aadhaar_qr(
 
             fname = (payload.file_name or "").lower()
             if fname.endswith(".pdf") or file_bytes.startswith(b"%PDF"):
-                qr_string = extract_qr_from_pdf_bytes(file_bytes) or ""
+                qr_string = extract_qr_from_pdf_bytes(file_bytes, pdf_password=payload.pdf_password) or ""
             else:
                 qr_string = extract_qr_from_image_bytes(file_bytes) or ""
+        except EncryptedPdfError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="PDF_PASSWORD_REQUIRED: This e-Aadhaar PDF is password protected. Please enter your 8-character password."
+            )
         except Exception as exc:
             logger.warning("Document decode error: %s", exc)
 
@@ -540,6 +569,7 @@ async def verify_aadhaar_qr(
     }
 
     # Sync with Supabase public.users
+    verified_name = (result.get("name") or "").strip()
     supabase_updates = {
         "kyc_status": "aadhaar_qr_verified",
         "aadhaar_number": masked_aadhaar,
@@ -547,6 +577,8 @@ async def verify_aadhaar_qr(
         "kyc_photo_url": kyc_photo_url,
         "avatar_url": kyc_photo_url
     }
+    if verified_name and verified_name != "Resident":
+        supabase_updates["name"] = verified_name
     await update_supabase_user(user_id, supabase_updates)
 
     # Sync with local DB User model
@@ -559,6 +591,8 @@ async def verify_aadhaar_qr(
             local_user.aadhaar_data = verification_metadata
             local_user.kyc_photo_url = kyc_photo_url
             local_user.avatar_url = kyc_photo_url
+            if verified_name and verified_name != "Resident":
+                local_user.name = verified_name
             await db.commit()
     except Exception as exc:
         logger.debug("Local user update notice: %s", exc)
@@ -572,18 +606,48 @@ async def verify_aadhaar_qr(
         gender=result.get("gender") or "",
         dob=result.get("dob") or "",
         address=result.get("address") or "",
+        split_address=result.get("split_address") or {},
         last_4_digits=last_4,
         masked_aadhaar=masked_aadhaar,
         reference_id=result.get("reference_id") or "",
         kyc_photo_url=kyc_photo_url,
         digital_signature_verified=True,
+        holder_review_required=True,
         algorithm=result.get("algorithm", "SHA256withRSA-2048"),
-        message="Aadhaar Secure QR digital signature verified successfully"
+        message="Aadhaar Secure QR authenticity verified. Final holder identity review and account approval remain with Super Admin."
     )
 
 
 @router.get("/status/{user_id}")
-async def get_kyc_status(user_id: str):
+async def get_kyc_status(
+    user_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    caller_id = payload.get("sub")
+    caller_role = (payload.get("role") or "").lower()
+    if caller_id != user_id and caller_role not in ["admin", "super_admin", "hub_manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: You cannot inspect another user's KYC status."
+        )
+    local_res = await db.execute(select(User).where((User.id == user_id) | (User.phone == user_id)))
+    local_user = local_res.scalars().first()
+    if local_user:
+        aadhaar_data = local_user.aadhaar_data if isinstance(local_user.aadhaar_data, dict) else {}
+        return {
+            "status": "success",
+            "user": {
+                "id": local_user.id,
+                "name": local_user.name,
+                "kyc_status": local_user.kyc_status or "unverified",
+                "aadhaar_number": local_user.aadhaar_number,
+                "kyc_photo_url": local_user.kyc_photo_url,
+                "digital_signature_verified": bool(aadhaar_data.get("digital_signature_verified")),
+                "verified_identity_name": aadhaar_data.get("name") or local_user.name,
+                "payout_account_verified": bool(local_user.payout_account_verified),
+            },
+        }
     url = f"{settings.SUPABASE_URL}/rest/v1/users"
     headers = {
         "apikey": settings.SUPABASE_ANON_KEY,

@@ -1,7 +1,31 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../state/vendor_state.dart';
+import 'vendor_auth_screen.dart';
+import 'vendor_dashboard_screen.dart';
 import 'vendor_language_selection_screen.dart';
+import 'vendor_onboarding_wizard.dart';
+import 'vendor_pending_approval_screen.dart';
+
+/// Determines the exact startup destination after the Vendor splash screen.
+Widget resolveVendorStartScreen(VendorAppState state) {
+  if (!state.hasSavedLocale) {
+    return const VendorLanguageSelectionScreen();
+  }
+  if (state.currentUser == null || state.authToken == null || state.authToken!.isEmpty) {
+    return const VendorAuthScreen();
+  }
+  if (state.isSuspended) {
+    return const VendorPendingApprovalScreen();
+  }
+  if (state.myStore == null || !state.hasSubmittedOnboarding) {
+    return const VendorOnboardingWizard();
+  }
+  if (state.isStoreApproved && !state.isRejected) {
+    return const VendorDashboardScreen();
+  }
+  return const VendorPendingApprovalScreen();
+}
 
 class VendorSplashScreen extends StatefulWidget {
   const VendorSplashScreen({super.key});
@@ -33,8 +57,9 @@ class _VendorSplashScreenState extends State<VendorSplashScreen> {
 
     if (!mounted || _hasNavigated) return;
     _hasNavigated = true;
+    final target = resolveVendorStartScreen(state);
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const VendorLanguageSelectionScreen()),
+      MaterialPageRoute(builder: (_) => target),
     );
   }
 

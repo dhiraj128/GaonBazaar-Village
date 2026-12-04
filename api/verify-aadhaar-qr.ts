@@ -232,7 +232,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const callerRole = authenticatedUser ? authenticatedUser.role : (role || 'vendor');
 
     if (user_id && authenticatedUser) {
-      const isSelf = (user_id === callerId) || (user_id === `usr_${callerPhone}`) || (callerPhone && user_id.includes(callerPhone));
+      const isSelf = (user_id === callerId) || (Boolean(callerPhone) && user_id === `usr_${callerPhone}`);
       const isAdmin = (callerRole === 'admin' || callerRole === 'super_admin');
       if (!isSelf && !isAdmin) {
         return res.status(403).json({

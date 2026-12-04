@@ -54,7 +54,20 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                 ? 'PARTIALLY_PAID'
                 : 'UNPAID');
 
-    final upiId = (finances?['upi_id'] as String?) ?? state.myStore?.upiId ?? 'Not Configured';
+    final hasConfiguredPayout = state.hasPayoutConfigured ||
+        (finances?['upi_id'] != null &&
+            finances!['upi_id'].toString().trim().isNotEmpty &&
+            finances['upi_id'].toString().trim() != 'Not configured' &&
+            finances['upi_id'].toString().trim() != 'NOT_CONFIGURED');
+    final payoutDestination = hasConfiguredPayout
+        ? (state.payoutSummaryText != (isHi ? 'कोई पेआउट विवरण दर्ज नहीं' : 'No payout method configured')
+            ? state.payoutSummaryText
+            : (finances?['upi_id']?.toString() ?? state.myStore?.upiId ?? ''))
+        : (isHi ? 'कोई पेआउट विवरण दर्ज नहीं' : 'Not Configured');
+    final honestPayoutBadge = hasConfiguredPayout
+        ? PartnerPayoutMethodSection.formatHonestStatus(state.payoutVerificationStatus, isHindi: isHi)
+        : (isHi ? 'सेटअप शेष' : 'Not Configured');
+    final isPayoutVerified = state.payoutVerificationStatus.toUpperCase() == 'VERIFIED';
     final completedOrdersCount = (finances?['total_delivered_orders'] as int?) ?? 0;
     final payoutHistory = (finances?['payout_history'] as List<dynamic>?) ?? [];
     final recentSettlements = (finances?['recent_settlements'] as List<dynamic>?) ?? [];
@@ -288,19 +301,23 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'UPI / Bank: $upiId',
+                            '${isHi ? "पेआउट:" : "Payout:"} $payoutDestination',
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                           ),
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: GBColors.success.withOpacity(0.12),
+                            color: (isPayoutVerified ? GBColors.success : Colors.amber.shade700).withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            isHi ? 'सक्रिय खाता' : 'Configured',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: GBColors.success),
+                            honestPayoutBadge,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: isPayoutVerified ? GBColors.success : Colors.amber.shade900,
+                            ),
                           ),
                         ),
                       ],

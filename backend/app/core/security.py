@@ -1,3 +1,4 @@
+import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Any
@@ -9,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.base import User
+from app.models.base import User, RevokedToken
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 security_bearer = HTTPBearer(auto_error=False)
@@ -29,11 +30,53 @@ def get_password_hash(password: str) -> str:
 REVOKED_TOKENS: set = set()
 REVOKED_USER_IDS: set = set()
 
+def hash_token_for_revocation(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
 def revoke_token(token: str) -> None:
     REVOKED_TOKENS.add(token)
 
+async def persist_revoked_token(db: AsyncSession, token: str, payload: Optional[dict] = None) -> None:
+    revoke_token(token)
+    if not token:
+        return
+    token_hash = hash_token_for_revocation(token)
+    existing = (
+        await db.execute(select(RevokedToken).where(RevokedToken.token_hash == token_hash))
+    ).scalars().first()
+    if existing:
+        return
+    exp_ts = payload.get("exp") if isinstance(payload, dict) else None
+    expires_at = None
+    if isinstance(exp_ts, (int, float)):
+        try:
+            expires_at = datetime.fromtimestamp(exp_ts, tz=timezone.utc)
+        except Exception:
+            expires_at = None
+    db.add(
+        RevokedToken(
+            token_hash=token_hash,
+            user_id=payload.get("sub") if isinstance(payload, dict) else None,
+            expires_at=expires_at,
+            revoked_at=datetime.now(timezone.utc),
+        )
+    )
+    await db.commit()
+
 def is_token_revoked(token: str) -> bool:
     return token in REVOKED_TOKENS
+
+async def is_token_revoked_persistent(db: AsyncSession, token: str) -> bool:
+    if token in REVOKED_TOKENS:
+        return True
+    token_hash = hash_token_for_revocation(token)
+    row = (
+        await db.execute(select(RevokedToken.token_hash).where(RevokedToken.token_hash == token_hash))
+    ).scalars().first()
+    if row:
+        REVOKED_TOKENS.add(token)
+        return True
+    return False
 
 def revoke_user_sessions(user_id: str) -> None:
     REVOKED_USER_IDS.add(user_id)
@@ -60,13 +103,16 @@ def decode_access_token(token: str) -> Optional[dict]:
     except JWTError:
         return None
 
-async def get_current_user_payload(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer)) -> dict:
+async def get_current_user_payload(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
     if not credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication token required"
         )
-    if is_token_revoked(credentials.credentials):
+    if await is_token_revoked_persistent(db, credentials.credentials):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="सत्र समाप्त हो गया है। कृपया पुनः लॉगिन करें (Token has been revoked. Please log in again)"
@@ -83,6 +129,15 @@ async def get_current_user_payload(credentials: Optional[HTTPAuthorizationCreden
             status_code=status.HTTP_403_FORBIDDEN,
             detail="खाता निलंबित है (Account has been suspended by administration)"
         )
+    if user_id:
+        user_row = (
+            await db.execute(select(User.id, User.is_active).where(User.id == user_id))
+        ).first()
+        if user_row is not None and not user_row[1]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="खाता निलंबित है (Account has been suspended by administration)"
+            )
     return payload
 
 async def get_current_admin(

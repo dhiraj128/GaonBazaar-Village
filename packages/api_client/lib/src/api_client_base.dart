@@ -207,6 +207,7 @@ class GBApiClient {
     required String otp,
     String? sessionId,
     String role = 'customer',
+    String? preferredLanguage,
   }) async {
     try {
       final response = await http.post(
@@ -217,6 +218,7 @@ class GBApiClient {
           'otp': otp,
           'session_id': sessionId,
           'role': role,
+          if (preferredLanguage != null) 'preferred_language': preferredLanguage,
         }),
       ).timeout(const Duration(seconds: 25));
 
@@ -234,6 +236,17 @@ class GBApiClient {
       );
     } catch (e) {
       return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<bool>> logoutSession() async {
+    try {
+      final response = await http
+          .post(Uri.parse('$baseUrl${Endpoints.logout}'), headers: _headers())
+          .timeout(const Duration(seconds: 8));
+      return ApiResponse(isSuccess: response.statusCode == 200, data: response.statusCode == 200, statusCode: response.statusCode);
+    } catch (_) {
+      return ApiResponse(isSuccess: false, data: false, statusCode: 500);
     }
   }
 
@@ -1703,7 +1716,7 @@ class GBApiClient {
   }) async {
     try {
       final response = await http.post(
-        Uri.parse("$baseUrl/orders/runner/update-bank"),
+        Uri.parse("$baseUrl/runner/update-bank"),
         headers: _headers(),
         body: jsonEncode({
           'account_holder_name': accountHolderName,
@@ -1730,7 +1743,7 @@ class GBApiClient {
   }) async {
     try {
       final response = await http.post(
-        Uri.parse("$baseUrl/orders/runner/update-vehicle"),
+        Uri.parse("$baseUrl/runner/update-vehicle"),
         headers: _headers(),
         body: jsonEncode({
           'vehicle_type': vehicleType,
@@ -2359,6 +2372,267 @@ class GBApiClient {
             body: jsonEncode({
               'reason': reason ?? 'Customer requested temporary deactivation',
               'confirm': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  /// Verifies a UIDAI Aadhaar Secure QR string or uploaded Aadhaar image/e-Aadhaar PDF.
+  Future<ApiResponse<Map<String, dynamic>>> verifyAadhaarQr({
+    String? qrData,
+    String? fileBase64,
+    String? fileName,
+    String? pdfPassword,
+    String role = 'vendor',
+    bool consentAccepted = true,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.aadhaarVerifyQr}'),
+            headers: _headers(),
+            body: jsonEncode({
+              if (qrData != null && qrData.isNotEmpty) 'qr_data': qrData,
+              if (fileBase64 != null && fileBase64.isNotEmpty) 'file_base64': fileBase64,
+              if (fileName != null && fileName.isNotEmpty) 'file_name': fileName,
+              if (pdfPassword != null && pdfPassword.isNotEmpty) 'pdf_password': pdfPassword,
+              'role': role,
+              'consent_accepted': consentAccepted,
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  /// Fetches saved KYC status for the current authenticated partner.
+  Future<ApiResponse<Map<String, dynamic>>> getKycStatus(String userId) async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl${Endpoints.kycStatus(userId)}'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  /// Updates only the Vendor store's registered geographic location and village hierarchy.
+  Future<ApiResponse<Map<String, dynamic>>> updateStoreLocation({
+    required double latitude,
+    required double longitude,
+    required String village,
+    String? panchayat,
+    String? landmark,
+    String? block,
+    String? district,
+    String? state,
+    String? pinCode,
+  }) async {
+    try {
+      final response = await http
+          .put(
+            Uri.parse('$baseUrl${Endpoints.storeLocation}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'latitude': latitude,
+              'longitude': longitude,
+              'village': village,
+              if (panchayat != null && panchayat.isNotEmpty) 'panchayat': panchayat,
+              if (landmark != null && landmark.isNotEmpty) 'landmark': landmark,
+              if (block != null && block.isNotEmpty) 'block': block,
+              if (district != null && district.isNotEmpty) 'district': district,
+              if (state != null && state.isNotEmpty) 'state': state,
+              if (pinCode != null && pinCode.isNotEmpty) 'pin_code': pinCode,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  /// Updates the Runner's preferred 8 km delivery service-area centre independently of live GPS.
+  Future<ApiResponse<Map<String, dynamic>>> updateRunnerServiceArea({
+    required double latitude,
+    required double longitude,
+    String? village,
+    String? panchayat,
+    String? block,
+    String? district,
+    String? state,
+    String? pinCode,
+  }) async {
+    try {
+      final response = await http
+          .put(
+            Uri.parse('$baseUrl${Endpoints.runnerServiceArea}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'latitude': latitude,
+              'longitude': longitude,
+              if (village != null && village.isNotEmpty) 'village': village,
+              if (panchayat != null && panchayat.isNotEmpty) 'panchayat': panchayat,
+              if (block != null && block.isNotEmpty) 'block': block,
+              if (district != null && district.isNotEmpty) 'district': district,
+              if (state != null && state.isNotEmpty) 'state': state,
+              if (pinCode != null && pinCode.isNotEmpty) 'pin_code': pinCode,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  /// Checks whether target coordinates fall within the Runner's registered 8 km delivery area.
+  Future<ApiResponse<Map<String, dynamic>>> checkRunnerServiceArea({
+    required double targetLat,
+    required double targetLng,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl${Endpoints.runnerServiceAreaCheck}').replace(
+        queryParameters: {
+          'target_lat': targetLat.toString(),
+          'target_lng': targetLng.toString(),
+        },
+      );
+      final response = await http
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  /// Configures or updates partner payout method (Bank Account or UPI ID) honestly without fake verification.
+  Future<ApiResponse<Map<String, dynamic>>> setupPartnerPayout({
+    required String role,
+    required String payoutMethod,
+    required String accountHolderName,
+    String? shopName,
+    String? accountNumber,
+    String? confirmAccountNumber,
+    String? ifscCode,
+    String? upiId,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.payoutSetup}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'role': role,
+              'payout_method': payoutMethod,
+              'account_holder_name': accountHolderName,
+              if (shopName != null && shopName.isNotEmpty) 'shop_name': shopName,
+              if (accountNumber != null && accountNumber.isNotEmpty) 'account_number': accountNumber,
+              if (confirmAccountNumber != null && confirmAccountNumber.isNotEmpty)
+                'confirm_account_number': confirmAccountNumber,
+              if (ifscCode != null && ifscCode.isNotEmpty) 'ifsc_code': ifscCode,
+              if (upiId != null && upiId.isNotEmpty) 'upi_id': upiId,
             }),
           )
           .timeout(const Duration(seconds: 25));

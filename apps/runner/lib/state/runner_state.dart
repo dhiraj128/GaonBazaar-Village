@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
@@ -18,6 +19,9 @@ class RunnerAppState extends ChangeNotifier {
 
   bool isOnline = false;
   bool isApproved = false;
+  bool isAccountSuspended = false;
+  String? suspensionReason;
+  String? lastOnboardingError;
   bool isInitialized = false;
   bool hasSavedLocale = false;
   bool isLoadingJobs = false;
@@ -34,6 +38,59 @@ class RunnerAppState extends ChangeNotifier {
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
 
   bool get isHindi => currentLocale == 'hi';
+
+  bool get isSuspended =>
+      isAccountSuspended ||
+      (runnerProfile?['is_suspended'] == true) ||
+      (currentUser != null && !currentUser!.isActive);
+
+  String? get rejectionReason => runnerProfile?['rejection_reason']?.toString().trim().isNotEmpty == true
+      ? runnerProfile!['rejection_reason'].toString().trim()
+      : null;
+
+  bool get isRejected => !isApproved && rejectionReason != null;
+
+  bool get isAadhaarVerified =>
+      (currentUser?.aadhaarVerified ?? false) || (runnerProfile?['aadhaar_verified'] == true);
+
+  String? get verifiedIdentityName {
+    final pName = runnerProfile?['verified_identity_name']?.toString().trim();
+    if (pName != null && pName.isNotEmpty) return pName;
+    return currentUser?.verifiedIdentityName;
+  }
+
+  double? get serviceAreaLatitude {
+    final raw = (runnerProfile?['service_area_latitude'] as num?)?.toDouble();
+    final lng = serviceAreaLongitude;
+    return hasValidCoordinates(raw, lng) ? raw : null;
+  }
+
+  double? get serviceAreaLongitude =>
+      (runnerProfile?['service_area_longitude'] as num?)?.toDouble();
+
+  String get serviceAreaVillage =>
+      (runnerProfile?['service_area_village'] ?? '').toString().trim();
+
+  String get serviceAreaDistrict =>
+      (runnerProfile?['service_area_district'] ?? '').toString().trim();
+
+  double get serviceAreaRadiusKm =>
+      (runnerProfile?['service_radius_km'] as num?)?.toDouble() ?? 8.0;
+
+  String get payoutVerificationStatus =>
+      (runnerProfile?['payout_verification_status'] ?? 'NOT_CONFIGURED').toString();
+
+  bool get hasPayoutConfigured =>
+      runnerProfile?['has_payout_account'] == true ||
+      runnerProfile?['bank_account_configured'] == true ||
+      linkedUpiId.isNotEmpty;
+
+  String get payoutSummaryText {
+    final summary = runnerProfile?['payout_account_summary']?.toString().trim();
+    if (summary != null && summary.isNotEmpty) return summary;
+    if (linkedUpiId.isNotEmpty) return linkedUpiId;
+    return isHindi ? 'कोई पेआउट विवरण दर्ज नहीं' : 'Not Configured';
+  }
 
   double? get currentLatitude {
     final raw = (runnerProfile?['current_latitude'] as num?)?.toDouble() ??
@@ -98,6 +155,7 @@ class RunnerAppState extends ChangeNotifier {
   bool get hasCompletedOnboarding {
     final profile = runnerProfile;
     if (profile == null) return false;
+    if (profile['onboarding_submitted'] == true) return true;
     final upi = profile['upi_id']?.toString().trim();
     final hasBank = profile['bank_account_configured'] == true ||
         profile['has_payout_account'] == true;
@@ -127,19 +185,32 @@ class RunnerAppState extends ChangeNotifier {
   Future<void> _validateAndHydrateSession() async {
     if (authToken == null || currentUser == null) return;
     final meRes = await apiClient.getCurrentUser();
-    if (meRes.statusCode == 401 || meRes.statusCode == 403 || meRes.statusCode == 404) {
-      await logout();
+    if (meRes.statusCode == 401 || meRes.statusCode == 404) {
+      await logout(notifyBackend: false);
+      return;
+    }
+    if (meRes.statusCode == 403) {
+      isAccountSuspended = true;
+      suspensionReason = meRes.errorMessage;
+      isOnline = false;
+      notifyListeners();
       return;
     }
     if (meRes.isSuccess && meRes.data != null) {
       currentUser = meRes.data!;
+      if (!currentUser!.isActive) {
+        isAccountSuspended = true;
+        isOnline = false;
+      } else {
+        isAccountSuspended = false;
+      }
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('gb_runner_user', jsonEncode(currentUser!.toJson()));
       } catch (_) {}
     }
     await fetchProfile();
-    if (authToken != null && currentUser != null) {
+    if (authToken != null && currentUser != null && !isSuspended) {
       fetchJobs();
       fetchFinances();
       fetchNotifications();
@@ -214,6 +285,16 @@ class RunnerAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_runner_locale', lang);
     } catch (_) {}
+    if (authToken != null && currentUser != null) {
+      try {
+        final res = await apiClient.updateProfile(preferredLanguage: lang);
+        if (res.isSuccess && res.data != null) {
+          currentUser = res.data!;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_runner_user', jsonEncode(currentUser!.toJson()));
+        }
+      } catch (_) {}
+    }
   }
 
   void setTheme(ThemeMode mode) async {
@@ -231,6 +312,8 @@ class RunnerAppState extends ChangeNotifier {
     runnerProfile = null;
     isApproved = false;
     isOnline = false;
+    isAccountSuspended = !user.isActive;
+    suspensionReason = null;
     apiClient.setAuthToken(token);
     notifyListeners();
 
@@ -242,20 +325,25 @@ class RunnerAppState extends ChangeNotifier {
     } catch (_) {}
 
     await fetchProfile();
-    if (authToken != null) {
+    if (authToken != null && !isSuspended) {
       fetchJobs();
       fetchNotifications();
       fetchFinances();
     }
   }
 
-  Future<void> logout() async {
+  Future<void> logout({bool notifyBackend = true}) async {
+    if (notifyBackend && authToken != null) {
+      apiClient.logoutSession().catchError((_) => ApiResponse<bool>(isSuccess: false, statusCode: 500));
+    }
     currentUser = null;
     authToken = null;
     apiClient.clearAuthToken();
     runnerProfile = null;
     isApproved = false;
     isOnline = false;
+    isAccountSuspended = false;
+    suspensionReason = null;
     activeJobs.clear();
     finances = null;
     notifyListeners();
@@ -265,7 +353,7 @@ class RunnerAppState extends ChangeNotifier {
 
   Future<Map<String, dynamic>> deleteAccount() async {
     if (authToken == null) {
-      logout();
+      await logout(notifyBackend: false);
       return {'success': true};
     }
     final res = await apiClient.deleteAccount();
@@ -275,7 +363,7 @@ class RunnerAppState extends ChangeNotifier {
         await prefs.remove('gb_runner_token');
         await prefs.remove('gb_runner_user');
       } catch (_) {}
-      logout();
+      await logout(notifyBackend: false);
       return {'success': true};
     } else {
       return {
@@ -289,15 +377,23 @@ class RunnerAppState extends ChangeNotifier {
     final res = await apiClient.getRunnerMe();
     if (res.isSuccess && res.data != null) {
       runnerProfile = res.data!;
-      // Strict rule: missing approval defaults to false!
       isApproved = (res.data!['is_approved'] as bool?) ?? false;
       isOnline = (res.data!['is_online'] as bool?) ?? false;
+      if (res.data!['is_suspended'] == true) {
+        isAccountSuspended = true;
+        isOnline = false;
+      }
       todayEarnings = (res.data!['today_earnings'] as num?)?.toDouble() ?? 0.0;
       completedTrips = (res.data!['completed_trips'] as int?) ?? 0;
       await _persistProfileCache(runnerProfile);
       notifyListeners();
-    } else if (res.statusCode == 401 || res.statusCode == 403) {
-      await logout();
+    } else if (res.statusCode == 401) {
+      await logout(notifyBackend: false);
+    } else if (res.statusCode == 403) {
+      isAccountSuspended = true;
+      suspensionReason = res.errorMessage;
+      isOnline = false;
+      notifyListeners();
     } else if (res.statusCode == 404) {
       runnerProfile = null;
       isApproved = false;
@@ -375,6 +471,7 @@ class RunnerAppState extends ChangeNotifier {
   }
 
   Future<bool> onboardRunner(Map<String, dynamic> runnerData) async {
+    lastOnboardingError = null;
     final res = await apiClient.onboardRunner(runnerData);
     if (res.isSuccess && res.data != null) {
       runnerProfile = res.data!;
@@ -384,7 +481,123 @@ class RunnerAppState extends ChangeNotifier {
       notifyListeners();
       return true;
     }
+    lastOnboardingError = res.errorMessage;
     return false;
+  }
+
+  Future<Map<String, dynamic>> verifyAadhaarQr({
+    String? qrData,
+    Uint8List? fileBytes,
+    String? fileName,
+    String? pdfPassword,
+    bool consentAccepted = true,
+  }) async {
+    final res = await apiClient.verifyAadhaarQr(
+      qrData: qrData,
+      fileBase64: fileBytes != null ? base64Encode(fileBytes) : null,
+      fileName: fileName,
+      pdfPassword: pdfPassword,
+      role: 'runner',
+      consentAccepted: consentAccepted,
+    );
+    if (res.isSuccess && res.data != null) {
+      final data = res.data!;
+      final extracted = data['extracted_details'] as Map<String, dynamic>? ?? {};
+      final verifiedName = (data['verified_identity_name'] ?? data['name'] ?? extracted['name'] ?? '')
+          .toString()
+          .trim();
+      if (currentUser != null) {
+        currentUser = currentUser!.copyWith(
+          name: verifiedName.isNotEmpty ? verifiedName : currentUser!.name,
+          kycStatus: 'aadhaar_qr_verified',
+          aadhaarVerified: true,
+          verifiedIdentityName: verifiedName.isNotEmpty ? verifiedName : currentUser!.verifiedIdentityName,
+        );
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_runner_user', jsonEncode(currentUser!.toJson()));
+        } catch (_) {}
+      }
+      if (runnerProfile != null && verifiedName.isNotEmpty) {
+        runnerProfile = {
+          ...runnerProfile!,
+          'aadhaar_verified': true,
+          'verified_identity_name': verifiedName,
+          'kyc_status': 'aadhaar_qr_verified',
+        };
+      }
+      notifyListeners();
+      return {'success': true, 'data': data};
+    }
+    return {
+      'success': false,
+      'error': res.errorMessage ??
+          (isHindi ? 'आधार QR सत्यापन विफल रहा' : 'Aadhaar Secure QR verification failed'),
+      'statusCode': res.statusCode,
+    };
+  }
+
+  Future<Map<String, dynamic>> updateServiceArea({
+    required double latitude,
+    required double longitude,
+    String? village,
+    String? panchayat,
+    String? block,
+    String? district,
+    String? stateName,
+    String? pinCode,
+  }) async {
+    final res = await apiClient.updateRunnerServiceArea(
+      latitude: latitude,
+      longitude: longitude,
+      village: village,
+      panchayat: panchayat,
+      block: block,
+      district: district,
+      state: stateName,
+      pinCode: pinCode,
+    );
+    if (res.isSuccess && res.data != null) {
+      runnerProfile = res.data!;
+      isApproved = (res.data!['is_approved'] as bool?) ?? isApproved;
+      isOnline = (res.data!['is_online'] as bool?) ?? isOnline;
+      await _persistProfileCache(runnerProfile);
+      notifyListeners();
+      return {'success': true, 'profile': runnerProfile};
+    }
+    return {
+      'success': false,
+      'error': res.errorMessage ??
+          (isHindi ? 'डिलीवरी क्षेत्र अपडेट करने में विफल' : 'Failed to update delivery service area'),
+    };
+  }
+
+  Future<Map<String, dynamic>> setupPayout({
+    required String payoutMethod,
+    required String accountHolderName,
+    String? accountNumber,
+    String? confirmAccountNumber,
+    String? ifscCode,
+    String? upiId,
+  }) async {
+    final res = await apiClient.setupPartnerPayout(
+      role: 'runner',
+      payoutMethod: payoutMethod,
+      accountHolderName: accountHolderName,
+      accountNumber: accountNumber,
+      confirmAccountNumber: confirmAccountNumber,
+      ifscCode: ifscCode,
+      upiId: upiId,
+    );
+    if (res.isSuccess && res.data != null) {
+      await fetchProfile();
+      return {'success': true, 'data': res.data};
+    }
+    return {
+      'success': false,
+      'error': res.errorMessage ??
+          (isHindi ? 'पेआउट विवरण सहेजने में विफल' : 'Failed to save payout details'),
+    };
   }
 
   Future<bool> updateRunnerProfile(Map<String, dynamic> runnerData) async {

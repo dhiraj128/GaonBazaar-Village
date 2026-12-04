@@ -136,10 +136,16 @@ class Store(Base):
     district = Column(String(100), default="Muzaffarpur")
     is_online = Column(Boolean, default=True)
     is_approved = Column(Boolean, default=False)
+    onboarding_submitted = Column(Boolean, default=False)
     is_featured = Column(Boolean, default=False)
     rating = Column(Float, default=4.8)
     banner_url = Column(String(500), nullable=True)
     commission_rate = Column(Float, default=0.0) # Strict 0% introductory rate
+    panchayat = Column(String(100), nullable=True)
+    state = Column(String(50), nullable=True)
+    pin_code = Column(String(12), nullable=True)
+    fssai_license = Column(String(40), nullable=True)
+    gst_number = Column(String(30), nullable=True)
     upi_id = Column(String(100), nullable=True)
     bank_account_info = Column(Text, nullable=True)
     rejection_reason = Column(Text, nullable=True)
@@ -160,9 +166,19 @@ class Runner(Base):
     driving_licence_no = Column(String(50), nullable=True)
     is_online = Column(Boolean, default=False)
     is_approved = Column(Boolean, default=False)
+    onboarding_submitted = Column(Boolean, default=False)
     current_latitude = Column(Float, nullable=True)
     current_longitude = Column(Float, nullable=True)
     last_location_updated_at = Column(UTCDateTime, nullable=True)
+    service_area_latitude = Column(Float, nullable=True)
+    service_area_longitude = Column(Float, nullable=True)
+    service_area_village = Column(String(120), nullable=True)
+    service_area_panchayat = Column(String(120), nullable=True)
+    service_area_block = Column(String(100), nullable=True)
+    service_area_district = Column(String(100), nullable=True)
+    service_area_state = Column(String(60), nullable=True)
+    service_area_pin_code = Column(String(12), nullable=True)
+    service_radius_km = Column(Float, default=8.0)
     upi_id = Column(String(100), nullable=True)
     bank_account_info = Column(Text, nullable=True)
     rejection_reason = Column(Text, nullable=True)
@@ -582,3 +598,13 @@ class OrderIdempotencyKey(Base):
     idempotency_key = Column(String(128), nullable=False)
     order_id = Column(String(36), ForeignKey("orders.id"), nullable=False, index=True)
     created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class RevokedToken(Base):
+    """Persists logged-out / revoked JWT hashes across restarts and workers."""
+    __tablename__ = "revoked_tokens"
+
+    token_hash = Column(String(64), primary_key=True)
+    user_id = Column(String(36), nullable=True, index=True)
+    expires_at = Column(UTCDateTime, nullable=True)
+    revoked_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), nullable=False)

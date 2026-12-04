@@ -13,6 +13,7 @@ Cryptographic Architecture:
 """
 
 import io
+import os
 import re
 import gzip
 import zlib
@@ -94,6 +95,11 @@ class NoCertificateConfiguredError(AadhaarQrError):
     pass
 
 
+class EncryptedPdfError(AadhaarQrError):
+    """Raised when an uploaded e-Aadhaar PDF requires a password or decryption failed"""
+    pass
+
+
 # ---------------------------------------------------------------------------
 # Certificate Store
 # ---------------------------------------------------------------------------
@@ -111,7 +117,7 @@ class UidaiCertificateStore:
         self.reload()
 
     def reload(self):
-        """Loads all certificates from the certificate directory."""
+        """Loads all certificates from certificate directory and environment configuration."""
         self._certificates.clear()
         if not self.cert_dir.exists():
             self.cert_dir.mkdir(parents=True, exist_ok=True)
@@ -126,6 +132,42 @@ class UidaiCertificateStore:
                         logger.info("Loaded UIDAI trusted certificate: %s", path.name)
                 except Exception as exc:
                     logger.warning("Failed to load certificate from %s: %s", path.name, exc)
+
+        env_pem = (os.getenv("UIDAI_PUBLIC_CERT_PEM") or "").strip()
+        if env_pem:
+            self._load_pem_bundle(env_pem, "env_UIDAI_PUBLIC_CERT_PEM")
+
+        env_b64 = (os.getenv("UIDAI_PUBLIC_CERT_B64") or "").strip()
+        if env_b64:
+            try:
+                decoded = base64.b64decode(env_b64)
+                pub_key = self._parse_certificate(decoded)
+                if pub_key:
+                    self._certificates.append(("env_UIDAI_PUBLIC_CERT_B64", pub_key))
+            except Exception as exc:
+                logger.warning("Failed to parse UIDAI_PUBLIC_CERT_B64: %s", exc)
+
+    def _load_pem_bundle(self, pem_bundle: str, source_prefix: str):
+        blocks = re.findall(
+            r"-----BEGIN [^-]+-----.*?-----END [^-]+-----",
+            pem_bundle,
+            flags=re.DOTALL,
+        )
+        if not blocks:
+            try:
+                pub_key = self._parse_certificate(pem_bundle.encode("utf-8"))
+                if pub_key:
+                    self._certificates.append((source_prefix, pub_key))
+            except Exception as exc:
+                logger.warning("Failed to parse certificate from %s: %s", source_prefix, exc)
+            return
+        for idx, block in enumerate(blocks):
+            try:
+                pub_key = self._parse_certificate(block.encode("utf-8"))
+                if pub_key:
+                    self._certificates.append((f"{source_prefix}_{idx + 1}", pub_key))
+            except Exception as exc:
+                logger.warning("Failed to parse cert block %d in %s: %s", idx + 1, source_prefix, exc)
 
     def _parse_certificate(self, data: bytes) -> Optional[Any]:
         """Parses DER or PEM certificate into a public key object."""
@@ -443,9 +485,67 @@ class AadhaarSecureQrParser:
 # ---------------------------------------------------------------------------
 # Document & Image QR Extractors (Server-Side Fallback)
 # ---------------------------------------------------------------------------
+def _decode_qr_variants(img) -> Optional[str]:
+    detector = cv2.QRCodeDetector()
+
+    def _try(mat) -> Optional[str]:
+        if mat is None or mat.size == 0:
+            return None
+        val, _, _ = detector.detectAndDecode(mat)
+        if val and val.strip():
+            return val.strip()
+        return None
+
+    # Try full image + padded quiet-zone + upscaling for high-density Aadhaar Secure QRs
+    bordered = cv2.copyMakeBorder(img, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=[255, 255, 255])
+    candidates = [img, bordered]
+    h, w = img.shape[:2]
+    if max(h, w) < 1600:
+        candidates.append(cv2.resize(bordered, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_NEAREST))
+        candidates.append(cv2.resize(bordered, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC))
+
+    for cand in candidates:
+        res = _try(cand)
+        if res:
+            return res
+        gray = cv2.cvtColor(cand, cv2.COLOR_BGR2GRAY) if len(cand.shape) == 3 else cand
+        res = _try(gray)
+        if res:
+            return res
+        _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        res = _try(otsu)
+        if res:
+            return res
+        # Inverted grayscale safeguard
+        res = _try(cv2.bitwise_not(otsu))
+        if res:
+            return res
+
+    # Also scan dense quadrants (e-Aadhaar layouts often embed the QR on left/bottom half)
+    if h >= 300 and w >= 300:
+        rois = [
+            img[h // 2:, :],
+            img[:, :w // 2],
+            img[h // 2:, :w // 2],
+            img[:h // 2, :],
+        ]
+        for roi in rois:
+            upscaled = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            upscaled_pad = cv2.copyMakeBorder(upscaled, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=[255, 255, 255])
+            res = _try(upscaled_pad)
+            if res:
+                return res
+            gray_roi = cv2.cvtColor(upscaled_pad, cv2.COLOR_BGR2GRAY)
+            _, otsu_roi = cv2.threshold(gray_roi, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+            res = _try(otsu_roi)
+            if res:
+                return res
+    return None
+
+
 def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
     """
-    Detects and decodes QR code string from raw image bytes using OpenCV or Pyzbar.
+    Detects and decodes QR code string from raw image bytes using OpenCV.
     """
     if not HAS_OPENCV:
         logger.warning("OpenCV is not available for server-side QR decoding.")
@@ -454,36 +554,25 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
     try:
         nparr = np.frombuffer(image_bytes, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        if img is None and HAS_PIL:
+            try:
+                pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+                img = np.array(pil_img)[:, :, ::-1].copy()
+            except Exception:
+                img = None
         if img is None:
             return None
 
-        # 1. Standard OpenCV QRCodeDetector
-        detector = cv2.QRCodeDetector()
-        val, pts, _ = detector.detectAndDecode(img)
-        if val and val.strip():
-            return val.strip()
-
-        # 2. Try grayscale + threshold for lower contrast images
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        val, pts, _ = detector.detectAndDecode(gray)
-        if val and val.strip():
-            return val.strip()
-
-        # 3. Otsu thresholding
-        _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-        val, pts, _ = detector.detectAndDecode(thresh)
-        if val and val.strip():
-            return val.strip()
-
+        return _decode_qr_variants(img)
     except Exception as exc:
         logger.warning("OpenCV QR extraction error: %s", exc)
 
     return None
 
 
-def extract_qr_from_pdf_bytes(pdf_bytes: bytes) -> Optional[str]:
+def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = None) -> Optional[str]:
     """
-    Extracts QR code from embedded images in e-Aadhaar PDF.
+    Extracts QR code from embedded images in e-Aadhaar PDF (supports optional password decryption).
     """
     if not HAS_PYPDF:
         logger.warning("pypdf is not available for server-side PDF extraction.")
@@ -491,11 +580,30 @@ def extract_qr_from_pdf_bytes(pdf_bytes: bytes) -> Optional[str]:
 
     try:
         reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+        if reader.is_encrypted:
+            pwd_to_try = (pdf_password or "").strip()
+            dec_ok = False
+            try:
+                if reader.decrypt("") != 0:
+                    dec_ok = True
+            except Exception:
+                dec_ok = False
+            if not dec_ok and pwd_to_try:
+                try:
+                    if reader.decrypt(pwd_to_try) != 0:
+                        dec_ok = True
+                except Exception:
+                    dec_ok = False
+            if not dec_ok:
+                raise EncryptedPdfError("PDF is password-protected or the password is incorrect.")
+
         for page in reader.pages:
             for img_file in page.images:
                 qr_val = extract_qr_from_image_bytes(img_file.data)
                 if qr_val:
                     return qr_val
+    except EncryptedPdfError:
+        raise
     except Exception as exc:
         logger.warning("PDF QR extraction error: %s", exc)
 

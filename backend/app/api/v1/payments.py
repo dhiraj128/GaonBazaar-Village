@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 logger = logging.getLogger(__name__)
 import re
 import hmac
@@ -1692,8 +1693,8 @@ async def setup_payout(
 
     shop_name = (req.shop_name or "").strip() or None
 
-    bank_name = "Commercial Bank"
-    branch_name = "Authorized Branch"
+    bank_name = None
+    branch_name = None
 
     if method == "upi":
         vpa = (req.upi_id or "").strip().lower()
@@ -1734,14 +1735,14 @@ async def setup_payout(
                 detail="Invalid IFSC format. Must be 11 characters (5th character must be 0)."
             )
 
-        # Genuine IFSC lookup
+        # Genuine IFSC lookup (leave bank_name None if unresolved instead of inventing one)
         try:
             async with httpx.AsyncClient(timeout=6.0) as client:
                 ifsc_resp = await client.get(f"https://ifsc.razorpay.com/{ifsc}")
                 if ifsc_resp.status_code == 200:
                     ifsc_json = ifsc_resp.json()
-                    bank_name = ifsc_json.get("BANK") or bank_name
-                    branch_name = ifsc_json.get("BRANCH") or branch_name
+                    bank_name = ifsc_json.get("BANK") or None
+                    branch_name = ifsc_json.get("BRANCH") or None
                 elif ifsc_resp.status_code == 404:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
@@ -1759,6 +1760,7 @@ async def setup_payout(
             "shop_name": shop_name,
             "account_number": acc,
             "account_masked": f"****{acc[-4:]}",
+            "ifsc_code": ifsc,
             "ifsc": ifsc,
             "bank_name": bank_name,
             "branch_name": branch_name,
@@ -1771,39 +1773,24 @@ async def setup_payout(
             detail="Payout method must be 'upi' or 'bank'"
         )
 
-    # 1. Persist directly to local database PayoutAccount table & models
+    # 1. Persist directly to local database PayoutAccount table & models (canonical single active record per user)
+    from app.services.payout_service import upsert_partner_payout_account
+
     now_utc = datetime.now(timezone.utc)
-    pa_check = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == user_id))
-    existing_pa = pa_check.scalars().first()
-    if existing_pa:
-        existing_pa.role = role
-        existing_pa.shop_name = shop_name
-        existing_pa.account_holder_name = holder_name
-        existing_pa.payout_method = method
-        existing_pa.account_number = acc if method == "bank" else None
-        existing_pa.ifsc_code = ifsc if method == "bank" else None
-        existing_pa.bank_name = bank_name if method == "bank" else None
-        existing_pa.branch_name = branch_name if method == "bank" else None
-        existing_pa.upi_id = vpa if method == "upi" else None
-        existing_pa.updated_at = now_utc
-    else:
-        new_pa = PayoutAccount(
-            user_id=user_id,
-            role=role,
-            shop_name=shop_name,
-            account_holder_name=holder_name,
-            payout_method=method,
-            account_number=acc if method == "bank" else None,
-            ifsc_code=ifsc if method == "bank" else None,
-            bank_name=bank_name if method == "bank" else None,
-            branch_name=branch_name if method == "bank" else None,
-            upi_id=vpa if method == "upi" else None,
-            verification_status="PENDING_VERIFICATION",
-            is_active=True,
-            created_at=now_utc,
-            updated_at=now_utc
-        )
-        db.add(new_pa)
+    await upsert_partner_payout_account(
+        db,
+        user_id=user_id,
+        role=role,
+        method=method,
+        account_holder_name=holder_name,
+        shop_name=shop_name,
+        account_number=acc if method == "bank" else None,
+        ifsc_code=ifsc if method == "bank" else None,
+        bank_name=bank_name if method == "bank" else None,
+        branch_name=branch_name if method == "bank" else None,
+        upi_id=vpa if method == "upi" else None,
+        verification_status="PENDING_VERIFICATION",
+    )
 
     if role == "vendor":
         s_res = await db.execute(select(Store).where((Store.owner_id == user_id) | (Store.id == user_id)))
@@ -1818,9 +1805,14 @@ async def setup_payout(
             rn.upi_id = vpa if method == "upi" else None
             rn.bank_account_info = json.dumps(payout_info) if method == "bank" else None
 
+    u_res = await db.execute(select(User).where(User.id == user_id))
+    u_row = u_res.scalars().first()
+    if u_row:
+        u_row.payout_account_verified = False
+
     await db.commit()
 
-    # 2. Update Supabase public.payout_accounts & users table (cloud mirror)
+    # 2. Update Supabase public.payout_accounts & users table (deterministic ID prevents duplicates on retries)
     supabase_headers = {
         "apikey": settings.SUPABASE_ANON_KEY,
         "Authorization": f"Bearer {settings.SUPABASE_ANON_KEY}",
@@ -1828,7 +1820,7 @@ async def setup_payout(
         "Prefer": "resolution=merge-duplicates"
     }
 
-    payout_record_id = f"payout_{user_id}_{secrets.token_hex(4)}"
+    payout_record_id = f"pa_{user_id}"
     payout_db_payload = {
         "id": payout_record_id,
         "user_id": user_id,
@@ -1892,7 +1884,7 @@ async def setup_payout(
 
     return PayoutSetupResponse(
         status="pending_admin_approval",
-        message="Payout details submitted successfully. Verification status is pending review.",
+        message="Details Saved. Pending Verification.",
         reference_id=ref_id,
         payout_method=method,
         registered_name=holder_name,
@@ -1961,10 +1953,10 @@ async def verify_penny_drop(
         )
 
     return PennyDropVerifyResponse(
-        status="PENDING_MANUAL_REVIEW",
+        status="PENDING_VERIFICATION",
         verified=False,
-        penny_drop="PENDING_REVIEW",
-        message="Automated ₹1 penny-drop verification is unavailable. Submitted details remain Pending Manual Admin Review.",
+        penny_drop="PENDING_VERIFICATION",
+        message="Details Saved. Pending Verification.",
         account_holder_name=holder,
         reference_id=ref_id
     )
@@ -2090,14 +2082,15 @@ async def verify_payout_destination(
         if len(ifsc) != 11 or ifsc[4] != '0':
             raise HTTPException(status_code=400, detail="Invalid IFSC code (must be 11 characters with 5th character '0')")
 
-        if is_razorpay_configured():
+        razorpayx_account = (os.getenv("RAZORPAYX_ACCOUNT_NUMBER") or "").strip()
+        if is_razorpay_configured() and (razorpayx_account or settings.TESTING or getattr(settings, "ENVIRONMENT", "").lower() != "production"):
             try:
                 async with httpx.AsyncClient(timeout=12.0) as client:
                     resp = await client.post(
                         "https://api.razorpay.com/v1/fund_accounts/validations",
                         auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
                         json={
-                            "account_number": settings.RESOLVED_RAZORPAY_KEY_ID,
+                            "account_number": razorpayx_account or settings.RESOLVED_RAZORPAY_KEY_ID,
                             "fund_account": {
                                 "account_type": "bank_account",
                                 "bank_account": {
@@ -2112,7 +2105,8 @@ async def verify_payout_destination(
                     )
                     if resp.status_code == 200:
                         data = resp.json()
-                        candidate = (data.get("registered_name") or data.get("name") or "").strip()
+                        results_obj = data.get("results") if isinstance(data.get("results"), dict) else {}
+                        candidate = (results_obj.get("registered_name") or data.get("registered_name") or data.get("name") or "").strip()
                         if candidate:
                             registered_name = candidate
                             gateway_confirmed = True
@@ -2133,7 +2127,7 @@ async def verify_payout_destination(
             payout_account_verified=False,
             registered_name="",
             kyc_legal_name=kyc_legal_name,
-            message="Automated bank/VPA confirmation is unavailable. Details recorded as Pending Manual Review by Super Admin.",
+            message="Details Saved. Pending Verification.",
             payout_method=method,
             reference_id=ref_id,
             similarity_score=0.0,
@@ -2442,7 +2436,7 @@ async def lookup_ifsc_directory(
         raise
     except Exception as exc:
         logger.warning("IFSC lookup error for %s: %s", ifsc, exc)
-    return {"valid": True, "ifsc": ifsc, "bank": "", "branch": "", "city": "", "state": ""}
+    return {"valid": False, "resolved": False, "status": "UNAVAILABLE", "ifsc": ifsc, "bank": "", "branch": "", "city": "", "state": ""}
 
 
 _IFSC_CODE_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")

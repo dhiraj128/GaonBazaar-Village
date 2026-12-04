@@ -37,9 +37,81 @@ from app.services.geo_service import (
     has_valid_coordinates,
     is_within_service_radius,
 )
+from app.services.payout_service import (
+    ensure_no_duplicate_payout,
+    lookup_ifsc_directory,
+    summarize_partner_payout,
+    upsert_partner_payout_account,
+    validate_and_normalize_bank,
+    validate_and_normalize_upi,
+)
 from app.services.pricing_service import compute_item_pricing
+from pydantic import BaseModel
 
 router = APIRouter(tags=["Stores & Products"])
+
+
+def _serialize_store_response(
+    st: Store,
+    *,
+    payout_rec: Optional[PayoutAccount] = None,
+    owner_user: Optional[User] = None,
+    distance_km: Optional[float] = None,
+    is_serviceable: Optional[bool] = True,
+    is_featured_override: Optional[bool] = None,
+) -> StoreResponse:
+    payout_verified = bool(getattr(owner_user, "payout_account_verified", False)) if owner_user else False
+    p_sum = summarize_partner_payout(
+        payout_rec,
+        st.upi_id,
+        getattr(st, "bank_account_info", None),
+        payout_account_verified=payout_verified,
+    )
+    owner_active = bool(owner_user.is_active) if owner_user is not None else True
+    return StoreResponse(
+        id=st.id,
+        owner_id=st.owner_id,
+        shop_name=st.shop_name,
+        owner_name=st.owner_name,
+        category=st.category,
+        latitude=st.latitude,
+        longitude=st.longitude,
+        village=st.village,
+        panchayat=getattr(st, "panchayat", None),
+        landmark=st.landmark,
+        block=st.block,
+        district=st.district,
+        state=getattr(st, "state", None) or "Bihar",
+        pin_code=getattr(st, "pin_code", None),
+        is_online=bool(st.is_online and owner_active),
+        is_approved=bool(st.is_approved),
+        onboarding_submitted=bool(getattr(st, "onboarding_submitted", True)),
+        rejection_reason=getattr(st, "rejection_reason", None),
+        is_suspended=not owner_active,
+        is_featured=st.is_featured if is_featured_override is None else is_featured_override,
+        rating=st.rating,
+        banner_url=st.banner_url,
+        upi_id=p_sum["upi_id"],
+        payout_method=p_sum["payout_method"],
+        payout_verification_status=p_sum["payout_verification_status"],
+        payout_account_summary=p_sum["payout_account_summary"],
+        fssai_license=getattr(st, "fssai_license", None),
+        gst_number=getattr(st, "gst_number", None),
+        distance_km=distance_km,
+        is_serviceable=is_serviceable,
+    )
+
+
+async def _ensure_active_owner(db: AsyncSession, owner_id: str) -> Optional[User]:
+    u_res = await db.execute(select(User).where(User.id == owner_id))
+    owner = u_res.scalars().first()
+    if owner is not None and not owner.is_active:
+        raise HTTPException(
+            status_code=403,
+            detail="Account has been suspended by administration.",
+        )
+    return owner
+
 
 @router.post("/stores/onboard", response_model=StoreResponse)
 async def onboard_store(
@@ -48,18 +120,53 @@ async def onboard_store(
     db: AsyncSession = Depends(get_db)
 ):
     owner_id = payload.get("sub")
-    
+    owner_user = await _ensure_active_owner(db, owner_id)
+
+    aadhaar_data = owner_user.aadhaar_data if (owner_user and isinstance(owner_user.aadhaar_data, dict)) else {}
+    verified_name = (aadhaar_data.get("name") or "").strip() if aadhaar_data.get("digital_signature_verified") else ""
+    resolved_owner_name = (req.owner_name or "").strip() or verified_name or (owner_user.name if owner_user else "") or "Store Owner"
+
+    method_pref = (req.payout_method or "").strip().lower()
     clean_upi = None
-    if req.upi_id and req.upi_id.strip() not in ['', 'vendor@upi', 'NOT_CONFIGURED'] and not req.upi_id.startswith('A/C:'):
-        clean_upi = req.upi_id.strip()
+    if req.upi_id and req.upi_id.strip() not in ["", "vendor@upi", "NOT_CONFIGURED"] and not req.upi_id.startswith("A/C:"):
+        clean_upi = validate_and_normalize_upi(req.upi_id, req.confirm_upi_id)
+
+    has_bank_input = bool(req.account_number and req.account_number.strip())
+    if method_pref == "upi":
+        if not clean_upi:
+            raise HTTPException(status_code=400, detail="Business UPI ID is required.")
+        has_bank_input = False
+    elif method_pref == "bank":
+        if not has_bank_input:
+            raise HTTPException(status_code=400, detail="Bank Account Number and IFSC Code are required.")
+        clean_upi = None
 
     bank_info_str = None
-    if req.account_number and req.account_number.strip():
+    bank_holder = None
+    acct_digits = None
+    ifsc_upper = None
+    resolved_bank_name = None
+    resolved_branch_name = None
+    if has_bank_input:
+        bank_holder, acct_digits, ifsc_upper = validate_and_normalize_bank(
+            req.account_holder_name or resolved_owner_name,
+            req.account_number or "",
+            req.ifsc_code or "",
+            req.confirm_account_number,
+        )
+        ifsc_meta = await lookup_ifsc_directory(ifsc_upper)
+        resolved_bank_name = ifsc_meta.get("bank")
+        resolved_branch_name = ifsc_meta.get("branch")
+        await ensure_no_duplicate_payout(db, owner_id, account_number=acct_digits, ifsc_code=ifsc_upper)
         bank_info_str = json.dumps({
-            "account_holder_name": req.account_holder_name or req.owner_name,
-            "account_number": req.account_number.strip(),
-            "ifsc_code": (req.ifsc_code or "").strip().upper()
+            "account_holder_name": bank_holder,
+            "account_number": acct_digits,
+            "ifsc_code": ifsc_upper,
+            "bank_name": resolved_bank_name,
+            "branch_name": resolved_branch_name,
         })
+    elif clean_upi:
+        await ensure_no_duplicate_payout(db, owner_id, upi_id=clean_upi)
 
     # Check if store already exists for user
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
@@ -67,108 +174,150 @@ async def onboard_store(
     store_obj = existing
 
     if existing:
-        existing.shop_name = req.shop_name
-        existing.owner_name = req.owner_name
-        existing.category = req.category
+        existing.shop_name = req.shop_name.strip()
+        existing.owner_name = resolved_owner_name
+        existing.category = req.category.strip()
         existing.latitude = req.latitude
         existing.longitude = req.longitude
-        existing.village = req.village
-        existing.landmark = req.landmark
-        existing.block = req.block
-        existing.district = req.district
+        existing.village = req.village.strip()
+        existing.panchayat = (req.panchayat or "").strip() or existing.panchayat
+        existing.landmark = (req.landmark or "").strip() or None
+        existing.block = (req.block or "").strip()
+        existing.district = (req.district or "").strip()
+        existing.state = (req.state or "").strip() or existing.state or "Bihar"
+        existing.pin_code = (req.pin_code or "").strip() or existing.pin_code
+        existing.onboarding_submitted = True
+        if req.fssai_license is not None:
+            existing.fssai_license = req.fssai_license.strip() or None
+        if req.gst_number is not None:
+            existing.gst_number = req.gst_number.strip() or None
         if req.banner_url:
             existing.banner_url = req.banner_url
-        if clean_upi is not None or req.upi_id is not None:
-            existing.upi_id = clean_upi
-        if bank_info_str:
+        if existing.rejection_reason:
+            # Resubmission after rejection goes back to Pending Admin Review cleanly
+            existing.rejection_reason = None
+            existing.is_approved = False
+            existing.is_online = False
+        if has_bank_input:
             existing.bank_account_info = bank_info_str
+            existing.upi_id = None
+        elif clean_upi:
+            existing.upi_id = clean_upi
+            existing.bank_account_info = None
         await db.commit()
         await db.refresh(existing)
     else:
         new_store = Store(
             owner_id=owner_id,
-            shop_name=req.shop_name,
-            owner_name=req.owner_name,
-            category=req.category,
+            shop_name=req.shop_name.strip(),
+            owner_name=resolved_owner_name,
+            category=req.category.strip(),
             latitude=req.latitude,
             longitude=req.longitude,
-            village=req.village,
-            landmark=req.landmark,
-            block=req.block,
-            district=req.district,
-            is_online=True,
+            village=req.village.strip(),
+            panchayat=(req.panchayat or "").strip() or None,
+            landmark=(req.landmark or "").strip() or None,
+            block=(req.block or "").strip(),
+            district=(req.district or "").strip(),
+            state=(req.state or "").strip() or "Bihar",
+            pin_code=(req.pin_code or "").strip() or None,
+            is_online=False,
             is_approved=False, # Requires Admin approval
+            onboarding_submitted=True,
             is_featured=False,
             rating=5.0,
             banner_url=req.banner_url or "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500",
             commission_rate=0.0,
+            fssai_license=(req.fssai_license or "").strip() or None,
+            gst_number=(req.gst_number or "").strip() or None,
             upi_id=clean_upi,
-            bank_account_info=bank_info_str
+            bank_account_info=bank_info_str,
         )
         db.add(new_store)
         await db.commit()
         await db.refresh(new_store)
         store_obj = new_store
 
-    # Persist clean PayoutAccount record
-    now_utc = datetime.now(timezone.utc)
-    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == owner_id))
-    pa = pa_res.scalars().first()
-    if req.account_number and req.account_number.strip():
-        if not pa:
-            pa = PayoutAccount(
-                user_id=owner_id,
-                role="vendor",
-                is_active=True,
-                created_at=now_utc
-            )
-            db.add(pa)
-        pa.role = "vendor"
-        pa.shop_name = req.shop_name
-        pa.account_holder_name = req.account_holder_name or req.owner_name
-        pa.payout_method = "bank"
-        pa.account_number = req.account_number.strip()
-        pa.ifsc_code = (req.ifsc_code or "").strip().upper()
-        pa.upi_id = clean_upi
-        pa.verification_status = "PENDING_VERIFICATION"
-        pa.updated_at = now_utc
+    pa = None
+    if has_bank_input and acct_digits and ifsc_upper:
+        pa = await upsert_partner_payout_account(
+            db,
+            user_id=owner_id,
+            role="vendor",
+            method="bank",
+            account_holder_name=bank_holder or resolved_owner_name,
+            shop_name=store_obj.shop_name,
+            account_number=acct_digits,
+            ifsc_code=ifsc_upper,
+            bank_name=resolved_bank_name,
+            branch_name=resolved_branch_name,
+        )
+        if owner_user:
+            owner_user.payout_account_verified = False
         await db.commit()
     elif clean_upi:
-        if not pa:
-            pa = PayoutAccount(
-                user_id=owner_id,
-                role="vendor",
-                is_active=True,
-                created_at=now_utc
-            )
-            db.add(pa)
-        pa.role = "vendor"
-        pa.shop_name = req.shop_name
-        pa.account_holder_name = req.owner_name
-        pa.payout_method = "upi"
-        pa.upi_id = clean_upi
-        pa.verification_status = "PENDING_VERIFICATION"
-        pa.updated_at = now_utc
+        pa = await upsert_partner_payout_account(
+            db,
+            user_id=owner_id,
+            role="vendor",
+            method="upi",
+            account_holder_name=resolved_owner_name,
+            shop_name=store_obj.shop_name,
+            upi_id=clean_upi,
+        )
+        if owner_user:
+            owner_user.payout_account_verified = False
         await db.commit()
 
-    return StoreResponse(
-        id=store_obj.id,
-        owner_id=store_obj.owner_id,
-        shop_name=store_obj.shop_name,
-        owner_name=store_obj.owner_name,
-        category=store_obj.category,
-        latitude=store_obj.latitude,
-        longitude=store_obj.longitude,
-        village=store_obj.village,
-        landmark=store_obj.landmark,
-        block=store_obj.block,
-        district=store_obj.district,
-        is_online=store_obj.is_online,
-        is_approved=store_obj.is_approved,
-        is_featured=store_obj.is_featured,
-        rating=store_obj.rating,
-        banner_url=store_obj.banner_url
-    )
+    return _serialize_store_response(store_obj, payout_rec=pa, owner_user=owner_user)
+
+
+class StoreLocationUpdateRequest(BaseModel):
+    latitude: float
+    longitude: float
+    village: str
+    panchayat: Optional[str] = None
+    landmark: Optional[str] = None
+    block: Optional[str] = ""
+    district: Optional[str] = ""
+    state: Optional[str] = "Bihar"
+    pin_code: Optional[str] = None
+
+
+@router.put("/stores/location", response_model=StoreResponse)
+async def update_store_location(
+    req: StoreLocationUpdateRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    owner_id = payload.get("sub")
+    owner_user = await _ensure_active_owner(db, owner_id)
+    res = await db.execute(select(Store).where(Store.owner_id == owner_id))
+    st = res.scalars().first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Store not found")
+    if not has_valid_coordinates(req.latitude, req.longitude):
+        raise HTTPException(status_code=400, detail="Valid store coordinates are required")
+    st.latitude = req.latitude
+    st.longitude = req.longitude
+    st.village = req.village.strip()
+    if req.panchayat is not None:
+        st.panchayat = req.panchayat.strip() or None
+    if req.landmark is not None:
+        st.landmark = req.landmark.strip() or None
+    if req.block is not None:
+        st.block = req.block.strip()
+    if req.district is not None:
+        st.district = req.district.strip()
+    if req.state is not None:
+        st.state = req.state.strip() or "Bihar"
+    if req.pin_code is not None:
+        st.pin_code = req.pin_code.strip() or None
+    await db.commit()
+    await db.refresh(st)
+    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == owner_id, PayoutAccount.is_active == True))
+    pa = pa_res.scalars().first()
+    return _serialize_store_response(st, payout_rec=pa, owner_user=owner_user)
 
 
 @router.get("/stores/nearby", response_model=List[StoreResponse])
@@ -182,12 +331,16 @@ async def get_nearby_stores(
         float(radius_km) if radius_km is not None else settings.MAX_DELIVERY_RADIUS_KM,
         settings.MAX_DELIVERY_RADIUS_KM,
     )
-    result = await db.execute(select(Store).where(Store.is_approved == True))
+    result = await db.execute(
+        select(Store).options(selectinload(Store.owner)).where(Store.is_approved == True)
+    )
     all_stores = result.scalars().all()
     
     nearby = []
     if has_valid_coordinates(latitude, longitude):
         for store in all_stores:
+            if store.owner is not None and not store.owner.is_active:
+                continue
             if not store.is_online or not has_valid_coordinates(store.latitude, store.longitude):
                 continue
             is_serv, dist = is_within_service_radius(store.latitude, store.longitude, latitude, longitude)
@@ -197,30 +350,16 @@ async def get_nearby_stores(
     # Sort by distance
     nearby.sort(key=lambda x: x[1])
     
-    # Return formatted list (ensuring top stores have featured flags appropriately set)
-    stores_out = []
-    for idx, (st, dist, is_serv) in enumerate(nearby):
-        stores_out.append(StoreResponse(
-            id=st.id,
-            owner_id=st.owner_id,
-            shop_name=st.shop_name,
-            owner_name=st.owner_name,
-            category=st.category,
-            latitude=st.latitude,
-            longitude=st.longitude,
-            village=st.village,
-            landmark=st.landmark,
-            block=st.block,
-            district=st.district,
-            is_online=st.is_online,
-            is_approved=st.is_approved,
-            is_featured=(idx < 2), # Exactly two featured nearby stores
-            rating=st.rating,
-            banner_url=st.banner_url,
+    return [
+        _serialize_store_response(
+            st,
+            owner_user=st.owner,
             distance_km=dist,
-            is_serviceable=is_serv
-        ))
-    return stores_out
+            is_serviceable=is_serv,
+            is_featured_override=(idx < 2),
+        )
+        for idx, (st, dist, is_serv) in enumerate(nearby)
+    ]
 
 @router.get("/stores/me", response_model=StoreResponse)
 async def get_my_store(
@@ -228,28 +367,15 @@ async def get_my_store(
     db: AsyncSession = Depends(get_db)
 ):
     owner_id = payload.get("sub")
+    owner_user = (await db.execute(select(User).where(User.id == owner_id))).scalars().first()
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
     st = res.scalars().first()
     if not st:
         raise HTTPException(status_code=404, detail="Store not found for this vendor")
-    return StoreResponse(
-        id=st.id,
-        owner_id=st.owner_id,
-        shop_name=st.shop_name,
-        owner_name=st.owner_name,
-        category=st.category,
-        latitude=st.latitude,
-        longitude=st.longitude,
-        village=st.village,
-        landmark=st.landmark,
-        block=st.block,
-        district=st.district,
-        is_online=st.is_online,
-        is_approved=st.is_approved,
-        is_featured=st.is_featured,
-        rating=st.rating,
-        banner_url=st.banner_url
-    )
+    pa = (await db.execute(
+        select(PayoutAccount).where(PayoutAccount.user_id == owner_id, PayoutAccount.is_active == True)
+    )).scalars().first()
+    return _serialize_store_response(st, payout_rec=pa, owner_user=owner_user)
 
 @router.patch("/stores/status")
 async def update_store_status(
@@ -258,6 +384,7 @@ async def update_store_status(
     db: AsyncSession = Depends(get_db)
 ):
     owner_id = payload.get("sub")
+    await _ensure_active_owner(db, owner_id)
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
     st = res.scalars().first()
     if not st:
@@ -270,29 +397,11 @@ async def update_store_status(
 
 @router.get("/stores/{store_id}", response_model=StoreResponse)
 async def get_store_details(store_id: str, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Store).where(Store.id == store_id))
+    result = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == store_id))
     st = result.scalars().first()
     if not st:
         raise HTTPException(status_code=404, detail="Store not found")
-        
-    return StoreResponse(
-        id=st.id,
-        owner_id=st.owner_id,
-        shop_name=st.shop_name,
-        owner_name=st.owner_name,
-        category=st.category,
-        latitude=st.latitude,
-        longitude=st.longitude,
-        village=st.village,
-        landmark=st.landmark,
-        block=st.block,
-        district=st.district,
-        is_online=st.is_online,
-        is_approved=st.is_approved,
-        is_featured=st.is_featured,
-        rating=st.rating,
-        banner_url=st.banner_url
-    )
+    return _serialize_store_response(st, owner_user=st.owner)
 
 @router.get("/categories", response_model=List[CategoryResponse])
 async def get_public_categories(
@@ -604,6 +713,7 @@ async def update_store_bank(
     db: AsyncSession = Depends(get_db)
 ):
     owner_id = payload.get("sub")
+    owner_user = await _ensure_active_owner(db, owner_id)
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
     store = res.scalars().first()
     if not store:
@@ -611,10 +721,8 @@ async def update_store_bank(
 
     from app.api.v1.auth import verify_active_phone_otp_challenge
     from app.services.sms import normalize_indian_phone
-    from datetime import datetime, timezone, timedelta
+    from datetime import timedelta
 
-    user_res = await db.execute(select(User).where(User.id == owner_id))
-    owner_user = user_res.scalars().first()
     if not owner_user:
         raise HTTPException(status_code=404, detail="Owner user not found")
 
@@ -622,25 +730,43 @@ async def update_store_bank(
     clean_phone = normalize_indian_phone(owner_user.phone)
     await verify_active_phone_otp_challenge(db=db, clean_phone=clean_phone, otp=req.otp.strip())
 
-    acct = req.account_number.strip()
-    ifsc = req.ifsc_code.strip().upper()
-    if len(acct) < 9 or len(acct) > 18 or not acct.isdigit():
-        raise HTTPException(status_code=400, detail="Invalid bank account number")
-    if len(ifsc) != 11 or not ifsc[:4].isalpha():
-        raise HTTPException(status_code=400, detail="Invalid IFSC code")
+    holder, acct, ifsc = validate_and_normalize_bank(
+        req.account_holder_name,
+        req.account_number,
+        req.ifsc_code,
+    )
+    await ensure_no_duplicate_payout(db, owner_id, account_number=acct, ifsc_code=ifsc)
+    ifsc_meta = await lookup_ifsc_directory(ifsc)
 
     cooldown_until = now_utc + timedelta(hours=48)
     store.bank_account_info = json.dumps({
-        "account_holder_name": req.account_holder_name.strip(),
+        "account_holder_name": holder,
         "account_number": acct,
         "ifsc_code": ifsc,
+        "bank_name": ifsc_meta.get("bank"),
+        "branch_name": ifsc_meta.get("branch"),
         "cooldown_until": cooldown_until.isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat()
+        "updated_at": now_utc.isoformat()
     })
+    store.upi_id = None
+    owner_user.payout_account_verified = False
+    await upsert_partner_payout_account(
+        db,
+        user_id=owner_id,
+        role="vendor",
+        method="bank",
+        account_holder_name=holder,
+        shop_name=store.shop_name,
+        account_number=acct,
+        ifsc_code=ifsc,
+        bank_name=ifsc_meta.get("bank"),
+        branch_name=ifsc_meta.get("branch"),
+    )
     await db.commit()
     return {
         "success": True,
-        "message": "Bank details updated. 48-hour security cooldown active before payouts resume.",
+        "verification_status": "PENDING_VERIFICATION",
+        "message": "Details Saved. Pending Verification. 48-hour security cooldown active before payouts resume.",
         "cooldown_hours": 48,
         "cooldown_until": cooldown_until.isoformat()
     }

@@ -129,7 +129,23 @@ async def init_db_and_seed():
         f"{add_order_prefix}razorpay_gateway_fee_actual FLOAT;",
         f"{add_order_prefix}razorpay_gateway_tax_actual FLOAT;",
         f"{add_store_prefix}rejection_reason TEXT;",
+        f"{add_store_prefix}onboarding_submitted BOOLEAN DEFAULT FALSE;",
+        f"{add_store_prefix}panchayat VARCHAR(100);",
+        f"{add_store_prefix}state VARCHAR(50);",
+        f"{add_store_prefix}pin_code VARCHAR(12);",
+        f"{add_store_prefix}fssai_license VARCHAR(40);",
+        f"{add_store_prefix}gst_number VARCHAR(30);",
         f"{add_runner_prefix}rejection_reason TEXT;",
+        f"{add_runner_prefix}onboarding_submitted BOOLEAN DEFAULT FALSE;",
+        f"{add_runner_prefix}service_area_latitude FLOAT;",
+        f"{add_runner_prefix}service_area_longitude FLOAT;",
+        f"{add_runner_prefix}service_area_village VARCHAR(120);",
+        f"{add_runner_prefix}service_area_panchayat VARCHAR(120);",
+        f"{add_runner_prefix}service_area_block VARCHAR(100);",
+        f"{add_runner_prefix}service_area_district VARCHAR(100);",
+        f"{add_runner_prefix}service_area_state VARCHAR(60);",
+        f"{add_runner_prefix}service_area_pin_code VARCHAR(12);",
+        f"{add_runner_prefix}service_radius_km FLOAT DEFAULT 8.0;",
         f"{add_gc_prefix}subcategory VARCHAR(80);",
         f"{add_gc_prefix}brand VARCHAR(80);",
         f"{add_gc_prefix}variant VARCHAR(100);",
@@ -245,6 +261,12 @@ async def init_db_and_seed():
             created_at TIMESTAMP WITH TIME ZONE,
             updated_at TIMESTAMP WITH TIME ZONE
         );""",
+        """CREATE TABLE IF NOT EXISTS revoked_tokens (
+            token_hash VARCHAR(64) PRIMARY KEY,
+            user_id VARCHAR(36),
+            expires_at TIMESTAMP WITH TIME ZONE,
+            revoked_at TIMESTAMP WITH TIME ZONE NOT NULL
+        );""",
     ]
     for stmt in migration_stmts:
         try:
@@ -252,6 +274,18 @@ async def init_db_and_seed():
                 await conn.execute(text(stmt))
         except Exception as exc:
             logger.debug("Schema migration notice: %s", exc)
+
+    # 3d. Preserve previously approved/configured partner onboarding status across schema upgrades
+    for backfill_stmt in (
+        "UPDATE stores SET onboarding_submitted = TRUE WHERE onboarding_submitted IS NULL OR (onboarding_submitted = FALSE AND (is_approved = TRUE OR upi_id IS NOT NULL OR bank_account_info IS NOT NULL));",
+        "UPDATE runners SET onboarding_submitted = TRUE WHERE onboarding_submitted = FALSE AND (is_approved = TRUE OR upi_id IS NOT NULL OR bank_account_info IS NOT NULL);",
+        "UPDATE runners SET service_area_latitude = current_latitude, service_area_longitude = current_longitude WHERE service_area_latitude IS NULL AND current_latitude IS NOT NULL AND current_longitude IS NOT NULL;",
+    ):
+        try:
+            async with async_engine.begin() as conn:
+                await conn.execute(text(backfill_stmt))
+        except Exception as exc:
+            logger.debug("Onboarding backfill notice: %s", exc)
 
     # 3a. Preserve already settled / historical orders when introducing vendor deduction policy column
     try:

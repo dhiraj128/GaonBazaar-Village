@@ -37,6 +37,14 @@ from app.services.geo_service import (
     is_within_service_radius,
     try_calculate_haversine_distance,
 )
+from app.services.payout_service import (
+    ensure_no_duplicate_payout,
+    lookup_ifsc_directory,
+    summarize_partner_payout,
+    upsert_partner_payout_account,
+    validate_and_normalize_bank,
+    validate_and_normalize_upi,
+)
 from app.services.pricing_service import (
     calculate_order_totals,
     calculate_vendor_order_earnings,
@@ -199,10 +207,20 @@ async def create_order(
         )
     
     # Verify Store
-    s_res = await db.execute(select(Store).where(Store.id == data.store_id))
+    s_res = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == data.store_id))
     store = s_res.scalars().first()
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
+    if not store.is_approved:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Store is pending administrative approval and cannot accept orders yet.",
+        )
+    if store.owner is not None and not store.owner.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Store account is currently suspended.",
+        )
         
     # Verify Address
     a_res = await db.execute(
@@ -919,17 +937,26 @@ async def list_runner_jobs(
     runner = r_res.scalars().first()
     
     if role != "admin":
+        r_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+        if r_user is not None and not r_user.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account has been suspended by administration")
         if not runner:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Runner profile required to access delivery jobs")
         if not runner.is_approved:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Runner account is pending administrative approval")
-    
-    # Available jobs (PACKED and unassigned, OR assigned to this runner)
+
+    # Available jobs (PACKED and unassigned ONLY if runner is online, OR assigned to this runner)
     if runner:
-        query = select(Order.id).where(
-            _confirmed_order_filter(),
-            ((Order.status.in_(["PACKED", "READY_FOR_PICKUP"])) & (Order.runner_id.is_(None))) | (Order.runner_id == runner.id)
-        ).order_by(Order.placed_at.desc())
+        if runner.is_online:
+            query = select(Order.id).where(
+                _confirmed_order_filter(),
+                ((Order.status.in_(["PACKED", "READY_FOR_PICKUP"])) & (Order.runner_id.is_(None))) | (Order.runner_id == runner.id)
+            ).order_by(Order.placed_at.desc())
+        else:
+            query = select(Order.id).where(
+                _confirmed_order_filter(),
+                Order.runner_id == runner.id
+            ).order_by(Order.placed_at.desc())
     else:
         query = select(Order.id).where(
             _confirmed_order_filter(),
@@ -939,17 +966,33 @@ async def list_runner_jobs(
     orders_res = await db.execute(query)
     order_ids = orders_res.scalars().all()
     out = []
+    # Service-area centre is authoritative for 8km eligibility (never overwritten by live GPS).
+    ref_lat = (
+        runner.service_area_latitude
+        if (runner and getattr(runner, "service_area_latitude", None) is not None)
+        else (runner.current_latitude if runner else None)
+    )
+    ref_lng = (
+        runner.service_area_longitude
+        if (runner and getattr(runner, "service_area_longitude", None) is not None)
+        else (runner.current_longitude if runner else None)
+    )
+    max_radius = (
+        float(getattr(runner, "service_radius_km", None) or settings.MAX_DELIVERY_RADIUS_KM)
+        if runner else settings.MAX_DELIVERY_RADIUS_KM
+    )
+    effective_radius = min(max_radius, settings.MAX_DELIVERY_RADIUS_KM)
+
     for oid in order_ids:
         resp = await _format_order_response(oid, db, current_user_id=user_id, role="runner")
         if resp:
-            # Enforce dispatch radius for unassigned jobs broadcast
-            if runner and resp.runner_id is None and runner.current_latitude is not None and runner.current_longitude is not None:
-                s_res = await db.execute(select(Store).where(Store.id == resp.store_id))
-                st = s_res.scalars().first()
-                if st and st.latitude is not None and st.longitude is not None:
-                    dist_to_store = calculate_haversine_distance(st.latitude, st.longitude, runner.current_latitude, runner.current_longitude)
-                    if dist_to_store > settings.MAX_DELIVERY_RADIUS_KM:
+            # Enforce 8km registered service-area eligibility for unassigned job broadcasts
+            if runner and resp.runner_id is None:
+                if ref_lat is not None and ref_lng is not None and resp.store_latitude is not None and resp.store_longitude is not None:
+                    dist_to_store = calculate_haversine_distance(resp.store_latitude, resp.store_longitude, ref_lat, ref_lng)
+                    if dist_to_store > effective_radius:
                         continue
+                    # When store has customer delivery coords and service_area is set, ensure pickup->drop <= 8km is already guaranteed
             out.append(resp)
     return out
 
@@ -1085,13 +1128,23 @@ class RunnerStatusUpdate(BaseModel):
     is_online: bool
 
 class RunnerOnboardRequest(BaseModel):
-    full_name: str
+    full_name: Optional[str] = None
     vehicle_type: str = "Motorcycle"
     vehicle_number: Optional[str] = None
     driving_licence_no: Optional[str] = None
+    payout_method: Optional[str] = None
     upi_id: Optional[str] = None
+    confirm_upi_id: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    service_area_latitude: Optional[float] = None
+    service_area_longitude: Optional[float] = None
+    service_area_village: Optional[str] = None
+    service_area_panchayat: Optional[str] = None
+    service_area_block: Optional[str] = None
+    service_area_district: Optional[str] = None
+    service_area_state: Optional[str] = None
+    service_area_pin_code: Optional[str] = None
     father_name: Optional[str] = None
     emergency_contact: Optional[str] = None
     aadhaar_front_url: Optional[str] = None
@@ -1099,7 +1152,88 @@ class RunnerOnboardRequest(BaseModel):
     selfie_url: Optional[str] = None
     account_holder_name: Optional[str] = None
     account_number: Optional[str] = None
+    confirm_account_number: Optional[str] = None
     ifsc_code: Optional[str] = None
+
+
+class RunnerServiceAreaRequest(BaseModel):
+    latitude: float
+    longitude: float
+    village: Optional[str] = None
+    panchayat: Optional[str] = None
+    block: Optional[str] = None
+    district: Optional[str] = None
+    state: Optional[str] = None
+    pin_code: Optional[str] = None
+
+
+def _serialize_runner_profile(
+    runner: Runner,
+    runner_user: Optional[User],
+    payout_rec: Optional[PayoutAccount],
+    today_earnings: float = 0.0,
+    cash_to_remit: float = 0.0,
+    completed_trips: int = 0,
+) -> dict:
+    payout_verified = bool(getattr(runner_user, "payout_account_verified", False)) if runner_user else False
+    p_sum = summarize_partner_payout(
+        payout_rec,
+        runner.upi_id,
+        getattr(runner, "bank_account_info", None),
+        payout_account_verified=payout_verified,
+    )
+    aadhaar_data = runner_user.aadhaar_data if (runner_user and isinstance(runner_user.aadhaar_data, dict)) else {}
+    aadhaar_verified = bool(
+        aadhaar_data.get("digital_signature_verified")
+        or (getattr(runner_user, "kyc_status", "") or "") == "aadhaar_qr_verified"
+    )
+    verified_identity_name = (
+        (str(aadhaar_data.get("name") or "").strip() or None)
+        if aadhaar_verified
+        else None
+    )
+    is_active = bool(runner_user.is_active) if runner_user is not None else True
+    return {
+        "id": runner.id,
+        "user_id": runner.user_id,
+        "full_name": runner.full_name,
+        "vehicle_type": runner.vehicle_type,
+        "vehicle_number": runner.vehicle_number,
+        "dl_number": runner.driving_licence_no,
+        "is_online": bool(runner.is_online and is_active),
+        "is_approved": bool(runner.is_approved),
+        "onboarding_submitted": bool(getattr(runner, "onboarding_submitted", False)),
+        "rejection_reason": getattr(runner, "rejection_reason", None),
+        "is_suspended": not is_active,
+        "rating": 4.9,
+        "upi_id": p_sum["upi_id"],
+        "payout_method": p_sum["payout_method"],
+        "payout_verification_status": p_sum["payout_verification_status"],
+        "payout_account_summary": p_sum["payout_account_summary"],
+        "bank_account_configured": p_sum["bank_account_configured"],
+        "has_payout_account": p_sum["has_payout_account"],
+        "kyc_status": getattr(runner_user, "kyc_status", None) or "unverified",
+        "aadhaar_verified": aadhaar_verified,
+        "verified_identity_name": verified_identity_name,
+        "payout_account_verified": payout_verified,
+        "today_earnings": today_earnings,
+        "cash_to_remit": cash_to_remit,
+        "completed_trips": completed_trips,
+        "current_latitude": runner.current_latitude,
+        "current_longitude": runner.current_longitude,
+        "latitude": runner.current_latitude,
+        "longitude": runner.current_longitude,
+        "service_area_latitude": getattr(runner, "service_area_latitude", None),
+        "service_area_longitude": getattr(runner, "service_area_longitude", None),
+        "service_area_village": getattr(runner, "service_area_village", None),
+        "service_area_panchayat": getattr(runner, "service_area_panchayat", None),
+        "service_area_block": getattr(runner, "service_area_block", None),
+        "service_area_district": getattr(runner, "service_area_district", None),
+        "service_area_state": getattr(runner, "service_area_state", None),
+        "service_area_pin_code": getattr(runner, "service_area_pin_code", None),
+        "service_radius_km": getattr(runner, "service_radius_km", None) or settings.MAX_DELIVERY_RADIUS_KM,
+    }
+
 
 @router.post("/runner/onboard")
 @router.post("/runners/onboard")
@@ -1109,104 +1243,230 @@ async def onboard_runner(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
+    runner_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if runner_user is not None and not runner_user.is_active:
+        raise HTTPException(status_code=403, detail="Account has been suspended by administration.")
+
     r_res = await db.execute(select(Runner).where(Runner.user_id == user_id))
     runner = r_res.scalars().first()
-    
+
+    aadhaar_data = runner_user.aadhaar_data if (runner_user and isinstance(runner_user.aadhaar_data, dict)) else {}
+    verified_name = (aadhaar_data.get("name") or "").strip() if aadhaar_data.get("digital_signature_verified") else ""
+    resolved_full_name = (data.full_name or "").strip() or verified_name or (runner_user.name if runner_user else "") or "Delivery Partner"
+
+    method_pref = (data.payout_method or "").strip().lower()
     clean_upi = None
     if data.upi_id and data.upi_id.strip() not in ["", "runner@upi", "NOT_CONFIGURED"] and not data.upi_id.startswith("A/C:"):
-        clean_upi = data.upi_id.strip()
+        clean_upi = validate_and_normalize_upi(data.upi_id, data.confirm_upi_id)
+
+    has_bank_input = bool(data.account_number and data.account_number.strip())
+    if method_pref == "upi":
+        if not clean_upi:
+            raise HTTPException(status_code=400, detail="UPI ID is required.")
+        has_bank_input = False
+    elif method_pref == "bank":
+        if not has_bank_input:
+            raise HTTPException(status_code=400, detail="Bank Account Number and IFSC Code are required.")
+        clean_upi = None
 
     bank_info_str = None
-    if data.account_number and data.account_number.strip():
+    bank_holder = None
+    acct_digits = None
+    ifsc_upper = None
+    resolved_bank_name = None
+    resolved_branch_name = None
+    if has_bank_input:
+        bank_holder, acct_digits, ifsc_upper = validate_and_normalize_bank(
+            data.account_holder_name or resolved_full_name,
+            data.account_number or "",
+            data.ifsc_code or "",
+            data.confirm_account_number,
+        )
+        ifsc_meta = await lookup_ifsc_directory(ifsc_upper)
+        resolved_bank_name = ifsc_meta.get("bank")
+        resolved_branch_name = ifsc_meta.get("branch")
+        await ensure_no_duplicate_payout(db, user_id, account_number=acct_digits, ifsc_code=ifsc_upper)
         bank_info_str = json.dumps({
-            "account_holder_name": data.account_holder_name or data.full_name,
-            "account_number": data.account_number.strip(),
-            "ifsc_code": (data.ifsc_code or "").strip().upper()
+            "account_holder_name": bank_holder,
+            "account_number": acct_digits,
+            "ifsc_code": ifsc_upper,
+            "bank_name": resolved_bank_name,
+            "branch_name": resolved_branch_name,
         })
+    elif clean_upi:
+        await ensure_no_duplicate_payout(db, user_id, upi_id=clean_upi)
+
+    sa_lat = data.service_area_latitude if data.service_area_latitude is not None else data.latitude
+    sa_lng = data.service_area_longitude if data.service_area_longitude is not None else data.longitude
+    if (sa_lat is not None and sa_lng is not None) and not has_valid_coordinates(sa_lat, sa_lng):
+        raise HTTPException(status_code=400, detail="Invalid service area coordinates.")
 
     if runner:
-        runner.full_name = data.full_name
-        runner.vehicle_type = data.vehicle_type
-        runner.vehicle_number = data.vehicle_number
-        runner.driving_licence_no = data.driving_licence_no
-        if clean_upi is not None or data.upi_id is not None:
-            runner.upi_id = clean_upi
-        if bank_info_str:
+        runner.full_name = resolved_full_name
+        runner.vehicle_type = (data.vehicle_type or "Motorcycle").strip()
+        if data.vehicle_number is not None:
+            runner.vehicle_number = data.vehicle_number.strip() or None
+        if data.driving_licence_no is not None:
+            runner.driving_licence_no = data.driving_licence_no.strip() or None
+        if has_bank_input:
             runner.bank_account_info = bank_info_str
-        if data.latitude is not None:
-            runner.current_latitude = data.latitude
-        if data.longitude is not None:
-            runner.current_longitude = data.longitude
+            runner.upi_id = None
+        elif clean_upi:
+            runner.upi_id = clean_upi
+            runner.bank_account_info = None
+        if sa_lat is not None and sa_lng is not None:
+            runner.service_area_latitude = sa_lat
+            runner.service_area_longitude = sa_lng
+        if data.service_area_village is not None:
+            runner.service_area_village = data.service_area_village.strip() or None
+        if data.service_area_panchayat is not None:
+            runner.service_area_panchayat = data.service_area_panchayat.strip() or None
+        if data.service_area_block is not None:
+            runner.service_area_block = data.service_area_block.strip() or None
+        if data.service_area_district is not None:
+            runner.service_area_district = data.service_area_district.strip() or None
+        if data.service_area_state is not None:
+            runner.service_area_state = data.service_area_state.strip() or None
+        if data.service_area_pin_code is not None:
+            runner.service_area_pin_code = data.service_area_pin_code.strip() or None
+        runner.service_radius_km = settings.MAX_DELIVERY_RADIUS_KM
+        runner.onboarding_submitted = True
+        runner.rejection_reason = None
         runner.is_approved = False # Under Admin review
+        runner.is_online = False
     else:
         runner = Runner(
             user_id=user_id,
-            full_name=data.full_name,
-            vehicle_type=data.vehicle_type,
-            vehicle_number=data.vehicle_number,
-            driving_licence_no=data.driving_licence_no,
+            full_name=resolved_full_name,
+            vehicle_type=(data.vehicle_type or "Motorcycle").strip(),
+            vehicle_number=(data.vehicle_number or "").strip() or None,
+            driving_licence_no=(data.driving_licence_no or "").strip() or None,
             upi_id=clean_upi,
             bank_account_info=bank_info_str,
             is_approved=False,
+            onboarding_submitted=True,
             is_online=False,
-            current_latitude=data.latitude,
-            current_longitude=data.longitude
+            service_area_latitude=sa_lat,
+            service_area_longitude=sa_lng,
+            service_area_village=(data.service_area_village or "").strip() or None,
+            service_area_panchayat=(data.service_area_panchayat or "").strip() or None,
+            service_area_block=(data.service_area_block or "").strip() or None,
+            service_area_district=(data.service_area_district or "").strip() or None,
+            service_area_state=(data.service_area_state or "").strip() or None,
+            service_area_pin_code=(data.service_area_pin_code or "").strip() or None,
+            service_radius_km=settings.MAX_DELIVERY_RADIUS_KM,
         )
         db.add(runner)
 
-    now_utc = datetime.now(timezone.utc)
-    pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == user_id))
-    pa = pa_res.scalars().first()
-    if data.account_number and data.account_number.strip():
-        if not pa:
-            pa = PayoutAccount(
-                user_id=user_id,
-                role="runner",
-                is_active=True,
-                created_at=now_utc
-            )
-            db.add(pa)
-        pa.role = "runner"
-        pa.account_holder_name = data.account_holder_name or data.full_name
-        pa.payout_method = "bank"
-        pa.account_number = data.account_number.strip()
-        pa.ifsc_code = (data.ifsc_code or "").strip().upper()
-        pa.upi_id = clean_upi
-        pa.verification_status = "PENDING_VERIFICATION"
-        pa.updated_at = now_utc
+    pa = None
+    if has_bank_input and acct_digits and ifsc_upper:
+        pa = await upsert_partner_payout_account(
+            db,
+            user_id=user_id,
+            role="runner",
+            method="bank",
+            account_holder_name=bank_holder or resolved_full_name,
+            account_number=acct_digits,
+            ifsc_code=ifsc_upper,
+            bank_name=resolved_bank_name,
+            branch_name=resolved_branch_name,
+        )
+        if runner_user:
+            runner_user.payout_account_verified = False
     elif clean_upi:
-        if not pa:
-            pa = PayoutAccount(
-                user_id=user_id,
-                role="runner",
-                is_active=True,
-                created_at=now_utc
-            )
-            db.add(pa)
-        pa.role = "runner"
-        pa.account_holder_name = data.full_name
-        pa.payout_method = "upi"
-        pa.upi_id = clean_upi
-        pa.verification_status = "PENDING_VERIFICATION"
-        pa.updated_at = now_utc
+        pa = await upsert_partner_payout_account(
+            db,
+            user_id=user_id,
+            role="runner",
+            method="upi",
+            account_holder_name=resolved_full_name,
+            upi_id=clean_upi,
+        )
+        if runner_user:
+            runner_user.payout_account_verified = False
 
     await db.commit()
     await db.refresh(runner)
+    if pa is None:
+        pa = (await db.execute(
+            select(PayoutAccount).where(PayoutAccount.user_id == user_id, PayoutAccount.is_active == True)
+        )).scalars().first()
 
+    return _serialize_runner_profile(runner, runner_user, pa)
+
+
+@router.put("/runner/service-area")
+async def update_runner_service_area(
+    data: RunnerServiceAreaRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Updates Runner's registered 8km service-area centre independently of live GPS."""
+    user_id = payload.get("sub")
+    runner_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if runner_user is not None and not runner_user.is_active:
+        raise HTTPException(status_code=403, detail="Account has been suspended by administration.")
+    runner = (await db.execute(select(Runner).where(Runner.user_id == user_id))).scalars().first()
+    if not runner:
+        raise HTTPException(status_code=404, detail="Runner profile not found")
+    if not has_valid_coordinates(data.latitude, data.longitude):
+        raise HTTPException(status_code=400, detail="Valid delivery area coordinates are required.")
+
+    runner.service_area_latitude = data.latitude
+    runner.service_area_longitude = data.longitude
+    if data.village is not None:
+        runner.service_area_village = data.village.strip() or None
+    if data.panchayat is not None:
+        runner.service_area_panchayat = data.panchayat.strip() or None
+    if data.block is not None:
+        runner.service_area_block = data.block.strip() or None
+    if data.district is not None:
+        runner.service_area_district = data.district.strip() or None
+    if data.state is not None:
+        runner.service_area_state = data.state.strip() or None
+    if data.pin_code is not None:
+        runner.service_area_pin_code = data.pin_code.strip() or None
+    runner.service_radius_km = settings.MAX_DELIVERY_RADIUS_KM
+    await db.commit()
+    await db.refresh(runner)
+
+    pa = (await db.execute(
+        select(PayoutAccount).where(PayoutAccount.user_id == user_id, PayoutAccount.is_active == True)
+    )).scalars().first()
+    return _serialize_runner_profile(runner, runner_user, pa)
+
+
+@router.get("/runner/service-area/check")
+async def check_runner_service_area_eligibility(
+    target_lat: float,
+    target_lng: float,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Checks strictly coordinate-based 8km radius eligibility around Runner's registered service-area centre."""
+    user_id = payload.get("sub")
+    runner = (await db.execute(select(Runner).where(Runner.user_id == user_id))).scalars().first()
+    if not runner:
+        raise HTTPException(status_code=404, detail="Runner profile not found")
+    sa_lat = getattr(runner, "service_area_latitude", None)
+    sa_lng = getattr(runner, "service_area_longitude", None)
+    if not has_valid_coordinates(sa_lat, sa_lng) or not has_valid_coordinates(target_lat, target_lng):
+        return {
+            "eligible": False,
+            "distance_km": None,
+            "service_radius_km": settings.MAX_DELIVERY_RADIUS_KM,
+            "reason": "Registered service area coordinates required",
+        }
+    dist_km = round(calculate_haversine_distance(sa_lat, sa_lng, target_lat, target_lng), 2)
+    radius_km = min(float(getattr(runner, "service_radius_km", None) or settings.MAX_DELIVERY_RADIUS_KM), settings.MAX_DELIVERY_RADIUS_KM)
     return {
-        "id": runner.id,
-        "user_id": runner.user_id,
-        "full_name": runner.full_name,
-        "vehicle_type": runner.vehicle_type,
-        "vehicle_number": runner.vehicle_number,
-        "dl_number": runner.driving_licence_no,
-        "is_online": runner.is_online,
-        "is_approved": runner.is_approved,
-        "rating": 4.9,
-        "upi_id": runner.upi_id,
-        "today_earnings": 0.0,
-        "completed_trips": 0
+        "eligible": dist_km <= radius_km,
+        "distance_km": dist_km,
+        "service_radius_km": radius_km,
+        "service_area_village": getattr(runner, "service_area_village", None),
+        "service_area_panchayat": getattr(runner, "service_area_panchayat", None),
     }
+
 
 @router.get("/runner/me")
 @router.get("/runner/profile")
@@ -1216,6 +1476,7 @@ async def get_runner_profile(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
+    runner_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
     r_res = await db.execute(select(Runner).where(Runner.user_id == user_id))
     runner = r_res.scalars().first()
     if not runner:
@@ -1232,30 +1493,17 @@ async def get_runner_profile(
         for o in delivered_orders
     )
     cash_to_remit = sum(o.total_amount for o in delivered_orders if o.payment_method == "COD" and o.payment_status == "PAID")
-    has_upi = bool(runner.upi_id and runner.upi_id.strip() and runner.upi_id != "NOT_CONFIGURED")
-    has_bank = bool(runner.bank_account_info and runner.bank_account_info.strip())
-
-    return {
-        "id": runner.id,
-        "user_id": runner.user_id,
-        "full_name": runner.full_name,
-        "vehicle_type": runner.vehicle_type,
-        "vehicle_number": runner.vehicle_number,
-        "dl_number": runner.driving_licence_no,
-        "is_online": runner.is_online,
-        "is_approved": runner.is_approved,
-        "rating": 4.9,
-        "upi_id": runner.upi_id,
-        "bank_account_configured": has_bank,
-        "has_payout_account": has_upi or has_bank,
-        "today_earnings": total_delivery_fees,
-        "cash_to_remit": cash_to_remit,
-        "completed_trips": len(delivered_orders),
-        "current_latitude": runner.current_latitude,
-        "current_longitude": runner.current_longitude,
-        "latitude": runner.current_latitude,
-        "longitude": runner.current_longitude,
-    }
+    pa = (await db.execute(
+        select(PayoutAccount).where(PayoutAccount.user_id == user_id, PayoutAccount.is_active == True)
+    )).scalars().first()
+    return _serialize_runner_profile(
+        runner,
+        runner_user,
+        pa,
+        today_earnings=total_delivery_fees,
+        cash_to_remit=cash_to_remit,
+        completed_trips=len(delivered_orders),
+    )
 
 @router.patch("/runner/status")
 async def update_runner_status(
@@ -1264,6 +1512,9 @@ async def update_runner_status(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
+    r_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if r_user is not None and not r_user.is_active:
+        raise HTTPException(status_code=403, detail="Account has been suspended by administration.")
     r_res = await db.execute(select(Runner).where(Runner.user_id == user_id))
     runner = r_res.scalars().first()
     if not runner:
@@ -1283,13 +1534,18 @@ async def update_runner_location(
 ):
     """
     Live location update endpoint called by the Runner app.
-    Updates runner's current GPS coordinates for active order tracking.
+    Updates ONLY runner's current live GPS coordinates; never alters registered service-area centre.
     """
     user_id = payload.get("sub")
+    r_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if r_user is not None and not r_user.is_active:
+        raise HTTPException(status_code=403, detail="Account has been suspended by administration.")
     r_res = await db.execute(select(Runner).where(Runner.user_id == user_id))
     runner = r_res.scalars().first()
     if not runner:
         raise HTTPException(status_code=404, detail="Runner profile not found")
+    if not runner.is_approved and payload.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Runner account must be approved before sharing live location.")
     now = datetime.now(timezone.utc)
     runner.current_latitude = data.latitude
     runner.current_longitude = data.longitude
@@ -1404,6 +1660,9 @@ async def runner_job_action(
     is_admin = payload.get("role") == "admin"
     runner = None
     if not is_admin:
+        r_user = (await db.execute(select(User).where(User.id == runner_user_id))).scalars().first()
+        if r_user is not None and not r_user.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account has been suspended by administration")
         r_res = await db.execute(select(Runner).where(Runner.user_id == runner_user_id))
         runner = r_res.scalars().first()
         if not runner:
@@ -1426,18 +1685,33 @@ async def runner_job_action(
     now = datetime.now(timezone.utc)
     
     if act == "ACCEPT":
-        # Enforce dispatch radius for runner job acceptance
-        if not is_admin and runner and runner.current_latitude is not None and runner.current_longitude is not None:
+        if not is_admin and runner and not runner.is_online:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please go On Duty before accepting delivery jobs."
+            )
+        # Enforce 8km service-area dispatch eligibility around Runner's registered service-area centre (fallback to current GPS if unconfigured in legacy tests)
+        ref_lat = (
+            runner.service_area_latitude
+            if (runner and getattr(runner, "service_area_latitude", None) is not None)
+            else (runner.current_latitude if runner else None)
+        )
+        ref_lng = (
+            runner.service_area_longitude
+            if (runner and getattr(runner, "service_area_longitude", None) is not None)
+            else (runner.current_longitude if runner else None)
+        )
+        if not is_admin and runner and ref_lat is not None and ref_lng is not None:
             s_res = await db.execute(select(Store).where(Store.id == order.store_id))
             st = s_res.scalars().first()
             if st and st.latitude is not None and st.longitude is not None:
-                max_km = settings.MAX_DELIVERY_RADIUS_KM
+                max_km = min(float(getattr(runner, "service_radius_km", None) or settings.MAX_DELIVERY_RADIUS_KM), settings.MAX_DELIVERY_RADIUS_KM)
                 max_km_label = int(max_km) if float(max_km).is_integer() else max_km
-                dist_to_store = calculate_haversine_distance(st.latitude, st.longitude, runner.current_latitude, runner.current_longitude)
+                dist_to_store = calculate_haversine_distance(st.latitude, st.longitude, ref_lat, ref_lng)
                 if dist_to_store > max_km:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Out of dispatch radius. Runner must be within {max_km_label} km of the store to accept this order."
+                        detail=f"Out of delivery service area. Store is {dist_to_store:.1f} km away (max {max_km_label} km from your delivery area centre)."
                     )
 
         # Atomic conditional update to prevent concurrent claiming race conditions
@@ -1866,6 +2140,7 @@ class RunnerUpdateBankRequest(BaseModel):
     otp: str
 
 @router.post("/runner/update-bank")
+@router.post("/orders/runner/update-bank")
 async def update_runner_bank(
     req: RunnerUpdateBankRequest,
     payload: dict = Depends(get_current_user_payload),
@@ -1884,31 +2159,49 @@ async def update_runner_bank(
     runner_user = user_res.scalars().first()
     if not runner_user:
         raise HTTPException(status_code=404, detail="User not found")
+    if not runner_user.is_active:
+        raise HTTPException(status_code=403, detail="Account has been suspended by administration.")
 
     now_utc = datetime.now(timezone.utc)
     clean_phone = normalize_indian_phone(runner_user.phone)
     await verify_active_phone_otp_challenge(db=db, clean_phone=clean_phone, otp=req.otp.strip())
 
-    acct = req.account_number.strip()
-    ifsc = req.ifsc_code.strip().upper()
-    if len(acct) < 9 or len(acct) > 18 or not acct.isdigit():
-        raise HTTPException(status_code=400, detail="Invalid bank account number")
-    if len(ifsc) != 11 or not ifsc[:4].isalpha():
-        raise HTTPException(status_code=400, detail="Invalid IFSC code")
+    holder, acct, ifsc = validate_and_normalize_bank(
+        req.account_holder_name,
+        req.account_number,
+        req.ifsc_code,
+    )
+    await ensure_no_duplicate_payout(db, user_id, account_number=acct, ifsc_code=ifsc)
+    ifsc_meta = await lookup_ifsc_directory(ifsc)
 
     cooldown_until = now_utc + timedelta(hours=24)
     runner.bank_account_info = json.dumps({
-        "account_holder_name": req.account_holder_name.strip(),
+        "account_holder_name": holder,
         "account_number": acct,
         "ifsc_code": ifsc,
+        "bank_name": ifsc_meta.get("bank"),
+        "branch_name": ifsc_meta.get("branch"),
         "cooldown_until": cooldown_until.isoformat(),
         "updated_at": now_utc.isoformat(),
     })
-    runner.upi_id = f"A/C:{acct[-4:]}:{ifsc}"
+    runner.upi_id = None
+    runner_user.payout_account_verified = False
+    await upsert_partner_payout_account(
+        db,
+        user_id=user_id,
+        role="runner",
+        method="bank",
+        account_holder_name=holder,
+        account_number=acct,
+        ifsc_code=ifsc,
+        bank_name=ifsc_meta.get("bank"),
+        branch_name=ifsc_meta.get("branch"),
+    )
     await db.commit()
     return {
         "success": True,
-        "message": "Bank details updated. 24-hour security cooldown active before payouts resume.",
+        "verification_status": "PENDING_VERIFICATION",
+        "message": "Details Saved. Pending Verification. 24-hour security cooldown active before payouts resume.",
         "cooldown_hours": 24,
         "cooldown_until": cooldown_until.isoformat()
     }
@@ -1919,6 +2212,7 @@ class RunnerUpdateVehicleRequest(BaseModel):
     driving_licence_no: Optional[str] = None
 
 @router.post("/runner/update-vehicle")
+@router.post("/orders/runner/update-vehicle")
 async def update_runner_vehicle(
     req: RunnerUpdateVehicleRequest,
     payload: dict = Depends(get_current_user_payload),

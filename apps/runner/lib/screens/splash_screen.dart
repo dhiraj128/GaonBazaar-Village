@@ -1,7 +1,31 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../state/runner_state.dart';
+import 'runner_auth_screen.dart';
+import 'runner_dashboard_screen.dart';
 import 'runner_language_selection_screen.dart';
+import 'runner_onboarding_wizard.dart';
+import 'runner_pending_approval_screen.dart';
+
+/// Determines the exact startup destination after the Runner splash screen.
+Widget resolveRunnerStartScreen(RunnerAppState state) {
+  if (!state.hasSavedLocale) {
+    return const RunnerLanguageSelectionScreen();
+  }
+  if (state.currentUser == null || state.authToken == null || state.authToken!.isEmpty) {
+    return const RunnerAuthScreen();
+  }
+  if (state.isSuspended) {
+    return const RunnerPendingApprovalScreen();
+  }
+  if (state.runnerProfile == null || !state.hasCompletedOnboarding) {
+    return const RunnerOnboardingWizard();
+  }
+  if (state.isApproved && !state.isRejected) {
+    return const RunnerDashboardScreen();
+  }
+  return const RunnerPendingApprovalScreen();
+}
 
 class RunnerSplashScreen extends StatefulWidget {
   const RunnerSplashScreen({super.key});
@@ -33,8 +57,9 @@ class _RunnerSplashScreenState extends State<RunnerSplashScreen> {
 
     if (!mounted || _hasNavigated) return;
     _hasNavigated = true;
+    final target = resolveRunnerStartScreen(state);
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const RunnerLanguageSelectionScreen()),
+      MaterialPageRoute(builder: (_) => target),
     );
   }
 

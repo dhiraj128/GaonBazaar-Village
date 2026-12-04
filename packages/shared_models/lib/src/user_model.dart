@@ -46,6 +46,10 @@ class GBUser {
   final String? savedUpiId;
   final List<SavedUpiEntry> savedUpiIds;
   final bool isActive;
+  final String kycStatus;
+  final bool aadhaarVerified;
+  final String? verifiedIdentityName;
+  final bool payoutAccountVerified;
 
   GBUser({
     required this.id,
@@ -61,6 +65,10 @@ class GBUser {
     this.savedUpiId,
     this.savedUpiIds = const [],
     this.isActive = true,
+    this.kycStatus = 'unverified',
+    this.aadhaarVerified = false,
+    this.verifiedIdentityName,
+    this.payoutAccountVerified = false,
   });
 
   factory GBUser.fromJson(Map<String, dynamic> json) {
@@ -71,6 +79,8 @@ class GBUser {
             .map((e) => SavedUpiEntry.fromJson(Map<String, dynamic>.from(e)))
             .toList()
         : <SavedUpiEntry>[];
+    final kycSt = json['kyc_status'] as String? ?? 'unverified';
+    final aadhaarVer = (json['aadhaar_verified'] as bool?) ?? (kycSt == 'aadhaar_qr_verified');
     return GBUser(
       id: json['id'] as String,
       phone: json['phone'] as String,
@@ -85,6 +95,10 @@ class GBUser {
       savedUpiId: json['saved_upi_id'] as String?,
       savedUpiIds: parsedUpis,
       isActive: json['is_active'] as bool? ?? true,
+      kycStatus: kycSt,
+      aadhaarVerified: aadhaarVer,
+      verifiedIdentityName: json['verified_identity_name'] as String?,
+      payoutAccountVerified: json['payout_account_verified'] as bool? ?? false,
     );
   }
 
@@ -103,6 +117,10 @@ class GBUser {
       'saved_upi_id': savedUpiId,
       'saved_upi_ids': savedUpiIds.map((e) => e.toJson()).toList(),
       'is_active': isActive,
+      'kyc_status': kycStatus,
+      'aadhaar_verified': aadhaarVerified,
+      'verified_identity_name': verifiedIdentityName,
+      'payout_account_verified': payoutAccountVerified,
     };
   }
 
@@ -117,6 +135,10 @@ class GBUser {
     String? savedUpiId,
     List<SavedUpiEntry>? savedUpiIds,
     bool? isActive,
+    String? kycStatus,
+    bool? aadhaarVerified,
+    String? verifiedIdentityName,
+    bool? payoutAccountVerified,
   }) {
     return GBUser(
       id: id,
@@ -132,6 +154,10 @@ class GBUser {
       savedUpiId: savedUpiId ?? this.savedUpiId,
       savedUpiIds: savedUpiIds ?? this.savedUpiIds,
       isActive: isActive ?? this.isActive,
+      kycStatus: kycStatus ?? this.kycStatus,
+      aadhaarVerified: aadhaarVerified ?? this.aadhaarVerified,
+      verifiedIdentityName: verifiedIdentityName ?? this.verifiedIdentityName,
+      payoutAccountVerified: payoutAccountVerified ?? this.payoutAccountVerified,
     );
   }
 }

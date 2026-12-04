@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import '../state/runner_state.dart';
 import 'runner_dashboard_screen.dart';
 import 'runner_auth_screen.dart';
+import 'runner_language_selection_screen.dart';
 import 'runner_onboarding_wizard.dart';
 
 class RunnerPendingApprovalScreen extends StatefulWidget {
@@ -17,11 +18,42 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
 
   Future<void> _checkStatus(RunnerAppState state) async {
     setState(() => _isChecking = true);
+    final meRes = await state.apiClient.getCurrentUser();
+    if (meRes.statusCode == 401) {
+      await state.logout(notifyBackend: false);
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
+        (r) => false,
+      );
+      return;
+    }
+    if (meRes.statusCode == 403) {
+      state.isAccountSuspended = true;
+      state.suspensionReason = meRes.errorMessage;
+    } else if (meRes.isSuccess && meRes.data != null) {
+      state.currentUser = meRes.data!;
+      state.isAccountSuspended = !meRes.data!.isActive;
+    }
     await state.fetchProfile();
     if (!mounted) return;
     setState(() => _isChecking = false);
 
-    if (state.isApproved) {
+    if (state.isSuspended) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            state.isHindi
+                ? 'आपका खाता फिलहाल निलंबित है। सहायता टीम से संपर्क करें।'
+                : 'Your account is currently suspended. Please contact support.',
+          ),
+          backgroundColor: GBColors.error,
+        ),
+      );
+      return;
+    }
+
+    if (state.isApproved && !state.isRejected) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -33,13 +65,24 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const RunnerDashboardScreen()),
       );
+    } else if (state.isRejected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            state.isHindi
+                ? 'कृपया आवेदन में बताए गए सुधार कर पुनः सबमिट करें।'
+                : 'Please review the rejection notes and resubmit your details.',
+          ),
+          backgroundColor: GBColors.error,
+        ),
+      );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             state.isHindi
-                ? 'समीक्षा अभी जारी है। कृपया कुछ समय बाद पुनः प्रयास करें।'
-                : 'Application is still under review. Please check back shortly.',
+                ? 'आवेदन अभी समीक्षाधीन है। सत्यापन में 1–2 कार्य दिवस लगते हैं।'
+                : 'Application is under review. Verification typically takes 1–2 working days.',
           ),
         ),
       );
@@ -52,22 +95,67 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
     final isHi = state.isHindi;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final profile = state.runnerProfile;
-    final isRejected = profile != null && !state.isApproved && profile['rejection_reason'] != null;
+    final isSuspended = state.isSuspended;
+    final isRejected = !isSuspended && state.isRejected;
+    final reasonText = (state.rejectionReason ?? '').trim();
+
+    final Color accentColor = isSuspended
+        ? Colors.red.shade800
+        : (isRejected ? Colors.red : Colors.amber.shade800);
+    final IconData statusIcon = isSuspended
+        ? Icons.block_rounded
+        : (isRejected ? Icons.cancel_outlined : Icons.hourglass_top_rounded);
+    final String heading = isSuspended
+        ? (isHi ? 'खाता प्रतिबंधित / निलंबित' : 'Account Restricted')
+        : (isRejected
+            ? (isHi ? 'आवेदन अस्वीकृत — सुधार आवश्यक' : 'Correction Needed')
+            : (isHi ? 'पंजीकरण सफलतापूर्वक सबमिट हुआ' : 'Registration Submitted Successfully'));
+    final String subtitle = isSuspended
+        ? (state.suspensionReason?.trim().isNotEmpty == true
+            ? state.suspensionReason!
+            : (isHi
+                ? 'प्रशासन द्वारा इस डिलीवरी पार्टनर खाते को अस्थायी रूप से निलंबित किया गया है।'
+                : 'This delivery partner account has been suspended by administration.'))
+        : (isRejected
+            ? (reasonText.isNotEmpty
+                ? (isHi ? 'अस्वीकृति कारण: $reasonText' : 'Admin Note: $reasonText')
+                : (isHi
+                    ? 'सुपर एडमिन द्वारा आवेदन में सुधार आवश्यक बताया गया है।'
+                    : 'Super Admin requested corrections in your application.'))
+            : (isHi
+                ? 'आपका डिलीवरी साथी पंजीकरण और आधार QR सत्यापन सफलतापूर्वक सबमिट हो चुका है। सुपर एडमिन समीक्षा में आमतौर पर 1–2 कार्य दिवस लगते हैं।'
+                : 'Your partner registration and Aadhaar QR identity details have been submitted for Pending Admin Review. Verification typically takes 1–2 working days.'));
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         title: Text(
-          isHi ? 'पार्टनर सत्यापन स्थिति' : 'Partner Verification Status',
+          isSuspended
+              ? (isHi ? 'खाता स्थिति' : 'Account Status')
+              : (isHi ? 'पार्टनर सत्यापन स्थिति' : 'Partner Verification Status'),
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.language_outlined),
+            tooltip: isHi ? 'भाषा बदलें' : 'Change Language',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const RunnerLanguageSelectionScreen(fromSettings: true),
+                ),
+              );
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.logout_rounded),
             tooltip: isHi ? 'लॉग आउट' : 'Sign Out',
-            onPressed: () {
-              state.logout();
-              Navigator.of(context).pushReplacement(
+            onPressed: () async {
+              await state.logout();
+              if (!context.mounted) return;
+              Navigator.of(context).pushAndRemoveUntil(
                 MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
+                (r) => false,
               );
             },
           ),
@@ -79,47 +167,36 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               Container(
-                width: 90,
-                height: 90,
+                width: 88,
+                height: 88,
                 decoration: BoxDecoration(
-                  color: (isRejected ? Colors.red : Colors.amber).withValues(alpha: 0.12),
+                  color: accentColor.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(
-                  isRejected ? Icons.cancel_outlined : Icons.hourglass_top_rounded,
-                  color: isRejected ? Colors.red : Colors.amber.shade800,
-                  size: 48,
-                ),
+                child: Icon(statusIcon, color: accentColor, size: 46),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               Text(
-                isRejected
-                    ? (isHi ? 'आवेदन अस्वीकृत' : 'Application Rejected')
-                    : (isHi ? 'आवेदन समीक्षाधीन है' : 'Application Under Review'),
+                heading,
                 style: GBTypography.displayLarge(context).copyWith(
-                  color: isRejected ? Colors.red : Colors.amber.shade900,
+                  color: accentColor,
+                  fontSize: 22,
                 ),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text(
-                isRejected
-                    ? (isHi
-                        ? 'सुपर एडमिन द्वारा आपके आवेदन में सुधार की आवश्यकता पाई गई है: ${profile['rejection_reason']}'
-                        : 'Super Admin found corrections needed: ${profile['rejection_reason']}')
-                    : (isHi
-                        ? 'आपका डिलीवरी साथी पंजीकरण विवरण सफलतापूर्वक जमा हो चुका है। सुपर एडमिन द्वारा दस्तावेज़ सत्यापन के बाद आपकी आईडी सक्रिय कर दी जाएगी।'
-                        : 'Your delivery partner registration has been submitted. Once verified by Super Admin, you will be authorized to accept delivery missions.'),
+                subtitle,
                 style: GBTypography.bodyMedium(context),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 28),
-              if (profile != null)
+              const SizedBox(height: 24),
+              if (profile != null && !isSuspended)
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: isDark ? const Color(0xFF1E293B) : Colors.white,
                     borderRadius: BorderRadius.circular(16),
@@ -129,29 +206,59 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        isHi ? 'पंजीकृत साथी विवरण:' : 'Registered Partner Details:',
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        isHi ? 'पंजीकृत साथी विवरण:' : 'Submitted Partner Summary:',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                       ),
                       const Divider(height: 20),
-                      _infoRow(isHi ? 'नाम' : 'Full Name', profile['full_name']?.toString() ?? '-'),
+                      _infoRow(
+                        isHi ? 'सत्यापित नाम' : 'Verified Name',
+                        state.verifiedIdentityName ?? profile['full_name']?.toString() ?? '-',
+                      ),
                       _infoRow(isHi ? 'वाहन प्रकार' : 'Vehicle Type', profile['vehicle_type']?.toString() ?? '-'),
-                      _infoRow(isHi ? 'वाहन नंबर' : 'Vehicle Number', profile['vehicle_number']?.toString() ?? '-'),
+                      if (state.serviceAreaVillage.isNotEmpty)
+                        _infoRow(
+                          isHi ? 'डिलीवरी क्षेत्र' : 'Delivery Area',
+                          '${state.serviceAreaVillage} (8 km)',
+                        ),
+                      _infoRow(
+                        isHi ? 'भुगतान विवरण' : 'Payout Method',
+                        state.hasPayoutConfigured
+                            ? state.payoutSummaryText
+                            : (isHi ? 'समीक्षाधीन' : 'Pending Review'),
+                      ),
                       _infoRow(
                         isHi ? 'अनुमोदन स्थिति' : 'Approval Status',
                         isRejected
-                            ? (isHi ? 'अस्वीकृत' : 'Rejected')
-                            : (isHi ? 'समीक्षाधीन' : 'Pending Review'),
-                        color: isRejected ? Colors.red : Colors.amber.shade800,
+                            ? (isHi ? 'सुधार आवश्यक' : 'Correction Needed')
+                            : (isHi ? 'एडमिन समीक्षा लंबित' : 'Pending Admin Review'),
+                        color: accentColor,
                       ),
                     ],
                   ),
                 ),
-              const SizedBox(height: 32),
-              if (isRejected)
+              const SizedBox(height: 28),
+              if (isSuspended)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.red.shade300),
+                  ),
+                  child: Text(
+                    isHi
+                        ? 'सहायता संपर्क: support@apnagaonbazaar.in'
+                        : 'Support Email: support@apnagaonbazaar.in',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                )
+              else if (isRejected)
                 GBPrimaryButton(
-                  label: isHi ? 'विवरण सुधारें' : 'Edit & Resubmit',
+                  label: isHi ? 'विवरण सुधारें व पुनः सबमिट करें' : 'Edit & Resubmit',
                   onPressed: () {
-                    Navigator.of(context).push(
+                    Navigator.of(context).pushReplacement(
                       MaterialPageRoute(builder: (_) => const RunnerOnboardingWizard()),
                     );
                   },
@@ -160,10 +267,10 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                 GBPrimaryButton(
                   label: _isChecking
                       ? (isHi ? 'जांच जारी है...' : 'Checking...')
-                      : (isHi ? 'स्थिति पुनः जांचें' : 'Check Status'),
+                      : (isHi ? 'स्थिति पुनः जांचें' : 'Check Approval Status'),
                   onPressed: _isChecking ? null : () => _checkStatus(state),
                 ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               OutlinedButton.icon(
                 icon: const Icon(Icons.logout, size: 18),
                 label: Text(isHi ? 'लॉग आउट करें' : 'Sign Out'),
@@ -171,10 +278,12 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                   minimumSize: const Size.fromHeight(48),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
-                onPressed: () {
-                  state.logout();
-                  Navigator.of(context).pushReplacement(
+                onPressed: () async {
+                  await state.logout();
+                  if (!context.mounted) return;
+                  Navigator.of(context).pushAndRemoveUntil(
                     MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
+                    (r) => false,
                   );
                 },
               ),
@@ -190,15 +299,20 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: color,
+          Expanded(flex: 2, child: Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey))),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 3,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
             ),
           ),
         ],

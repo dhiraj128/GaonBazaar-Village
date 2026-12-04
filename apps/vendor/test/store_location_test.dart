@@ -130,6 +130,54 @@ class _LocationTestVendorApiClient extends GBApiClient {
   }
 
   @override
+  Future<ApiResponse<Map<String, dynamic>>> updateStoreLocation({
+    required double latitude,
+    required double longitude,
+    required String village,
+    String? panchayat,
+    String? landmark,
+    String? block,
+    String? district,
+    String? state,
+    String? pinCode,
+  }) async {
+    final payload = <String, dynamic>{
+      'latitude': latitude,
+      'longitude': longitude,
+      'village': village,
+      if (panchayat != null && panchayat.isNotEmpty) 'panchayat': panchayat,
+      if (landmark != null && landmark.isNotEmpty) 'landmark': landmark,
+      if (block != null && block.isNotEmpty) 'block': block,
+      if (district != null && district.isNotEmpty) 'district': district,
+      if (state != null && state.isNotEmpty) 'state': state,
+      if (pinCode != null && pinCode.isNotEmpty) 'pin_code': pinCode,
+    };
+    lastSavedStorePayload = Map<String, dynamic>.from(payload);
+    return ApiResponse(
+      isSuccess: true,
+      statusCode: 200,
+      data: {
+        'id': 'str_1',
+        'owner_id': 'u_v1',
+        'shop_name': 'Raju Kirana',
+        'owner_name': 'Raju',
+        'category': 'Grocery',
+        'latitude': latitude,
+        'longitude': longitude,
+        'village': village,
+        'panchayat': panchayat,
+        'landmark': landmark,
+        'block': block ?? '',
+        'district': district ?? '',
+        'state': state ?? '',
+        'pin_code': pinCode,
+        'is_approved': true,
+        'is_online': true,
+      },
+    );
+  }
+
+  @override
   Future<ApiResponse<GBStore>> onboardStore(Map<String, dynamic> storeData) async {
     lastSavedStorePayload = Map<String, dynamic>.from(storeData);
     return ApiResponse(
@@ -222,6 +270,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('26.32455'), findsOneWidget);
+      await tester.ensureVisible(find.text('Save Location'));
       await tester.tap(find.text('Save Location'));
       await tester.pumpAndSettle();
 

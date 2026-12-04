@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../state/vendor_state.dart';
 import 'vendor_auth_screen.dart';
+import 'vendor_language_selection_screen.dart';
 import 'account_subpages.dart';
 import 'add_product_sheet.dart';
 
@@ -360,7 +361,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                             },
                       child: isLoading
                           ? const CircularProgressIndicator(color: Colors.white)
-                          : Text(isHi ? '₹1 पेनी ड्रॉप व अपडेट करें' : 'Verify ₹1 Penny Drop & Update'),
+                          : Text(isHi
+                              ? 'बैंक खाता सहेजें (सत्यापन लंबित)'
+                              : 'Save Bank Details (Pending Verification)'),
                     ),
                   ),
                 ] else if (modalStep == 3) ...[
@@ -894,7 +897,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         ),
         const SizedBox(height: 6),
         Text(
-          isHi ? 'दैनिक बिक्री, साप्ताहिक आय एवं बैंक निपटान इतिहास।' : 'Daily sales, weekly totals, and verified bank payouts.',
+          isHi ? 'दैनिक बिक्री, साप्ताहिक आय एवं भुगतान निपटान इतिहास।' : 'Daily sales, weekly totals, and payout history.',
           style: const TextStyle(fontSize: 12, color: Colors.grey),
         ),
         const SizedBox(height: 16),
@@ -1174,13 +1177,21 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.green.shade50,
+                    color: state.isStoreApproved ? Colors.green.shade50 : Colors.amber.shade50,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.green),
+                    border: Border.all(
+                      color: state.isStoreApproved ? Colors.green : Colors.amber.shade700,
+                    ),
                   ),
                   child: Text(
-                    isHi ? 'सत्यापित दुकान' : 'Verified Store',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.green.shade800),
+                    state.isStoreApproved
+                        ? (isHi ? 'स्वीकृत दुकान' : 'Approved Store')
+                        : (isHi ? 'समीक्षा लंबित' : 'Pending Review'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: state.isStoreApproved ? Colors.green.shade800 : Colors.amber.shade900,
+                    ),
                   ),
                 ),
               ],
@@ -1189,13 +1200,13 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         ),
         const SizedBox(height: 16),
 
-        // Language Toggle: Change app language (Hindi/English) (PDF Page 2)
+        // Explicit Change App Language option (Settings)
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           child: ListTile(
             leading: const Icon(Icons.language_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'भाषा बदलें' : 'Change Language', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: Text(isHi ? 'वर्तमान: हिंदी' : 'Current: English'),
+            title: Text(isHi ? 'ऐप की भाषा बदलें' : 'Change App Language', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            subtitle: Text(isHi ? 'वर्तमान: हिंदी (हिंदी / English)' : 'Current: English (Hindi / English)'),
             trailing: Switch(
               value: isHi,
               activeThumbColor: GBColors.primary,
@@ -1203,20 +1214,25 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                 state.setLocale(val ? 'hi' : 'en');
               },
             ),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const VendorLanguageSelectionScreen(fromSettings: true),
+                ),
+              );
+            },
           ),
         ),
         const SizedBox(height: 8),
 
-        // Bank Details (Update Flow with OTP & 24-48h cooldown) (PDF Page 2)
+        // Payout Details (Bank Account or Business UPI)
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           child: ListTile(
             leading: const Icon(Icons.account_balance_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'बैंक पेआउट विवरण एवं अपडेट' : 'Bank Details & Secure Update', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            title: Text(isHi ? 'बैंक / यूपीआई पेआउट विवरण' : 'Bank & Payout Details', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
             subtitle: Text(
-              (state.linkedUpiId.isNotEmpty && state.linkedUpiId != 'NOT_CONFIGURED')
-                  ? state.linkedUpiId
-                  : (isHi ? 'बैंक खाता संबद्ध (₹1 पेनी ड्रॉप सत्यापित)' : 'Linked Bank Account (Verified)'),
+              '${state.payoutSummaryText} • ${PartnerPayoutMethodSection.formatHonestStatus(state.payoutVerificationStatus, isHindi: isHi)}',
               style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
             trailing: ElevatedButton(

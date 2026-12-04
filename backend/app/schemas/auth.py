@@ -35,6 +35,7 @@ class VerifyOTPRequest(BaseModel):
     session_id: Optional[str] = Field(default=None, max_length=128)
     role: Optional[str] = Field(default="customer", max_length=16, pattern=r"^(customer|vendor|runner)$")
     name: Optional[str] = Field(default=None, max_length=120)
+    preferred_language: Optional[str] = Field(default=None, pattern=r"^(hi|en)$")
 
     @field_validator("phone", mode="before")
     @classmethod
@@ -72,6 +73,10 @@ class UserInfo(BaseModel):
     saved_upi_id: Optional[str] = None
     saved_upi_ids: List[Dict[str, Any]] = Field(default_factory=list)
     is_active: bool
+    kyc_status: str = "unverified"
+    aadhaar_verified: bool = False
+    verified_identity_name: Optional[str] = None
+    payout_account_verified: bool = False
 
 class UpdateProfileRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)

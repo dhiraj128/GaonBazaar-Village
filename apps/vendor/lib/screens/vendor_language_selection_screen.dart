@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import '../state/vendor_state.dart';
-import 'vendor_auth_screen.dart';
-import 'vendor_dashboard_screen.dart';
-import 'vendor_onboarding_wizard.dart';
-import 'vendor_pending_approval_screen.dart';
+import 'splash_screen.dart';
 
 class VendorLanguageSelectionScreen extends StatefulWidget {
-  const VendorLanguageSelectionScreen({super.key});
+  final bool fromSettings;
+  const VendorLanguageSelectionScreen({super.key, this.fromSettings = false});
 
   @override
   State<VendorLanguageSelectionScreen> createState() => _VendorLanguageSelectionScreenState();
@@ -34,19 +32,12 @@ class _VendorLanguageSelectionScreenState extends State<VendorLanguageSelectionS
     await state.setLocale(selected);
     if (!mounted) return;
 
-    final Widget nextScreen;
-    if (state.currentUser != null && state.authToken != null) {
-      if (state.myStore == null) {
-        nextScreen = const VendorOnboardingWizard();
-      } else if (!state.isStoreApproved) {
-        nextScreen = const VendorPendingApprovalScreen();
-      } else {
-        nextScreen = const VendorDashboardScreen();
-      }
-    } else {
-      nextScreen = const VendorAuthScreen();
+    if (widget.fromSettings) {
+      Navigator.of(context).pop(true);
+      return;
     }
 
+    final Widget nextScreen = resolveVendorStartScreen(state);
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => nextScreen),
     );
@@ -58,59 +49,77 @@ class _VendorLanguageSelectionScreenState extends State<VendorLanguageSelectionS
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      appBar: widget.fromSettings
+          ? AppBar(
+              title: Text(
+                selected == 'hi' ? 'ऐप भाषा बदलें' : 'Change App Language',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              ),
+            )
+          : null,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 24),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: GBColors.primary.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(12),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: (constraints.maxHeight - 40).clamp(0.0, double.infinity),
                 ),
-                child: const Icon(Icons.storefront_rounded, color: GBColors.primary, size: 36),
+                child: IntrinsicHeight(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: GBColors.primary.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(Icons.storefront_rounded, color: GBColors.primary, size: 36),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        selected == 'hi' ? 'दुकानदार भाषा चुनें' : 'Select Shop Language',
+                        style: GBTypography.displayLarge(context),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        selected == 'hi'
+                            ? 'गाँव बाज़ार विक्रेता पोर्टल में आपका स्वागत है। अपनी कार्य भाषा चुनें:'
+                            : 'Welcome to GaonBazaar Vendor Portal. Choose your working language:',
+                        style: GBTypography.bodyMedium(context),
+                      ),
+                      const SizedBox(height: 28),
+                      _buildLangCard(
+                        langCode: 'hi',
+                        title: 'हिंदी',
+                        subtitle: 'दुकानदार पोर्टल और इन्वेंट्री हिंदी में प्रबंधित करें',
+                        isSelected: selected == 'hi',
+                        isDark: isDark,
+                      ),
+                      const SizedBox(height: 16),
+                      _buildLangCard(
+                        langCode: 'en',
+                        title: 'English',
+                        subtitle: 'Manage your store catalog and orders in English',
+                        isSelected: selected == 'en',
+                        isDark: isDark,
+                      ),
+                      const Spacer(),
+                      const SizedBox(height: 24),
+                      GBPrimaryButton(
+                        label: selected == 'hi' ? 'आगे बढ़ें' : 'Continue',
+                        onPressed: () => _handleContinue(state),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ),
+                ),
               ),
-              const SizedBox(height: 20),
-              Text(
-                selected == 'hi' ? 'दुकानदार भाषा चुनें' : 'Select Shop Language',
-                style: GBTypography.displayLarge(context),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                selected == 'hi'
-                    ? 'गाँव बाज़ार विक्रेता पोर्टल में आपका स्वागत है। अपनी कार्य भाषा चुनें:'
-                    : 'Welcome to GaonBazaar Vendor Portal. Choose your working language:',
-                style: GBTypography.bodyMedium(context),
-              ),
-              const SizedBox(height: 32),
-              // Option 1: Hindi
-              _buildLangCard(
-                langCode: 'hi',
-                title: 'हिंदी',
-                subtitle: 'दुकानदार पोर्टल और इन्वेंट्री हिंदी में प्रबंधित करें',
-                isSelected: selected == 'hi',
-                isDark: isDark,
-              ),
-              const SizedBox(height: 16),
-              // Option 2: English
-              _buildLangCard(
-                langCode: 'en',
-                title: 'English',
-                subtitle: 'Manage your store catalog and orders in English',
-                isSelected: selected == 'en',
-                isDark: isDark,
-              ),
-              const Spacer(),
-              GBPrimaryButton(
-                label: selected == 'hi' ? 'आगे बढ़ें' : 'Continue',
-                onPressed: () => _handleContinue(state),
-              ),
-              const SizedBox(height: 16),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

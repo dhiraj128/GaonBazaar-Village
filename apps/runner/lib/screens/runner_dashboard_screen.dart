@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../state/runner_state.dart';
 import '../widgets/runner_route_map.dart';
 import 'runner_auth_screen.dart';
+import 'runner_language_selection_screen.dart';
 import 'runner_account_subpages.dart';
 
 class RunnerDashboardScreen extends StatefulWidget {
@@ -52,7 +53,10 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (serviceEnabled) {
-        final permission = await Geolocator.checkPermission();
+        var permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied && state.isOnline) {
+          permission = await Geolocator.requestPermission();
+        }
         if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
           final pos = await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(
@@ -415,7 +419,9 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                             },
                       child: isLoading
                           ? const CircularProgressIndicator(color: Colors.white)
-                          : Text(isHi ? '₹1 पेनी ड्रॉप व अपडेट करें' : 'Verify ₹1 Penny Drop & Update'),
+                          : Text(isHi
+                              ? 'बैंक खाता सहेजें (सत्यापन लंबित)'
+                              : 'Save Bank Details (Pending Verification)'),
                     ),
                   ),
                 ] else if (modalStep == 3) ...[
@@ -1823,13 +1829,13 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
         ),
         const SizedBox(height: 16),
 
-        // Language Toggle: Switch app language anytime (PDF Page 4)
+        // Explicit Change App Language option (Settings)
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           child: ListTile(
             leading: const Icon(Icons.language_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'भाषा बदलें' : 'Change Language', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: Text(isHi ? 'वर्तमान: हिंदी' : 'Current: English'),
+            title: Text(isHi ? 'ऐप की भाषा बदलें' : 'Change App Language', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            subtitle: Text(isHi ? 'वर्तमान: हिंदी (हिंदी / English)' : 'Current: English (Hindi / English)'),
             trailing: Switch(
               value: isHi,
               activeThumbColor: GBColors.primary,
@@ -1837,20 +1843,49 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                 state.setLocale(val ? 'hi' : 'en');
               },
             ),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const RunnerLanguageSelectionScreen(fromSettings: true),
+                ),
+              );
+            },
           ),
         ),
         const SizedBox(height: 8),
 
-        // Bank Details (Update Flow with OTP & 24hr security cooldown) (PDF Page 4)
+        // Delivery Area (8 km Zone)
+        Card(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          child: ListTile(
+            leading: const Icon(Icons.radar_outlined, color: GBColors.primary),
+            title: Text(isHi ? 'डिलीवरी क्षेत्र (8 किमी)' : 'Delivery Area (8 km Zone)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            subtitle: Text(
+              state.serviceAreaVillage.isNotEmpty
+                  ? (isHi
+                      ? '${state.serviceAreaVillage} के 8 किमी दायरे में'
+                      : 'Deliver within 8 km of ${state.serviceAreaVillage}')
+                  : (isHi ? 'अपना पसंदीदा क्षेत्र चुनें' : 'Choose preferred delivery area'),
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RunnerDeliveryAreaScreen()),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        // Payout Details (Bank Account or UPI)
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           child: ListTile(
             leading: const Icon(Icons.account_balance_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'बैंक पेआउट विवरण एवं अपडेट' : 'Bank Details & Secure Update', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            title: Text(isHi ? 'बैंक / यूपीआई पेआउट विवरण' : 'Bank & Payout Details', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
             subtitle: Text(
-              (state.linkedUpiId.isNotEmpty && state.linkedUpiId != 'NOT_CONFIGURED')
-                  ? state.linkedUpiId
-                  : (isHi ? 'बैंक खाता संबद्ध (₹1 पेनी ड्रॉप सत्यापित)' : 'Linked Bank Account (Verified)'),
+              '${state.payoutSummaryText} • ${PartnerPayoutMethodSection.formatHonestStatus(state.payoutVerificationStatus, isHindi: isHi)}',
               style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
             trailing: ElevatedButton(

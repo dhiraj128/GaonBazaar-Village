@@ -145,8 +145,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     let cleanAcc = '';
     let cleanIfsc = '';
-    let bankName = 'Commercial Bank';
-    let branchName = 'Authorized Branch';
+    let bankName: string | null = null;
+    let branchName: string | null = null;
     let cleanUpi = '';
 
     if (method === 'bank') {
@@ -219,7 +219,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const maskedAcc = cleanAcc ? `****${cleanAcc.slice(-4)}` : null;
     const nowIso = new Date().toISOString();
-    const payoutAccountId = `payout_${targetUserId}_${Date.now()}`;
+    const payoutAccountId = `pa_${targetUserId}`;
 
     const payoutRecord = {
       id: payoutAccountId,

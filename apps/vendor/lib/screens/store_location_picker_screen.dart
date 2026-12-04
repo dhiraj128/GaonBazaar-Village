@@ -10,17 +10,23 @@ class VendorPickedStoreLocation {
   final double latitude;
   final double longitude;
   final String village;
+  final String panchayat;
   final String landmark;
   final String block;
   final String district;
+  final String stateName;
+  final String pinCode;
 
   const VendorPickedStoreLocation({
     required this.latitude,
     required this.longitude,
     required this.village,
+    this.panchayat = '',
     required this.landmark,
     required this.block,
     required this.district,
+    this.stateName = '',
+    this.pinCode = '',
   });
 }
 
@@ -30,18 +36,24 @@ class VendorStoreLocationPickerScreen extends StatefulWidget {
   final double? initialLat;
   final double? initialLng;
   final String initialVillage;
+  final String initialPanchayat;
   final String initialLandmark;
   final String initialBlock;
   final String initialDistrict;
+  final String initialState;
+  final String initialPinCode;
 
   const VendorStoreLocationPickerScreen({
     super.key,
     this.initialLat,
     this.initialLng,
     this.initialVillage = '',
+    this.initialPanchayat = '',
     this.initialLandmark = '',
     this.initialBlock = '',
     this.initialDistrict = '',
+    this.initialState = '',
+    this.initialPinCode = '',
   });
 
   @override
@@ -54,9 +66,12 @@ class _VendorStoreLocationPickerScreenState
   final MapController _mapController = MapController();
   final TextEditingController _searchCtrl = TextEditingController();
   final TextEditingController _villageCtrl = TextEditingController();
+  final TextEditingController _panchayatCtrl = TextEditingController();
   final TextEditingController _landmarkCtrl = TextEditingController();
   final TextEditingController _blockCtrl = TextEditingController();
   final TextEditingController _districtCtrl = TextEditingController();
+  final TextEditingController _stateCtrl = TextEditingController();
+  final TextEditingController _pinCtrl = TextEditingController();
   final Set<String> _userEditedFields = <String>{};
 
   Timer? _searchDebounce;
@@ -82,9 +97,12 @@ class _VendorStoreLocationPickerScreenState
     _lat = hasInit ? widget.initialLat! : 26.2230;
     _lng = hasInit ? widget.initialLng! : 85.3520;
     _villageCtrl.text = widget.initialVillage;
+    _panchayatCtrl.text = widget.initialPanchayat;
     _landmarkCtrl.text = widget.initialLandmark;
     _blockCtrl.text = widget.initialBlock;
     _districtCtrl.text = widget.initialDistrict;
+    _stateCtrl.text = widget.initialState;
+    _pinCtrl.text = widget.initialPinCode;
 
     if (widget.initialVillage.trim().isNotEmpty) {
       _userEditedFields.add('village');
@@ -104,9 +122,12 @@ class _VendorStoreLocationPickerScreenState
     _mapController.dispose();
     _searchCtrl.dispose();
     _villageCtrl.dispose();
+    _panchayatCtrl.dispose();
     _landmarkCtrl.dispose();
     _blockCtrl.dispose();
     _districtCtrl.dispose();
+    _stateCtrl.dispose();
+    _pinCtrl.dispose();
     super.dispose();
   }
 
@@ -123,13 +144,19 @@ class _VendorStoreLocationPickerScreenState
     final block = (data['block'] ?? '').toString().trim();
     final district = (data['district'] ?? '').toString().trim();
     final village = _cleanRuralField(data['village']?.toString(), blockName: block);
+    final panchayat = _cleanRuralField((data['panchayat'] ?? data['gram_panchayat'])?.toString(), blockName: block);
     final landmark = (data['landmark'] ?? '').toString().trim();
+    final stateName = (data['state'] ?? '').toString().trim();
+    final pinCode = (data['pin_code'] ?? data['pincode'] ?? '').toString().trim();
 
     if (forceOverwrite) {
       _userEditedFields.clear();
     }
     if (village.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('village'))) {
       _villageCtrl.text = village;
+    }
+    if (panchayat.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('panchayat'))) {
+      _panchayatCtrl.text = panchayat;
     }
     if (block.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('block'))) {
       _blockCtrl.text = block;
@@ -139,6 +166,12 @@ class _VendorStoreLocationPickerScreenState
     }
     if (landmark.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('landmark'))) {
       _landmarkCtrl.text = landmark;
+    }
+    if (stateName.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('state'))) {
+      _stateCtrl.text = stateName;
+    }
+    if (pinCode.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('pin'))) {
+      _pinCtrl.text = pinCode;
     }
   }
 
@@ -331,9 +364,12 @@ class _VendorStoreLocationPickerScreenState
         latitude: _lat,
         longitude: _lng,
         village: village,
+        panchayat: _panchayatCtrl.text.trim(),
         landmark: _landmarkCtrl.text.trim(),
         block: _blockCtrl.text.trim(),
         district: _districtCtrl.text.trim(),
+        stateName: _stateCtrl.text.trim(),
+        pinCode: _pinCtrl.text.trim(),
       ),
     );
   }
@@ -626,9 +662,9 @@ class _VendorStoreLocationPickerScreenState
             ),
           ),
 
-          // Manual Address Details & Confirm CTA
+          // Manual Address Details & Confirm CTA (scroll-safe fields + always-visible Confirm button)
           Container(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
             decoration: BoxDecoration(
               color: isDark ? GBColors.surfaceDark : Colors.white,
               boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, -2))],
@@ -638,64 +674,120 @@ class _VendorStoreLocationPickerScreenState
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('vendor_picker_village_field'),
-                          controller: _villageCtrl,
-                          onChanged: (_) => _userEditedFields.add('village'),
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'गाँव / बाज़ार *' : 'Village / Market *',
-                            isDense: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height * 0.25,
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextField(
+                            key: const Key('vendor_picker_village_field'),
+                            controller: _villageCtrl,
+                            onChanged: (_) => _userEditedFields.add('village'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'गाँव / बाज़ार *' : 'Village / Market *',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          key: const Key('vendor_picker_block_field'),
-                          controller: _blockCtrl,
-                          onChanged: (_) => _userEditedFields.add('block'),
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'प्रखंड / ब्लॉक' : 'Block',
-                            isDense: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('vendor_picker_panchayat_field'),
+                                  controller: _panchayatCtrl,
+                                  onChanged: (_) => _userEditedFields.add('panchayat'),
+                                  decoration: InputDecoration(
+                                    labelText: isHi ? 'ग्राम पंचायत' : 'Gram Panchayat',
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('vendor_picker_landmark_field'),
+                                  controller: _landmarkCtrl,
+                                  onChanged: (_) => _userEditedFields.add('landmark'),
+                                  decoration: InputDecoration(
+                                    labelText: isHi ? 'प्रमुख पहचान' : 'Landmark',
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('vendor_picker_district_field'),
-                          controller: _districtCtrl,
-                          onChanged: (_) => _userEditedFields.add('district'),
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'जिला' : 'District',
-                            isDense: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('vendor_picker_block_field'),
+                                  controller: _blockCtrl,
+                                  onChanged: (_) => _userEditedFields.add('block'),
+                                  decoration: InputDecoration(
+                                    labelText: isHi ? 'प्रखंड / ब्लॉक' : 'Block',
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('vendor_picker_district_field'),
+                                  controller: _districtCtrl,
+                                  onChanged: (_) => _userEditedFields.add('district'),
+                                  decoration: InputDecoration(
+                                    labelText: isHi ? 'जिला' : 'District',
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          key: const Key('vendor_picker_landmark_field'),
-                          controller: _landmarkCtrl,
-                          onChanged: (_) => _userEditedFields.add('landmark'),
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'प्रमुख पहचान' : 'Landmark',
-                            isDense: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('vendor_picker_state_field'),
+                                  controller: _stateCtrl,
+                                  onChanged: (_) => _userEditedFields.add('state'),
+                                  decoration: InputDecoration(
+                                    labelText: isHi ? 'राज्य' : 'State',
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('vendor_picker_pin_field'),
+                                  controller: _pinCtrl,
+                                  keyboardType: TextInputType.number,
+                                  maxLength: 6,
+                                  onChanged: (_) => _userEditedFields.add('pin'),
+                                  decoration: InputDecoration(
+                                    labelText: isHi ? 'पिन कोड' : 'PIN Code',
+                                    counterText: '',
+                                    isDense: true,
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                   const SizedBox(height: 10),
                   SizedBox(

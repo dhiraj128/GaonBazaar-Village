@@ -20,6 +20,9 @@ class VendorAppState extends ChangeNotifier {
 
   bool isStoreOnline = false;
   bool isStoreApproved = false;
+  bool isAccountSuspended = false;
+  String? suspensionReason;
+  String? lastOnboardingError;
   bool hasSavedLocale = false;
   bool isInitialized = false;
   bool isLoadingOrders = false;
@@ -36,20 +39,56 @@ class VendorAppState extends ChangeNotifier {
 
   bool get isHindi => currentLocale == 'hi';
 
+  bool get isSuspended =>
+      isAccountSuspended ||
+      (myStore?.isSuspended ?? false) ||
+      (currentUser != null && !currentUser!.isActive);
+
+  bool get isRejected => myStore != null && myStore!.isRejected;
+
+  String? get rejectionReason => myStore?.rejectionReason;
+
+  bool get isAadhaarVerified => currentUser?.aadhaarVerified ?? false;
+
+  String? get verifiedIdentityName => currentUser?.verifiedIdentityName;
+
+  bool get hasSubmittedOnboarding =>
+      myStore != null &&
+      (myStore!.onboardingSubmitted ||
+          (myStore!.shopName.trim().isNotEmpty &&
+              myStore!.village.trim().isNotEmpty &&
+              myStore!.latitude != 0.0));
+
   String get linkedUpiId {
     final upi = myStore?.upiId;
-    if (upi == null || upi.trim().isEmpty || upi.trim() == 'vendor@upi' || upi.trim() == 'NOT_CONFIGURED') {
+    if (upi == null ||
+        upi.trim().isEmpty ||
+        upi.trim() == 'vendor@upi' ||
+        upi.trim() == 'NOT_CONFIGURED' ||
+        upi.startsWith('A/C:')) {
       return '';
     }
     return upi.trim();
   }
 
+  String get payoutSummaryText {
+    final summary = myStore?.payoutAccountSummary;
+    if (summary != null && summary.trim().isNotEmpty) return summary.trim();
+    if (linkedUpiId.isNotEmpty) return linkedUpiId;
+    return isHindi ? 'कोई पेआउट विवरण दर्ज नहीं' : 'No payout method configured';
+  }
+
+  String get payoutVerificationStatus => myStore?.payoutVerificationStatus ?? 'NOT_CONFIGURED';
+
+  bool get hasPayoutConfigured => myStore?.hasPayoutConfigured ?? linkedUpiId.isNotEmpty;
+
   int get profileCompletionPercentage {
-    if (myStore == null) return 20;
-    int score = 40; // Basic registration completed
-    if (myStore!.village.isNotEmpty && myStore!.latitude != 0.0) score += 20; // Location confirmed
-    if (myStore!.isApproved) score += 20; // Admin verification
-    if (linkedUpiId.isNotEmpty) score += 20; // Payout configured
+    if (myStore == null) return isAadhaarVerified ? 35 : 20;
+    int score = 30;
+    if (myStore!.village.isNotEmpty && myStore!.latitude != 0.0) score += 20;
+    if (isAadhaarVerified) score += 20;
+    if (hasPayoutConfigured) score += 15;
+    if (myStore!.isApproved) score += 15;
     return score.clamp(0, 100);
   }
 
@@ -76,19 +115,32 @@ class VendorAppState extends ChangeNotifier {
   Future<void> _validateAndHydrateSession() async {
     if (authToken == null || currentUser == null) return;
     final meRes = await apiClient.getCurrentUser();
-    if (meRes.statusCode == 401 || meRes.statusCode == 403 || meRes.statusCode == 404) {
-      await logout();
+    if (meRes.statusCode == 401 || meRes.statusCode == 404) {
+      await logout(notifyBackend: false);
+      return;
+    }
+    if (meRes.statusCode == 403) {
+      isAccountSuspended = true;
+      suspensionReason = meRes.errorMessage;
+      isStoreOnline = false;
+      notifyListeners();
       return;
     }
     if (meRes.isSuccess && meRes.data != null) {
       currentUser = meRes.data!;
+      if (!currentUser!.isActive) {
+        isAccountSuspended = true;
+        isStoreOnline = false;
+      } else {
+        isAccountSuspended = false;
+      }
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('gb_vendor_user', jsonEncode(currentUser!.toJson()));
       } catch (_) {}
     }
     await fetchStoreProfile();
-    if (authToken != null && currentUser != null) {
+    if (authToken != null && currentUser != null && !isSuspended) {
       fetchOrders();
       fetchFinances();
       fetchNotifications();
@@ -164,6 +216,16 @@ class VendorAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_vendor_locale', lang);
     } catch (_) {}
+    if (authToken != null && currentUser != null) {
+      try {
+        final res = await apiClient.updateProfile(preferredLanguage: lang);
+        if (res.isSuccess && res.data != null) {
+          currentUser = res.data!;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_vendor_user', jsonEncode(currentUser!.toJson()));
+        }
+      } catch (_) {}
+    }
   }
 
   void setTheme(ThemeMode mode) async {
@@ -181,6 +243,8 @@ class VendorAppState extends ChangeNotifier {
     myStore = null;
     isStoreOnline = false;
     isStoreApproved = false;
+    isAccountSuspended = !user.isActive;
+    suspensionReason = null;
     apiClient.setAuthToken(token);
     notifyListeners();
 
@@ -192,7 +256,7 @@ class VendorAppState extends ChangeNotifier {
     } catch (_) {}
 
     await fetchStoreProfile();
-    if (authToken != null) {
+    if (authToken != null && !isSuspended) {
       fetchOrders();
       fetchFinances();
       fetchNotifications();
@@ -201,19 +265,28 @@ class VendorAppState extends ChangeNotifier {
 
   void updateStore(GBStore updated) {
     myStore = updated;
-    isStoreOnline = updated.isOnline;
+    isStoreOnline = updated.isOnline && !updated.isSuspended;
     isStoreApproved = updated.isApproved;
+    if (updated.isSuspended) {
+      isAccountSuspended = true;
+    }
     _persistStoreCache(updated);
     notifyListeners();
   }
 
-  Future<void> logout() async {
+  Future<void> logout({bool notifyBackend = true}) async {
+    if (notifyBackend && authToken != null) {
+      // Trigger backend JWT revocation while the current Authorization header is set.
+      apiClient.logoutSession().catchError((_) => ApiResponse<bool>(isSuccess: false, statusCode: 500));
+    }
     currentUser = null;
     authToken = null;
     apiClient.clearAuthToken();
     myStore = null;
     isStoreApproved = false;
     isStoreOnline = false;
+    isAccountSuspended = false;
+    suspensionReason = null;
     storeOrders.clear();
     myProducts.clear();
     finances = null;
@@ -224,7 +297,7 @@ class VendorAppState extends ChangeNotifier {
 
   Future<Map<String, dynamic>> deleteAccount() async {
     if (authToken == null) {
-      logout();
+      await logout(notifyBackend: false);
       return {'success': true};
     }
     final res = await apiClient.deleteAccount();
@@ -234,7 +307,7 @@ class VendorAppState extends ChangeNotifier {
         await prefs.remove('gb_vendor_token');
         await prefs.remove('gb_vendor_user');
       } catch (_) {}
-      logout();
+      await logout(notifyBackend: false);
       return {'success': true};
     } else {
       return {
@@ -248,13 +321,23 @@ class VendorAppState extends ChangeNotifier {
     final res = await apiClient.getMyStore();
     if (res.isSuccess && res.data != null) {
       myStore = res.data!;
-      isStoreOnline = myStore!.isOnline;
+      isStoreOnline = myStore!.isOnline && !myStore!.isSuspended;
       isStoreApproved = myStore!.isApproved;
+      if (myStore!.isSuspended) {
+        isAccountSuspended = true;
+      }
       await _persistStoreCache(myStore);
       notifyListeners();
-      fetchProducts();
-    } else if (res.statusCode == 401 || res.statusCode == 403) {
-      await logout();
+      if (!isSuspended) {
+        fetchProducts();
+      }
+    } else if (res.statusCode == 401) {
+      await logout(notifyBackend: false);
+    } else if (res.statusCode == 403) {
+      isAccountSuspended = true;
+      suspensionReason = res.errorMessage;
+      isStoreOnline = false;
+      notifyListeners();
     } else if (res.statusCode == 404) {
       myStore = null;
       isStoreOnline = false;
@@ -267,16 +350,129 @@ class VendorAppState extends ChangeNotifier {
   }
 
   Future<bool> onboardStore(Map<String, dynamic> storeData) async {
+    lastOnboardingError = null;
     final res = await apiClient.onboardStore(storeData);
     if (res.isSuccess && res.data != null) {
       myStore = res.data!;
-      isStoreOnline = myStore!.isOnline;
+      isStoreOnline = myStore!.isOnline && !myStore!.isSuspended;
       isStoreApproved = myStore!.isApproved;
       await _persistStoreCache(myStore);
       notifyListeners();
       return true;
     }
+    lastOnboardingError = res.errorMessage;
     return false;
+  }
+
+  Future<Map<String, dynamic>> verifyAadhaarQr({
+    String? qrData,
+    Uint8List? fileBytes,
+    String? fileName,
+    String? pdfPassword,
+    bool consentAccepted = true,
+  }) async {
+    final res = await apiClient.verifyAadhaarQr(
+      qrData: qrData,
+      fileBase64: fileBytes != null ? base64Encode(fileBytes) : null,
+      fileName: fileName,
+      pdfPassword: pdfPassword,
+      role: 'vendor',
+      consentAccepted: consentAccepted,
+    );
+    if (res.isSuccess && res.data != null) {
+      final data = res.data!;
+      final extracted = data['extracted_details'] as Map<String, dynamic>? ?? {};
+      final verifiedName = (data['verified_identity_name'] ?? data['name'] ?? extracted['name'] ?? '')
+          .toString()
+          .trim();
+      if (currentUser != null) {
+        currentUser = currentUser!.copyWith(
+          name: verifiedName.isNotEmpty ? verifiedName : currentUser!.name,
+          kycStatus: 'aadhaar_qr_verified',
+          aadhaarVerified: true,
+          verifiedIdentityName: verifiedName.isNotEmpty ? verifiedName : currentUser!.verifiedIdentityName,
+        );
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_vendor_user', jsonEncode(currentUser!.toJson()));
+        } catch (_) {}
+      }
+      notifyListeners();
+      return {'success': true, 'data': data};
+    }
+    return {
+      'success': false,
+      'error': res.errorMessage ??
+          (isHindi ? 'आधार QR सत्यापन विफल रहा' : 'Aadhaar Secure QR verification failed'),
+      'statusCode': res.statusCode,
+    };
+  }
+
+  Future<Map<String, dynamic>> updateStoreLocation({
+    required double latitude,
+    required double longitude,
+    required String village,
+    String? panchayat,
+    String? landmark,
+    String? block,
+    String? district,
+    String? stateName,
+    String? pinCode,
+  }) async {
+    final res = await apiClient.updateStoreLocation(
+      latitude: latitude,
+      longitude: longitude,
+      village: village,
+      panchayat: panchayat,
+      landmark: landmark,
+      block: block,
+      district: district,
+      state: stateName,
+      pinCode: pinCode,
+    );
+    if (res.isSuccess && res.data != null) {
+      myStore = GBStore.fromJson(res.data!);
+      isStoreOnline = myStore!.isOnline && !myStore!.isSuspended;
+      isStoreApproved = myStore!.isApproved;
+      await _persistStoreCache(myStore);
+      notifyListeners();
+      return {'success': true, 'store': myStore};
+    }
+    return {
+      'success': false,
+      'error': res.errorMessage ??
+          (isHindi ? 'स्थान अपडेट करने में विफल' : 'Failed to update store location'),
+    };
+  }
+
+  Future<Map<String, dynamic>> setupPayout({
+    required String payoutMethod,
+    required String accountHolderName,
+    String? shopName,
+    String? accountNumber,
+    String? confirmAccountNumber,
+    String? ifscCode,
+    String? upiId,
+  }) async {
+    final res = await apiClient.setupPartnerPayout(
+      role: 'vendor',
+      payoutMethod: payoutMethod,
+      accountHolderName: accountHolderName,
+      shopName: shopName ?? myStore?.shopName,
+      accountNumber: accountNumber,
+      confirmAccountNumber: confirmAccountNumber,
+      ifscCode: ifscCode,
+      upiId: upiId,
+    );
+    if (res.isSuccess && res.data != null) {
+      await fetchStoreProfile();
+      return {'success': true, 'data': res.data};
+    }
+    return {
+      'success': false,
+      'error': res.errorMessage ??
+          (isHindi ? 'पेआउट विवरण सहेजने में विफल' : 'Failed to save payout details'),
+    };
   }
 
   Future<bool> updateStoreProfile(Map<String, dynamic> storeData) async {

@@ -4,6 +4,7 @@ import '../state/vendor_state.dart';
 import 'vendor_dashboard_screen.dart';
 import 'vendor_auth_screen.dart';
 import 'vendor_onboarding_wizard.dart';
+import 'vendor_language_selection_screen.dart';
 
 class VendorPendingApprovalScreen extends StatefulWidget {
   const VendorPendingApprovalScreen({super.key});
@@ -17,11 +18,42 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
 
   Future<void> _checkStatus(VendorAppState state) async {
     setState(() => _isChecking = true);
+    final meRes = await state.apiClient.getCurrentUser();
+    if (meRes.statusCode == 401) {
+      await state.logout(notifyBackend: false);
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
+        (r) => false,
+      );
+      return;
+    }
+    if (meRes.statusCode == 403) {
+      state.isAccountSuspended = true;
+      state.suspensionReason = meRes.errorMessage;
+    } else if (meRes.isSuccess && meRes.data != null) {
+      state.currentUser = meRes.data!;
+      state.isAccountSuspended = !meRes.data!.isActive;
+    }
     await state.fetchStoreProfile();
     if (!mounted) return;
     setState(() => _isChecking = false);
 
-    if (state.isStoreApproved) {
+    if (state.isSuspended) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            state.isHindi
+                ? 'आपका खाता फिलहाल निलंबित है। सहायता टीम से संपर्क करें।'
+                : 'Your account is currently suspended. Please contact support.',
+          ),
+          backgroundColor: GBColors.error,
+        ),
+      );
+      return;
+    }
+
+    if (state.isStoreApproved && !state.isRejected) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -33,13 +65,24 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const VendorDashboardScreen()),
       );
+    } else if (state.isRejected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            state.isHindi
+                ? 'कृपया आवेदन में बताए गए सुधार कर पुनः सबमिट करें।'
+                : 'Please review the rejection notes and resubmit your details.',
+          ),
+          backgroundColor: GBColors.error,
+        ),
+      );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             state.isHindi
-                ? 'समीक्षा अभी जारी है। कृपया कुछ समय बाद पुनः प्रयास करें।'
-                : 'Application is still under review. Please check back shortly.',
+                ? 'आवेदन अभी समीक्षाधीन है। सत्यापन में 1–2 कार्य दिवस लगते हैं।'
+                : 'Application is under review. Verification typically takes 1–2 working days.',
           ),
         ),
       );
@@ -52,22 +95,69 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
     final isHi = state.isHindi;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final store = state.myStore;
-    final isRejected = store != null && !store.isApproved && store.landmark == 'REJECTED';
+    final isSuspended = state.isSuspended;
+    final isRejected = !isSuspended && state.isRejected;
+    final reasonText = (state.rejectionReason ?? '').trim();
+
+    final Color accentColor = isSuspended
+        ? Colors.red.shade800
+        : (isRejected ? Colors.red : Colors.amber.shade800);
+    final IconData statusIcon = isSuspended
+        ? Icons.block_rounded
+        : (isRejected ? Icons.cancel_outlined : Icons.hourglass_top_rounded);
+    final String heading = isSuspended
+        ? (isHi ? 'खाता प्रतिबंधित / निलंबित' : 'Account Restricted')
+        : (isRejected
+            ? (isHi ? 'आवेदन अस्वीकृत — सुधार आवश्यक' : 'Correction Needed')
+            : (isHi ? 'पंजीकरण सफलतापूर्वक सबमिट हुआ' : 'Registration Submitted Successfully'));
+    final String subtitle = isSuspended
+        ? (state.suspensionReason?.trim().isNotEmpty == true
+            ? state.suspensionReason!
+            : (isHi
+                ? 'प्रशासन द्वारा इस विक्रेता खाते को अस्थायी रूप से निलंबित किया गया है। अधिक जानकारी के लिए सहायता से संपर्क करें।'
+                : 'This vendor account has been suspended by administration. You cannot receive orders until reinstated.'))
+        : (isRejected
+            ? (reasonText.isNotEmpty
+                ? (isHi
+                    ? 'अस्वीकृति कारण: $reasonText'
+                    : 'Admin Note: $reasonText')
+                : (isHi
+                    ? 'सुपर एडमिन द्वारा आपके आवेदन में सुधार की आवश्यकता पाई गई है। कृपया विवरण ठीक कर पुनः जमा करें।'
+                    : 'Super Admin requested corrections in your application. Please edit and resubmit.'))
+            : (isHi
+                ? 'आपकी दुकान का विवरण और आधार QR सत्यापन सफलतापूर्वक सबमिट हो चुका है। सुपर एडमिन समीक्षा में आमतौर पर 1–2 कार्य दिवस लगते हैं।'
+                : 'Your store registration and KYC details have been submitted for Pending Admin Review. Verification typically takes 1–2 working days.'));
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         title: Text(
-          isHi ? 'दुकान सत्यापन स्थिति' : 'Store Verification Status',
+          isSuspended
+              ? (isHi ? 'खाता स्थिति' : 'Account Status')
+              : (isHi ? 'दुकान सत्यापन स्थिति' : 'Store Verification Status'),
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.language_outlined),
+            tooltip: isHi ? 'भाषा बदलें' : 'Change Language',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const VendorLanguageSelectionScreen(fromSettings: true),
+                ),
+              );
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.logout_rounded),
             tooltip: isHi ? 'लॉग आउट' : 'Sign Out',
-            onPressed: () {
-              state.logout();
-              Navigator.of(context).pushReplacement(
+            onPressed: () async {
+              await state.logout();
+              if (!context.mounted) return;
+              Navigator.of(context).pushAndRemoveUntil(
                 MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
+                (r) => false,
               );
             },
           ),
@@ -79,47 +169,36 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               Container(
-                width: 90,
-                height: 90,
+                width: 88,
+                height: 88,
                 decoration: BoxDecoration(
-                  color: (isRejected ? Colors.red : Colors.amber).withValues(alpha: 0.12),
+                  color: accentColor.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(
-                  isRejected ? Icons.cancel_outlined : Icons.hourglass_top_rounded,
-                  color: isRejected ? Colors.red : Colors.amber.shade800,
-                  size: 48,
-                ),
+                child: Icon(statusIcon, color: accentColor, size: 46),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               Text(
-                isRejected
-                    ? (isHi ? 'आवेदन अस्वीकृत' : 'Application Rejected')
-                    : (isHi ? 'आवेदन समीक्षाधीन है' : 'Application Under Review'),
+                heading,
                 style: GBTypography.displayLarge(context).copyWith(
-                  color: isRejected ? Colors.red : Colors.amber.shade900,
+                  color: accentColor,
+                  fontSize: 22,
                 ),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text(
-                isRejected
-                    ? (isHi
-                        ? 'सुपर एडमिन द्वारा आपके आवेदन में सुधार की आवश्यकता पाई गई है। कृपया जानकारी ठीक कर पुनः जमा करें।'
-                        : 'Super Admin found corrections needed in your application. Please review and resubmit.')
-                    : (isHi
-                        ? 'आपकी दुकान का विवरण सफलतापूर्वक जमा हो चुका है। सुपर एडमिन द्वारा सत्यापन के बाद आपकी दुकान 0% कमीशन पर सक्रिय कर दी जाएगी।'
-                        : 'Your store registration has been submitted. Once verified by Super Admin, your shop will go live with 0% commission.'),
+                subtitle,
                 style: GBTypography.bodyMedium(context),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 28),
-              if (store != null)
+              const SizedBox(height: 24),
+              if (store != null && !isSuspended)
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: isDark ? const Color(0xFF1E293B) : Colors.white,
                     borderRadius: BorderRadius.circular(16),
@@ -129,30 +208,56 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        isHi ? 'पंजीकृत विवरण:' : 'Registered Store Details:',
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        isHi ? 'पंजीकृत विवरण:' : 'Submitted Store Summary:',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                       ),
                       const Divider(height: 20),
                       _infoRow(isHi ? 'दुकान का नाम' : 'Shop Name', store.shopName),
-                      _infoRow(isHi ? 'संचालक' : 'Owner', store.ownerName),
+                      _infoRow(
+                        isHi ? 'सत्यापित नाम' : 'Verified Owner',
+                        state.verifiedIdentityName ?? store.ownerName,
+                      ),
                       _infoRow(isHi ? 'श्रेणी' : 'Category', store.category),
                       _infoRow(isHi ? 'गाँव / क्षेत्र' : 'Village / Area', store.village),
                       _infoRow(
+                        isHi ? 'भुगतान विवरण' : 'Payout Method',
+                        state.hasPayoutConfigured
+                            ? state.payoutSummaryText
+                            : (isHi ? 'समीक्षाधीन' : 'Pending Review'),
+                      ),
+                      _infoRow(
                         isHi ? 'अनुमोदन स्थिति' : 'Approval Status',
                         isRejected
-                            ? (isHi ? 'अस्वीकृत' : 'Rejected')
-                            : (isHi ? 'समीक्षाधीन' : 'Pending Review'),
-                        color: isRejected ? Colors.red : Colors.amber.shade800,
+                            ? (isHi ? 'सुधार आवश्यक' : 'Correction Needed')
+                            : (isHi ? 'एडमिन समीक्षा लंबित' : 'Pending Admin Review'),
+                        color: accentColor,
                       ),
                     ],
                   ),
                 ),
-              const SizedBox(height: 32),
-              if (isRejected)
+              const SizedBox(height: 28),
+              if (isSuspended)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.red.shade300),
+                  ),
+                  child: Text(
+                    isHi
+                        ? 'सहायता ईमेल: support@apnagaonbazaar.in'
+                        : 'Support Email: support@apnagaonbazaar.in',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                )
+              else if (isRejected)
                 GBPrimaryButton(
-                  label: isHi ? 'विवरण सुधारें' : 'Edit & Resubmit',
+                  label: isHi ? 'विवरण सुधारें व पुनः सबमिट करें' : 'Edit & Resubmit',
                   onPressed: () {
-                    Navigator.of(context).push(
+                    Navigator.of(context).pushReplacement(
                       MaterialPageRoute(builder: (_) => const VendorOnboardingWizard()),
                     );
                   },
@@ -161,10 +266,10 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
                 GBPrimaryButton(
                   label: _isChecking
                       ? (isHi ? 'जांच जारी है...' : 'Checking...')
-                      : (isHi ? 'स्थिति पुनः जांचें' : 'Check Status'),
+                      : (isHi ? 'स्थिति पुनः जांचें' : 'Check Approval Status'),
                   onPressed: _isChecking ? null : () => _checkStatus(state),
                 ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               OutlinedButton.icon(
                 icon: const Icon(Icons.logout, size: 18),
                 label: Text(isHi ? 'लॉग आउट करें' : 'Sign Out'),
@@ -172,10 +277,12 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
                   minimumSize: const Size.fromHeight(48),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
-                onPressed: () {
-                  state.logout();
-                  Navigator.of(context).pushReplacement(
+                onPressed: () async {
+                  await state.logout();
+                  if (!context.mounted) return;
+                  Navigator.of(context).pushAndRemoveUntil(
                     MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
+                    (r) => false,
                   );
                 },
               ),
@@ -191,15 +298,23 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: color,
+          Expanded(
+            flex: 2,
+            child: Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 3,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
             ),
           ),
         ],

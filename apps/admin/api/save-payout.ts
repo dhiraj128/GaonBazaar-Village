@@ -111,8 +111,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     } = body;
 
     const caller = extractAndVerifyCaller(req);
-    const targetUserId = caller ? caller.sub : (user_id || 'usr_party');
-    const targetRole = role === 'runner' ? 'runner' : 'vendor';
+    if (!caller) {
+      return sendJson(res, 401, { success: false, error: 'Authentication is required to save payout details.' });
+    }
+    if (caller.role !== 'vendor' && caller.role !== 'runner' && caller.role !== 'admin' && caller.role !== 'super_admin') {
+      return sendJson(res, 403, { success: false, error: 'Unauthorized role for payout configuration.' });
+    }
+    const isAdmin = caller.role === 'admin' || caller.role === 'super_admin';
+    const targetUserId = isAdmin && user_id ? String(user_id) : String(caller.sub);
+    if (!isAdmin && user_id && String(user_id) !== targetUserId) {
+      return sendJson(res, 403, { success: false, error: 'Payout account ownership mismatch.' });
+    }
+    const targetRole = isAdmin ? (role === 'runner' ? 'runner' : 'vendor') : caller.role;
 
     const cleanHolderName = String(account_holder_name || '').trim();
     if (!cleanHolderName || cleanHolderName.length < 2) {
@@ -128,8 +138,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     let cleanAcc = '';
     let cleanIfsc = '';
-    let bankName = 'Commercial Bank';
-    let branchName = 'Authorized Branch';
+    let bankName: string | null = null;
+    let branchName: string | null = null;
     let cleanUpi = '';
 
     if (method === 'bank') {
@@ -202,7 +212,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const maskedAcc = cleanAcc ? `****${cleanAcc.slice(-4)}` : null;
     const nowIso = new Date().toISOString();
-    const payoutAccountId = `payout_${targetUserId}_${Date.now()}`;
+    const payoutAccountId = `pa_${targetUserId}`;
 
     const payoutRecord = {
       id: payoutAccountId,

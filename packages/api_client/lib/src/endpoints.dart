@@ -23,9 +23,14 @@ class Endpoints {
   // Auth
   static const String sendOtp = '/auth/otp/send';
   static const String verifyOtp = '/auth/otp/verify';
+  static const String logout = '/auth/logout';
   static const String currentUser = '/auth/me';
   static const String updateProfile = '/auth/me';
   static const String uploadAvatar = '/auth/avatar';
+
+  // KYC
+  static const String aadhaarVerifyQr = '/kyc/aadhaar/verify-qr';
+  static String kycStatus(String userId) => '/kyc/status/$userId';
 
   // Stores & Products
   static const String nearbyStores = '/stores/nearby';
@@ -62,6 +67,7 @@ class Endpoints {
   // Vendor actions
   static const String myStore = '/stores/me';
   static const String storeStatus = '/stores/status';
+  static const String storeLocation = '/stores/location';
   static const String storeOnboard = '/stores/onboard';
   static const String vendorOrders = '/vendor/orders';
   static const String vendorFinances = '/vendor/finances';
@@ -72,10 +78,13 @@ class Endpoints {
   // Runner actions
   static const String runnerMe = '/runner/me';
   static const String runnerStatus = '/runner/status';
+  static const String runnerServiceArea = '/runner/service-area';
+  static const String runnerServiceAreaCheck = '/runner/service-area/check';
   static const String runnerOnboard = '/runner/onboard';
   static const String runnerJobs = '/runner/jobs';
   static const String runnerFinances = '/runner/finances';
   static String runnerJobAction(String id) => '/runner/jobs/$id/action';
+  static const String payoutSetup = '/payments/payout-setup';
 
   // AI Assistant & Monthly Ration
   static const String aiQuery = '/ai/query';

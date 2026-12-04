@@ -890,7 +890,10 @@ async def get_kyc_side_by_side_detail(
                 "vehicle_number": runner.vehicle_number or "NOT_CONFIGURED",
                 "driving_license_no": runner.driving_licence_no or "NOT_CONFIGURED",
                 "phone": runner.user.phone if runner.user else "",
-                "village": "Rural Pilot Hub",
+                "village": runner.service_area_village or "Not Selected",
+                "service_area_village": runner.service_area_village,
+                "service_area_panchayat": runner.service_area_panchayat,
+                "service_radius_km": getattr(runner, "service_radius_km", None) or 8.0,
                 "bank_account_number": bank_ac,
                 "bank_account_number_masked": mask_bank_account_number(bank_ac),
                 "bank_ifsc": ifsc,
@@ -956,7 +959,11 @@ async def approve_kyc_application(
         st = res.scalars().first()
         if not st:
             raise HTTPException(status_code=404, detail="Store not found")
+        owner_chk = (await db.execute(select(User).where(User.id == st.owner_id))).scalars().first()
+        if owner_chk is not None and not owner_chk.is_active:
+            raise HTTPException(status_code=400, detail="Cannot approve a suspended vendor account")
         st.is_approved = True
+        st.onboarding_submitted = True
         st.is_online = True
         st.rejection_reason = None
         await db.commit()
@@ -986,7 +993,11 @@ async def approve_kyc_application(
         rn = res.scalars().first()
         if not rn:
             raise HTTPException(status_code=404, detail="Runner not found")
+        r_user_chk = (await db.execute(select(User).where(User.id == rn.user_id))).scalars().first()
+        if r_user_chk is not None and not r_user_chk.is_active:
+            raise HTTPException(status_code=400, detail="Cannot approve a suspended runner account")
         rn.is_approved = True
+        rn.onboarding_submitted = True
         rn.is_online = True
         rn.rejection_reason = None
         await db.commit()
@@ -1128,6 +1139,13 @@ async def toggle_user_suspension(
         reinstate_user_sessions(user.id)
     else:
         revoke_user_sessions(user.id)
+        # Immediately offline suspended partner stores/runners so customers & dispatch exclude them
+        st_obj = (await db.execute(select(Store).where(Store.owner_id == user.id))).scalars().first()
+        if st_obj:
+            st_obj.is_online = False
+        rn_obj = (await db.execute(select(Runner).where(Runner.user_id == user.id))).scalars().first()
+        if rn_obj:
+            rn_obj.is_online = False
     action_name = "USER_ACTIVATED" if req.is_active else "USER_SUSPENDED"
 
     audit = AuditLog(
@@ -1548,10 +1566,14 @@ async def god_mode_reassign_runner(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    res_runner = await db.execute(select(Runner).where(Runner.id == req.runner_id))
+    res_runner = await db.execute(select(Runner).options(selectinload(Runner.user)).where(Runner.id == req.runner_id))
     runner = res_runner.scalars().first()
     if not runner:
         raise HTTPException(status_code=404, detail="Runner partner not found")
+    if not runner.is_approved:
+        raise HTTPException(status_code=400, detail="Runner must be approved before order assignment")
+    if runner.user is not None and not runner.user.is_active:
+        raise HTTPException(status_code=400, detail="Suspended runner cannot be assigned orders")
 
     prev_runner_id = order.runner_id
     order.runner_id = runner.id

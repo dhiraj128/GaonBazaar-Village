@@ -69,14 +69,26 @@ class StoreResponse(BaseModel):
     latitude: float
     longitude: float
     village: str
+    panchayat: Optional[str] = None
     landmark: Optional[str]
     block: str
     district: str
+    state: Optional[str] = "Bihar"
+    pin_code: Optional[str] = None
     is_online: bool
     is_approved: bool
+    onboarding_submitted: bool = True
+    rejection_reason: Optional[str] = None
+    is_suspended: bool = False
     is_featured: bool
     rating: float
     banner_url: Optional[str]
+    upi_id: Optional[str] = None
+    payout_method: Optional[str] = None
+    payout_verification_status: Optional[str] = None
+    payout_account_summary: Optional[str] = None
+    fssai_license: Optional[str] = None
+    gst_number: Optional[str] = None
     distance_km: Optional[float] = None
     is_serviceable: Optional[bool] = True
 
@@ -144,24 +156,31 @@ class VendorImageUploadJsonRequest(BaseModel):
 
 class StoreRegistrationRequest(BaseModel):
     shop_name: str
-    owner_name: str
+    owner_name: Optional[str] = None
     category: str
     latitude: float
     longitude: float
     village: str
+    panchayat: Optional[str] = None
     landmark: Optional[str] = None
     block: Optional[str] = "Rural Hub"
     district: Optional[str] = "District"
+    state: Optional[str] = "Bihar"
+    pin_code: Optional[str] = None
     banner_url: Optional[str] = None
+    payout_method: Optional[str] = None
     upi_id: Optional[str] = None
+    confirm_upi_id: Optional[str] = None
     account_holder_name: Optional[str] = None
     account_number: Optional[str] = None
+    confirm_account_number: Optional[str] = None
     ifsc_code: Optional[str] = None
     aadhaar_front_url: Optional[str] = None
     aadhaar_back_url: Optional[str] = None
     selfie_url: Optional[str] = None
     fssai_license: Optional[str] = None
     gst_certificate: Optional[str] = None
+    gst_number: Optional[str] = None
 
 class StoreStatusUpdate(BaseModel):
     is_online: bool
