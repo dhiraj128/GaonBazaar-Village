@@ -593,6 +593,8 @@ async def get_all_pending_kyc(
 
     results = []
     for v in pending_vendors:
+        if v.owner is not None and not v.owner.is_active:
+            continue
         results.append({
             "id": v.id,
             "type": "VENDOR",
@@ -604,6 +606,8 @@ async def get_all_pending_kyc(
             "created_at": v.created_at.isoformat() if v.created_at else None,
         })
     for r in pending_runners:
+        if r.user is not None and not r.user.is_active:
+            continue
         results.append({
             "id": r.id,
             "type": "RUNNER",

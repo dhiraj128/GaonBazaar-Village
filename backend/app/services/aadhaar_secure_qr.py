@@ -12,6 +12,7 @@ Cryptographic Architecture:
 - Trust Anchor: Official UIDAI Public Key Certificate Store
 """
 
+import gc
 import io
 import os
 import re
@@ -33,7 +34,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.exceptions import InvalidSignature
 try:
-    from PIL import Image
+    from PIL import Image, ImageOps
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
@@ -910,6 +911,35 @@ def _pick_best_qr_candidate(candidates: List[str]) -> Optional[str]:
     return best
 
 
+MAX_QR_WORK_DIM = 2200
+MAX_QR_ROI_UPSCALED_DIM = 1600
+
+
+def _ensure_bounded_grayscale(img) -> Any:
+    """Convert any BGR/BGRA/Gray numpy image into a memory-bounded uint8 2D grayscale array."""
+    if img is None or getattr(img, "size", 0) == 0:
+        return img
+    h, w = img.shape[:2]
+    max_dim = max(h, w)
+    if max_dim > MAX_QR_WORK_DIM:
+        scale = MAX_QR_WORK_DIM / float(max_dim)
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    if len(img.shape) == 3:
+        ch = img.shape[2]
+        if ch == 4:
+            # Composite bounded RGBA onto white background without float32 full-res copies
+            alpha = img[:, :, 3:4]
+            rgb = img[:, :, :3]
+            white_bg = np.full_like(rgb, 255)
+            blended = ((rgb.astype(np.uint16) * alpha.astype(np.uint16) + white_bg.astype(np.uint16) * (255 - alpha.astype(np.uint16))) // 255).astype(np.uint8)
+            gray = cv2.cvtColor(blended, cv2.COLOR_BGR2GRAY)
+            del alpha, rgb, white_bg, blended
+            return gray
+        if ch == 3:
+            return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return img
+
+
 def _decode_qr_variants(img) -> Optional[str]:
     detector = cv2.QRCodeDetector()
     found: List[str] = []
@@ -936,72 +966,86 @@ def _decode_qr_variants(img) -> Optional[str]:
                 return s
         return None
 
-        # Try full image + padded quiet-zone + upscaling/downscaling + sharpening for dense Aadhaar Secure QRs
-    bordered = cv2.copyMakeBorder(img, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=[255, 255, 255])
-    candidates = [img, bordered]
-    h, w = img.shape[:2]
+    gray_base = _ensure_bounded_grayscale(img)
+    if gray_base is None or gray_base.size == 0:
+        return None
+
+    h, w = gray_base.shape[:2]
     max_dim = max(h, w)
-    if max_dim > 1800:
-        scale = 1400.0 / float(max_dim)
-        candidates.append(cv2.resize(bordered, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA))
-    if max_dim < 1600:
-        candidates.append(cv2.resize(bordered, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_NEAREST))
-        candidates.append(cv2.resize(bordered, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC))
-        candidates.append(cv2.resize(bordered, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_LINEAR))
-        candidates.append(cv2.resize(bordered, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_NEAREST))
 
-    for cand in candidates:
-        res = _collect(cand)
-        if res:
-            return res
-        gray = cv2.cvtColor(cand, cv2.COLOR_BGR2GRAY) if len(cand.shape) == 3 else cand
-        res = _collect(gray)
-        if res:
-            return res
-        _, binary_mid = cv2.threshold(gray, 127, 255, cv2.THRESH_BINARY)
-        res = _collect(binary_mid)
-        if res:
-            return res
-        _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-        res = _collect(otsu)
-        if res:
-            return res
-        adaptive = cv2.adaptiveThreshold(
-            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, 5
-        )
-        res = _collect(adaptive)
-        if res:
-            return res
-        # Inverted grayscale safeguard
-        res = _collect(cv2.bitwise_not(otsu))
-        if res:
-            return res
+    # Pass 1: fast unbuffered scan on bounded image and padded quiet-zone copy
+    res = _collect(gray_base)
+    if res:
+        return res
 
-    # Also scan dense quadrants (e-Aadhaar layouts often embed the QR on left/bottom half)
-    if h >= 300 and w >= 300:
-        rois = [
-            img[h // 2:, :],
-            img[:, :w // 2],
-            img[h // 2:, :w // 2],
-            img[:h // 2, :],
-        ]
-        for roi in rois:
-            upscaled = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-            upscaled_pad = cv2.copyMakeBorder(upscaled, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=[255, 255, 255])
-            res = _collect(upscaled_pad)
-            if res:
-                return res
-            gray_roi = cv2.cvtColor(upscaled_pad, cv2.COLOR_BGR2GRAY)
-            _, otsu_roi = cv2.threshold(gray_roi, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-            res = _collect(otsu_roi)
-            if res:
-                return res
-
-    # Optional ZBar fallback if installed in runtime
+    bordered = cv2.copyMakeBorder(gray_base, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=255)
     try:
-        from pyzbar.pyzbar import decode as zbar_decode
-        for cand in (img, bordered):
-            for decoded in zbar_decode(cand):
+        res = _collect(bordered)
+        if res:
+            return res
+
+        # Pass 2: test scaled variants one-at-a-time (bounded ceiling to prevent 512Mi OOM on Render)
+        scale_specs: List[Tuple[float, int]] = []
+        if max_dim > 1600:
+            scale_specs.append((1400.0 / float(max_dim), cv2.INTER_AREA))
+        if max_dim < 1200:
+            for fx, interp in ((2.0, cv2.INTER_NEAREST), (2.0, cv2.INTER_CUBIC), (3.0, cv2.INTER_LINEAR), (3.0, cv2.INTER_NEAREST)):
+                if max_dim * fx <= MAX_QR_WORK_DIM:
+                    scale_specs.append((fx, interp))
+
+        def _scan_threshold_variants(mat_gray) -> Optional[str]:
+            r = _collect(mat_gray)
+            if r:
+                return r
+            _, binary_mid = cv2.threshold(mat_gray, 127, 255, cv2.THRESH_BINARY)
+            try:
+                r = _collect(binary_mid)
+                if r:
+                    return r
+            finally:
+                del binary_mid
+            _, otsu = cv2.threshold(mat_gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+            try:
+                r = _collect(otsu)
+                if r:
+                    return r
+                inv = cv2.bitwise_not(otsu)
+                try:
+                    r = _collect(inv)
+                    if r:
+                        return r
+                finally:
+                    del inv
+            finally:
+                del otsu
+            adaptive = cv2.adaptiveThreshold(
+                mat_gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, 5
+            )
+            try:
+                r = _collect(adaptive)
+                if r:
+                    return r
+            finally:
+                del adaptive
+            return None
+
+        res = _scan_threshold_variants(bordered)
+        if res:
+            return res
+
+        for fx, interp in scale_specs:
+            scaled = cv2.resize(bordered, None, fx=fx, fy=fx, interpolation=interp)
+            try:
+                res = _scan_threshold_variants(scaled)
+                if res:
+                    return res
+            finally:
+                del scaled
+
+        # Optional ZBar fallback on bordered grayscale
+        try:
+            from pyzbar.pyzbar import decode as zbar_decode
+            for decoded in zbar_decode(bordered):
                 raw_data = getattr(decoded, "data", b"") or b""
                 if raw_data:
                     if raw_data.startswith((b"\x1f\x8b", b"\x78\x9c", b"\x78\xda", b"\x78\x01")):
@@ -1013,54 +1057,124 @@ def _decode_qr_variants(img) -> Optional[str]:
                             s = "B64:" + base64.b64encode(raw_data).decode("ascii")
                     if s:
                         found.append(s)
-    except Exception:
-        pass
+                        if _score_qr_candidate(s) >= 90:
+                            return s
+        except Exception:
+            pass
+    finally:
+        del bordered
+
+    # Pass 3: scan dense quadrants with bounded upscale (never exceeding MAX_QR_ROI_UPSCALED_DIM)
+    if h >= 300 and w >= 300:
+        rois = [
+            gray_base[h // 2:, :],
+            gray_base[:, :w // 2],
+            gray_base[h // 2:, :w // 2],
+            gray_base[:h // 2, :],
+        ]
+        for roi in rois:
+            rh, rw = roi.shape[:2]
+            roi_max = max(rh, rw)
+            roi_scale = min(2.0, MAX_QR_ROI_UPSCALED_DIM / float(max(roi_max, 1)))
+            if roi_scale > 1.05:
+                upscaled = cv2.resize(roi, None, fx=roi_scale, fy=roi_scale, interpolation=cv2.INTER_CUBIC)
+            else:
+                upscaled = roi
+            upscaled_pad = cv2.copyMakeBorder(upscaled, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=255)
+            if upscaled is not roi:
+                del upscaled
+            try:
+                res = _collect(upscaled_pad)
+                if res:
+                    return res
+                _, otsu_roi = cv2.threshold(upscaled_pad, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+                try:
+                    res = _collect(otsu_roi)
+                    if res:
+                        return res
+                finally:
+                    del otsu_roi
+            finally:
+                del upscaled_pad
 
     return _pick_best_qr_candidate(found)
 
 
+def _pil_bytes_to_bounded_gray(image_bytes: bytes) -> Optional[Any]:
+    """Decode image via PIL with EXIF uprighting, JPEG DCT shrink, and white alpha composite."""
+    if not HAS_PIL:
+        return None
+    pil_img = None
+    bg = None
+    try:
+        pil_img = Image.open(io.BytesIO(image_bytes))
+        if getattr(pil_img, "format", "") == "JPEG" and max(pil_img.size) > 3000:
+            pil_img.draft("RGB", (MAX_QR_WORK_DIM, MAX_QR_WORK_DIM))
+        pil_img = ImageOps.exif_transpose(pil_img)
+        if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
+            rgba = pil_img.convert("RGBA")
+            if max(rgba.size) > MAX_QR_WORK_DIM:
+                rgba.thumbnail((MAX_QR_WORK_DIM, MAX_QR_WORK_DIM), Image.Resampling.LANCZOS)
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, (0, 0), rgba)
+            rgba.close()
+            del rgba
+            gray_pil = bg.convert("L")
+        else:
+            if max(pil_img.size) > MAX_QR_WORK_DIM:
+                pil_img.thumbnail((MAX_QR_WORK_DIM, MAX_QR_WORK_DIM), Image.Resampling.LANCZOS)
+            gray_pil = pil_img.convert("L")
+        gray_arr = np.array(gray_pil, dtype=np.uint8)
+        gray_pil.close()
+        del gray_pil
+        return gray_arr
+    except Exception:
+        return None
+    finally:
+        if bg is not None:
+            try:
+                bg.close()
+            except Exception:
+                pass
+        if pil_img is not None:
+            try:
+                pil_img.close()
+            except Exception:
+                pass
+
+
 def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
     """
-    Detects and decodes the highest-priority QR code string from raw image bytes.
+    Detects and decodes the highest-priority QR code string from raw image bytes
+    using a strict memory-bounded grayscale pipeline safe for 512 MiB containers.
     """
     if not HAS_OPENCV:
         logger.warning("OpenCV is not available for server-side QR decoding.")
         return None
 
-    candidates: List[str] = []
     try:
+        # Prefer EXIF-corrected, DCT-shrunk PIL grayscale first (~<8 MB peak even on 48MP photos)
+        gray = _pil_bytes_to_bounded_gray(image_bytes)
+        if gray is not None:
+            try:
+                return _decode_qr_variants(gray)
+            finally:
+                del gray
+                gc.collect()
+
+        # Fallback to OpenCV imdecode only if PIL could not parse the bytes
         nparr = np.frombuffer(image_bytes, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_UNCHANGED)
-        if img is not None and len(img.shape) == 3 and img.shape[2] == 4:
-            # Composite transparent RGBA PNGs onto white background so quiet zone never turns black
-            alpha = img[:, :, 3:4].astype(np.float32) / 255.0
-            rgb = img[:, :, :3].astype(np.float32)
-            white = np.full_like(rgb, 255.0)
-            img = (rgb * alpha + white * (1.0 - alpha)).astype(np.uint8)
-        elif img is not None and len(img.shape) == 2:
-            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
         if img is not None:
-            cv_res = _decode_qr_variants(img)
-            if cv_res:
-                if _score_qr_candidate(cv_res) >= 90:
-                    return cv_res
-                candidates.append(cv_res)
-
-        if HAS_PIL and (img is None or _score_qr_candidate(_pick_best_qr_candidate(candidates)) < 90):
             try:
-                pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
-                bg = Image.new("RGBA", pil_img.size, (255, 255, 255, 255))
-                bg.paste(pil_img, (0, 0), pil_img)
-                pil_bgr = np.array(bg.convert("RGB"))[:, :, ::-1].copy()
-                pil_res = _decode_qr_variants(pil_bgr)
-                if pil_res:
-                    candidates.append(pil_res)
-            except Exception:
-                pass
+                return _decode_qr_variants(img)
+            finally:
+                del img
+                gc.collect()
     except Exception as exc:
         logger.warning("OpenCV QR extraction stage=image_decode error=%s", type(exc).__name__)
 
-    return _pick_best_qr_candidate(candidates)
+    return None
 
 
 def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = None) -> Optional[str]:

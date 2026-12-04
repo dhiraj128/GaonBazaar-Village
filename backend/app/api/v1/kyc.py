@@ -496,7 +496,19 @@ async def verify_aadhaar_qr(
             raw_b64 = payload.file_base64
             if "," in raw_b64:
                 raw_b64 = raw_b64.split(",", 1)[1]
+            # Reject oversized (>15 MB decoded) uploads before image/PDF rasterization
+            if len(raw_b64) > 21 * 1024 * 1024:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded Aadhaar image/PDF is too large (max 15 MB). Please upload a clearer cropped QR photo or e-Aadhaar PDF.",
+                )
             file_bytes = base64.b64decode(raw_b64)
+            del raw_b64
+            if len(file_bytes) > 15 * 1024 * 1024:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded Aadhaar image/PDF is too large (max 15 MB). Please upload a clearer cropped QR photo or e-Aadhaar PDF.",
+                )
 
             fname = (payload.file_name or "").lower()
             is_pdf = fname.endswith(".pdf") or file_bytes.startswith(b"%PDF")
@@ -510,6 +522,9 @@ async def verify_aadhaar_qr(
                     "pdf" if is_pdf else "image",
                     len(file_bytes),
                 )
+            del file_bytes
+        except HTTPException:
+            raise
         except EncryptedPdfError:
             logger.info("Aadhaar QR stage=extract source=file_upload file_type=pdf reason=pdf_password_required")
             raise HTTPException(

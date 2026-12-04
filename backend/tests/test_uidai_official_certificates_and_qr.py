@@ -286,3 +286,50 @@ def test_jpeg_compressed_low_scale_qr_decodes_cleanly():
     decoded = extract_qr_from_image_bytes(buf.getvalue())
     assert decoded == qr_payload
 
+
+def test_oversized_16mp_phone_photo_decodes_within_strict_memory_budget():
+    """
+    Regression guard for Render 512 MiB containers:
+    High-resolution (16MP) smartphone camera JPEGs and blank images must decode/reject
+    well under 120 MiB peak heap allocation without multi-buffer RGB/float32 blowup.
+    """
+    import tracemalloc
+
+    qr_payload, _ = create_synthetic_signed_qr(name="High Res Guard", last_four_mobile="6543")
+    encoder = cv2.QRCodeEncoder_create()
+    mat = encoder.encode(qr_payload)
+    mh, mw = mat.shape[:2]
+    qr_scaled = cv2.resize(mat, (mw * 8, mh * 8), interpolation=cv2.INTER_NEAREST)
+
+    canvas = Image.new("RGB", (4608, 3456), (248, 248, 248))
+    canvas.paste(Image.fromarray(qr_scaled).convert("RGB"), (1800, 1200))
+    buf = io.BytesIO()
+    canvas.save(buf, format="JPEG", quality=82)
+    canvas.close()
+
+    tracemalloc.start()
+    try:
+        decoded = extract_qr_from_image_bytes(buf.getvalue())
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert decoded == qr_payload
+    assert peak_bytes < 120 * 1024 * 1024, f"Peak memory too high: {peak_bytes / (1024 * 1024):.1f} MiB"
+
+    # Also verify a blank 16MP JPEG (where every fallback pass executes) stays within budget
+    blank_canvas = Image.new("RGB", (4608, 3456), (255, 255, 255))
+    blank_buf = io.BytesIO()
+    blank_canvas.save(blank_buf, format="JPEG", quality=75)
+    blank_canvas.close()
+
+    tracemalloc.start()
+    try:
+        no_qr = extract_qr_from_image_bytes(blank_buf.getvalue())
+        _, blank_peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert no_qr is None
+    assert blank_peak < 120 * 1024 * 1024, f"Blank 16MP fallback peak memory too high: {blank_peak / (1024 * 1024):.1f} MiB"
+
