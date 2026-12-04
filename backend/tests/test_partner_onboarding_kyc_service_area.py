@@ -30,7 +30,7 @@ def _render_qr_png_bytes(payload_text: str) -> bytes:
     """Renders a signed UIDAI Secure QR numeric payload into a sharp quiet-zoned PNG image."""
     encoder = cv2.QRCodeEncoder_create()
     mat = encoder.encode(payload_text)
-    scale = 4
+    scale = 8
     h, w = mat.shape[:2]
     resized = cv2.resize(mat, (w * scale, h * scale), interpolation=cv2.INTER_NEAREST)
     padded = cv2.copyMakeBorder(resized, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=255)

@@ -269,3 +269,20 @@ async def test_production_guard_blocks_unauthenticated_and_synthetic_qr_and_no_p
         assert refreshed.kyc_photo_url is None
         assert "qr_data" not in (refreshed.aadhaar_data or {})
         assert "file_base64" not in (refreshed.aadhaar_data or {})
+
+
+def test_jpeg_compressed_low_scale_qr_decodes_cleanly():
+    """Regression guard: Pillow PDF export embeds JPEG-ringed QR images that must decode cross-platform."""
+    qr_payload, _ = create_synthetic_signed_qr(name="Jpeg Ringe Guard", last_four_mobile="9876")
+    encoder = cv2.QRCodeEncoder_create()
+    mat = encoder.encode(qr_payload)
+    h, w = mat.shape[:2]
+    scale = 4
+    resized = cv2.resize(mat, (w * scale, h * scale), interpolation=cv2.INTER_NEAREST)
+    padded = cv2.copyMakeBorder(resized, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=255)
+    img = Image.fromarray(padded).convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=70)
+    decoded = extract_qr_from_image_bytes(buf.getvalue())
+    assert decoded == qr_payload
+

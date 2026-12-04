@@ -680,6 +680,8 @@ def _decode_qr_variants(img) -> Optional[str]:
     if max(h, w) < 1600:
         candidates.append(cv2.resize(bordered, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_NEAREST))
         candidates.append(cv2.resize(bordered, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC))
+        candidates.append(cv2.resize(bordered, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_LINEAR))
+        candidates.append(cv2.resize(bordered, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_NEAREST))
 
     for cand in candidates:
         res = _try(cand)
@@ -689,8 +691,18 @@ def _decode_qr_variants(img) -> Optional[str]:
         res = _try(gray)
         if res:
             return res
+        _, binary_mid = cv2.threshold(gray, 127, 255, cv2.THRESH_BINARY)
+        res = _try(binary_mid)
+        if res:
+            return res
         _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
         res = _try(otsu)
+        if res:
+            return res
+        adaptive = cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, 5
+        )
+        res = _try(adaptive)
         if res:
             return res
         # Inverted grayscale safeguard
