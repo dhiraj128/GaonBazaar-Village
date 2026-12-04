@@ -1,3 +1,4 @@
+import os
 import re
 import json
 import base64
@@ -23,6 +24,7 @@ from app.core.security import (
 )
 from app.services.aadhaar_secure_qr import (
     AadhaarSecureQrParser,
+    UidaiCertificateStore,
     extract_qr_from_image_bytes,
     extract_qr_from_pdf_bytes,
     EncryptedPdfError,
@@ -32,6 +34,7 @@ from app.services.aadhaar_secure_qr import (
     UnsupportedLegacyAadhaarFormatError,
     NoCertificateConfiguredError
 )
+from app.services.sms import is_isolated_test_harness
 
 logger = logging.getLogger("gaonbazaar.kyc")
 
@@ -459,8 +462,13 @@ async def verify_aadhaar_qr(
             caller_id = sub_id
             caller_role = token_payload.get("role")
 
-    is_production = getattr(settings, "ENVIRONMENT", "").lower() == "production"
-    if is_production and not caller_id:
+    is_deployed_runtime = bool(
+        os.getenv("RENDER")
+        or os.getenv("RENDER_SERVICE_ID")
+        or (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() in ("production", "staging")
+    )
+    allow_test = bool(is_isolated_test_harness() and not is_deployed_runtime)
+    if not allow_test and not caller_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication token required to complete KYC verification."
@@ -498,7 +506,7 @@ async def verify_aadhaar_qr(
                 detail="PDF_PASSWORD_REQUIRED: This e-Aadhaar PDF is password protected. Please enter your 8-character password."
             )
         except Exception as exc:
-            logger.warning("Document decode error: %s", exc)
+            logger.warning("Document decode error: %s", type(exc).__name__)
 
     if not qr_string:
         raise HTTPException(
@@ -507,7 +515,6 @@ async def verify_aadhaar_qr(
         )
 
     parser = AadhaarSecureQrParser()
-    allow_test = getattr(settings, "ENVIRONMENT", "").lower() != "production"
 
     try:
         result = parser.parse_and_verify(qr_string, allow_test_identity=allow_test)
@@ -538,18 +545,8 @@ async def verify_aadhaar_qr(
 
     last_4 = result.get("last_4_digits") or "XXXX"
     masked_aadhaar = f"XXXX-XXXX-{last_4}"
-    photo_data_url = result.get("photo_base64")
+    # Privacy safeguard: never expose Aadhaar portraits via public storage URLs or retain raw QR/PDF bytes.
     kyc_photo_url = None
-
-    if photo_data_url and "," in photo_data_url:
-        try:
-            p_bytes = base64.b64decode(photo_data_url.split(",", 1)[1])
-            kyc_photo_url = await upload_photo_to_supabase(user_id, p_bytes)
-        except Exception as exc:
-            logger.debug("Photo upload notice: %s", exc)
-
-    if not kyc_photo_url:
-        kyc_photo_url = f"{settings.SUPABASE_URL}/storage/v1/object/public/kyc-documents/{user_id}_aadhaar_photo.png"
 
     verification_metadata = {
         "name": result.get("name"),
@@ -563,6 +560,9 @@ async def verify_aadhaar_qr(
         "digital_signature_verified": True,
         "algorithm": result.get("algorithm", "SHA256withRSA-2048"),
         "matching_certificate": result.get("matching_certificate", "UIDAI_CERT"),
+        "certificate_subject": result.get("certificate_subject"),
+        "certificate_fingerprint_sha256": result.get("certificate_fingerprint_sha256"),
+        "certificate_valid_to": result.get("certificate_valid_to"),
         "verified_at": result.get("verified_at", datetime.now(timezone.utc).isoformat()),
         "consent_timestamp": datetime.now(timezone.utc).isoformat(),
         "approval_status": "PENDING_ADMIN_APPROVAL"
@@ -574,8 +574,7 @@ async def verify_aadhaar_qr(
         "kyc_status": "aadhaar_qr_verified",
         "aadhaar_number": masked_aadhaar,
         "aadhaar_data": verification_metadata,
-        "kyc_photo_url": kyc_photo_url,
-        "avatar_url": kyc_photo_url
+        "kyc_photo_url": None,
     }
     if verified_name and verified_name != "Resident":
         supabase_updates["name"] = verified_name
@@ -589,8 +588,7 @@ async def verify_aadhaar_qr(
             local_user.kyc_status = "aadhaar_qr_verified"
             local_user.aadhaar_number = masked_aadhaar
             local_user.aadhaar_data = verification_metadata
-            local_user.kyc_photo_url = kyc_photo_url
-            local_user.avatar_url = kyc_photo_url
+            local_user.kyc_photo_url = None
             if verified_name and verified_name != "Resident":
                 local_user.name = verified_name
             await db.commit()
@@ -616,6 +614,47 @@ async def verify_aadhaar_qr(
         algorithm=result.get("algorithm", "SHA256withRSA-2048"),
         message="Aadhaar Secure QR authenticity verified. Final holder identity review and account approval remain with Super Admin."
     )
+
+
+@router.get("/aadhaar/certificates-status")
+async def get_uidai_certificates_status():
+    """
+    Returns non-sensitive UIDAI public certificate store readiness diagnostics
+    (subjects, validity windows, SHA-256 fingerprints, and expired/rejected counts).
+    """
+    store = UidaiCertificateStore.get_default()
+    diag = store.get_diagnostics()
+    is_deployed_runtime = bool(
+        os.getenv("RENDER")
+        or os.getenv("RENDER_SERVICE_ID")
+        or (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() in ("production", "staging")
+    )
+    return {
+        "active_count": diag["active_count"],
+        "rejected_count": diag["rejected_count"],
+        "test_identity_enabled": bool(is_isolated_test_harness() and not is_deployed_runtime),
+        "active_certificates": [
+            {
+                "source": c.get("source"),
+                "subject_cn": c.get("subject_cn"),
+                "issuer_cn": c.get("issuer_cn"),
+                "not_valid_before": c.get("not_valid_before"),
+                "not_valid_after": c.get("not_valid_after"),
+                "sha256_fingerprint": c.get("sha256_fingerprint"),
+                "status": c.get("status"),
+            }
+            for c in diag["active_certificates"]
+        ],
+        "rejected_certificates": [
+            {
+                "source": c.get("source"),
+                "subject_cn": c.get("subject_cn"),
+                "not_valid_after": c.get("not_valid_after"),
+                "reason": c.get("reason"),
+            }
+            for c in diag["rejected_certificates"]
+        ],
+    }
 
 
 @router.get("/status/{user_id}")

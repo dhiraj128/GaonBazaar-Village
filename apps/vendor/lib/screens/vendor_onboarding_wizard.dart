@@ -83,6 +83,8 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
   PickedKycFile? _pendingEncryptedPdfFile;
   bool _needsPdfPassword = false;
   final _pdfPasswordCtrl = TextEditingController();
+  bool _manualKycReviewRequested = false;
+  final _manualLegalNameCtrl = TextEditingController();
 
   // Step 3: Payout Setup (Bank Account OR Business UPI ID)
   bool _isUpiMode = false;
@@ -123,6 +125,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     _landmarkCtrl.dispose();
     _pinCodeCtrl.dispose();
     _pdfPasswordCtrl.dispose();
+    _manualLegalNameCtrl.dispose();
     _accountHolderCtrl.dispose();
     _accountNumberCtrl.dispose();
     _confirmAccountCtrl.dispose();
@@ -699,11 +702,21 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
         return;
       }
     } else if (_currentPage == 2) {
-      if (_qrStatus != AadhaarQrScanStatus.verified && !state.isAadhaarVerified) {
+      final hasVerifiedQr = _qrStatus == AadhaarQrScanStatus.verified || state.isAadhaarVerified;
+      if (!hasVerifiedQr && !_manualKycReviewRequested) {
         _showError(isHi
-            ? 'कृपया आगे बढ़ने के लिए अपना आधार सुरक्षित QR सत्यापित करें'
-            : 'Please complete Aadhaar Secure QR verification before continuing');
+            ? 'कृपया आगे बढ़ने के लिए अपना आधार सुरक्षित QR सत्यापित करें या मैनुअल समीक्षा चुनें'
+            : 'Please complete Aadhaar Secure QR verification or choose Manual Admin Review to continue');
         return;
+      }
+      if (!hasVerifiedQr && _manualKycReviewRequested && _manualLegalNameCtrl.text.trim().length < 2) {
+        _showError(isHi
+            ? 'कृपया मैनुअल पहचान समीक्षा के लिए अपना पूरा कानूनी नाम दर्ज करें'
+            : 'Please enter your full legal name for manual Admin identity review');
+        return;
+      }
+      if (!hasVerifiedQr && _manualKycReviewRequested && _accountHolderCtrl.text.trim().isEmpty) {
+        _accountHolderCtrl.text = _manualLegalNameCtrl.text.trim();
       }
     } else if (_currentPage == 3) {
       if (_isUpiMode) {
@@ -772,6 +785,9 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     final upi = _upiCtrl.text.trim().toLowerCase();
     final resolvedOwner = _verifiedOwnerName ??
         state.verifiedIdentityName ??
+        (_manualKycReviewRequested && _manualLegalNameCtrl.text.trim().isNotEmpty
+            ? _manualLegalNameCtrl.text.trim()
+            : null) ??
         state.currentUser?.name ??
         'Store Partner';
 
@@ -1373,7 +1389,23 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                     _pendingEncryptedPdfFile!,
                     pdfPassword: _pdfPasswordCtrl.text.trim(),
                   ),
+          manualReviewRequested: _manualKycReviewRequested,
+          onRequestManualReview: () {
+            setState(() => _manualKycReviewRequested = !_manualKycReviewRequested);
+          },
         ),
+        if (_manualKycReviewRequested && _qrStatus != AadhaarQrScanStatus.verified) ...[
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('vendor_manual_legal_name_field'),
+            controller: _manualLegalNameCtrl,
+            decoration: InputDecoration(
+              labelText: isHi ? 'पूरा कानूनी नाम (मैनुअल समीक्षा हेतु) *' : 'Full Legal Name (For Manual Admin Review) *',
+              prefixIcon: const Icon(Icons.person_outline),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1418,7 +1450,14 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
   }
 
   Widget _buildStep4ReviewAndSubmit(VendorAppState state, bool isHi) {
-    final ownerName = _verifiedOwnerName ?? state.verifiedIdentityName ?? state.currentUser?.name ?? '';
+    final hasVerifiedQr = _qrStatus == AadhaarQrScanStatus.verified || state.isAadhaarVerified;
+    final ownerName = _verifiedOwnerName ??
+        state.verifiedIdentityName ??
+        (_manualKycReviewRequested && _manualLegalNameCtrl.text.trim().isNotEmpty
+            ? _manualLegalNameCtrl.text.trim()
+            : null) ??
+        state.currentUser?.name ??
+        '';
     final acctDigits = _accountNumberCtrl.text.replaceAll(RegExp(r'\D'), '');
     final maskedAcct = acctDigits.length >= 4
         ? 'XXXX${acctDigits.substring(acctDigits.length - 4)} (${_ifscCtrl.text.trim().toUpperCase()})'
@@ -1472,11 +1511,19 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
         const SizedBox(height: 12),
 
         _reviewCard(
-          isHi ? 'आधार सुरक्षित QR पहचान' : 'Verified Identity (Aadhaar QR)',
+          hasVerifiedQr
+              ? (isHi ? 'आधार सुरक्षित QR पहचान' : 'Verified Identity (Aadhaar QR)')
+              : (isHi ? 'पहचान समीक्षा (मैनुअल एडमिन जांच)' : 'Identity Verification (Manual Admin Review)'),
           [
-            _reviewLine(isHi ? 'कानूनी नाम' : 'Verified Name', ownerName),
+            _reviewLine(isHi ? 'कानूनी नाम' : (hasVerifiedQr ? 'Verified Name' : 'Submitted Name'), ownerName),
             if (_verifiedMaskedAadhaar != null)
               _reviewLine(isHi ? 'आधार' : 'Masked Aadhaar', _verifiedMaskedAadhaar!),
+            _reviewLine(
+              isHi ? 'सत्यापन स्थिति' : 'KYC Status',
+              hasVerifiedQr
+                  ? (isHi ? 'डिजिटल हस्ताक्षर सत्यापित • एडमिन समीक्षा लंबित' : 'UIDAI Signature Verified • Pending Admin Review')
+                  : (isHi ? 'आधार QR सत्यापित नहीं • मैनुअल एडमिन समीक्षा' : 'Aadhaar QR Not Verified • Pending Manual Admin Review'),
+            ),
           ],
         ),
         const SizedBox(height: 12),

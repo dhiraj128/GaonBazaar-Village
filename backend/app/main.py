@@ -425,8 +425,20 @@ async def lifespan(app: FastAPI):
     app.state.db_error = None
     from app.services.sms import log_sanitized_sms_gateway_summary
     from app.services.gemini_service import get_gemini_diagnostic
+    from app.services.aadhaar_secure_qr import UidaiCertificateStore
 
     log_sanitized_sms_gateway_summary("Startup")
+    cert_diag = UidaiCertificateStore.get_default().get_diagnostics()
+    cert_labels = ", ".join(
+        f"{c.get('source')}({str(c.get('not_valid_after') or '')[:10]})"
+        for c in cert_diag["active_certificates"]
+    ) or "none"
+    logger.info(
+        "[UIDAI Certs Startup] active=%d rejected=%d sources=[%s]",
+        cert_diag["active_count"],
+        cert_diag["rejected_count"],
+        cert_labels,
+    )
     gem_diag = get_gemini_diagnostic()
     logger.info(
         "[Gemini Startup] configured=%s model=%s transport=%s",

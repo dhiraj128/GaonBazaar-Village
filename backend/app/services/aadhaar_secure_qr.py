@@ -18,15 +18,18 @@ import re
 import gzip
 import zlib
 import base64
+import hashlib
 import logging
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List, Tuple
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.x509.oid import NameOID
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.exceptions import InvalidSignature
 try:
     from PIL import Image
@@ -106,34 +109,38 @@ class EncryptedPdfError(AadhaarQrError):
 class UidaiCertificateStore:
     """
     Manages trusted UIDAI public certificates for offline signature validation.
-    Loads .cer (DER) and .pem certificates from directory and configuration.
+    Loads .cer (PEM/DER) certificates from directory and configuration,
+    validating X.509 validity windows, key usage, and RSA-2048+ strength.
     """
     _instance = None
 
-    def __init__(self, cert_dir: Optional[str] = None):
+    def __init__(self, cert_dir: Optional[str] = None, allow_expired: bool = False):
         self.cert_dir = Path(cert_dir) if cert_dir else Path(__file__).resolve().parent.parent / "certificates" / "uidai"
-        self._certificates: List[Tuple[str, Any]] = [] # list of (source_name, public_key)
+        self.allow_expired = allow_expired
+        self._certificates: List[Tuple[str, Any]] = []  # list of (source_name, public_key)
+        self._certificate_records: List[Dict[str, Any]] = []
+        self._rejected_certificates: List[Dict[str, Any]] = []
+        self._seen_keys: set[str] = set()
         self._test_keypair: Optional[Tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str]] = None
         self.reload()
 
-    def reload(self):
-        """Loads all certificates from certificate directory and environment configuration."""
+    def reload(self, allow_expired: Optional[bool] = None):
+        """Loads and validates all certificates from directory and environment configuration."""
+        if allow_expired is not None:
+            self.allow_expired = allow_expired
         self._certificates.clear()
+        self._certificate_records.clear()
+        self._rejected_certificates.clear()
+        self._seen_keys.clear()
+
         if not self.cert_dir.exists():
             self.cert_dir.mkdir(parents=True, exist_ok=True)
 
-        for path in self.cert_dir.glob("*"):
+        for path in sorted(self.cert_dir.glob("*")):
             if path.suffix.lower() in [".cer", ".crt", ".der", ".pem"]:
-                try:
-                    raw = path.read_bytes()
-                    pub_key = self._parse_certificate(raw)
-                    if pub_key:
-                        self._certificates.append((path.name, pub_key))
-                        logger.info("Loaded UIDAI trusted certificate: %s", path.name)
-                except Exception as exc:
-                    logger.warning("Failed to load certificate from %s: %s", path.name, exc)
+                self._ingest_certificate_bytes(path.read_bytes(), source_name=path.name)
 
-        env_pem = (os.getenv("UIDAI_PUBLIC_CERT_PEM") or "").strip()
+        env_pem = (os.getenv("UIDAI_PUBLIC_CERT_PEM") or "").replace("\\n", "\n").strip()
         if env_pem:
             self._load_pem_bundle(env_pem, "env_UIDAI_PUBLIC_CERT_PEM")
 
@@ -141,10 +148,16 @@ class UidaiCertificateStore:
         if env_b64:
             try:
                 decoded = base64.b64decode(env_b64)
-                pub_key = self._parse_certificate(decoded)
-                if pub_key:
-                    self._certificates.append(("env_UIDAI_PUBLIC_CERT_B64", pub_key))
+                if b"-----BEGIN CERTIFICATE-----" in decoded:
+                    self._load_pem_bundle(decoded.decode("utf-8", errors="ignore"), "env_UIDAI_PUBLIC_CERT_B64")
+                else:
+                    self._ingest_certificate_bytes(decoded, source_name="env_UIDAI_PUBLIC_CERT_B64")
             except Exception as exc:
+                self._rejected_certificates.append({
+                    "source": "env_UIDAI_PUBLIC_CERT_B64",
+                    "reason": "parse_error",
+                    "detail": type(exc).__name__,
+                })
                 logger.warning("Failed to parse UIDAI_PUBLIC_CERT_B64: %s", exc)
 
     def _load_pem_bundle(self, pem_bundle: str, source_prefix: str):
@@ -154,20 +167,161 @@ class UidaiCertificateStore:
             flags=re.DOTALL,
         )
         if not blocks:
-            try:
-                pub_key = self._parse_certificate(pem_bundle.encode("utf-8"))
-                if pub_key:
-                    self._certificates.append((source_prefix, pub_key))
-            except Exception as exc:
-                logger.warning("Failed to parse certificate from %s: %s", source_prefix, exc)
+            self._ingest_certificate_bytes(pem_bundle.encode("utf-8"), source_name=source_prefix)
             return
         for idx, block in enumerate(blocks):
-            try:
-                pub_key = self._parse_certificate(block.encode("utf-8"))
-                if pub_key:
-                    self._certificates.append((f"{source_prefix}_{idx + 1}", pub_key))
-            except Exception as exc:
-                logger.warning("Failed to parse cert block %d in %s: %s", idx + 1, source_prefix, exc)
+            src = source_prefix if len(blocks) == 1 else f"{source_prefix}_{idx + 1}"
+            self._ingest_certificate_bytes(block.encode("utf-8"), source_name=src)
+
+    @staticmethod
+    def _extract_cn(name: x509.Name) -> str:
+        attrs = name.get_attributes_for_oid(NameOID.COMMON_NAME)
+        return str(attrs[0].value) if attrs else name.rfc4514_string()
+
+    def _ingest_certificate_bytes(self, data: bytes, source_name: str):
+        """Parses, validates X.509 constraints, and registers a certificate or records why it was rejected."""
+        try:
+            parsed_cert: Optional[x509.Certificate] = None
+            raw_pub_key: Optional[Any] = None
+
+            if b"-----BEGIN CERTIFICATE-----" in data:
+                parsed_cert = x509.load_pem_x509_certificate(data, default_backend())
+                raw_pub_key = parsed_cert.public_key()
+            elif b"-----BEGIN PUBLIC KEY-----" in data:
+                from cryptography.hazmat.primitives.serialization import load_pem_public_key
+                raw_pub_key = load_pem_public_key(data, default_backend())
+            else:
+                try:
+                    parsed_cert = x509.load_der_x509_certificate(data, default_backend())
+                    raw_pub_key = parsed_cert.public_key()
+                except Exception:
+                    from cryptography.hazmat.primitives.serialization import load_der_public_key
+                    raw_pub_key = load_der_public_key(data, default_backend())
+
+            if not isinstance(raw_pub_key, rsa.RSAPublicKey) or raw_pub_key.key_size < 2048:
+                self._rejected_certificates.append({
+                    "source": source_name,
+                    "reason": "unsupported_or_weak_key",
+                    "key_type": type(raw_pub_key).__name__,
+                    "key_size": getattr(raw_pub_key, "key_size", None),
+                })
+                logger.warning("Rejected UIDAI key %s: requires RSA >= 2048 bits", source_name)
+                return
+
+            nums = raw_pub_key.public_numbers()
+            mod_sha256 = hashlib.sha256(nums.n.to_bytes((nums.n.bit_length() + 7) // 8, "big")).hexdigest()
+            spki_sha256 = hashlib.sha256(
+                raw_pub_key.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+            ).hexdigest()
+
+            now_utc = datetime.now(timezone.utc)
+            if parsed_cert is not None:
+                der_bytes = parsed_cert.public_bytes(Encoding.DER)
+                cert_sha256 = hashlib.sha256(der_bytes).hexdigest()
+                cert_sha1 = hashlib.sha1(der_bytes).hexdigest()
+                nb = parsed_cert.not_valid_before_utc
+                na = parsed_cert.not_valid_after_utc
+                subject_cn = self._extract_cn(parsed_cert.subject)
+                issuer_cn = self._extract_cn(parsed_cert.issuer)
+                serial_hex = hex(parsed_cert.serial_number)
+
+                # Reject certificates missing digitalSignature key usage when KeyUsage extension is present
+                try:
+                    ku = parsed_cert.extensions.get_extension_for_class(x509.KeyUsage).value
+                    if not ku.digital_signature:
+                        self._rejected_certificates.append({
+                            "source": source_name,
+                            "subject_cn": subject_cn,
+                            "issuer_cn": issuer_cn,
+                            "serial_hex": serial_hex,
+                            "not_valid_before": nb.isoformat(),
+                            "not_valid_after": na.isoformat(),
+                            "sha256_fingerprint": cert_sha256,
+                            "reason": "key_usage_incompatible",
+                        })
+                        logger.warning("Rejected UIDAI certificate %s (%s): KeyUsage lacks digitalSignature", source_name, subject_cn)
+                        return
+                except x509.ExtensionNotFound:
+                    pass
+
+                if na < now_utc and not self.allow_expired:
+                    self._rejected_certificates.append({
+                        "source": source_name,
+                        "subject_cn": subject_cn,
+                        "issuer_cn": issuer_cn,
+                        "serial_hex": serial_hex,
+                        "not_valid_before": nb.isoformat(),
+                        "not_valid_after": na.isoformat(),
+                        "sha256_fingerprint": cert_sha256,
+                        "modulus_sha256": mod_sha256,
+                        "reason": "expired",
+                    })
+                    logger.warning("Rejected expired UIDAI certificate %s (%s, expired %s)", source_name, subject_cn, na.isoformat())
+                    return
+
+                if nb > now_utc:
+                    self._rejected_certificates.append({
+                        "source": source_name,
+                        "subject_cn": subject_cn,
+                        "issuer_cn": issuer_cn,
+                        "serial_hex": serial_hex,
+                        "not_valid_before": nb.isoformat(),
+                        "not_valid_after": na.isoformat(),
+                        "sha256_fingerprint": cert_sha256,
+                        "reason": "not_yet_valid",
+                    })
+                    logger.warning("Rejected not-yet-valid UIDAI certificate %s (%s, starts %s)", source_name, subject_cn, nb.isoformat())
+                    return
+
+                dedup_key = f"{cert_sha256}:{mod_sha256}"
+                if dedup_key in self._seen_keys:
+                    return
+                self._seen_keys.add(dedup_key)
+
+                rec = {
+                    "source": source_name,
+                    "subject_cn": subject_cn,
+                    "issuer_cn": issuer_cn,
+                    "serial_hex": serial_hex,
+                    "not_valid_before": nb.isoformat(),
+                    "not_valid_after": na.isoformat(),
+                    "sha1_fingerprint": cert_sha1,
+                    "sha256_fingerprint": cert_sha256,
+                    "modulus_sha256": mod_sha256,
+                    "spki_sha256": spki_sha256,
+                    "key_size": raw_pub_key.key_size,
+                    "status": "expired_override" if na < now_utc else "active",
+                }
+            else:
+                dedup_key = f"spki:{spki_sha256}"
+                if dedup_key in self._seen_keys:
+                    return
+                self._seen_keys.add(dedup_key)
+                rec = {
+                    "source": source_name,
+                    "subject_cn": "Raw SPKI Public Key",
+                    "issuer_cn": "",
+                    "serial_hex": "",
+                    "not_valid_before": None,
+                    "not_valid_after": None,
+                    "sha1_fingerprint": None,
+                    "sha256_fingerprint": spki_sha256,
+                    "modulus_sha256": mod_sha256,
+                    "spki_sha256": spki_sha256,
+                    "key_size": raw_pub_key.key_size,
+                    "status": "active_spki",
+                }
+
+            self._certificates.append((source_name, raw_pub_key))
+            self._certificate_records.append(rec)
+            logger.info("Loaded UIDAI trusted certificate: %s (%s)", source_name, rec["subject_cn"])
+        except Exception as exc:
+            self._rejected_certificates.append({
+                "source": source_name,
+                "reason": "parse_error",
+                "detail": type(exc).__name__,
+            })
+            logger.warning("Failed to parse UIDAI certificate %s: %s", source_name, exc)
 
     def _parse_certificate(self, data: bytes) -> Optional[Any]:
         """Parses DER or PEM certificate into a public key object."""
@@ -187,20 +341,32 @@ class UidaiCertificateStore:
 
     def add_pem_certificate(self, pem_str: str, source_name: str = "custom_pem"):
         """Adds a PEM certificate in-memory."""
-        pub_key = self._parse_certificate(pem_str.encode("utf-8"))
-        if pub_key:
-            self._certificates.append((source_name, pub_key))
+        self._ingest_certificate_bytes(pem_str.encode("utf-8"), source_name=source_name)
 
     def get_public_keys(self) -> List[Tuple[str, Any]]:
-        """Returns all loaded public keys."""
+        """Returns all active validated public keys."""
         return list(self._certificates)
+
+    def get_certificate_record(self, source_name: str) -> Optional[Dict[str, Any]]:
+        for rec in self._certificate_records:
+            if rec.get("source") == source_name:
+                return dict(rec)
+        return None
+
+    def get_diagnostics(self) -> Dict[str, Any]:
+        """Returns sanitized certificate readiness summary (zero private/resident data)."""
+        return {
+            "active_count": len(self._certificate_records),
+            "rejected_count": len(self._rejected_certificates),
+            "active_certificates": list(self._certificate_records),
+            "rejected_certificates": list(self._rejected_certificates),
+        }
 
     def get_or_create_test_identity(self) -> Tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str]:
         """Provides a self-signed synthetic keypair for unit tests and local simulation."""
         if not self._test_keypair:
             priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
             pub = priv.public_key()
-            from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
             pub_pem = pub.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode("utf-8")
             self._test_keypair = (priv, pub, pub_pem)
         return self._test_keypair
@@ -273,12 +439,17 @@ class AadhaarSecureQrParser:
         # 6. Process photo
         photo_base64 = self._process_photo_bytes(photo_bytes)
 
+        cert_rec = self.cert_store.get_certificate_record(matching_cert_name)
+
         return {
             "valid": True,
             "signature_verified": True,
             "verification_method": "UIDAI_SECURE_QR",
             "algorithm": "SHA256withRSA-2048",
             "matching_certificate": matching_cert_name,
+            "certificate_subject": (cert_rec or {}).get("subject_cn") or matching_cert_name,
+            "certificate_fingerprint_sha256": (cert_rec or {}).get("sha256_fingerprint"),
+            "certificate_valid_to": (cert_rec or {}).get("not_valid_after"),
             "reference_id": ref_id,
             "last_4_digits": last_4_digits,
             "name": demographics.get("name") or "Resident",
@@ -376,7 +547,13 @@ class AadhaarSecureQrParser:
             keys.append(("uidai_synthetic_test_cert", test_pub))
 
         if not keys:
-            logger.warning("No UIDAI certificates loaded in store.")
+            diag = self.cert_store.get_diagnostics()
+            logger.warning("No active UIDAI certificates loaded in store (rejected=%d).", diag["rejected_count"])
+            if diag["rejected_count"] > 0:
+                reasons = sorted({r.get("reason", "invalid") for r in diag["rejected_certificates"]})
+                raise NoCertificateConfiguredError(
+                    f"No active non-expired UIDAI public key certificate is configured (rejected: {', '.join(reasons)})."
+                )
             raise NoCertificateConfiguredError(
                 "No UIDAI public key certificate is configured to verify signatures."
             )
@@ -553,11 +730,21 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
 
     try:
         nparr = np.frombuffer(image_bytes, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        img = cv2.imdecode(nparr, cv2.IMREAD_UNCHANGED)
+        if img is not None and len(img.shape) == 3 and img.shape[2] == 4:
+            # Composite transparent RGBA PNGs onto white background so quiet zone never turns black
+            alpha = img[:, :, 3:4].astype(np.float32) / 255.0
+            rgb = img[:, :, :3].astype(np.float32)
+            white = np.full_like(rgb, 255.0)
+            img = (rgb * alpha + white * (1.0 - alpha)).astype(np.uint8)
+        elif img is not None and len(img.shape) == 2:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
         if img is None and HAS_PIL:
             try:
-                pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-                img = np.array(pil_img)[:, :, ::-1].copy()
+                pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
+                bg = Image.new("RGBA", pil_img.size, (255, 255, 255, 255))
+                bg.paste(pil_img, (0, 0), pil_img)
+                img = np.array(bg.convert("RGB"))[:, :, ::-1].copy()
             except Exception:
                 img = None
         if img is None:

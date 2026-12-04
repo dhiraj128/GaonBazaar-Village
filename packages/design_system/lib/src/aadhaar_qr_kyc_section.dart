@@ -43,6 +43,8 @@ class AadhaarQrKycSection extends StatelessWidget {
   final bool needsPdfPassword;
   final TextEditingController? pdfPasswordController;
   final VoidCallback? onSubmitPdfPassword;
+  final bool manualReviewRequested;
+  final VoidCallback? onRequestManualReview;
 
   const AadhaarQrKycSection({
     super.key,
@@ -64,6 +66,8 @@ class AadhaarQrKycSection extends StatelessWidget {
     this.needsPdfPassword = false,
     this.pdfPasswordController,
     this.onSubmitPdfPassword,
+    this.manualReviewRequested = false,
+    this.onRequestManualReview,
   });
 
   bool get _isBusy =>
@@ -256,6 +260,69 @@ class AadhaarQrKycSection extends StatelessWidget {
             ),
           ),
         ],
+
+        // Alternative manual Admin review path if Aadhaar QR is unavailable or declined
+        if (status != AadhaarQrScanStatus.verified && onRequestManualReview != null) ...[
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: manualReviewRequested
+                  ? Colors.amber.withValues(alpha: 0.1)
+                  : (isDark ? const Color(0xFF1E293B) : Colors.grey.shade50),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: manualReviewRequested
+                    ? Colors.amber.shade700
+                    : (isDark ? Colors.white12 : Colors.grey.shade300),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  manualReviewRequested
+                      ? (isHi
+                          ? 'वैकल्पिक मैनुअल सुपर एडमिन समीक्षा चयनित (आधार QR सत्यापित नहीं)'
+                          : 'Manual Super Admin Identity Review Selected (Aadhaar QR Not Verified)')
+                      : (isHi
+                          ? 'आधार QR उपलब्ध नहीं है या आप इसे साझा नहीं करना चाहते?'
+                          : 'Aadhaar QR unavailable or prefer not to verify via Aadhaar?'),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                    color: manualReviewRequested ? Colors.amber.shade900 : null,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isHi
+                      ? 'सुपर एडमिन खाता सक्रिय करने से पहले आपकी पहचान की मैनुअल जांच करेगा।'
+                      : 'You can submit your application for manual Super Admin identity review before account approval.',
+                  style: const TextStyle(fontSize: 11.5, color: Colors.grey, height: 1.35),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('btn_request_manual_kyc_review'),
+                    onPressed: _isBusy ? null : onRequestManualReview,
+                    icon: Icon(
+                      manualReviewRequested ? Icons.check_circle_outline : Icons.support_agent_rounded,
+                      size: 18,
+                    ),
+                    label: Text(
+                      manualReviewRequested
+                          ? (isHi ? 'मैनुअल समीक्षा मोड सक्रिय (बदलने के लिए टैप करें)' : 'Manual Review Selected (Tap to Cancel)')
+                          : (isHi ? 'आधार QR के बिना जारी रखें (मैनुअल समीक्षा)' : 'Continue Without Aadhaar QR (Manual Admin Review)'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -348,6 +415,13 @@ class AadhaarQrKycSection extends StatelessWidget {
                   addressSummary!.trim(),
                 ),
               const SizedBox(height: 6),
+              Text(
+                isHi
+                    ? 'UIDAI डिजिटल हस्ताक्षर सत्यापित है। खाता सक्रिय करने से पहले सुपर एडमिन अंतिम पहचान जांच करेगा।'
+                    : 'UIDAI digital signature verified. Final holder identity review and approval remain with Super Admin.',
+                style: const TextStyle(fontSize: 11.5, color: Colors.grey, height: 1.35),
+              ),
+              const SizedBox(height: 4),
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(

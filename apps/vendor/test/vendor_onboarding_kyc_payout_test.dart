@@ -459,4 +459,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.currentLocale, equals('hi'));
   });
+
+  testWidgets('Vendor supports Manual Admin Review fallback when Aadhaar QR is unavailable/declined',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
+    final api = _OnboardingMockVendorApi();
+    final state = VendorAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'tok_v'
+      ..currentUser = GBUser(id: 'u_v1', phone: '9800000001', name: 'New Partner', role: 'vendor');
+
+    await tester.pumpWidget(_wrapVendor(state, const VendorOnboardingWizard()));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('vendor_shop_name_field')), 'Kisan Ration Kendra');
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+    await tester.pumpAndSettle();
+
+    await _scrollTo(tester, find.byKey(const Key('vendor_wizard_place_search')));
+    await tester.enterText(find.byKey(const Key('vendor_wizard_place_search')), 'Minapur');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Minapur').first);
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, find.byKey(const Key('vendor_landmark_field')));
+    await tester.enterText(find.byKey(const Key('vendor_landmark_field')), 'Main Road');
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Store Location'));
+    await tester.pumpAndSettle();
+
+    // Opt into Manual Admin Review without Aadhaar QR
+    await _scrollTo(tester, find.byKey(const Key('btn_request_manual_kyc_review')));
+    await tester.tap(find.byKey(const Key('btn_request_manual_kyc_review')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Manual Super Admin Identity Review Selected'), findsOneWidget);
+    await _scrollTo(tester, find.byKey(const Key('vendor_manual_legal_name_field')));
+    await tester.enterText(find.byKey(const Key('vendor_manual_legal_name_field')), 'Raghavendra Prasad');
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+    await tester.pumpAndSettle();
+
+    // Payout step (UPI)
+    await _scrollTo(tester, find.byKey(const Key('payout_option_upi')));
+    await tester.tap(find.byKey(const Key('payout_option_upi')));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, find.byKey(const Key('payout_upi_field')));
+    await tester.enterText(find.byKey(const Key('payout_upi_field')), 'raghav@oksbi');
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+    await tester.pumpAndSettle();
+
+    // Review shows honest unverified manual review state (never falsely Verified)
+    expect(find.text('Aadhaar QR Not Verified • Pending Manual Admin Review'), findsOneWidget);
+    expect(state.isAadhaarVerified, isFalse);
+
+    await _scrollTo(tester, find.byKey(const Key('vendor_authenticity_checkbox')));
+    await tester.tap(find.byKey(const Key('vendor_authenticity_checkbox')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Submit Application'));
+    await tester.pumpAndSettle();
+
+    expect(api.submittedStorePayload!['owner_name'], equals('Raghavendra Prasad'));
+    expect(find.byType(VendorPendingApprovalScreen), findsOneWidget);
+  });
 }

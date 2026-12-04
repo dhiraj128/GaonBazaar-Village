@@ -456,4 +456,64 @@ void main() {
 
     expect(errors, isEmpty, reason: 'Small-screen layout errors: $errors');
   });
+
+  testWidgets('Runner supports Manual Admin Review fallback without marking Aadhaar verified',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_runner_locale': 'en'});
+    final api = _OnboardingMockRunnerApi();
+    final state = RunnerAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'tok_r'
+      ..currentUser = GBUser(id: 'u_r1', phone: '9800000003', name: 'New Runner', role: 'runner');
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(_wrapRunner(state, const RunnerOnboardingWizard()));
+      await tester.pumpAndSettle();
+
+      await _scrollTo(tester, find.byKey(const Key('vehicle_option_bicycle')));
+      await tester.tap(find.byKey(const Key('vehicle_option_bicycle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+      await tester.pumpAndSettle();
+
+      await _scrollTo(tester, find.byKey(const Key('runner_wizard_area_search')));
+      await tester.enterText(find.byKey(const Key('runner_wizard_area_search')), 'Chaturshi');
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Chaturshi').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Delivery Area'));
+      await tester.pumpAndSettle();
+
+      await _scrollTo(tester, find.byKey(const Key('btn_request_manual_kyc_review')));
+      await tester.tap(find.byKey(const Key('btn_request_manual_kyc_review')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Manual Super Admin Identity Review Selected'), findsOneWidget);
+      await _scrollTo(tester, find.byKey(const Key('runner_manual_legal_name_field')));
+      await tester.enterText(find.byKey(const Key('runner_manual_legal_name_field')), 'Suresh Yadav');
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+      await tester.pumpAndSettle();
+
+      await _scrollTo(tester, find.byKey(const Key('payout_option_upi')));
+      await tester.tap(find.byKey(const Key('payout_option_upi')));
+      await tester.pumpAndSettle();
+      await _scrollTo(tester, find.byKey(const Key('payout_upi_field')));
+      await tester.enterText(find.byKey(const Key('payout_upi_field')), 'suresh@oksbi');
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Aadhaar QR Not Verified • Pending Manual Admin Review'), findsOneWidget);
+      expect(state.isAadhaarVerified, isFalse);
+
+      await _scrollTo(tester, find.byKey(const Key('runner_authenticity_checkbox')));
+      await tester.tap(find.byKey(const Key('runner_authenticity_checkbox')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Submit Application'));
+      await tester.pumpAndSettle();
+
+      expect(api.submittedRunnerPayload!['full_name'], equals('Suresh Yadav'));
+      expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
+    }, createHttpClient: (_) => _SilentTileHttpClient());
+  });
 }
