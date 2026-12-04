@@ -15,6 +15,7 @@ from app.services.geo_service import (
     fetch_nearby_references,
     lookup_indian_pincode,
     get_geo_diagnostics,
+    probe_geo_providers,
 )
 from app.core.config import settings
 
@@ -98,8 +99,10 @@ async def get_postal_pincode_details(pin_code: str):
 
 
 @router.get("/geo-status")
-async def get_geo_provider_status():
+async def get_geo_provider_status(probe: bool = Query(False)):
     """Returns sanitized, non-secret status for Places API (New) and Geocoding providers."""
+    if probe:
+        return await probe_geo_providers()
     return get_geo_diagnostics()
 
 

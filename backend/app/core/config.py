@@ -277,24 +277,37 @@ class Settings(BaseSettings):
     
     # Maps / Geocoding Configuration (Managed via environment variable; never hardcode keys)
     GOOGLE_MAPS_API_KEY: Optional[str] = None
+    GOOGLE_MAPS_SERVER_API_KEY: Optional[str] = None
 
     @property
-    def RESOLVED_GOOGLE_MAPS_API_KEY(self) -> str:
+    def RESOLVED_GOOGLE_MAPS_API_KEY_WITH_SOURCE(self) -> tuple[str, str]:
         import os
         candidates = [
-            os.getenv("GOOGLE_MAPS_API_KEY"),
-            os.getenv("MAPS_API_KEY"),
-            self.GOOGLE_MAPS_API_KEY,
+            ("GOOGLE_MAPS_SERVER_API_KEY", os.getenv("GOOGLE_MAPS_SERVER_API_KEY")),
+            ("GOOGLE_MAPS_API_KEY", os.getenv("GOOGLE_MAPS_API_KEY")),
+            ("MAPS_API_KEY", os.getenv("MAPS_API_KEY")),
+            ("settings.GOOGLE_MAPS_SERVER_API_KEY", self.GOOGLE_MAPS_SERVER_API_KEY),
+            ("settings.GOOGLE_MAPS_API_KEY", self.GOOGLE_MAPS_API_KEY),
         ]
         blocked_placeholders = {
             "AIzaSyGaonBazaarVillageMapsKeyMinapurMuzaffarpur",
             "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc",
         }
-        for val in candidates:
+        for source_name, val in candidates:
             cleaned = (val or "").strip()
             if cleaned and cleaned not in blocked_placeholders:
-                return cleaned
-        return ""
+                return cleaned, source_name
+        return "", "none"
+
+    @property
+    def RESOLVED_GOOGLE_MAPS_API_KEY(self) -> str:
+        key, _ = self.RESOLVED_GOOGLE_MAPS_API_KEY_WITH_SOURCE
+        return key
+
+    @property
+    def GOOGLE_MAPS_KEY_ENV_SOURCE(self) -> str:
+        _, source_name = self.RESOLVED_GOOGLE_MAPS_API_KEY_WITH_SOURCE
+        return source_name
 
     # Pilot Geography: Minapur Block, Muzaffarpur, Bihar
     PILOT_BLOCK: str = "Minapur"

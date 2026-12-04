@@ -31,6 +31,10 @@ if not logging.getLogger().handlers:
         format="%(levelname)s:%(name)s: %(message)s",
     )
 
+# Suppress full URL query-string request logs from httpx/httpcore so API key query parameters are never emitted.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 logger = logging.getLogger("gaonbazaar")
 
 async def init_db_and_seed():

@@ -10,29 +10,176 @@ _logger = logging.getLogger(__name__)
 _PLUS_CODE_RE = re.compile(r"^[A-Z0-9]{4}\+[A-Z0-9]{2,4}$")
 
 _LAST_GEO_DIAGNOSTICS: Dict[str, Any] = {
-    "places_search": {"provider": "none", "status": "not_run", "http_status": None},
-    "places_nearby": {"provider": "none", "status": "not_run", "http_status": None},
-    "reverse_geocode": {"provider": "none", "status": "not_run", "http_status": None},
+    "places_search": {"provider": "none", "status": "not_run", "http_status": None, "detail": None, "reason": None, "caller_ip": None},
+    "places_nearby": {"provider": "none", "status": "not_run", "http_status": None, "detail": None, "reason": None, "caller_ip": None},
+    "reverse_geocode": {"provider": "none", "status": "not_run", "http_status": None, "detail": None, "reason": None, "caller_ip": None},
 }
 
+_LAST_GOOGLE_DIAGNOSTICS: Dict[str, Any] = {
+    "places_search": {"provider": "google", "status": "not_run", "http_status": None, "detail": None, "reason": None, "caller_ip": None},
+    "places_nearby": {"provider": "google", "status": "not_run", "http_status": None, "detail": None, "reason": None, "caller_ip": None},
+    "reverse_geocode": {"provider": "google", "status": "not_run", "http_status": None, "detail": None, "reason": None, "caller_ip": None},
+}
 
-def _record_geo_diagnostic(op: str, provider: str, status: str, http_status: Optional[int] = None) -> None:
-    _LAST_GEO_DIAGNOSTICS[op] = {
+_API_KEY_SECRET_RE = re.compile(r"AIza[0-9A-Za-z_-]{10,}|([?&]key=)[^&\s\"']+", re.IGNORECASE)
+_IP_IN_MSG_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+
+
+def _sanitize_provider_error(raw: Any, max_len: int = 240) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    text = _API_KEY_SECRET_RE.sub("[REDACTED]", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:max_len]
+
+
+def _extract_google_v1_error(payload: Any, fallback_http: Optional[int]) -> Tuple[str, str, Optional[str], Optional[str]]:
+    if not isinstance(payload, dict):
+        return (f"HTTP_{fallback_http}" if fallback_http else "UNKNOWN"), "", None, None
+    err_obj = payload.get("error")
+    if not isinstance(err_obj, dict):
+        return (f"HTTP_{fallback_http}" if fallback_http else "UNKNOWN"), "", None, None
+    err_status = str(err_obj.get("status") or (f"HTTP_{fallback_http}" if fallback_http else "UNKNOWN"))
+    detail = _sanitize_provider_error(err_obj.get("message"))
+    reason: Optional[str] = None
+    caller_ip: Optional[str] = None
+    for det in err_obj.get("details") or []:
+        if not isinstance(det, dict):
+            continue
+        if not reason and det.get("reason"):
+            reason = _sanitize_provider_error(det.get("reason"), 80)
+        meta = det.get("metadata")
+        if isinstance(meta, dict):
+            if not caller_ip and meta.get("callerIp"):
+                caller_ip = _sanitize_provider_error(meta.get("callerIp"), 64)
+            svc = meta.get("service")
+            if svc and svc not in detail:
+                detail = _sanitize_provider_error(f"{detail} [service={svc}]")
+    if not caller_ip and detail:
+        m = _IP_IN_MSG_RE.search(detail)
+        if m:
+            caller_ip = m.group(1)
+    return err_status, detail, reason, caller_ip
+
+
+def _record_geo_diagnostic(
+    op: str,
+    provider: str,
+    status: str,
+    http_status: Optional[int] = None,
+    *,
+    detail: Optional[str] = None,
+    reason: Optional[str] = None,
+    caller_ip: Optional[str] = None,
+) -> None:
+    entry = {
         "provider": provider,
         "status": str(status)[:64],
         "http_status": http_status,
+        "detail": _sanitize_provider_error(detail) or None,
+        "reason": (_sanitize_provider_error(reason, 80) or None) if reason else None,
+        "caller_ip": (_sanitize_provider_error(caller_ip, 64) or None) if caller_ip else None,
     }
+    _LAST_GEO_DIAGNOSTICS[op] = entry
+    if provider == "google":
+        _LAST_GOOGLE_DIAGNOSTICS[op] = dict(entry)
+
+
+def _classify_google_diagnosis(ops: Dict[str, Any]) -> str:
+    reasons = {
+        str(v.get("reason") or "").strip().lower()
+        for v in ops.values()
+        if isinstance(v, dict) and v.get("reason")
+    }
+    statuses = {
+        str(v.get("status") or "").strip().lower()
+        for v in ops.values()
+        if isinstance(v, dict) and v.get("status")
+    }
+    details = " ".join(
+        str(v.get("detail") or "").strip().lower()
+        for v in ops.values()
+        if isinstance(v, dict) and v.get("detail")
+    )
+
+    if "billing_disabled" in reasons or "billing" in details:
+        return "Google Cloud Billing is disabled or unlinked on the project."
+    if reasons & {"api_key_android_app_blocked", "api_key_ios_app_blocked", "api_key_http_referrer_blocked"} or any(
+        p in details for p in ("android client application", "ios client application", "referer", "referrer")
+    ):
+        return "Render backend key has Android/HTTP-referrer restriction; backend needs a server key (None/IP restriction)."
+    if "api_key_ip_address_blocked" in reasons or any(
+        p in details for p in ("requests from ip", "ip, site or mobile application", "ip address")
+    ):
+        return "Google backend key has an IP restriction rejecting Render's outbound IP."
+    if "api_key_service_blocked" in reasons or "service_disabled" in reasons or any(
+        p in details
+        for p in (
+            "requests to this api",
+            "has not been used in project",
+            "is disabled",
+            "not authorized to use this api",
+        )
+    ):
+        return "Required Google API (Geocoding API or Places API (New)) is not enabled or is excluded by the backend key's API restrictions."
+    if "api_key_invalid" in reasons or "api key not valid" in details:
+        return "Google Maps server API key is invalid."
+    if "missing_key" in statuses:
+        return "Google Maps server API key environment variable is missing on Render."
+    if statuses == {"not_run"}:
+        return "Run /api/v1/addresses/geo-status?probe=1 to probe Google Geocoding and Places API (New)."
+    if ops and all(
+        isinstance(v, dict) and v.get("provider") == "google" and v.get("status") == "OK"
+        for v in ops.values()
+    ):
+        return "Google Geocoding API and Places API (New) are operational."
+    return "Check upstream provider error details."
 
 
 def get_geo_diagnostics() -> Dict[str, Any]:
     """Returns non-secret operational telemetry for geocoding and Places API (New)."""
+    ops = {k: dict(v) for k, v in _LAST_GEO_DIAGNOSTICS.items()}
+    google_ops = {k: dict(v) for k, v in _LAST_GOOGLE_DIAGNOSTICS.items()}
     return {
         "google_key_configured": bool(settings.RESOLVED_GOOGLE_MAPS_API_KEY),
+        "google_key_env_source": settings.GOOGLE_MAPS_KEY_ENV_SOURCE,
         "places_api": "places.googleapis.com/v1/places:searchText",
         "places_nearby_api": "places.googleapis.com/v1/places:searchNearby",
         "geocoding_api": "maps.googleapis.com/maps/api/geocode/json",
-        "operations": {k: dict(v) for k, v in _LAST_GEO_DIAGNOSTICS.items()},
+        "operations": ops,
+        "google_operations": google_ops,
+        "diagnosis_hint": _classify_google_diagnosis(google_ops),
     }
+
+
+async def probe_geo_providers() -> Dict[str, Any]:
+    """Runs a sanitized live probe of Google Geocoding, Places (New), and egress IP."""
+    outbound_ip: Optional[str] = None
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            ip_resp = await client.get("https://api.ipify.org?format=json")
+            if ip_resp.status_code == 200:
+                outbound_ip = str((ip_resp.json() or {}).get("ip") or "").strip() or None
+    except Exception:
+        pass
+
+    try:
+        await reverse_geocode_location(26.32455, 85.26390)
+    except Exception:
+        pass
+    try:
+        await search_places("Chaturshi", lat=26.32455, lng=85.26390)
+    except Exception:
+        pass
+    try:
+        await fetch_nearby_references(26.32455, 85.26390, current_village="Chaturshi", current_block="Minapur")
+    except Exception:
+        pass
+
+    diag = get_geo_diagnostics()
+    diag["outbound_ip"] = outbound_ip
+    return diag
 
 _HIGHWAY_LABEL_RE = re.compile(
     r"(?:^|\b)(?:NH|SH|MDR|AH|NE)[-\s]*\d+[A-Z]?(?:\b|$)|\b(?:national\s+highway|state\s+highway|expressway)\b",
@@ -494,14 +641,27 @@ async def fetch_nearby_references(
                         score = 0 if (p_types & preferred_landmark_types) else 1
                         landmark_candidates.append((score, dist_km, sanitized))
             else:
-                err_status = f"HTTP_{resp.status_code}"
                 try:
-                    err_obj = (resp.json() or {}).get("error") or {}
-                    if err_obj.get("status"):
-                        err_status = str(err_obj["status"])
+                    err_status, err_detail, err_reason, caller_ip = _extract_google_v1_error(
+                        resp.json(), resp.status_code
+                    )
                 except Exception:
-                    pass
-                _record_geo_diagnostic("places_nearby", "google", err_status, resp.status_code)
+                    err_status, err_detail, err_reason, caller_ip = f"HTTP_{resp.status_code}", "", None, None
+                _record_geo_diagnostic(
+                    "places_nearby",
+                    "google",
+                    err_status,
+                    resp.status_code,
+                    detail=err_detail,
+                    reason=err_reason,
+                    caller_ip=caller_ip,
+                )
+                _logger.warning(
+                    "Google Places SearchNearby non-200 status=%s reason=%s detail=%s",
+                    err_status,
+                    err_reason,
+                    err_detail,
+                )
         except Exception as exc:
             _record_geo_diagnostic("places_nearby", "google", f"ERROR_{type(exc).__name__}", None)
     else:
@@ -984,15 +1144,28 @@ async def search_places(
                     return {"results": results, "source": "google"}
                 _record_geo_diagnostic("places_search", "google", "ZERO_RESULTS", 200)
             else:
-                err_status = f"HTTP_{resp.status_code}"
                 try:
-                    err_obj = (resp.json() or {}).get("error") or {}
-                    if err_obj.get("status"):
-                        err_status = str(err_obj["status"])
+                    err_status, err_detail, err_reason, caller_ip = _extract_google_v1_error(
+                        resp.json(), resp.status_code
+                    )
                 except Exception:
-                    pass
-                _record_geo_diagnostic("places_search", "google", err_status, resp.status_code)
-                _logger.warning("Google Places API (New) non-200 status=%s http=%s", err_status, resp.status_code)
+                    err_status, err_detail, err_reason, caller_ip = f"HTTP_{resp.status_code}", "", None, None
+                _record_geo_diagnostic(
+                    "places_search",
+                    "google",
+                    err_status,
+                    resp.status_code,
+                    detail=err_detail,
+                    reason=err_reason,
+                    caller_ip=caller_ip,
+                )
+                _logger.warning(
+                    "Google Places API (New) non-200 status=%s http=%s reason=%s detail=%s",
+                    err_status,
+                    resp.status_code,
+                    err_reason,
+                    err_detail,
+                )
         except Exception as exc:
             _record_geo_diagnostic("places_search", "google", f"ERROR_{type(exc).__name__}", None)
             _logger.warning("Google Places API (New) failed exc=%s", type(exc).__name__)
@@ -1023,6 +1196,28 @@ async def search_places(
                     items = resp.json()
                     if isinstance(items, list) and items:
                         results = [_parse_nominatim_address(item) for item in items[:8]]
+                        # Reconcile stale OSM PIN codes when India Post locality lookup verifies the village's block PIN
+                        for item in results[:2]:
+                            v_nm = _normalize_rural_village_spelling(item.get("village"))
+                            blk_nm = (item.get("block") or "").strip()
+                            dist_nm = (item.get("district") or "").strip()
+                            cur_pin = re.sub(r"\D", "", str(item.get("pin_code") or ""))
+                            if v_nm and blk_nm and len(cur_pin) == 6:
+                                po_info = await lookup_indian_pincode(cur_pin)
+                                blocks = {
+                                    str(po.get("block") or "").strip().lower()
+                                    for po in po_info.get("post_offices") or []
+                                    if str(po.get("block") or "").strip() not in ("", "na")
+                                }
+                                if blocks and blk_nm.lower() not in blocks:
+                                    rec = await lookup_indian_pincode_by_locality(v_nm, block=blk_nm, district=dist_nm)
+                                    if rec and rec.get("pin_code"):
+                                        item["pin_code"] = rec["pin_code"]
+                                        item["pin_verified"] = True
+                                        item["village"] = v_nm
+                                        parts = [p for p in [v_nm, blk_nm, dist_nm, item.get("state"), rec["pin_code"]] if p]
+                                        item["display_name"] = ", ".join(parts)
+                                        item["formatted_address"] = item["display_name"]
                         if _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("provider") != "google" or _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("status") != "OK":
                             _record_geo_diagnostic("places_search", "nominatim", "OK", 200)
                         return {"results": results, "source": "nominatim"}
@@ -1112,11 +1307,51 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
                             except Exception:
                                 pass
                         return await _finalize_reverse_geocode(parsed, lat, lng)
-                    _record_geo_diagnostic("reverse_geocode", "google", g_status, 200)
-                    _logger.warning("Google Geocoding API non-OK status=%s", g_status)
+                    err_detail = _sanitize_provider_error(payload.get("error_message"))
+                    err_ip_match = _IP_IN_MSG_RE.search(err_detail)
+                    _record_geo_diagnostic(
+                        "reverse_geocode",
+                        "google",
+                        g_status,
+                        200,
+                        detail=err_detail,
+                        caller_ip=err_ip_match.group(1) if err_ip_match else None,
+                    )
+                    _logger.warning("Google Geocoding API non-OK status=%s detail=%s", g_status, err_detail)
                 else:
-                    _record_geo_diagnostic("reverse_geocode", "google", f"HTTP_{resp.status_code}", resp.status_code)
-                    _logger.warning("Google Geocoding API HTTP status=%s", resp.status_code)
+                    err_status = f"HTTP_{resp.status_code}"
+                    err_detail = ""
+                    err_reason = None
+                    caller_ip = None
+                    try:
+                        err_payload = resp.json() or {}
+                        if isinstance(err_payload.get("error"), dict):
+                            err_status, err_detail, err_reason, caller_ip = _extract_google_v1_error(
+                                err_payload, resp.status_code
+                            )
+                        else:
+                            err_status = str(err_payload.get("status") or err_status)
+                            err_detail = _sanitize_provider_error(err_payload.get("error_message"))
+                            m_ip = _IP_IN_MSG_RE.search(err_detail)
+                            caller_ip = m_ip.group(1) if m_ip else None
+                    except Exception:
+                        pass
+                    _record_geo_diagnostic(
+                        "reverse_geocode",
+                        "google",
+                        err_status,
+                        resp.status_code,
+                        detail=err_detail,
+                        reason=err_reason,
+                        caller_ip=caller_ip,
+                    )
+                    _logger.warning(
+                        "Google Geocoding API HTTP status=%s provider_status=%s reason=%s detail=%s",
+                        resp.status_code,
+                        err_status,
+                        err_reason,
+                        err_detail,
+                    )
         except Exception as exc:
             _record_geo_diagnostic("reverse_geocode", "google", f"ERROR_{type(exc).__name__}", None)
             _logger.warning("Google Geocoding API failed exc=%s", type(exc).__name__)

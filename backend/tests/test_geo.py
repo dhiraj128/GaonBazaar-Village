@@ -444,3 +444,151 @@ async def test_nearby_landmarks_villages_and_postal_block_reconciliation(monkeyp
         assert nb.status_code == 200
         assert nb.json()["near_landmark"] == "Chaturshi Middle School"
         assert nb.json()["nearby_villages"] == ["Barhanda", "Banghara"]
+
+
+@pytest.mark.asyncio
+async def test_geo_status_probe_sanitizes_provider_errors_and_prefers_server_key(monkeypatch):
+    from app.core.config import settings
+    from app.services import geo_service as geo_svc
+
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "AIzaLegacyFallbackKeyShouldNotBeUsed123456")
+    monkeypatch.setenv("GOOGLE_MAPS_SERVER_API_KEY", "AIzaDedicatedServerKeyForRenderTest7890")
+    assert settings.GOOGLE_MAPS_KEY_ENV_SOURCE == "GOOGLE_MAPS_SERVER_API_KEY"
+    assert settings.RESOLVED_GOOGLE_MAPS_API_KEY == "AIzaDedicatedServerKeyForRenderTest7890"
+
+    class _MockResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    class _MockClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None, headers=None, **kwargs):
+            if "api.ipify.org" in url:
+                return _MockResp(200, {"ip": "44.226.145.213"})
+            if "maps.googleapis.com/maps/api/geocode/json" in url:
+                return _MockResp(
+                    200,
+                    {
+                        "status": "REQUEST_DENIED",
+                        "error_message": "This IP, site or mobile application is not authorized to use AIzaDedicatedServerKeyForRenderTest7890 from 44.226.145.213.",
+                    },
+                )
+            if "nominatim.openstreetmap.org/reverse" in url:
+                return _MockResp(
+                    200,
+                    {
+                        "lat": "26.32455",
+                        "lon": "85.26390",
+                        "display_name": "SubCentre, Chatursi, Minapur, Muzaffarpur, Bihar, 843129, India",
+                        "address": {
+                            "village": "Chatursi",
+                            "county": "Minapur",
+                            "state_district": "Muzaffarpur",
+                            "state": "Bihar",
+                            "postcode": "843129",
+                        },
+                    },
+                )
+            if "nominatim.openstreetmap.org/search" in url:
+                return _MockResp(
+                    200,
+                    [
+                        {
+                            "lat": "26.32455",
+                            "lon": "85.26390",
+                            "display_name": "Chaturshi, Minapur, Muzaffarpur, Bihar, 843129, India",
+                            "address": {
+                                "village": "Chatursi",
+                                "county": "Minapur",
+                                "state_district": "Muzaffarpur",
+                                "state": "Bihar",
+                                "postcode": "843129",
+                            },
+                        }
+                    ],
+                )
+            if "api.postalpincode.in/pincode/843129" in url:
+                return _MockResp(200, [{"Status": "Success", "PostOffice": [{"Name": "Narma", "Block": "Bochaha", "District": "Muzaffarpur", "State": "Bihar", "Pincode": "843129"}]}])
+            if "api.postalpincode.in/postoffice/Chaturshi" in url or "api.postalpincode.in/postoffice/Chatursi" in url:
+                return _MockResp(200, [{"Status": "Success", "PostOffice": [{"Name": "Chatursi", "Block": "Minapur", "District": "Muzaffarpur", "State": "Bihar", "Pincode": "843128"}]}])
+            if "api.postalpincode.in/pincode/843128" in url:
+                return _MockResp(200, [{"Status": "Success", "PostOffice": [{"Name": "Chatursi", "Block": "Minapur", "District": "Muzaffarpur", "State": "Bihar", "Pincode": "843128"}]}])
+            return _MockResp(404, {})
+
+        async def post(self, url, json=None, data=None, headers=None, **kwargs):
+            if "places.googleapis.com/v1/places:search" in url:
+                return _MockResp(
+                    403,
+                    {
+                        "error": {
+                            "code": 403,
+                            "status": "PERMISSION_DENIED",
+                            "message": "Requests from IP address 44.226.145.213 are blocked.",
+                            "details": [
+                                {
+                                    "reason": "API_KEY_IP_ADDRESS_BLOCKED",
+                                    "metadata": {"callerIp": "44.226.145.213", "service": "places.googleapis.com"},
+                                }
+                            ],
+                        }
+                    },
+                )
+            return _MockResp(404, {})
+
+    monkeypatch.setattr(geo_svc.httpx, "AsyncClient", _MockClient)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/v1/addresses/geo-status?probe=1")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["google_key_env_source"] == "GOOGLE_MAPS_SERVER_API_KEY"
+        assert body["outbound_ip"] == "44.226.145.213"
+        assert body["operations"]["reverse_geocode"]["provider"] == "nominatim"
+        assert body["operations"]["reverse_geocode"]["status"] == "OK"
+        assert body["google_operations"]["places_nearby"]["reason"] == "API_KEY_IP_ADDRESS_BLOCKED"
+        assert body["google_operations"]["places_nearby"]["caller_ip"] == "44.226.145.213"
+        assert body["google_operations"]["places_search"]["reason"] == "API_KEY_IP_ADDRESS_BLOCKED"
+        assert body["google_operations"]["reverse_geocode"]["status"] == "REQUEST_DENIED"
+        assert "AIza" not in (body["google_operations"]["reverse_geocode"]["detail"] or "")
+        assert "[REDACTED]" in (body["google_operations"]["reverse_geocode"]["detail"] or "")
+        assert "IP restriction rejecting Render's outbound IP" in body["diagnosis_hint"]
+
+        search_res = await client.get("/api/v1/addresses/search?q=Chaturshi")
+        assert search_res.status_code == 200
+        assert search_res.json()["results"][0]["pin_code"] == "843128"
+        assert search_res.json()["results"][0]["pin_verified"] is True
+
+
+def test_classify_google_diagnosis_cases():
+    from app.services.geo_service import _classify_google_diagnosis
+
+    assert "Billing" in _classify_google_diagnosis({
+        "places_search": {"provider": "google", "status": "PERMISSION_DENIED", "reason": "BILLING_DISABLED", "detail": "This API method requires billing to be enabled. [service=places.googleapis.com]"},
+    })
+    assert "API restrictions" in _classify_google_diagnosis({
+        "places_search": {"provider": "google", "status": "PERMISSION_DENIED", "reason": "API_KEY_SERVICE_BLOCKED", "detail": "Requests to this API places.googleapis.com method searchText are blocked."},
+    })
+    assert "Android/HTTP-referrer" in _classify_google_diagnosis({
+        "places_search": {"provider": "google", "status": "PERMISSION_DENIED", "reason": "API_KEY_ANDROID_APP_BLOCKED", "detail": "Requests from this Android client application are blocked. [service=places.googleapis.com]"},
+    })
+    assert "IP restriction rejecting Render's outbound IP" in _classify_google_diagnosis({
+        "places_search": {"provider": "google", "status": "PERMISSION_DENIED", "reason": "API_KEY_IP_ADDRESS_BLOCKED", "detail": "Requests from IP address 44.226.145.213 are blocked. [service=places.googleapis.com]"},
+    })
+    assert "operational" in _classify_google_diagnosis({
+        "places_search": {"provider": "google", "status": "OK"},
+        "places_nearby": {"provider": "google", "status": "OK"},
+        "reverse_geocode": {"provider": "google", "status": "OK"},
+    })
