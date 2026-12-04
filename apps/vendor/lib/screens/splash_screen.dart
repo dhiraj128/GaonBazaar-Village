@@ -1,12 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:design_system/design_system.dart';
 import '../state/vendor_state.dart';
-import 'vendor_auth_screen.dart';
-import 'vendor_dashboard_screen.dart';
 import 'vendor_language_selection_screen.dart';
-import 'vendor_pending_approval_screen.dart';
-import 'vendor_onboarding_wizard.dart';
 
 class VendorSplashScreen extends StatefulWidget {
   const VendorSplashScreen({super.key});
@@ -16,6 +11,9 @@ class VendorSplashScreen extends StatefulWidget {
 }
 
 class _VendorSplashScreenState extends State<VendorSplashScreen> {
+  static const Color _vendorSplashColor = Color(0xFFB45309); // Deep Terracotta Amber (Gaon Dukaan)
+  bool _hasNavigated = false;
+
   @override
   void initState() {
     super.initState();
@@ -23,46 +21,27 @@ class _VendorSplashScreenState extends State<VendorSplashScreen> {
   }
 
   Future<void> _navigateAfterInit() async {
-    await Future.delayed(const Duration(milliseconds: 1900));
-    if (!mounted) return;
+    await Future.delayed(const Duration(milliseconds: 2200));
+    if (!mounted || _hasNavigated) return;
     final state = VendorStateProvider.of(context);
     var waitedMs = 0;
     while (!state.isInitialized && waitedMs < 3500) {
       await Future.delayed(const Duration(milliseconds: 50));
-      if (!mounted) return;
+      if (!mounted || _hasNavigated) return;
       waitedMs += 50;
     }
 
-    // Strict security routing: Local navigation preferences must not override authentication or backend approval
-    if (state.currentUser != null && state.authToken != null) {
-      if (state.myStore == null) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const VendorOnboardingWizard()),
-        );
-      } else if (!state.isStoreApproved) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const VendorPendingApprovalScreen()),
-        );
-      } else {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const VendorDashboardScreen()),
-        );
-      }
-    } else if (state.hasSavedLocale) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
-      );
-    } else {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const VendorLanguageSelectionScreen()),
-      );
-    }
+    if (!mounted || _hasNavigated) return;
+    _hasNavigated = true;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const VendorLanguageSelectionScreen()),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: GBColors.primaryDark,
+      backgroundColor: _vendorSplashColor,
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -83,24 +62,34 @@ class _VendorSplashScreenState extends State<VendorSplashScreen> {
               child: const Icon(
                 Icons.storefront_rounded,
                 size: 60,
-                color: GBColors.primaryDark,
+                color: _vendorSplashColor,
               ),
             ),
             const SizedBox(height: 24),
             const Text(
-              'गाँव बाज़ार विक्रेता',
+              'गाँव दुकान',
               style: TextStyle(
                 color: Colors.white,
-                fontSize: 28,
+                fontSize: 30,
                 fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Gaon Dukaan',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
               ),
             ),
             const SizedBox(height: 4),
             Text(
               'GaonBazaar Shopkeeper Partner',
               style: TextStyle(
-                color: Colors.white.withOpacity(0.85),
-                fontSize: 15,
+                color: Colors.white.withOpacity(0.88),
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -112,7 +101,7 @@ class _VendorSplashScreenState extends State<VendorSplashScreen> {
                 borderRadius: BorderRadius.circular(20),
               ),
               child: const Text(
-                '0% कमीशन • तुरंत डिलीवरी • मीनापुर पायलट',
+                '0% कमीशन • तुरंत डिलीवरी • स्थानीय बाज़ार',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 12,

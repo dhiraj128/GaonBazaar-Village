@@ -155,6 +155,7 @@ class RunnerAppState extends ChangeNotifier {
         currentLocale = savedLang;
         hasSavedLocale = true;
       }
+      apiClient.setLanguage(currentLocale);
 
       final savedTheme = prefs.getString('gb_runner_theme');
       themeMode = (savedTheme == 'dark') ? ThemeMode.dark : ThemeMode.light;
@@ -204,9 +205,10 @@ class RunnerAppState extends ChangeNotifier {
     }
   }
 
-  void setLocale(String lang) async {
+  Future<void> setLocale(String lang) async {
     currentLocale = lang;
     hasSavedLocale = true;
+    apiClient.setLanguage(lang);
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();

@@ -5,6 +5,7 @@ import 'package:runner/main.dart';
 import 'package:runner/screens/splash_screen.dart';
 import 'package:runner/screens/runner_auth_screen.dart';
 import 'package:runner/screens/runner_dashboard_screen.dart';
+import 'package:runner/screens/runner_language_selection_screen.dart';
 import 'package:design_system/design_system.dart';
 
 void main() {
@@ -17,8 +18,17 @@ void main() {
       await tester.pumpWidget(const GaonBazaarRunnerApp());
       expect(find.byType(RunnerSplashScreen), findsOneWidget);
 
-      await tester.pump(const Duration(milliseconds: 2000));
+      await tester.pump(const Duration(milliseconds: 2300));
       await tester.pumpAndSettle();
+
+      // 1b. Original Language Selection Screen
+      if (find.byType(RunnerLanguageSelectionScreen).evaluate().isNotEmpty) {
+        final langBtn = find.byType(GBPrimaryButton);
+        if (langBtn.evaluate().isNotEmpty) {
+          await tester.tap(langBtn.first);
+          await tester.pumpAndSettle();
+        }
+      }
 
       // 2. Runner Authentication Screen
       if (find.byType(RunnerAuthScreen).evaluate().isNotEmpty) {

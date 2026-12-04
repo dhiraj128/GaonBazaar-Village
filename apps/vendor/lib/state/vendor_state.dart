@@ -105,6 +105,7 @@ class VendorAppState extends ChangeNotifier {
         currentLocale = savedLang;
         hasSavedLocale = true;
       }
+      apiClient.setLanguage(currentLocale);
 
       final savedTheme = prefs.getString('gb_vendor_theme');
       themeMode = (savedTheme == 'dark') ? ThemeMode.dark : ThemeMode.light;
@@ -154,9 +155,10 @@ class VendorAppState extends ChangeNotifier {
     }
   }
 
-  void setLocale(String lang) async {
+  Future<void> setLocale(String lang) async {
     currentLocale = lang;
     hasSavedLocale = true;
+    apiClient.setLanguage(lang);
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();

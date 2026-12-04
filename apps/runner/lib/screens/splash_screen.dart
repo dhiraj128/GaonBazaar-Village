@@ -1,11 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../state/runner_state.dart';
-import 'runner_auth_screen.dart';
-import 'runner_dashboard_screen.dart';
 import 'runner_language_selection_screen.dart';
-import 'runner_pending_approval_screen.dart';
-import 'runner_onboarding_wizard.dart';
 
 class RunnerSplashScreen extends StatefulWidget {
   const RunnerSplashScreen({super.key});
@@ -15,6 +11,9 @@ class RunnerSplashScreen extends StatefulWidget {
 }
 
 class _RunnerSplashScreenState extends State<RunnerSplashScreen> {
+  static const Color _runnerSplashColor = Color(0xFF1E3A8A); // Deep Royal Blue (Gaon Mitra)
+  bool _hasNavigated = false;
+
   @override
   void initState() {
     super.initState();
@@ -22,46 +21,27 @@ class _RunnerSplashScreenState extends State<RunnerSplashScreen> {
   }
 
   Future<void> _navigateAfterInit() async {
-    await Future.delayed(const Duration(milliseconds: 1900));
-    if (!mounted) return;
+    await Future.delayed(const Duration(milliseconds: 2200));
+    if (!mounted || _hasNavigated) return;
     final state = RunnerStateProvider.of(context);
     var waitedMs = 0;
     while (!state.isInitialized && waitedMs < 3500) {
       await Future.delayed(const Duration(milliseconds: 50));
-      if (!mounted) return;
+      if (!mounted || _hasNavigated) return;
       waitedMs += 50;
     }
 
-    // Strict security routing: Local navigation preferences must not override authentication or backend approval
-    if (state.currentUser != null && state.authToken != null) {
-      if (!state.hasCompletedOnboarding) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const RunnerOnboardingWizard()),
-        );
-      } else if (!state.isApproved) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const RunnerPendingApprovalScreen()),
-        );
-      } else {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const RunnerDashboardScreen()),
-        );
-      }
-    } else if (state.hasSavedLocale) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
-      );
-    } else {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const RunnerLanguageSelectionScreen()),
-      );
-    }
+    if (!mounted || _hasNavigated) return;
+    _hasNavigated = true;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const RunnerLanguageSelectionScreen()),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF1B5E20), // Dark Forest Emerald
+      backgroundColor: _runnerSplashColor,
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -78,24 +58,34 @@ class _RunnerSplashScreenState extends State<RunnerSplashScreen> {
               child: const Icon(
                 Icons.two_wheeler_rounded,
                 size: 64,
-                color: Color(0xFF1B5E20),
+                color: _runnerSplashColor,
               ),
             ),
             const SizedBox(height: 24),
             const Text(
-              'गाँव बाज़ार डिलीवरी साथी',
+              'गाँव मित्र',
               style: TextStyle(
                 color: Colors.white,
-                fontSize: 26,
+                fontSize: 30,
                 fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Gaon Mitra',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
               ),
             ),
             const SizedBox(height: 4),
             Text(
               'GaonBazaar Delivery Partner',
               style: TextStyle(
-                color: Colors.white.withOpacity(0.85),
-                fontSize: 15,
+                color: Colors.white.withOpacity(0.88),
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -107,7 +97,7 @@ class _RunnerSplashScreenState extends State<RunnerSplashScreen> {
                 borderRadius: BorderRadius.circular(20),
               ),
               child: const Text(
-                '८ किमी क्षेत्र • तुरंत भुगतान • मीनापुर पायलट',
+                '8 किमी क्षेत्र • तुरंत भुगतान • स्थानीय डिलीवरी',
                 style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
               ),
             ),

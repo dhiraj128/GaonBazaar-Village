@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import '../state/vendor_state.dart';
 import 'vendor_auth_screen.dart';
+import 'vendor_dashboard_screen.dart';
+import 'vendor_onboarding_wizard.dart';
+import 'vendor_pending_approval_screen.dart';
 
 class VendorLanguageSelectionScreen extends StatefulWidget {
   const VendorLanguageSelectionScreen({super.key});
@@ -12,6 +15,42 @@ class VendorLanguageSelectionScreen extends StatefulWidget {
 
 class _VendorLanguageSelectionScreenState extends State<VendorLanguageSelectionScreen> {
   String selected = 'hi';
+  bool _didInitLocale = false;
+  bool _isContinuing = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didInitLocale) {
+      _didInitLocale = true;
+      final state = VendorStateProvider.of(context);
+      selected = state.currentLocale == 'en' ? 'en' : 'hi';
+    }
+  }
+
+  Future<void> _handleContinue(VendorAppState state) async {
+    if (_isContinuing) return;
+    _isContinuing = true;
+    await state.setLocale(selected);
+    if (!mounted) return;
+
+    final Widget nextScreen;
+    if (state.currentUser != null && state.authToken != null) {
+      if (state.myStore == null) {
+        nextScreen = const VendorOnboardingWizard();
+      } else if (!state.isStoreApproved) {
+        nextScreen = const VendorPendingApprovalScreen();
+      } else {
+        nextScreen = const VendorDashboardScreen();
+      }
+    } else {
+      nextScreen = const VendorAuthScreen();
+    }
+
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => nextScreen),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -67,12 +106,7 @@ class _VendorLanguageSelectionScreenState extends State<VendorLanguageSelectionS
               const Spacer(),
               GBPrimaryButton(
                 label: selected == 'hi' ? 'आगे बढ़ें' : 'Continue',
-                onPressed: () {
-                  state.setLocale(selected);
-                  Navigator.of(context).pushReplacement(
-                    MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
-                  );
-                },
+                onPressed: () => _handleContinue(state),
               ),
               const SizedBox(height: 16),
             ],

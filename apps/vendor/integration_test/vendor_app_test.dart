@@ -5,6 +5,7 @@ import 'package:vendor/main.dart';
 import 'package:vendor/screens/splash_screen.dart';
 import 'package:vendor/screens/vendor_auth_screen.dart';
 import 'package:vendor/screens/vendor_dashboard_screen.dart';
+import 'package:vendor/screens/vendor_language_selection_screen.dart';
 import 'package:vendor/screens/product_library_screen.dart';
 import 'package:vendor/screens/vendor_inventory_screen.dart';
 import 'package:vendor/screens/vendor_settlements_screen.dart';
@@ -20,8 +21,17 @@ void main() {
       await tester.pumpWidget(const GaonBazaarVendorApp());
       expect(find.byType(VendorSplashScreen), findsOneWidget);
 
-      await tester.pump(const Duration(milliseconds: 2000));
+      await tester.pump(const Duration(milliseconds: 2300));
       await tester.pumpAndSettle();
+
+      // 1b. Original Language Selection Screen
+      if (find.byType(VendorLanguageSelectionScreen).evaluate().isNotEmpty) {
+        final langBtn = find.byType(GBPrimaryButton);
+        if (langBtn.evaluate().isNotEmpty) {
+          await tester.tap(langBtn.first);
+          await tester.pumpAndSettle();
+        }
+      }
 
       // 2. Vendor Authentication Screen
       if (find.byType(VendorAuthScreen).evaluate().isNotEmpty) {

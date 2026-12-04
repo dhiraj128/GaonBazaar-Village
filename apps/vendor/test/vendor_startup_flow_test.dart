@@ -106,54 +106,118 @@ GBStore _sampleStore({required bool approved}) => GBStore(
     );
 
 void main() {
-  testWidgets('Fresh install routes Splash -> VendorLanguageSelectionScreen', (tester) async {
+  testWidgets('Vendor splash branding uses distinct non-Customer-green color, Gaon Dukaan title, centered logo, and 2-2.5s duration',
+      (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = VendorAppState(apiClient: _FakeVendorApiClient(), skipHostProbe: true);
     state.init();
 
     await tester.pumpWidget(_buildVendorHarness(state, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2100));
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.backgroundColor, equals(const Color(0xFFB45309)));
+    expect(scaffold.backgroundColor, isNot(equals(GBColors.primary)));
+    expect(find.text('गाँव दुकान'), findsOneWidget);
+    expect(find.text('Gaon Dukaan'), findsOneWidget);
+    expect(find.byIcon(Icons.storefront_rounded), findsOneWidget);
+
+    // Still showing SplashScreen before 2.2s completes
+    await tester.pump(const Duration(milliseconds: 2000));
+    expect(find.byType(VendorSplashScreen), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
+  });
+
+  testWidgets('Fresh install routes Splash -> VendorLanguageSelectionScreen -> selects Hindi/English -> VendorAuthScreen',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final state = VendorAppState(apiClient: _FakeVendorApiClient(), skipHostProbe: true);
+    state.init();
+
+    await tester.pumpWidget(_buildVendorHarness(state, const VendorSplashScreen()));
+    await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
     expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
     expect(state.hasSavedLocale, isFalse);
+
+    // Test English selection then switch back to Hindi and back to English
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue'), findsOneWidget);
+
+    await tester.tap(find.text('हिंदी'));
+    await tester.pumpAndSettle();
+    expect(find.text('आगे बढ़ें'), findsOneWidget);
+
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(VendorAuthScreen), findsOneWidget);
+    expect(state.currentLocale, equals('en'));
+    expect(state.hasSavedLocale, isTrue);
+
+    // Back from Auth opens original Language screen, Continue returns to Auth without duplicate stack/loop
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byType(VendorAuthScreen), findsOneWidget);
   });
 
-  testWidgets('Saved locale without session routes Splash -> VendorAuthScreen', (tester) async {
+  testWidgets('Saved locale without session still opens original VendorLanguageSelectionScreen with English preselected -> VendorAuthScreen',
+      (tester) async {
     SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
     final state = VendorAppState(apiClient: _FakeVendorApiClient(), skipHostProbe: true);
     state.init();
 
     await tester.pumpWidget(_buildVendorHarness(state, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2100));
+    await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
-    expect(find.byType(VendorAuthScreen), findsOneWidget);
+    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget); // 'en' preserved on original screen
     expect(state.hasSavedLocale, isTrue);
     expect(state.currentUser, isNull);
+
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byType(VendorAuthScreen), findsOneWidget);
   });
 
-  testWidgets('Returning valid vendor with no store (404) routes to VendorOnboardingWizard', (tester) async {
+  testWidgets('Returning valid vendor with no store (404) shows LanguageSelection then routes to VendorOnboardingWizard without OTP',
+      (tester) async {
     SharedPreferences.setMockInitialValues({
       'gb_vendor_locale': 'en',
       'gb_vendor_token': 'valid_jwt',
       'gb_vendor_user': jsonEncode(_sampleVendorUser().toJson()),
     });
     final fake = _FakeVendorApiClient(
-      delay: const Duration(milliseconds: 300),
+      delay: const Duration(milliseconds: 250),
       onGetMyStore: () => ApiResponse(isSuccess: false, errorMessage: 'Not found', statusCode: 404),
     );
     final state = VendorAppState(apiClient: fake, skipHostProbe: true);
     state.init();
 
     await tester.pumpWidget(_buildVendorHarness(state, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2100));
+    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
     await tester.pumpAndSettle();
 
     expect(find.byType(VendorOnboardingWizard), findsOneWidget);
+    expect(state.authToken, equals('valid_jwt'));
   });
 
-  testWidgets('Returning valid vendor with unapproved store routes to VendorPendingApprovalScreen', (tester) async {
+  testWidgets('Returning valid vendor with unapproved store shows LanguageSelection then routes to VendorPendingApprovalScreen',
+      (tester) async {
     SharedPreferences.setMockInitialValues({
       'gb_vendor_locale': 'hi',
       'gb_vendor_token': 'valid_jwt',
@@ -167,13 +231,18 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildVendorHarness(state, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2100));
+    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'आगे बढ़ें'));
     await tester.pumpAndSettle();
 
     expect(find.byType(VendorPendingApprovalScreen), findsOneWidget);
+    expect(state.authToken, equals('valid_jwt'));
   });
 
-  testWidgets('Returning valid approved vendor waits for slow init and routes directly to VendorDashboardScreen',
+  testWidgets('Returning valid approved vendor waits for slow init, shows LanguageSelection without logging out, then opens VendorDashboardScreen',
       (tester) async {
     final store = _sampleStore(approved: true);
     SharedPreferences.setMockInitialValues({
@@ -181,7 +250,7 @@ void main() {
       'gb_vendor_token': 'valid_jwt',
       'gb_vendor_user': jsonEncode(_sampleVendorUser().toJson()),
     });
-    // Exceeds old 1800ms blind splash timer (2100ms validation delay + network fetch)
+    // Exceeds 2200ms splash duration while session hydration completes
     final fake = _FakeVendorApiClient(
       delay: const Duration(milliseconds: 1100),
       onGetMyStore: () => ApiResponse(isSuccess: true, data: store, statusCode: 200),
@@ -190,22 +259,32 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildVendorHarness(state, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2000));
-    // Still waiting for session validation at 2000ms (< 2200ms)
+    await tester.pump(const Duration(milliseconds: 2100));
+    // Still waiting for splash / slow session validation
     expect(find.byType(VendorSplashScreen), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
 
+    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
+    // Switch language to Hindi while keeping authenticated session intact
+    await tester.tap(find.text('हिंदी'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'आगे बढ़ें'));
+    await tester.pumpAndSettle();
+
     expect(find.byType(VendorDashboardScreen), findsOneWidget);
+    expect(state.currentLocale, equals('hi'));
+    expect(state.authToken, equals('valid_jwt'));
     expect(state.isStoreApproved, isTrue);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('gb_vendor_store'), isNotNull);
+    expect(prefs.getString('gb_vendor_locale'), equals('hi'));
     await tester.pump(const Duration(milliseconds: 1500));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Expired 401 token clears auth cache, preserves saved locale, and routes to VendorAuthScreen',
+  testWidgets('Expired 401 token clears auth cache, preserves saved locale, shows LanguageSelection, then routes to VendorAuthScreen',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'gb_vendor_locale': 'en',
@@ -220,7 +299,12 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildVendorHarness(state, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2100));
+    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
+    await tester.tap(find.widgetWithText(GBPrimaryButton, 'Continue'));
     await tester.pumpAndSettle();
 
     expect(find.byType(VendorAuthScreen), findsOneWidget);

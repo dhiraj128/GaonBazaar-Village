@@ -1,13 +1,26 @@
+import 'package:design_system/design_system.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vendor/main.dart';
+import 'package:vendor/screens/vendor_language_selection_screen.dart';
 
 void main() {
-  testWidgets('Vendor app boots to splash and displays GaonBazaar Vendor brand', (WidgetTester tester) async {
+  testWidgets('Vendor app boots to Gaon Dukaan splash with distinct color and opens language selection',
+      (WidgetTester tester) async {
     await tester.pumpWidget(const GaonBazaarVendorApp());
-    expect(find.text('गाँव बाज़ार विक्रेता'), findsOneWidget);
+    expect(find.text('गाँव दुकान'), findsOneWidget);
+    expect(find.text('Gaon Dukaan'), findsOneWidget);
     expect(find.text('GaonBazaar Shopkeeper Partner'), findsOneWidget);
+    expect(find.byIcon(Icons.storefront_rounded), findsOneWidget);
 
-    await tester.pump(const Duration(seconds: 2));
+    final splashScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(splashScaffold.backgroundColor, isNotNull);
+    expect(splashScaffold.backgroundColor, isNot(equals(GBColors.primary)));
+    expect(splashScaffold.backgroundColor, isNot(equals(GBColors.primaryDark)));
+
+    await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
+
+    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
   });
 }

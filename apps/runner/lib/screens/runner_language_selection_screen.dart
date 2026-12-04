@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import '../state/runner_state.dart';
 import 'runner_auth_screen.dart';
+import 'runner_dashboard_screen.dart';
+import 'runner_onboarding_wizard.dart';
+import 'runner_pending_approval_screen.dart';
 
 class RunnerLanguageSelectionScreen extends StatefulWidget {
   const RunnerLanguageSelectionScreen({super.key});
@@ -12,6 +15,42 @@ class RunnerLanguageSelectionScreen extends StatefulWidget {
 
 class _RunnerLanguageSelectionScreenState extends State<RunnerLanguageSelectionScreen> {
   String selected = 'hi';
+  bool _didInitLocale = false;
+  bool _isContinuing = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didInitLocale) {
+      _didInitLocale = true;
+      final state = RunnerStateProvider.of(context);
+      selected = state.currentLocale == 'en' ? 'en' : 'hi';
+    }
+  }
+
+  Future<void> _handleContinue(RunnerAppState state) async {
+    if (_isContinuing) return;
+    _isContinuing = true;
+    await state.setLocale(selected);
+    if (!mounted) return;
+
+    final Widget nextScreen;
+    if (state.currentUser != null && state.authToken != null) {
+      if (!state.hasCompletedOnboarding) {
+        nextScreen = const RunnerOnboardingWizard();
+      } else if (!state.isApproved) {
+        nextScreen = const RunnerPendingApprovalScreen();
+      } else {
+        nextScreen = const RunnerDashboardScreen();
+      }
+    } else {
+      nextScreen = const RunnerAuthScreen();
+    }
+
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => nextScreen),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -67,12 +106,7 @@ class _RunnerLanguageSelectionScreenState extends State<RunnerLanguageSelectionS
               const Spacer(),
               GBPrimaryButton(
                 label: selected == 'hi' ? 'आगे बढ़ें' : 'Continue',
-                onPressed: () {
-                  state.setLocale(selected);
-                  Navigator.of(context).pushReplacement(
-                    MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
-                  );
-                },
+                onPressed: () => _handleContinue(state),
               ),
               const SizedBox(height: 16),
             ],
