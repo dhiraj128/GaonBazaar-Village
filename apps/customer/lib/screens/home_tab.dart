@@ -192,6 +192,7 @@ class _HomeTabState extends State<HomeTab> {
     if (!mounted) return;
     if (storesRes.isSuccess && storesRes.data != null && storesRes.data!.isNotEmpty) {
       final onlineStores = storesRes.data!.where((s) => s.isApproved && s.isOnline).toList();
+      state.cacheStores(onlineStores);
       final List<GBProduct> merged = [];
       for (final st in onlineStores.take(10)) {
         final prodsRes = await state.apiClient.getStoreProducts(st.id);

@@ -407,6 +407,20 @@ void main() {
     );
 
     _MockApiResponse handler(Uri uri, String method) {
+      if (uri.path.endsWith('/stores/str_01') && method == 'GET') {
+        return const _MockApiResponse(200, {
+          'id': 'str_01',
+          'owner_id': 'ven_01',
+          'shop_name': 'Kisan Kirana Store',
+          'owner_name': 'Ramesh',
+          'category': 'Grocery',
+          'latitude': 26.2230,
+          'longitude': 85.3520,
+          'village': 'Minapur',
+          'is_online': true,
+          'is_approved': true,
+        });
+      }
       if (uri.path.endsWith('/orders') && method == 'POST') {
         return const _MockApiResponse(
             400, {'detail': 'Delivery unavailable: store outside 8.0 km radius'});

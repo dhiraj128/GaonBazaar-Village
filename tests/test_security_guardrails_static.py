@@ -46,10 +46,48 @@ def test_payout_requires_verified_caller_and_owner_role():
 
 
 def test_backend_production_rejects_insecure_defaults_and_testing_mode():
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+    import pytest
+
     code = source("backend/app/main.py")
-    assert 'settings.SECRET_KEY.startswith("dev-insecure-")' in code
-    assert 'settings.ADMIN_API_KEY.startswith("dev-insecure-")' in code
+    assert "validate_production_configuration(settings)" in code
+    assert '.startswith("dev-insecure-")' in code
     assert '"TESTING mode must not be enabled in production"' in code
+
+    backend_dir = str(Path(__file__).resolve().parents[1] / "backend")
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from app.main import validate_production_configuration
+
+    base_pg = dict(
+        ENVIRONMENT="production",
+        SECRET_KEY="prod-jwt-secret-key-secure-32bytes",
+        ADMIN_API_KEY="prod-admin-api-key-secure",
+        TESTING=False,
+        DATABASE_URL="postgresql://postgres:Secret@db.example.supabase.co:5432/postgres",
+        ASYNC_DATABASE_URL="postgresql+asyncpg://postgres:Secret@db.example.supabase.co:5432/postgres",
+        RESOLVED_SYNC_DATABASE_URL="postgresql://postgres:Secret@db.example.supabase.co:5432/postgres",
+    )
+
+    for bad_secret in ("", "   ", "dev-insecure-secret-key-change-in-production", "short", "changeme"):
+        with pytest.raises(RuntimeError, match="JWT signing key"):
+            validate_production_configuration(SimpleNamespace(**{**base_pg, "SECRET_KEY": bad_secret}))
+
+    for bad_admin in ("", "   ", "dev-insecure-admin-key-change-in-production", "short", "changeme"):
+        with pytest.raises(RuntimeError, match="administrative API key"):
+            validate_production_configuration(SimpleNamespace(**{**base_pg, "ADMIN_API_KEY": bad_admin}))
+
+    with pytest.raises(RuntimeError, match="distinct"):
+        validate_production_configuration(
+            SimpleNamespace(**{**base_pg, "ADMIN_API_KEY": base_pg["SECRET_KEY"]})
+        )
+
+    with pytest.raises(RuntimeError, match="TESTING mode must not be enabled in production"):
+        validate_production_configuration(SimpleNamespace(**{**base_pg, "TESTING": True}))
+
+    validate_production_configuration(SimpleNamespace(**base_pg))
 
 
 def test_admin_authorization_checks_authoritative_user():

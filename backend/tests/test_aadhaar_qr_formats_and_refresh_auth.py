@@ -238,6 +238,27 @@ async def test_runner_motorcycle_registration_and_vehicle_update_require_no_driv
         assert verify_res.status_code == 200
         headers = {"Authorization": f"Bearer {verify_res.json()['access_token']}"}
 
+        # Unverified runner cannot onboard (mandatory Aadhaar Secure QR)
+        blocked_onboard = await client.post(
+            "/api/v1/runner/onboard",
+            headers=headers,
+            json={
+                "full_name": "Karan Delivery",
+                "vehicle_type": "Motorcycle",
+                "vehicle_number": "BR-06-XY-4321",
+                "service_area_latitude": 26.2230,
+                "service_area_longitude": 85.3520,
+                "service_area_village": "Chaturshi",
+                "service_area_district": "Muzaffarpur",
+                "payout_method": "upi",
+                "upi_id": f"karan{suffix}@oksbi",
+            },
+        )
+        assert blocked_onboard.status_code == 400
+
+        from tests.conftest import verify_test_partner_aadhaar
+        await verify_test_partner_aadhaar(client, headers, name="Karan Delivery")
+
         onboard_res = await client.post(
             "/api/v1/runner/onboard",
             headers=headers,
@@ -266,3 +287,54 @@ async def test_runner_motorcycle_registration_and_vehicle_update_require_no_driv
         )
         assert upd_res.status_code == 200
         assert upd_res.json()["vehicle_type"] == "Scooter"
+
+
+def test_v2_without_mobile_last_four_delimiter_and_over_4300_digit_base10_payload():
+    """Real V2 Secure QRs start JPEG/JP2 directly after vtc without mobile_last_four, and large photo QRs exceed 4300 decimal digits."""
+    store = UidaiCertificateStore.get_default()
+    priv_key, _, _ = store.get_or_create_test_identity()
+    parser = AadhaarSecureQrParser()
+
+    # 1. V2 payload with 17 fields ending at vtc + raw JPEG starting immediately (no mobile_last_four 0xFF field)
+    v2_fields = [
+        "V2", "3", "774120250101120000001", "Meera Devi", "04-04-1989", "F",
+        "W/O: Mohan Sah", "Muzaffarpur", "Near Mandir", "14", "Ward 3", "843128",
+        "Chaturshi SO", "Bihar", "Main Road", "Minapur", "Chaturshi",
+    ]
+    jpeg_header_with_ff = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xff\xdb\x00C\x00\xff\xd9"
+    email_hash = b"\xaa" * 32
+    mobile_hash = b"\xbb" * 32
+    v2_signed = b"".join(f.encode("iso-8859-1") + b"\xff" for f in v2_fields) + jpeg_header_with_ff + email_hash + mobile_hash
+    v2_sig = priv_key.sign(v2_signed, padding.PKCS1v15(), hashes.SHA256())
+    v2_qr = str(int.from_bytes(gzip.compress(v2_signed + v2_sig), "big"))
+
+    res_v2 = parser.parse_and_verify(v2_qr, allow_test_identity=True)
+    assert res_v2["valid"] is True
+    assert res_v2["name"] == "Meera Devi"
+    assert res_v2["last_4_digits"] == "7741"
+    assert res_v2["photo_base64"] is not None
+    assert res_v2["photo_base64"].startswith("data:image/jpeg;base64,")
+
+    # 2. Large high-entropy photo payload whose Base-10 decimal integer string exceeds Python's 4300-digit default limit
+    import sys
+    noisy_photo = b"\xff\xd8\xff" + secrets.token_bytes(2200) + b"\xff\xd9"
+    large_signed = b"".join(f.encode("iso-8859-1") + b"\xff" for f in v2_fields) + noisy_photo
+    large_sig = priv_key.sign(large_signed, padding.PKCS1v15(), hashes.SHA256())
+    prev_limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(0)
+    try:
+        large_qr = str(int.from_bytes(gzip.compress(large_signed + large_sig), "big"))
+    finally:
+        sys.set_int_max_str_digits(prev_limit)
+    assert len(large_qr) > 4300
+
+    res_large = parser.parse_and_verify(large_qr, allow_test_identity=True)
+    assert res_large["valid"] is True
+    assert res_large["name"] == "Meera Devi"
+
+    # 3. Legacy unsigned XML error clearly tells user to scan Secure QR or upload newly downloaded e-Aadhaar PDF (no manual option copy)
+    with pytest.raises(UnsupportedLegacyAadhaarFormatError) as xml_exc:
+        parser.parse_and_verify('<PrintLetterBarcodeData uid="123412341234" name="Old QR"/>', allow_test_identity=True)
+    msg = str(xml_exc.value).lower()
+    assert "other identity verification options" not in msg
+    assert "newly downloaded e-aadhaar pdf" in msg

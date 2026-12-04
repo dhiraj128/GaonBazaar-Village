@@ -382,7 +382,6 @@ const Map<String, String> stringsEn = {
   'awaiting_pickup_tracking': 'Waiting for Runner pickup',
   'approximate_straight_line_note': 'Approximate straight-line distance',
   'distance_unavailable_label': 'Select delivery location to compute distance',
-  'delivery_fee_after_location': 'Calculated after location',
 
   // Auth & Partner Onboarding (Vendor & Runner)
   'auth_continue_mobile_title': 'Continue with Mobile Number',

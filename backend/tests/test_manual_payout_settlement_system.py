@@ -5,7 +5,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.core.config import settings
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 @pytest.mark.asyncio
 async def test_complete_manual_payment_and_settlement_scenarios():
@@ -32,6 +32,8 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         vendor_headers = await issue_and_verify_test_token(client, vendor_phone, "vendor", f"Kiran Store {suffix}")
         runner_headers = await issue_and_verify_test_token(client, runner_phone, "runner", f"Rider {suffix}")
         customer_headers = await issue_and_verify_test_token(client, customer_phone, "customer", f"Buyer {suffix}")
+        await verify_test_partner_aadhaar(client, vendor_headers, name=f"Vendor {suffix}")
+        await verify_test_partner_aadhaar(client, runner_headers, name=f"Rider {suffix}")
 
         # 1. Onboard Vendor with clean Bank Account details
         store_onboard_res = await client.post(

@@ -15,6 +15,7 @@ Cryptographic Architecture:
 import io
 import os
 import re
+import sys
 import gzip
 import zlib
 import base64
@@ -444,7 +445,7 @@ class AadhaarSecureQrParser:
                 len(signed_data),
             )
             raise InvalidAadhaarSignatureError(
-                "Aadhaar digital signature verification failed. Please scan an authentic UIDAI Secure QR or use Other identity verification options.",
+                "Aadhaar digital signature verification failed. Please scan an authentic UIDAI Secure QR (from mAadhaar app, PVC card, or e-Aadhaar) or upload a newly downloaded e-Aadhaar PDF.",
                 reason_code="signature_mismatch",
                 stage="signature_verify",
             )
@@ -460,7 +461,13 @@ class AadhaarSecureQrParser:
 
         # 5. Format address and reference info
         ref_id = demographics.get("reference_id") or ""
-        last_4_digits = demographics.get("mobile_last_four") or (ref_id[:4] if len(ref_id) >= 4 else "XXXX")
+        mob_l4_raw = (demographics.get("mobile_last_four") or "").strip()
+        mob_l4_match = re.search(r"(\d{4})$", mob_l4_raw) if mob_l4_raw else None
+        last_4_digits = (
+            mob_l4_match.group(1)
+            if mob_l4_match
+            else (ref_id[:4] if len(ref_id) >= 4 else "XXXX")
+        )
 
         full_address = self._build_full_address(demographics)
 
@@ -534,7 +541,7 @@ class AadhaarSecureQrParser:
             if "<printletterbarcodedata" in ascii_head or ascii_head.lstrip().startswith("<?xml"):
                 logger.warning("Aadhaar QR stage=format_detection format=legacy_xml_unsigned len=%d", len(raw_bytes))
                 raise UnsupportedLegacyAadhaarFormatError(
-                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please scan the newer Secure QR from mAadhaar or an e-Aadhaar PDF, or use Other identity verification options.",
+                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please scan the newer Secure QR from mAadhaar or an e-Aadhaar PDF, or upload a newly downloaded e-Aadhaar PDF.",
                     reason_code="legacy_xml_unsigned",
                     stage="format_detection",
                 )
@@ -551,7 +558,7 @@ class AadhaarSecureQrParser:
             if "<printletterbarcodedata" in lowered or lowered.startswith("<?xml"):
                 logger.warning("Aadhaar QR stage=format_detection format=legacy_xml_unsigned len=%d", len(sanitized))
                 raise UnsupportedLegacyAadhaarFormatError(
-                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please scan the newer Secure QR from mAadhaar or an e-Aadhaar PDF, or use Other identity verification options.",
+                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please scan the newer Secure QR from mAadhaar or an e-Aadhaar PDF, or upload a newly downloaded e-Aadhaar PDF.",
                     reason_code="legacy_xml_unsigned",
                     stage="format_detection",
                 )
@@ -592,9 +599,25 @@ class AadhaarSecureQrParser:
                         reason_code="short_numeric_barcode",
                         stage="format_detection",
                     )
-                val = int(clean_input)
-                byte_len = max(1, (val.bit_length() + 7) // 8)
-                raw_bytes = val.to_bytes(byte_len, byteorder="big")
+                if hasattr(sys, "set_int_max_str_digits"):
+                    current_limit = sys.get_int_max_str_digits()
+                    if current_limit != 0 and len(clean_input) >= current_limit:
+                        sys.set_int_max_str_digits(max(20000, len(clean_input) + 128))
+                try:
+                    val = int(clean_input)
+                    byte_len = max(1, (val.bit_length() + 7) // 8)
+                    raw_bytes = val.to_bytes(byte_len, byteorder="big")
+                except Exception as exc:
+                    logger.warning(
+                        "Aadhaar QR stage=format_detection format=base10_decode_error len=%d err=%s",
+                        len(clean_input),
+                        type(exc).__name__,
+                    )
+                    raise MalformedQrPayloadError(
+                        "Aadhaar QR payload could not be decoded. Please rescan clearly or upload a newly downloaded e-Aadhaar PDF.",
+                        reason_code="base10_decode_error",
+                        stage="format_detection",
+                    )
                 detected_format = "base10_secure_qr"
             # Case B: Hex-encoded gzip/zlib stream
             elif (
@@ -742,14 +765,23 @@ class AadhaarSecureQrParser:
 
         return False, ""
 
+    @staticmethod
+    def _starts_with_image_magic(buf: bytes) -> bool:
+        return (
+            buf.startswith(b"\xff\xd8\xff")
+            or buf.startswith(b"\x00\x00\x00\x0cjP")
+            or buf.startswith(b"\xff\x4f\xff\x51")
+            or buf.startswith(b"\x89PNG\r\n\x1a\n")
+        )
+
     def _extract_demographics_and_photo(
         self,
         signed_data: bytes
     ) -> Tuple[Dict[str, str], Optional[bytes]]:
         """
-        Extracts delimited text fields and resident photograph bytes.
+        Extracts delimited text fields and resident photograph bytes across V1/V2/V3/V4/V5 layouts.
         """
-        # Check Versioned layout (V2, V3, etc.)
+        # Check Versioned layout (V2, V3, V4, V5, etc.)
         version_match = re.match(rb"^V(\d+)\xff", signed_data)
         if version_match:
             field_names = VERSIONED_FIELDS
@@ -762,22 +794,45 @@ class AadhaarSecureQrParser:
         offset = 0
 
         for name in field_names:
+            # In V2 Secure QRs, photo starts directly after 'vtc' without mobile_last_four delimiter.
+            # Avoid scanning into binary JPEG/JPEG2000 photo headers for a non-existent 0xFF delimiter.
+            if name == "mobile_last_four" and self._starts_with_image_magic(signed_data[offset : offset + 16]):
+                break
+
             end = signed_data.find(DELIMITER, offset)
             if end == -1:
                 break
+
             raw_field = signed_data[offset:end]
+            if name == "mobile_last_four":
+                if len(raw_field) > 16 or any(b < 0x20 or b >= 0x7F for b in raw_field):
+                    break
+
             try:
-                demographics[name] = raw_field.decode("iso-8859-1").strip()
-            except Exception:
-                demographics[name] = raw_field.decode("utf-8", errors="ignore").strip()
+                demographics[name] = raw_field.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                demographics[name] = raw_field.decode("iso-8859-1", errors="ignore").strip()
             offset = end + 1
 
-        # Extract photo bytes
-        # In versioned layout, photo starts immediately after the last demographic field
-        indicator = demographics.get("email_mobile", "0")
-        has_email = (not has_version) and indicator in ("1", "3")
-        has_mobile = (not has_version) and indicator in ("2", "3")
-        hash_bytes_len = (int(has_email) + int(has_mobile)) * 32
+        # Extract photo bytes and strip trailing SHA-256 mobile/email hashes when present
+        raw_ind = demographics.get("email_mobile", "0")
+        if raw_ind in ("\x00", "\x01", "\x02", "\x03"):
+            indicator = str(ord(raw_ind))
+        else:
+            indicator = raw_ind
+
+        has_email = indicator in ("1", "3")
+        has_mobile = indicator in ("2", "3")
+        candidate_hash_len = (int(has_email) + int(has_mobile)) * 32
+
+        hash_bytes_len = 0
+        if candidate_hash_len > 0 and len(signed_data) - offset > candidate_hash_len:
+            if not has_version:
+                hash_bytes_len = candidate_hash_len
+            else:
+                eoi_pos = len(signed_data) - candidate_hash_len
+                if eoi_pos >= offset + 2 and signed_data[eoi_pos - 2 : eoi_pos] == b"\xff\xd9":
+                    hash_bytes_len = candidate_hash_len
 
         photo_len = len(signed_data) - offset - hash_bytes_len
         photo_bytes = None
@@ -881,11 +936,15 @@ def _decode_qr_variants(img) -> Optional[str]:
                 return s
         return None
 
-    # Try full image + padded quiet-zone + upscaling for high-density Aadhaar Secure QRs
+        # Try full image + padded quiet-zone + upscaling/downscaling + sharpening for dense Aadhaar Secure QRs
     bordered = cv2.copyMakeBorder(img, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=[255, 255, 255])
     candidates = [img, bordered]
     h, w = img.shape[:2]
-    if max(h, w) < 1600:
+    max_dim = max(h, w)
+    if max_dim > 1800:
+        scale = 1400.0 / float(max_dim)
+        candidates.append(cv2.resize(bordered, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA))
+    if max_dim < 1600:
         candidates.append(cv2.resize(bordered, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_NEAREST))
         candidates.append(cv2.resize(bordered, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC))
         candidates.append(cv2.resize(bordered, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_LINEAR))
@@ -937,6 +996,25 @@ def _decode_qr_variants(img) -> Optional[str]:
             res = _collect(otsu_roi)
             if res:
                 return res
+
+    # Optional ZBar fallback if installed in runtime
+    try:
+        from pyzbar.pyzbar import decode as zbar_decode
+        for cand in (img, bordered):
+            for decoded in zbar_decode(cand):
+                raw_data = getattr(decoded, "data", b"") or b""
+                if raw_data:
+                    if raw_data.startswith((b"\x1f\x8b", b"\x78\x9c", b"\x78\xda", b"\x78\x01")):
+                        s = "B64:" + base64.b64encode(raw_data).decode("ascii")
+                    else:
+                        try:
+                            s = raw_data.decode("utf-8").strip()
+                        except UnicodeDecodeError:
+                            s = "B64:" + base64.b64encode(raw_data).decode("ascii")
+                    if s:
+                        found.append(s)
+    except Exception:
+        pass
 
     return _pick_best_qr_candidate(found)
 

@@ -501,10 +501,25 @@ def validate_production_configuration(cfg) -> None:
     """Enforce fail-closed security and PostgreSQL requirements in production."""
     if str(getattr(cfg, "ENVIRONMENT", "")).lower() != "production":
         return
-    if not cfg.SECRET_KEY or cfg.SECRET_KEY.startswith("dev-insecure-"):
+    secret_key = str(getattr(cfg, "SECRET_KEY", "") or "").strip()
+    admin_api_key = str(getattr(cfg, "ADMIN_API_KEY", "") or "").strip()
+    weak_placeholders = {"secret", "changeme", "default", "replace-me", "test-secret", "admin", "password"}
+    if (
+        not secret_key
+        or secret_key.startswith("dev-insecure-")
+        or secret_key.lower() in weak_placeholders
+        or len(secret_key) < 16
+    ):
         raise RuntimeError("Production JWT signing key is not configured securely")
-    if not cfg.ADMIN_API_KEY or cfg.ADMIN_API_KEY.startswith("dev-insecure-"):
+    if (
+        not admin_api_key
+        or admin_api_key.startswith("dev-insecure-")
+        or admin_api_key.lower() in weak_placeholders
+        or len(admin_api_key) < 12
+    ):
         raise RuntimeError("Production administrative API key is not configured securely")
+    if secret_key == admin_api_key:
+        raise RuntimeError("Production JWT signing key and administrative API key must be distinct")
     if getattr(cfg, "TESTING", False):
         raise RuntimeError("TESTING mode must not be enabled in production")
 

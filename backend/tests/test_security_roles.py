@@ -2,7 +2,7 @@ import uuid
 import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 @pytest.mark.asyncio
 async def test_role_authentication_and_token_generation():
@@ -27,6 +27,7 @@ async def test_unapproved_vendor_not_in_customer_store_list():
         # 1. Register a brand-new vendor with unique phone
         unique_phone = f"99{uuid.uuid4().int % 100000000:08d}"
         v_headers = await issue_and_verify_test_token(client, unique_phone, "vendor")
+        await verify_test_partner_aadhaar(client, v_headers, name="Test Owner")
 
         s_res = await client.post("/api/v1/stores/onboard", headers=v_headers, json={
             "shop_name": "Unapproved Test Store",

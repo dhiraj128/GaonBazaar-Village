@@ -281,7 +281,7 @@ async def send_aadhaar_otp(
         return AadhaarOtpResponse(
             status="UNAVAILABLE",
             ref_id="",
-            message="Automated Aadhaar OTP service is not configured. Use Aadhaar Secure QR upload for Admin review."
+            message="Automated Aadhaar OTP service is not configured. Use Aadhaar Secure QR verification."
         )
 
     cashfree_url = f"{settings.CASHFREE_BASE_URL}/offline-aadhaar/otp"
@@ -309,7 +309,7 @@ async def send_aadhaar_otp(
 
     raise HTTPException(
         status_code=status.HTTP_502_BAD_GATEWAY,
-        detail="Automated Aadhaar OTP service unavailable. Please upload Aadhaar document or Secure QR for manual review."
+        detail="Automated Aadhaar OTP service unavailable. Please use Aadhaar Secure QR scan or upload a newly downloaded e-Aadhaar PDF."
     )
 
 
@@ -341,7 +341,7 @@ async def verify_aadhaar_otp(
     if not _has_cashfree_creds():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Automated Aadhaar OTP verification is not configured. Please submit Aadhaar Secure QR or images for manual review."
+            detail="Automated Aadhaar OTP verification is not configured. Please use Aadhaar Secure QR scan or upload a newly downloaded e-Aadhaar PDF."
         )
 
     cashfree_url = f"{settings.CASHFREE_BASE_URL}/offline-aadhaar/verify"

@@ -127,6 +127,8 @@ async def test_concurrent_runner_assignment_race_condition():
             res = await client.post("/api/v1/auth/otp/verify", json={"phone": phone, "otp": otp, "role": "runner", "name": f"Fast Runner {idx}"})
             r_token = res.json()["access_token"]
             r_hdrs = {"Authorization": f"Bearer {r_token}"}
+            from tests.conftest import verify_test_partner_aadhaar
+            await verify_test_partner_aadhaar(client, r_hdrs, name=f"Fast Runner {idx}")
             
             # Onboard
             await client.post("/api/v1/runner/onboard", headers=r_hdrs, json={

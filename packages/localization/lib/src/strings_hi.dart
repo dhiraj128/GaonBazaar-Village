@@ -382,7 +382,6 @@ const Map<String, String> stringsHi = {
   'awaiting_pickup_tracking': 'रनर द्वारा पिकअप की प्रतीक्षा',
   'approximate_straight_line_note': 'सीधी रेखा के आधार पर अनुमानित दूरी',
   'distance_unavailable_label': 'दूरी की गणना के लिए डिलीवरी स्थान चुनें',
-  'delivery_fee_after_location': 'स्थान चुनने के बाद गणना',
 
   // Auth & Partner Onboarding (Vendor & Runner)
   'auth_continue_mobile_title': 'मोबाइल नंबर से जारी रखें',

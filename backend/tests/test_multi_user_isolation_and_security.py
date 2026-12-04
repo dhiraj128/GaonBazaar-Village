@@ -273,6 +273,9 @@ async def test_strict_runner_isolation_and_address_masking():
         r_a = await get_test_token(client, "9800000003", "runner", "Runner A")
         r_b = await get_test_token(client, "9800000004", "runner", "Runner B")
         r_c = await get_test_token(client, "9800000005", "runner", "Runner C")
+        from tests.conftest import verify_test_partner_aadhaar
+        await verify_test_partner_aadhaar(client, r_b, name="Runner B")
+        await verify_test_partner_aadhaar(client, r_c, name="Runner C")
 
         # Onboard Runner B and have Admin approve Runner B
         await client.post("/api/v1/runner/onboard", headers=r_b, json={

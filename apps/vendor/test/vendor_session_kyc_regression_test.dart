@@ -285,19 +285,19 @@ void main() {
     expect(errorFinder, findsOneWidget);
     final retryFinder = find.byKey(const Key('btn_retry_aadhaar_qr'));
     final uploadFinder = find.byKey(const Key('btn_upload_aadhaar_file'));
-    final otherOptionsFinder = find.byKey(const Key('link_other_identity_options'));
     expect(retryFinder, findsOneWidget);
     expect(uploadFinder, findsOneWidget);
-    expect(otherOptionsFinder, findsOneWidget);
+    expect(find.byKey(const Key('link_other_identity_options')), findsNothing);
+    expect(find.byKey(const Key('btn_request_manual_kyc_review')), findsNothing);
+    expect(find.text('Other identity verification options'), findsNothing);
+    expect(find.text('Request Manual Admin Review'), findsNothing);
 
-    // Verify exact vertical order: Error Box -> Retry Scan -> Upload QR Image / PDF -> Other options
+    // Verify exact vertical order: Error Box -> Retry Scan -> Upload QR Image / PDF
     final errorRect = tester.getRect(errorFinder);
     final retryRect = tester.getRect(retryFinder);
     final uploadRect = tester.getRect(uploadFinder);
-    final otherRect = tester.getRect(otherOptionsFinder);
     expect(errorRect.bottom, lessThanOrEqualTo(retryRect.top));
     expect(retryRect.bottom, lessThanOrEqualTo(uploadRect.top));
-    expect(uploadRect.bottom, lessThanOrEqualTo(otherRect.top));
 
     // Tapping Retry Scan clears error & reopens camera scanner -> verifies
     await _scrollTo(tester, retryFinder);

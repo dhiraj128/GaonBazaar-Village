@@ -145,6 +145,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
+          state.resolveCartStoreCoordinates();
           state.fetchCustomerPaymentPreferences();
           state.fetchPendingPaymentVerifications();
           _detectUpiApps(state);
@@ -260,6 +261,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         MaterialPageRoute(builder: (_) => const MapPickerScreen()),
       );
       if (!mounted || !state.hasConfirmedAddress) return;
+    }
+
+    if (!state.hasValidCartDistance) {
+      await state.resolveCartStoreCoordinates(forceRefresh: true);
+      if (!mounted) return;
+      if (!state.hasValidCartDistance) {
+        setState(() {
+          _errorMessage = isHi
+              ? 'डिलीवरी शुल्क की गणना के लिए कृपया डिलीवरी स्थान चुनें या पुनः प्रयास करें।'
+              : 'Delivery fee could not be calculated. Please verify your delivery address and retry.';
+        });
+        return;
+      }
     }
 
     final storeId = state.currentCartStoreId;
@@ -973,7 +987,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                '₹${onlineTotal.toStringAsFixed(0)}',
+                                state.hasValidCartDistance
+                                    ? '₹${onlineTotal.toStringAsFixed(0)}'
+                                    : '--',
                                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: GBColors.primary),
                               ),
                             ],
@@ -981,11 +997,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           const SizedBox(height: 12),
                           GBPrimaryButton(
                             key: const Key('btn_checkout_upi_pay'),
-                            label: _pendingOnlineOrder != null
-                                ? (isHi ? 'पुनः भुगतान करें ₹${onlineTotal.toStringAsFixed(0)}' : 'Retry Pay ₹${onlineTotal.toStringAsFixed(0)}')
-                                : (isHi ? '₹${onlineTotal.toStringAsFixed(0)} का भुगतान करें' : 'Pay ₹${onlineTotal.toStringAsFixed(0)}'),
+                            label: !state.hasValidCartDistance
+                                ? (isHi ? 'डिलीवरी पता चुनें' : 'Select Delivery Address')
+                                : (_pendingOnlineOrder != null
+                                    ? (isHi ? 'पुनः भुगतान करें ₹${onlineTotal.toStringAsFixed(0)}' : 'Retry Pay ₹${onlineTotal.toStringAsFixed(0)}')
+                                    : (isHi ? '₹${onlineTotal.toStringAsFixed(0)} का भुगतान करें' : 'Pay ₹${onlineTotal.toStringAsFixed(0)}')),
                             isLoading: _isSubmitting && _expandedSection == 'UPI',
-                            onPressed: _isSubmitting ? null : () => _handlePlaceOrder(),
+                            onPressed: _isSubmitting || (!state.hasValidCartDistance && state.hasConfirmedAddress)
+                                ? null
+                                : () => _handlePlaceOrder(),
                           ),
                         ],
                       ),
@@ -1017,7 +1037,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             loc.tr('delivery_fee'),
                             state.hasValidCartDistance
                                 ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
-                                : loc.tr('delivery_fee_after_location'),
+                                : '--',
                           ),
                           const SizedBox(height: 4),
                           _buildCodFeeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${state.cartPlatformFee.toStringAsFixed(0)}'),
@@ -1039,7 +1059,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                '₹${codTotal.toStringAsFixed(0)}',
+                                state.hasValidCartDistance ? '₹${codTotal.toStringAsFixed(0)}' : '--',
                                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: GBColors.primary),
                               ),
                             ],
@@ -1047,9 +1067,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           const SizedBox(height: 12),
                           GBPrimaryButton(
                             key: const Key('btn_checkout_cod_confirm'),
-                            label: isHi ? 'COD ऑर्डर पुष्ट करें (₹${codTotal.toStringAsFixed(0)})' : 'Confirm COD Order (₹${codTotal.toStringAsFixed(0)})',
+                            label: !state.hasValidCartDistance
+                                ? (isHi ? 'डिलीवरी पता चुनें' : 'Select Delivery Address')
+                                : (isHi ? 'COD ऑर्डर पुष्ट करें (₹${codTotal.toStringAsFixed(0)})' : 'Confirm COD Order (₹${codTotal.toStringAsFixed(0)})'),
                             isLoading: _isSubmitting && _expandedSection == 'COD',
-                            onPressed: _isSubmitting ? null : _handlePlaceOrder,
+                            onPressed: _isSubmitting || (!state.hasValidCartDistance && state.hasConfirmedAddress)
+                                ? null
+                                : _handlePlaceOrder,
                           ),
                         ],
                       ),
@@ -1120,7 +1144,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             loc.tr('delivery_fee'),
                             state.hasValidCartDistance
                                 ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
-                                : loc.tr('delivery_fee_after_location'),
+                                : '--',
                           ),
                           const SizedBox(height: 6),
                           _buildCodFeeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${state.cartPlatformFee.toStringAsFixed(0)}'),
@@ -1142,7 +1166,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                '₹${activeTotal.toStringAsFixed(0)}',
+                                state.hasValidCartDistance ? '₹${activeTotal.toStringAsFixed(0)}' : '--',
                                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: GBColors.primary),
                               ),
                             ],

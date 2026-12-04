@@ -45,6 +45,8 @@ async def test_scenario_1_vendor_new_applicant_lifecycle():
         assert ver_res.status_code == 200
         token = ver_res.json()["access_token"]
         v_headers = {"Authorization": f"Bearer {token}"}
+        from tests.conftest import verify_test_partner_aadhaar
+        await verify_test_partner_aadhaar(client, v_headers, name="Raju Prasad")
 
         # Step 3: Check initial profile - store must not exist yet for new applicant
         me_res = await client.get("/api/v1/stores/me", headers=v_headers)
@@ -121,6 +123,8 @@ async def test_scenario_2_runner_new_applicant_lifecycle():
         assert ver_res.status_code == 200
         token = ver_res.json()["access_token"]
         r_headers = {"Authorization": f"Bearer {token}"}
+        from tests.conftest import verify_test_partner_aadhaar
+        await verify_test_partner_aadhaar(client, r_headers, name="Santosh Kumar")
 
         # Step 3: Check initial profile - runner must not exist or be unapproved
         prof_res = await client.get("/api/v1/runner/profile", headers=r_headers)

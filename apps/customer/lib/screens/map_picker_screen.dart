@@ -993,13 +993,38 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                               },
                             ),
                             TextButton(
-                              onPressed: () {
-                                state.setAddress(item);
+                              onPressed: () async {
+                                final updatedDefault = GBAddress(
+                                  id: item.id,
+                                  userId: item.userId,
+                                  title: item.title,
+                                  recipientName: item.recipientName,
+                                  phone: item.phone,
+                                  latitude: item.latitude,
+                                  longitude: item.longitude,
+                                  village: item.village,
+                                  tola: item.tola,
+                                  landmark: item.landmark,
+                                  houseNumber: item.houseNumber,
+                                  street: item.street,
+                                  panchayat: item.panchayat,
+                                  postOffice: item.postOffice,
+                                  pinCode: item.pinCode,
+                                  block: item.block,
+                                  district: item.district,
+                                  state: item.state,
+                                  isDefault: true,
+                                );
+                                state.setAddress(updatedDefault);
                                 if (state.authToken != null) {
-                                  state.apiClient.setDefaultAddress(item.id);
+                                  await state.apiClient.setDefaultAddress(item.id);
                                 }
-                                Navigator.of(ctx).pop();
-                                Navigator.of(this.context).pop(true);
+                                if (ctx.mounted) {
+                                  Navigator.of(ctx).pop();
+                                }
+                                if (mounted) {
+                                  Navigator.of(this.context).pop(true);
+                                }
                               },
                               child: Text(
                                 loc.isHindi ? 'चुनें' : 'Select',

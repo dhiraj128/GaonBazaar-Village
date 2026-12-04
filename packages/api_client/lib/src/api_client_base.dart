@@ -402,6 +402,21 @@ class GBApiClient {
     }
   }
 
+  Future<ApiResponse<GBStore>> getStoreDetails(String storeId) async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.storeDetails(storeId)}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: GBStore.fromJson(data), statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   Future<ApiResponse<List<GBProduct>>> getStoreProducts(String storeId) async {
     try {
       final response = await http

@@ -3,7 +3,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.core.config import settings
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 @pytest.mark.asyncio
 async def test_vendor_and_runner_endpoints_and_actions():
@@ -13,8 +13,9 @@ async def test_vendor_and_runner_endpoints_and_actions():
     adm_headers = {"X-Admin-Key": settings.ADMIN_API_KEY}
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # 1. Register Vendor
+        # 1. Register Vendor & verify Aadhaar Secure QR
         v_headers = await issue_and_verify_test_token(client, vendor_phone, "vendor")
+        await verify_test_partner_aadhaar(client, v_headers, name="Raju Sharma")
 
         # 2. Onboard Store
         store_res = await client.post("/api/v1/stores/onboard", headers=v_headers, json={

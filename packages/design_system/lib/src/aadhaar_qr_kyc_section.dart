@@ -50,25 +50,37 @@ ScannedCameraQrCandidate? selectBestCameraAadhaarQr(
 
     String candidate = '';
     if (rawBytes != null && rawBytes.isNotEmpty) {
-      final hasBinaryCompressionMagic =
-          (rawBytes.length >= 2 && rawBytes[0] == 0x1F && rawBytes[1] == 0x8B) ||
-          (rawBytes.length >= 2 &&
-              rawBytes[0] == 0x78 &&
-              (rawBytes[1] == 0x9C || rawBytes[1] == 0xDA || rawBytes[1] == 0x01));
+      bool hasCompressedMagic = false;
+      final scanLimit = rawBytes.length < 16 ? rawBytes.length - 1 : 15;
+      for (int i = 0; i < scanLimit; i++) {
+        final b0 = rawBytes[i];
+        final b1 = rawBytes[i + 1];
+        if ((b0 == 0x1F && b1 == 0x8B) ||
+            (b0 == 0x78 && (b1 == 0x9C || b1 == 0xDA || b1 == 0x01))) {
+          hasCompressedMagic = true;
+          break;
+        }
+      }
       final hasCorruptedUtf8 = rawVal.contains('\uFFFD') || rawVal.isEmpty;
-      final hasNonAsciiBytes = rawBytes.any((b) => b >= 0x80 || (b < 0x20 && b != 0x0A && b != 0x0D && b != 0x09));
+      final hasNonAsciiBytes =
+          rawBytes.any((b) => b >= 0x80 || (b < 0x20 && b != 0x0A && b != 0x0D && b != 0x09));
 
-      if (hasBinaryCompressionMagic || (hasCorruptedUtf8 && hasNonAsciiBytes)) {
-        candidate = 'B64:${base64Encode(rawBytes)}';
+      if (hasCompressedMagic || hasCorruptedUtf8 || hasNonAsciiBytes) {
+        if (hasCompressedMagic || hasCorruptedUtf8) {
+          candidate = 'B64:${base64Encode(rawBytes)}';
+        } else if (rawVal.isNotEmpty) {
+          final asciiDigitsOnly = ascii.decode(rawBytes, allowInvalid: true).replaceAll(RegExp(r'\s+'), '');
+          candidate = RegExp(r'^\d{50,}$').hasMatch(asciiDigitsOnly)
+              ? asciiDigitsOnly
+              : 'B64:${base64Encode(rawBytes)}';
+        } else {
+          candidate = 'B64:${base64Encode(rawBytes)}';
+        }
       } else if (rawVal.isNotEmpty) {
         candidate = rawVal;
       } else {
         final asciiStr = ascii.decode(rawBytes, allowInvalid: true).trim();
-        if (asciiStr.isNotEmpty && !asciiStr.contains('\uFFFD')) {
-          candidate = asciiStr;
-        } else {
-          candidate = 'B64:${base64Encode(rawBytes)}';
-        }
+        candidate = asciiStr.isNotEmpty ? asciiStr : 'B64:${base64Encode(rawBytes)}';
       }
     } else if (rawVal.isNotEmpty) {
       candidate = rawVal;
@@ -130,8 +142,6 @@ class AadhaarQrKycSection extends StatefulWidget {
   final bool needsPdfPassword;
   final TextEditingController? pdfPasswordController;
   final VoidCallback? onSubmitPdfPassword;
-  final bool manualReviewRequested;
-  final VoidCallback? onRequestManualReview;
 
   const AadhaarQrKycSection({
     super.key,
@@ -153,8 +163,6 @@ class AadhaarQrKycSection extends StatefulWidget {
     this.needsPdfPassword = false,
     this.pdfPasswordController,
     this.onSubmitPdfPassword,
-    this.manualReviewRequested = false,
-    this.onRequestManualReview,
   });
 
   @override
@@ -162,8 +170,6 @@ class AadhaarQrKycSection extends StatefulWidget {
 }
 
 class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
-  bool _showOtherOptions = false;
-
   bool get _isBusy =>
       widget.status == AadhaarQrScanStatus.qrDetected ||
       widget.status == AadhaarQrScanStatus.verifyingSignature;
@@ -171,20 +177,6 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
   bool get _hasFailed =>
       widget.status == AadhaarQrScanStatus.qrNotDetected ||
       widget.status == AadhaarQrScanStatus.verificationFailed;
-
-  @override
-  void initState() {
-    super.initState();
-    _showOtherOptions = widget.manualReviewRequested;
-  }
-
-  @override
-  void didUpdateWidget(covariant AadhaarQrKycSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.manualReviewRequested && !_showOtherOptions) {
-      _showOtherOptions = true;
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -379,105 +371,6 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
             Text(
               isHi ? 'चयनित फ़ाइल: ${widget.selectedFileName}' : 'Selected file: ${widget.selectedFileName}',
               style: const TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-          ],
-        ],
-
-        // Compact secondary link near bottom for alternative manual Admin review
-        if (!isVerified && widget.onRequestManualReview != null) ...[
-          const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: InkWell(
-              key: const Key('link_other_identity_options'),
-              borderRadius: BorderRadius.circular(8),
-              onTap: _isBusy
-                  ? null
-                  : () => setState(() => _showOtherOptions = !_showOtherOptions),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      isHi ? 'अन्य पहचान सत्यापन विकल्प' : 'Other identity verification options',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: isDark ? Colors.white70 : Colors.grey.shade700,
-                        decoration: TextDecoration.underline,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      _showOtherOptions ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                      size: 18,
-                      color: isDark ? Colors.white70 : Colors.grey.shade700,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (_showOtherOptions || widget.manualReviewRequested) ...[
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: widget.manualReviewRequested
-                    ? Colors.amber.withValues(alpha: 0.1)
-                    : (isDark ? const Color(0xFF1E293B) : Colors.grey.shade50),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: widget.manualReviewRequested
-                      ? Colors.amber.shade700
-                      : (isDark ? Colors.white12 : Colors.grey.shade300),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.manualReviewRequested
-                        ? (isHi
-                            ? 'मैनुअल सुपर एडमिन समीक्षा चयनित (आधार QR सत्यापित नहीं)'
-                            : 'Manual Super Admin Identity Review Selected')
-                        : (isHi
-                            ? 'आधार QR उपलब्ध न होने पर एडमिन अनुमोदन से पहले मैनुअल समीक्षा का अनुरोध करें।'
-                            : 'Request manual Super Admin identity review before account approval.'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: widget.manualReviewRequested ? FontWeight.w700 : FontWeight.w500,
-                      color: widget.manualReviewRequested
-                          ? Colors.amber.shade900
-                          : (isDark ? Colors.white70 : Colors.black87),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  TextButton.icon(
-                    key: const Key('btn_request_manual_kyc_review'),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: _isBusy ? null : widget.onRequestManualReview,
-                    icon: Icon(
-                      widget.manualReviewRequested
-                          ? Icons.check_circle_outline
-                          : Icons.support_agent_rounded,
-                      size: 17,
-                    ),
-                    label: Text(
-                      widget.manualReviewRequested
-                          ? (isHi ? 'चयन रद्द करें' : 'Cancel Manual Review')
-                          : (isHi ? 'मैनुअल एडमिन समीक्षा चुनें' : 'Request Manual Admin Review'),
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ],
         ],

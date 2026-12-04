@@ -6,7 +6,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.config import settings
 from app.main import app
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 
 def _make_sample_jpeg_bytes() -> bytes:
@@ -57,6 +57,7 @@ async def test_vendor_catalog_autofill_upload_and_admin_approval_flow():
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         v_headers = await issue_and_verify_test_token(client, vendor_phone, "vendor")
+        await verify_test_partner_aadhaar(client, v_headers, name="Ramesh Kumar")
         onboard = await client.post(
             "/api/v1/stores/onboard",
             headers=v_headers,

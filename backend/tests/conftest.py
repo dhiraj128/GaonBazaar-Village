@@ -200,3 +200,22 @@ async def issue_and_verify_test_token(client, phone: str, role: str = "customer"
     token = res.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
+
+async def verify_test_partner_aadhaar(
+    client,
+    headers: dict,
+    name: str = "Ramesh Kumar Sharma",
+    last_four_mobile: str = "9012",
+) -> dict:
+    """Completes real synthetic RSA-signed Aadhaar Secure QR verification for partner onboarding tests."""
+    from app.services.aadhaar_secure_qr import create_synthetic_signed_qr
+
+    qr_payload, _ = create_synthetic_signed_qr(name=name, last_four_mobile=last_four_mobile)
+    res = await client.post(
+        "/api/v1/kyc/aadhaar/verify-qr",
+        headers=headers,
+        json={"qr_data": qr_payload, "consent_accepted": True},
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+

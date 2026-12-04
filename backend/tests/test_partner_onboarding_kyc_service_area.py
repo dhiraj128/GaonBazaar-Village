@@ -23,7 +23,7 @@ from app.db.session import AsyncSessionLocal
 from app.main import app
 from app.models.base import PayoutAccount, Store
 from app.services.aadhaar_secure_qr import create_synthetic_signed_qr
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 
 def _render_qr_png_bytes(payload_text: str) -> bytes:
@@ -102,8 +102,27 @@ async def test_session_suspension_and_persistent_jwt_revocation():
         me_after_logout = await client.get("/api/v1/auth/me", headers=headers)
         assert me_after_logout.status_code == 401
 
-        # 4. Log back in, onboard store, then suspend via Admin
+        # 4. Log back in, onboard store (requires Aadhaar Secure QR), then suspend via Admin
         fresh_headers = await issue_and_verify_test_token(client, v_phone, "vendor", "Revoke Test Vendor")
+        unverified_onb = await client.post(
+            "/api/v1/stores/onboard",
+            headers=fresh_headers,
+            json={
+                "shop_name": "Susp Test Kirana",
+                "owner_name": "Ram Lal",
+                "category": "Grocery",
+                "latitude": 26.22,
+                "longitude": 85.35,
+                "village": "Minapur",
+                "landmark": "Chowk",
+                "block": "Minapur",
+                "district": "Muzaffarpur",
+                "payout_method": "upi",
+                "upi_id": "ramlal@oksbi",
+            },
+        )
+        assert unverified_onb.status_code == 400
+        await verify_test_partner_aadhaar(client, fresh_headers, name="Ram Lal")
         onb = await client.post(
             "/api/v1/stores/onboard",
             headers=fresh_headers,
@@ -310,6 +329,10 @@ async def test_runner_independent_8km_service_area_panchayat_and_honest_payout()
         v_far_h = await issue_and_verify_test_token(client, v_far_phone, "vendor", "Far Vendor")
         r_h = await issue_and_verify_test_token(client, r_phone, "runner", "Mahesh Runner")
         c_h = await issue_and_verify_test_token(client, c_phone, "customer", "Buyer Customer")
+
+        await verify_test_partner_aadhaar(client, v_near_h, name="Near Owner")
+        await verify_test_partner_aadhaar(client, v_far_h, name="Far Owner")
+        await verify_test_partner_aadhaar(client, r_h, name="Mahesh Kumar")
 
         # 1. Onboard & approve near vendor (~3.2 km from 26.3245, 85.2639 at Banghara adjoining Panchayat)
         s_near = await client.post(

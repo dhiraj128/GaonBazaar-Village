@@ -41,10 +41,14 @@ class CustomerAppState extends ChangeNotifier {
 
   // Cart
   final Map<String, GBCartItem> _cartItems = {}; // productId -> GBCartItem
+  final Map<String, GBStore> _knownStoresById = {};
   String? currentCartStoreId;
   String? currentCartStoreName;
   double? _cartStoreLat;
   double? _cartStoreLng;
+  bool isResolvingStoreLocation = false;
+  Future<bool>? _resolvingStoreFuture;
+  String? _resolvingStoreId;
 
   // Categories (Data-driven from Admin/Backend)
   List<GBCategory> categories = [];
@@ -71,8 +75,13 @@ class CustomerAppState extends ChangeNotifier {
   bool get isAuthenticated => authToken != null && currentUser != null;
   bool get hasConfirmedAddress =>
       selectedAddress.id != 'addr_unset' &&
-      selectedAddress.village.trim().isNotEmpty &&
-      (selectedAddress.latitude != 0.0 || selectedAddress.longitude != 0.0);
+      hasValidCoordinates(selectedAddress.latitude, selectedAddress.longitude) &&
+      (selectedAddress.village.trim().isNotEmpty ||
+          selectedAddress.block.trim().isNotEmpty ||
+          selectedAddress.district.trim().isNotEmpty ||
+          (selectedAddress.panchayat ?? '').trim().isNotEmpty ||
+          (selectedAddress.landmark ?? '').trim().isNotEmpty ||
+          (selectedAddress.tola ?? '').trim().isNotEmpty);
   String? get preferredPaymentMethod => _preferredPaymentMethod ?? currentUser?.preferredPaymentMethod;
   String? get savedUpiId => _savedUpiId ?? currentUser?.savedUpiId;
   List<SavedUpiEntry> get savedUpiIds =>
@@ -123,8 +132,15 @@ class CustomerAppState extends ChangeNotifier {
       (_cartItems.isEmpty || !isCod) ? 0.0 : 10.0; // Strict ₹10 COD handling fee
   double get cartTotal =>
       _cartItems.isEmpty ? 0.0 : cartSubtotal + cartDeliveryFee + cartPlatformFee;
+  double? get cartTotalOrNull =>
+      (_cartItems.isEmpty || !hasValidCartDistance) ? null : cartTotal;
   double cartTotalForPayment({required bool isCod}) =>
       _cartItems.isEmpty ? 0.0 : cartTotal + cartCodFee(isCod: isCod);
+  bool get canCheckoutWithCalculatedFee =>
+      _cartItems.isNotEmpty &&
+      hasConfirmedAddress &&
+      hasValidCartDistance &&
+      (cartDistanceKm ?? 999.0) <= 8.0;
 
   int getItemQuantity(String productId) {
     return _cartItems[productId]?.quantity ?? 0;
@@ -195,6 +211,9 @@ class CustomerAppState extends ChangeNotifier {
       await apiClient.probeAndSelectHost();
       GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
       fetchCategories();
+      if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
+        resolveCartStoreCoordinates();
+      }
       if (authToken != null) {
         fetchProfile();
         fetchOrders();
@@ -437,19 +456,40 @@ class CustomerAppState extends ChangeNotifier {
     }
   }
 
-  Future<void> fetchAddresses() async {
+  Future<void> fetchAddresses({bool preserveCurrentSelection = true}) async {
     if (authToken == null) return;
     final res = await apiClient.getSavedAddresses();
     if (res.isSuccess && res.data != null) {
       savedAddresses = res.data!;
       if (savedAddresses.isNotEmpty) {
-        final defaultAddr = savedAddresses.firstWhere(
-          (a) => a.isDefault,
-          orElse: () => savedAddresses.first,
-        );
-        selectedAddress = defaultAddr;
+        GBAddress nextSelected;
+        if (preserveCurrentSelection && selectedAddress.id != 'addr_unset') {
+          final existingIdx = savedAddresses.indexWhere((a) => a.id == selectedAddress.id);
+          if (existingIdx >= 0) {
+            nextSelected = savedAddresses[existingIdx];
+          } else {
+            nextSelected = savedAddresses.firstWhere(
+              (a) => a.isDefault,
+              orElse: () => savedAddresses.first,
+            );
+          }
+        } else {
+          nextSelected = savedAddresses.firstWhere(
+            (a) => a.isDefault,
+            orElse: () => savedAddresses.first,
+          );
+        }
+        selectedAddress = nextSelected;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_selected_address', jsonEncode(selectedAddress.toJson()));
+          await prefs.setString('gb_saved_addresses', jsonEncode(savedAddresses.map((e) => e.toJson()).toList()));
+        } catch (_) {}
       } else {
         selectedAddress = _emptyAddress();
+      }
+      if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
+        resolveCartStoreCoordinates();
       }
       notifyListeners();
     }
@@ -625,6 +665,9 @@ class CustomerAppState extends ChangeNotifier {
   void setAddress(GBAddress address) async {
     selectedAddress = address;
     notifyListeners();
+    if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
+      resolveCartStoreCoordinates();
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_selected_address', jsonEncode(address.toJson()));
@@ -775,6 +818,81 @@ class CustomerAppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void cacheStores(Iterable<GBStore> stores) {
+    for (final st in stores) {
+      if (st.id.isNotEmpty) {
+        _knownStoresById[st.id] = st;
+      }
+    }
+  }
+
+  Future<bool> resolveCartStoreCoordinates({bool forceRefresh = false}) async {
+    final storeId = currentCartStoreId;
+    if (storeId == null || storeId.isEmpty || _cartItems.isEmpty) {
+      return false;
+    }
+    if (!forceRefresh && hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
+      return true;
+    }
+
+    if (!forceRefresh) {
+      final cached = _knownStoresById[storeId];
+      if (cached != null && hasValidCoordinates(cached.latitude, cached.longitude)) {
+        _cartStoreLat = cached.latitude;
+        _cartStoreLng = cached.longitude;
+        if ((currentCartStoreName == null || currentCartStoreName!.trim().isEmpty) &&
+            cached.shopName.trim().isNotEmpty) {
+          currentCartStoreName = cached.shopName;
+        }
+        _persistCartState();
+        notifyListeners();
+        return true;
+      }
+    }
+
+    if (_resolvingStoreFuture != null && _resolvingStoreId == storeId) {
+      return _resolvingStoreFuture!;
+    }
+
+    final future = _fetchAndCacheStoreCoordinates(storeId);
+    _resolvingStoreId = storeId;
+    _resolvingStoreFuture = future;
+    return future;
+  }
+
+  Future<bool> _fetchAndCacheStoreCoordinates(String storeId) async {
+    isResolvingStoreLocation = true;
+    notifyListeners();
+    try {
+      final res = await apiClient.getStoreDetails(storeId);
+      if (res.isSuccess && res.data != null && currentCartStoreId == storeId) {
+        final store = res.data!;
+        _knownStoresById[store.id] = store;
+        if (hasValidCoordinates(store.latitude, store.longitude)) {
+          _cartStoreLat = store.latitude;
+          _cartStoreLng = store.longitude;
+          if ((currentCartStoreName == null || currentCartStoreName!.trim().isEmpty) &&
+              store.shopName.trim().isNotEmpty) {
+            currentCartStoreName = store.shopName;
+          }
+          await _persistCartState();
+          notifyListeners();
+          return true;
+        }
+      }
+      return false;
+    } catch (_) {
+      return false;
+    } finally {
+      isResolvingStoreLocation = false;
+      if (_resolvingStoreId == storeId) {
+        _resolvingStoreFuture = null;
+        _resolvingStoreId = null;
+      }
+      notifyListeners();
+    }
+  }
+
   bool addToCart(
     GBProduct product,
     String storeName, {
@@ -787,12 +905,20 @@ class CustomerAppState extends ChangeNotifier {
 
     if (currentCartStoreId != null && currentCartStoreId != product.storeId) {
       _cartItems.clear();
+      _cartStoreLat = null;
+      _cartStoreLng = null;
     }
     currentCartStoreId = product.storeId;
     currentCartStoreName = storeName;
-    if (storeLatitude != null && storeLongitude != null) {
+    if (hasValidCoordinates(storeLatitude, storeLongitude)) {
       _cartStoreLat = storeLatitude;
       _cartStoreLng = storeLongitude;
+    } else if (!hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
+      final cached = _knownStoresById[product.storeId];
+      if (cached != null && hasValidCoordinates(cached.latitude, cached.longitude)) {
+        _cartStoreLat = cached.latitude;
+        _cartStoreLng = cached.longitude;
+      }
     }
 
     if (_cartItems.containsKey(product.id)) {
@@ -804,6 +930,9 @@ class CustomerAppState extends ChangeNotifier {
     }
     notifyListeners();
     _persistCartState();
+    if (!hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
+      resolveCartStoreCoordinates();
+    }
     return true;
   }
 
@@ -830,6 +959,9 @@ class CustomerAppState extends ChangeNotifier {
           currentCartStoreName = null;
           _cartStoreLat = null;
           _cartStoreLng = null;
+          isResolvingStoreLocation = false;
+          _resolvingStoreFuture = null;
+          _resolvingStoreId = null;
         }
       }
       notifyListeners();
@@ -843,6 +975,9 @@ class CustomerAppState extends ChangeNotifier {
     currentCartStoreName = null;
     _cartStoreLat = null;
     _cartStoreLng = null;
+    isResolvingStoreLocation = false;
+    _resolvingStoreFuture = null;
+    _resolvingStoreId = null;
     notifyListeners();
     _persistCartState();
   }

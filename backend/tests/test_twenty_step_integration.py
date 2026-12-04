@@ -3,7 +3,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.core.config import settings
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 @pytest.mark.asyncio
 async def test_twenty_step_integrated_journey():
@@ -19,6 +19,7 @@ async def test_twenty_step_integrated_journey():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # STEP 1: Register a test Vendor
         v_headers = await issue_and_verify_test_token(client, vendor_phone, "vendor")
+        await verify_test_partner_aadhaar(client, v_headers, name="Ramesh Kisan")
         
         # Onboard Store
         store_onboard = await client.post("/api/v1/stores/onboard", headers=v_headers, json={

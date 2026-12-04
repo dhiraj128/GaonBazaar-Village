@@ -459,7 +459,7 @@ void main() {
     expect(errors, isEmpty, reason: 'Small-screen layout errors: $errors');
   });
 
-  testWidgets('Runner supports Manual Admin Review fallback without marking Aadhaar verified',
+  testWidgets('Runner cannot bypass mandatory Aadhaar Secure QR and sees no manual identity review options',
       (tester) async {
     SharedPreferences.setMockInitialValues({'gb_runner_locale': 'en'});
     final api = _OnboardingMockRunnerApi();
@@ -488,37 +488,16 @@ void main() {
       await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Delivery Area'));
       await tester.pumpAndSettle();
 
-      await _scrollTo(tester, find.byKey(const Key('link_other_identity_options')));
-      await tester.tap(find.byKey(const Key('link_other_identity_options')));
-      await tester.pumpAndSettle();
-      await _scrollTo(tester, find.byKey(const Key('btn_request_manual_kyc_review')));
-      await tester.tap(find.byKey(const Key('btn_request_manual_kyc_review')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Manual Super Admin Identity Review Selected'), findsOneWidget);
-      await _scrollTo(tester, find.byKey(const Key('runner_manual_legal_name_field')));
-      await tester.enterText(find.byKey(const Key('runner_manual_legal_name_field')), 'Suresh Yadav');
+      expect(find.byKey(const Key('link_other_identity_options')), findsNothing);
+      expect(find.byKey(const Key('btn_request_manual_kyc_review')), findsNothing);
+      expect(find.byKey(const Key('runner_manual_legal_name_field')), findsNothing);
+      expect(find.text('Other identity verification options'), findsNothing);
+      expect(find.text('Request Manual Admin Review'), findsNothing);
+
       await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
       await tester.pumpAndSettle();
-
-      await _scrollTo(tester, find.byKey(const Key('payout_option_upi')));
-      await tester.tap(find.byKey(const Key('payout_option_upi')));
-      await tester.pumpAndSettle();
-      await _scrollTo(tester, find.byKey(const Key('payout_upi_field')));
-      await tester.enterText(find.byKey(const Key('payout_upi_field')), 'suresh@oksbi');
-      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Aadhaar QR Not Verified • Pending Manual Admin Review'), findsOneWidget);
-      expect(state.isAadhaarVerified, isFalse);
-
-      await _scrollTo(tester, find.byKey(const Key('runner_authenticity_checkbox')));
-      await tester.tap(find.byKey(const Key('runner_authenticity_checkbox')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Submit Application'));
-      await tester.pumpAndSettle();
-
-      expect(api.submittedRunnerPayload!['full_name'], equals('Suresh Yadav'));
-      expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
+      expect(find.text('Please complete Aadhaar Secure QR verification to continue'), findsOneWidget);
+      expect(find.byKey(const Key('payout_option_upi')), findsNothing);
     }, createHttpClient: (_) => _SilentTileHttpClient());
   });
 

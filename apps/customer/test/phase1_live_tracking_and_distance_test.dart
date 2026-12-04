@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:customer/screens/cart_tab.dart';
+import 'package:customer/screens/checkout_screen.dart';
 import 'package:customer/screens/order_tracking_screen.dart';
 import 'package:customer/screens/product_details_screen.dart';
 import 'package:customer/screens/store_details_screen.dart';
@@ -524,5 +526,146 @@ void main() {
       expect(state.cartStoreLongitude, 85.3520);
       expect(state.cartDistanceKm, isNotNull);
     }, createHttpClient: (_) => _FakeHttpClient((_, __) => const _MockApiResponse(200, <dynamic>[])));
+  });
+
+  testWidgets('CartTab shows -- placeholder without address, auto-resolves store coords, recalculates tiers on address change, and matches Checkout totals', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.currentUser = GBUser(
+      id: 'cust_fee_1',
+      phone: '9800000000',
+      name: 'Ramesh',
+      role: 'customer',
+      preferredLanguage: 'en',
+    );
+
+    final prod = GBProduct(
+      id: 'prod_1',
+      storeId: 'str_01',
+      nameEn: 'Chakki Atta 5kg',
+      nameHi: 'आटा',
+      category: 'Grocery',
+      unit: '5 kg',
+      price: 200,
+      imageUrl: '',
+      inStock: true,
+      stockQuantity: 10,
+    );
+
+    // Add item WITHOUT passing store coords (simulating restored or catalog item without coords)
+    bool storeEndpointEnabled = true;
+    int storeFetchCount = 0;
+    _MockApiResponse handler(Uri uri, String method) {
+      if (uri.path.endsWith('/stores/str_01') && method == 'GET') {
+        storeFetchCount++;
+        if (!storeEndpointEnabled) {
+          return const _MockApiResponse(404, {'detail': 'Not found'});
+        }
+        return const _MockApiResponse(200, {
+          'id': 'str_01',
+          'owner_id': 'ven_01',
+          'shop_name': 'Chaturshi Kirana Store',
+          'owner_name': 'Vendor',
+          'category': 'Grocery',
+          'latitude': 26.2230,
+          'longitude': 85.3520,
+          'village': 'Chaturshi',
+          'is_online': true,
+          'is_approved': true,
+        });
+      }
+      return const _MockApiResponse(200, <String, dynamic>{});
+    }
+
+    await HttpOverrides.runZoned(() async {
+      state.addToCart(prod, 'Chaturshi Kirana Store');
+      expect(state.hasConfirmedAddress, isFalse);
+
+      // 1. Before address selected -> shows '--', never 'Calculated after location'
+      await tester.pumpWidget(_wrapWithState(state, CartTab(onTabChange: (_) {})));
+      await tester.pumpAndSettle();
+
+      expect(storeFetchCount, greaterThanOrEqualTo(1));
+      expect(state.cartStoreLatitude, closeTo(26.2230, 0.0001));
+      expect(state.cartStoreLongitude, closeTo(85.3520, 0.0001));
+      expect(find.text('Calculated after location'), findsNothing);
+      expect(find.text('--'), findsWidgets);
+      expect(find.text('Add Delivery Address'), findsOneWidget);
+
+      // 2. Select valid confirmed address (~0.0 km -> Tier 1 ₹15) even when village is empty and only block+district exist
+      state.setAddress(GBAddress(
+        id: 'addr_tier1',
+        userId: 'cust_fee_1',
+        recipientName: 'Ramesh',
+        phone: '9800000000',
+        latitude: 26.2230,
+        longitude: 85.3520,
+        village: '',
+        block: 'Minapur',
+        district: 'Muzaffarpur',
+      ));
+      await tester.pumpAndSettle();
+      expect(state.hasConfirmedAddress, isTrue);
+      expect(state.hasValidCartDistance, isTrue);
+      expect(state.cartDeliveryFee, 15.0);
+      expect(find.text('₹15'), findsOneWidget);
+      expect(find.text('₹218'), findsWidgets); // 200 + 15 + 3 Platform Fee
+      expect(find.text('Proceed to Checkout'), findsOneWidget);
+
+      // 3. Change address (~3.1 km north -> Tier 2 ₹20) -> fee updates automatically
+      state.setAddress(GBAddress(
+        id: 'addr_tier2',
+        userId: 'cust_fee_1',
+        recipientName: 'Ramesh',
+        phone: '9800000000',
+        latitude: 26.2500,
+        longitude: 85.3600,
+        village: 'Chaturshi North',
+        block: 'Minapur',
+        district: 'Muzaffarpur',
+      ));
+      await tester.pumpAndSettle();
+      expect(state.cartDeliveryFee, 20.0);
+      expect(find.text('₹20'), findsOneWidget);
+      expect(find.text('₹223'), findsWidgets); // 200 + 20 + 3 Platform Fee
+
+      // 4. Checkout screen mirrors exact Tier 2 fee (₹20), Platform Fee (₹3), UPI (₹223), COD (+₹10 -> ₹233)
+      await tester.pumpWidget(_wrapWithState(state, const CheckoutScreen(initialSection: 'COD')));
+      await tester.pumpAndSettle();
+      expect(find.text('Calculated after location'), findsNothing);
+      expect(find.text('₹20'), findsWidgets);
+      expect(find.text('₹3'), findsWidgets);
+      expect(find.text('₹233'), findsWidgets);
+      expect(find.text('Confirm COD Order (₹233)'), findsOneWidget);
+
+      // 5. If store coordinates are missing & unavailable, checkout button is strictly disabled in CartTab
+      storeEndpointEnabled = false;
+      final missingCoordsProd = GBProduct(
+        id: 'prod_missing_1',
+        storeId: 'str_missing_coords',
+        nameEn: 'Wheat Flour',
+        nameHi: 'आटा',
+        category: 'Grocery',
+        unit: '1 kg',
+        price: 50,
+        imageUrl: '',
+        inStock: true,
+        stockQuantity: 10,
+      );
+      state.clearCart();
+      state.addToCart(missingCoordsProd, 'Unknown Pin Store');
+      await tester.pumpWidget(_wrapWithState(state, CartTab(onTabChange: (_) {})));
+      await tester.pumpAndSettle();
+      expect(state.hasValidCartDistance, isFalse);
+      final btnWidget = tester.widget<GBPrimaryButton>(find.byKey(const Key('btn_cart_proceed_checkout')));
+      expect(btnWidget.onPressed, isNull);
+      expect(find.text('Fee Unavailable'), findsOneWidget);
+    }, createHttpClient: (_) => _FakeHttpClient(handler));
   });
 }

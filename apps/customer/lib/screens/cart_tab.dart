@@ -5,10 +5,36 @@ import '../state/app_state.dart';
 import 'checkout_screen.dart';
 import 'map_picker_screen.dart';
 
-class CartTab extends StatelessWidget {
+class CartTab extends StatefulWidget {
   final Function(int) onTabChange;
 
   const CartTab({super.key, required this.onTabChange});
+
+  @override
+  State<CartTab> createState() => _CartTabState();
+}
+
+class _CartTabState extends State<CartTab> {
+  String? _resolvedForStoreId;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = AppStateProvider.of(context);
+    final storeId = state.currentCartStoreId;
+    if (state.cartItems.isNotEmpty &&
+        storeId != null &&
+        storeId.isNotEmpty &&
+        !state.hasValidCartDistance &&
+        _resolvedForStoreId != storeId) {
+      _resolvedForStoreId = storeId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          state.resolveCartStoreCoordinates();
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -22,7 +48,7 @@ class CartTab extends StatelessWidget {
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
             tooltip: loc.isHindi ? 'होम पर वापस जाएं' : 'Back to Home',
-            onPressed: () => onTabChange(0),
+            onPressed: () => widget.onTabChange(0),
           ),
           title: Text(loc.tr('my_cart'), style: const TextStyle(fontWeight: FontWeight.w800)),
         ),
@@ -30,17 +56,28 @@ class CartTab extends StatelessWidget {
           title: loc.tr('cart_empty'),
           message: loc.tr('cart_empty_msg'),
           actionLabel: loc.isHindi ? 'खरीदारी शुरू करें' : 'Start Shopping',
-          onAction: () => onTabChange(0), // Switch to Home Tab
+          onAction: () => widget.onTabChange(0), // Switch to Home Tab
         ),
       );
     }
+
+    final bool hasConfirmedAddr = state.hasConfirmedAddress;
+    final bool hasFee = hasConfirmedAddr && state.hasValidCartDistance;
+    final bool isOutOfRange = hasFee && (state.cartDistanceKm ?? 0.0) > 8.0;
+    final bool canProceed = state.canCheckoutWithCalculatedFee;
+    final String deliveryFeeText = hasFee
+        ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
+        : (hasConfirmedAddr && state.isResolvingStoreLocation ? '...' : '--');
+    final String totalBillText = hasFee
+        ? '₹${state.cartTotal.toStringAsFixed(0)}'
+        : '--';
 
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           tooltip: loc.isHindi ? 'होम पर वापस जाएं' : 'Back to Home',
-          onPressed: () => onTabChange(0),
+          onPressed: () => widget.onTabChange(0),
         ),
         title: Text(loc.tr('my_cart'), style: const TextStyle(fontWeight: FontWeight.w800)),
         actions: [
@@ -260,11 +297,9 @@ class CartTab extends StatelessWidget {
                         const SizedBox(height: 8),
                         _buildBillRow(
                           loc.tr('delivery_fee'),
-                          state.hasValidCartDistance
-                              ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
-                              : loc.tr('delivery_fee_after_location'),
+                          deliveryFeeText,
                         ),
-                        if (state.hasValidCartDistance)
+                        if (hasFee)
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Text(
@@ -272,12 +307,48 @@ class CartTab extends StatelessWidget {
                               style: TextStyle(fontSize: 10.5, color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight),
                             ),
                           )
-                        else
+                        else if (!hasConfirmedAddr)
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Text(
                               loc.tr('distance_unavailable_label'),
                               style: const TextStyle(fontSize: 10.5, color: GBColors.warning),
+                            ),
+                          )
+                        else if (state.isResolvingStoreLocation)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              loc.isHindi ? 'दुकान की दूरी और शुल्क की गणना हो रही है...' : 'Calculating distance and delivery fee...',
+                              style: TextStyle(fontSize: 10.5, color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight),
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    loc.isHindi
+                                        ? 'डिलीवरी शुल्क की गणना के लिए दुकान का स्थान अभी उपलब्ध नहीं है।'
+                                        : 'Store coordinates unavailable to calculate delivery fee.',
+                                    style: const TextStyle(fontSize: 10.5, color: GBColors.warning),
+                                  ),
+                                ),
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () => state.resolveCartStoreCoordinates(forceRefresh: true),
+                                  child: Text(
+                                    loc.isHindi ? 'पुनः प्रयास करें' : 'Retry',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         const SizedBox(height: 8),
@@ -299,7 +370,7 @@ class CartTab extends StatelessWidget {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              '₹${state.cartTotal.toStringAsFixed(0)}',
+                              totalBillText,
                               style: const TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w900,
@@ -334,7 +405,7 @@ class CartTab extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        '₹${state.cartTotal.toStringAsFixed(0)}',
+                        totalBillText,
                         style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
                       ),
                       Text(
@@ -349,20 +420,35 @@ class CartTab extends StatelessWidget {
                   const SizedBox(width: 20),
                   Expanded(
                     child: GBPrimaryButton(
-                      label: state.hasConfirmedAddress
-                          ? loc.tr('proceed_to_checkout')
-                          : (loc.isHindi ? 'डिलीवरी पता जोड़ें' : 'Add Delivery Address'),
-                      onPressed: () async {
-                        if (!state.hasConfirmedAddress) {
-                          await Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const MapPickerScreen()),
-                          );
-                          if (!context.mounted || !state.hasConfirmedAddress) return;
-                        }
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const CheckoutScreen()),
-                        );
-                      },
+                      key: const Key('btn_cart_proceed_checkout'),
+                      label: !hasConfirmedAddr
+                          ? (loc.isHindi ? 'डिलीवरी पता जोड़ें' : 'Add Delivery Address')
+                          : (isOutOfRange
+                              ? (loc.isHindi ? '8 किमी डिलीवरी सीमा से बाहर' : 'Out of 8 km Area')
+                              : (!hasFee
+                                  ? (state.isResolvingStoreLocation
+                                      ? (loc.isHindi ? 'शुल्क गणना जारी...' : 'Calculating Fee...')
+                                      : (loc.isHindi ? 'डिलीवरी शुल्क अप्राप्त' : 'Fee Unavailable'))
+                                  : loc.tr('proceed_to_checkout'))),
+                      onPressed: !hasConfirmedAddr
+                          ? () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute(builder: (_) => const MapPickerScreen()),
+                              );
+                              if (!context.mounted || !state.hasConfirmedAddress) return;
+                              await state.resolveCartStoreCoordinates();
+                              if (!context.mounted || !state.canCheckoutWithCalculatedFee) return;
+                              Navigator.of(context).push(
+                                MaterialPageRoute(builder: (_) => const CheckoutScreen()),
+                              );
+                            }
+                          : (canProceed
+                              ? () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const CheckoutScreen()),
+                                  );
+                                }
+                              : null),
                     ),
                   ),
                 ],

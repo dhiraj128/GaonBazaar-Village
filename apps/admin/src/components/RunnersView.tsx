@@ -25,10 +25,10 @@ export const RunnersView: React.FC<RunnersViewProps> = ({ runners, onApprove, on
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
       return (
-        r.full_name.toLowerCase().includes(term) ||
-        r.vehicle_type.toLowerCase().includes(term) ||
-        r.vehicle_number.toLowerCase().includes(term) ||
-        r.driving_license_number.toLowerCase().includes(term)
+        (r.full_name || '').toLowerCase().includes(term) ||
+        (r.vehicle_type || '').toLowerCase().includes(term) ||
+        (r.vehicle_number || '').toLowerCase().includes(term) ||
+        (r.driving_license_number || '').toLowerCase().includes(term)
       );
     }
     return true;
@@ -69,7 +69,7 @@ export const RunnersView: React.FC<RunnersViewProps> = ({ runners, onApprove, on
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
-            <span>Pending DL & Vehicle KYC</span>
+            <span>Pending Identity & Vehicle KYC</span>
             {pendingCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-200 text-amber-900 font-extrabold">
                 {pendingCount}
@@ -92,7 +92,7 @@ export const RunnersView: React.FC<RunnersViewProps> = ({ runners, onApprove, on
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
-            placeholder="Search runner, DL, vehicle no..."
+            placeholder="Search runner, vehicle type, vehicle no..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -150,13 +150,15 @@ export const RunnersView: React.FC<RunnersViewProps> = ({ runners, onApprove, on
               <div className="flex items-start space-x-2">
                 <FileText className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
                 <div>
-                  <div className="font-bold text-slate-700">Vehicle & License</div>
+                  <div className="font-bold text-slate-700">Vehicle Details</div>
                   <div className="text-[11px] text-slate-600 font-mono">
-                    Reg: {runner.vehicle_number}
+                    Reg: {runner.vehicle_number || 'Not provided'}
                   </div>
-                  <div className="text-[10px] text-slate-500 font-mono">
-                    DL: {runner.driving_license_number}
-                  </div>
+                  {runner.driving_license_number && runner.driving_license_number !== 'NOT_CONFIGURED' && (
+                    <div className="text-[10px] text-slate-500 font-mono">
+                      DL (Legacy): {runner.driving_license_number}
+                    </div>
+                  )}
                 </div>
               </div>
 

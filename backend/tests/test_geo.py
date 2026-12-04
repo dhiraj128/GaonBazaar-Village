@@ -8,7 +8,7 @@ from app.services.geo_service import (
     get_nearest_pilot_locality,
 )
 from app.core.config import settings
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 
 def test_haversine_distance_calculation():
@@ -207,6 +207,7 @@ async def test_google_denied_diagnostics_and_cross_app_coordinate_fidelity(monke
 
         # Vendor saves exact store pickup coordinates
         v_headers = await issue_and_verify_test_token(client, vendor_phone, "vendor")
+        await verify_test_partner_aadhaar(client, v_headers, name="Rameshwar Prasad")
         st_res = await client.post("/api/v1/stores/onboard", headers=v_headers, json={
             "shop_name": "Chaturshi Fresh Mart",
             "owner_name": "Rameshwar Prasad",

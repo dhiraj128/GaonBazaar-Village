@@ -3,7 +3,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.core.config import settings
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 @pytest.mark.asyncio
 async def test_full_cross_platform_lifecycle():
@@ -17,6 +17,7 @@ async def test_full_cross_platform_lifecycle():
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # 1. Vendor Authentication & Onboarding
         vendor_headers = await issue_and_verify_test_token(client, vendor_phone, "vendor")
+        await verify_test_partner_aadhaar(client, vendor_headers, name="Raju Prasad")
 
         onboard_store_res = await client.post(
             "/api/v1/stores/onboard",
@@ -140,6 +141,7 @@ async def test_full_cross_platform_lifecycle():
 
         # 5. Runner Authentication & Onboarding
         runner_headers = await issue_and_verify_test_token(client, runner_phone, "runner")
+        await verify_test_partner_aadhaar(client, runner_headers, name="Dinesh Paswan")
 
         onboard_runner_res = await client.post(
             "/api/v1/runner/onboard",

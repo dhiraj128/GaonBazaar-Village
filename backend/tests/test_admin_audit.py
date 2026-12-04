@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.core.config import settings
-from tests.conftest import issue_and_verify_test_token
+from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 @pytest.mark.asyncio
 async def test_admin_settings_dynamic_update_and_audit():
@@ -77,6 +77,7 @@ async def test_admin_vendor_and_runner_approval_flow():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. Onboard unapproved vendor
         v_headers = await issue_and_verify_test_token(client, "9611122233", "vendor")
+        await verify_test_partner_aadhaar(client, v_headers, name="Ramesh Kumar")
 
         s_res = await client.post("/api/v1/stores/onboard", headers=v_headers, json={
             "shop_name": "Audit Test Kirana",

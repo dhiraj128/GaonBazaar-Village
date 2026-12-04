@@ -1249,8 +1249,21 @@ async def onboard_runner(
     runner = r_res.scalars().first()
 
     aadhaar_data = runner_user.aadhaar_data if (runner_user and isinstance(runner_user.aadhaar_data, dict)) else {}
-    verified_name = (aadhaar_data.get("name") or "").strip() if aadhaar_data.get("digital_signature_verified") else ""
-    resolved_full_name = (data.full_name or "").strip() or verified_name or (runner_user.name if runner_user else "") or "Delivery Partner"
+    is_aadhaar_qr_verified = bool(
+        runner_user
+        and (getattr(runner_user, "kyc_status", "") or "") in ("aadhaar_qr_verified", "verified")
+        and aadhaar_data.get("digital_signature_verified") is True
+    )
+    if not is_aadhaar_qr_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Aadhaar Secure QR verification is mandatory before submitting runner registration.",
+        )
+
+    verified_name = (aadhaar_data.get("name") or "").strip()
+    if verified_name.lower() == "resident":
+        verified_name = ""
+    resolved_full_name = verified_name or (data.full_name or "").strip() or (runner_user.name if runner_user else "") or "Delivery Partner"
 
     method_pref = (data.payout_method or "").strip().lower()
     clean_upi = None

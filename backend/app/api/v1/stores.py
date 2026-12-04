@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -123,8 +123,21 @@ async def onboard_store(
     owner_user = await _ensure_active_owner(db, owner_id)
 
     aadhaar_data = owner_user.aadhaar_data if (owner_user and isinstance(owner_user.aadhaar_data, dict)) else {}
-    verified_name = (aadhaar_data.get("name") or "").strip() if aadhaar_data.get("digital_signature_verified") else ""
-    resolved_owner_name = (req.owner_name or "").strip() or verified_name or (owner_user.name if owner_user else "") or "Store Owner"
+    is_aadhaar_qr_verified = bool(
+        owner_user
+        and (getattr(owner_user, "kyc_status", "") or "") in ("aadhaar_qr_verified", "verified")
+        and aadhaar_data.get("digital_signature_verified") is True
+    )
+    if not is_aadhaar_qr_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Aadhaar Secure QR verification is mandatory before submitting vendor registration.",
+        )
+
+    verified_name = (aadhaar_data.get("name") or "").strip()
+    if verified_name.lower() == "resident":
+        verified_name = ""
+    resolved_owner_name = verified_name or (req.owner_name or "").strip() or (owner_user.name if owner_user else "") or "Store Owner"
 
     method_pref = (req.payout_method or "").strip().lower()
     clean_upi = None
