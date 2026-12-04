@@ -390,9 +390,10 @@ void main() {
 
     expect(find.textContaining('Tubanaghara'), findsNothing);
     expect(find.textContaining('Tulsi Ganj'), findsNothing);
-    expect(find.text('Edit Address Manually'), findsOneWidget);
+    expect(find.byKey(const Key('btn_edit_address_manually')), findsOneWidget);
+    expect(find.text('Edit Address'), findsWidgets);
 
-    await tester.tap(find.text('Edit Address Manually'));
+    await tester.tap(find.byKey(const Key('btn_edit_address_manually')));
     await tester.pump(const Duration(milliseconds: 300));
 
     await tester.scrollUntilVisible(find.text('Tola / Ward / Mohalla'), 200, scrollable: find.byType(Scrollable).first);

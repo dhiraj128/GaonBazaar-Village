@@ -12,6 +12,7 @@ from app.services.geo_service import (
     is_within_service_radius,
     search_places,
     reverse_geocode_location,
+    fetch_nearby_references,
     lookup_indian_pincode,
     get_geo_diagnostics,
 )
@@ -68,8 +69,26 @@ async def reverse_geocode_coordinates(
     lat: float = Query(...),
     lng: float = Query(...),
 ):
-    """Reverse geocode map coordinates into village, tola, block, district, state, and PIN code."""
+    """Reverse geocode map coordinates into village, tola, block, district, state, nearby places, and verified PIN code."""
     return await reverse_geocode_location(lat, lng)
+
+
+@router.get("/nearby")
+async def get_nearby_landmarks_and_villages(
+    lat: float = Query(...),
+    lng: float = Query(...),
+    village: str = Query(""),
+    block: str = Query(""),
+    district: str = Query(""),
+):
+    """Returns genuinely nearby verified landmarks and up to 2 neighboring villages sorted by proximity."""
+    return await fetch_nearby_references(
+        lat,
+        lng,
+        current_village=village,
+        current_block=block,
+        current_district=district,
+    )
 
 
 @router.get("/postal-pincode/{pin_code}")

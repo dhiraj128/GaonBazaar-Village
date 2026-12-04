@@ -321,3 +321,126 @@ async def test_google_denied_diagnostics_and_cross_app_coordinate_fidelity(monke
         })
         assert zero_ord_res.status_code == 201
         assert zero_ord_res.json()["distance_km"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_nearby_landmarks_villages_and_postal_block_reconciliation(monkeypatch):
+    """Conflicting PIN 843129 (Bochaha) reconciles to 843128 (Minapur/Chatursi), and nearby places rank by distance."""
+    import app.services.geo_service as geo_svc
+
+    class _MockResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _MockClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, headers=None, **kwargs):
+            if "places.googleapis.com/v1/places:searchNearby" in url:
+                return _MockResp(200, {
+                    "places": [
+                        {
+                            "displayName": {"text": "NH527C"},
+                            "location": {"latitude": 26.32460, "longitude": 85.26395},
+                            "types": ["route"],
+                        },
+                        {
+                            "displayName": {"text": "Minapur"},
+                            "location": {"latitude": 26.2153, "longitude": 85.3456},
+                            "types": ["administrative_area_level_3", "political"],
+                        },
+                        {
+                            "displayName": {"text": "Chaturshi Middle School"},
+                            "location": {"latitude": 26.32510, "longitude": 85.26440},
+                            "types": ["school", "point_of_interest"],
+                            "primaryType": "school",
+                        },
+                        {
+                            "displayName": {"text": "Barhanda"},
+                            "location": {"latitude": 26.33400, "longitude": 85.27400},
+                            "types": ["locality", "political"],
+                        },
+                        {
+                            "displayName": {"text": "Banghara"},
+                            "location": {"latitude": 26.34200, "longitude": 85.27900},
+                            "types": ["locality", "political"],
+                        },
+                        {
+                            "displayName": {"text": "Far Town 20km"},
+                            "location": {"latitude": 26.12000, "longitude": 85.39000},
+                            "types": ["locality", "political"],
+                        },
+                    ]
+                })
+            return _MockResp(200, {"elements": []})
+
+        async def get(self, url, params=None, **kwargs):
+            if "maps.googleapis.com/maps/api/geocode/json" in url:
+                return _MockResp(200, {
+                    "status": "OK",
+                    "results": [
+                        {
+                            "formatted_address": "Chatursi, Minapur, Muzaffarpur, Bihar 843129, India",
+                            "geometry": {"location": {"lat": 26.32455, "lng": 85.26390}},
+                            "address_components": [
+                                {"long_name": "Chatursi", "types": ["administrative_area_level_4"]},
+                                {"long_name": "Minapur", "types": ["administrative_area_level_3"]},
+                                {"long_name": "Muzaffarpur", "types": ["administrative_area_level_2"]},
+                                {"long_name": "Bihar", "types": ["administrative_area_level_1"]},
+                                {"long_name": "843129", "types": ["postal_code"]},
+                            ],
+                        }
+                    ],
+                })
+            if "api.postalpincode.in/pincode/843129" in url:
+                return _MockResp(200, [{
+                    "Status": "Success",
+                    "PostOffice": [{"Name": "Narma", "Block": "Bochaha", "District": "Muzaffarpur", "State": "Bihar", "Pincode": "843129"}],
+                }])
+            if "api.postalpincode.in/postoffice/Chatursi" in url:
+                return _MockResp(200, [{
+                    "Status": "Success",
+                    "PostOffice": [{"Name": "Chatursi", "District": "Muzaffarpur", "State": "Bihar", "Pincode": "843128"}],
+                }])
+            if "api.postalpincode.in/pincode/843128" in url:
+                return _MockResp(200, [{
+                    "Status": "Success",
+                    "PostOffice": [
+                        {"Name": "Chatursi", "Block": "Minapur", "District": "Muzaffarpur", "State": "Bihar", "Pincode": "843128"},
+                        {"Name": "Barhanda", "Block": "Minapur", "District": "Muzaffarpur", "State": "Bihar", "Pincode": "843128"},
+                    ],
+                }])
+            return _MockResp(200, {})
+
+    monkeypatch.setattr(geo_svc.httpx, "AsyncClient", _MockClient)
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "AIzaTestBackendKeyNearbyAndPinCheck")
+    monkeypatch.setattr(settings, "GOOGLE_MAPS_API_KEY", "AIzaTestBackendKeyNearbyAndPinCheck")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/v1/addresses/reverse-geocode?lat=26.32455&lng=85.26390")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["village"] == "Chaturshi"
+        assert data["block"] == "Minapur"
+        assert data["pin_code"] == "843128"
+        assert data["pin_verified"] is True
+        assert data["near_landmark"] == "Chaturshi Middle School"
+        assert data["nearby_villages"] == ["Barhanda", "Banghara"]
+        assert "Minapur" not in data["nearby_villages"]
+        assert "Far Town 20km" not in data["nearby_villages"]
+
+        nb = await client.get("/api/v1/addresses/nearby?lat=26.32455&lng=85.26390&village=Chaturshi&block=Minapur")
+        assert nb.status_code == 200
+        assert nb.json()["near_landmark"] == "Chaturshi Middle School"
+        assert nb.json()["nearby_villages"] == ["Barhanda", "Banghara"]

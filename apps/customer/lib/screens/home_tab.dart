@@ -364,7 +364,7 @@ class _HomeTabState extends State<HomeTab> {
                               ),
                               Text(
                                 state.hasConfirmedAddress
-                                    ? '${state.selectedAddress.village}${state.selectedAddress.block.isNotEmpty ? ", ${state.selectedAddress.block}" : ""}'
+                                    ? '${state.selectedAddress.village}${(state.selectedAddress.pinCode ?? "").trim().isNotEmpty ? " - ${state.selectedAddress.pinCode!.trim()}" : ""}'
                                     : (loc.isHindi ? 'डिलीवरी पता चुनें' : 'Select delivery address'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

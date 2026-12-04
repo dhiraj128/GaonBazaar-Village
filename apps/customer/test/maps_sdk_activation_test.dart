@@ -1,13 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:localization/localization.dart';
@@ -127,7 +125,7 @@ Widget _wrapCustomer(CustomerAppState state, Widget child) {
 }
 
 void main() {
-  testWidgets('MapPickerScreen activates native GoogleMap + Satellite toggle when Android manifest key is present',
+  testWidgets('MapPickerScreen activates native GoogleMap without clutter controls when Android manifest key is present',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -164,7 +162,7 @@ void main() {
                 block: 'Minapur',
                 district: 'Muzaffarpur',
                 state: 'Bihar',
-                pinCode: '843129',
+                pinCode: '843128',
               ),
             ),
           ),
@@ -172,11 +170,13 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(gmaps.GoogleMap), findsOneWidget);
-        expect(find.text('Satellite'), findsOneWidget);
-        await tester.ensureVisible(find.text('Satellite'));
-        await tester.tap(find.text('Satellite'));
-        await tester.pumpAndSettle();
-        expect(find.text('Standard'), findsOneWidget);
+        expect(find.byKey(const Key('btn_recenter_gps')), findsOneWidget);
+        expect(find.text('Satellite'), findsNothing);
+        expect(find.text('Standard'), findsNothing);
+        expect(find.text('Chaturshi'), findsOneWidget);
+        expect(find.text('PIN: 843128'), findsOneWidget);
+        expect(find.byKey(const Key('btn_edit_address_manually')), findsOneWidget);
+        expect(find.byKey(const Key('btn_confirm_save_address')), findsOneWidget);
       }, createHttpClient: (_) => _FakeHttpClient());
     } finally {
       debugDefaultTargetPlatformOverride = null;
@@ -184,7 +184,7 @@ void main() {
     }
   });
 
-  testWidgets('MapPickerScreen falls back to interactive FlutterMap when Android manifest key is absent',
+  testWidgets('MapPickerScreen shows honest unavailable notice when Android manifest key is absent (no OSM masquerade)',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -208,7 +208,10 @@ void main() {
         await tester.pumpWidget(_wrapCustomer(state, const MapPickerScreen()));
         await tester.pumpAndSettle();
 
-        expect(find.byType(FlutterMap), findsOneWidget);
+        await tester.tap(find.byKey(const Key('btn_choose_another_location')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('google_maps_unavailable_panel')), findsOneWidget);
         expect(find.byType(gmaps.GoogleMap), findsNothing);
       }, createHttpClient: (_) => _FakeHttpClient());
     } finally {

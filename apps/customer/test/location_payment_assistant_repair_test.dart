@@ -258,17 +258,11 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const MapPickerScreen()));
       await tester.pumpAndSettle();
 
-      expect(find.text('Add New Address'), findsOneWidget);
+      expect(find.text('Choose Delivery Location'), findsOneWidget);
       final chooseBtn = find.byKey(const Key('btn_choose_another_location'));
       final currentBtn = find.byKey(const Key('btn_use_current_location'));
-      final editManualBtn = find.byKey(const Key('btn_edit_address_manually'));
-      final confirmBtn = find.byKey(const Key('btn_confirm_save_address'));
-
       expect(chooseBtn, findsOneWidget);
       expect(currentBtn, findsOneWidget);
-      expect(editManualBtn, findsOneWidget);
-      expect(confirmBtn, findsOneWidget);
-      expect(find.text('Selected Delivery Location'), findsOneWidget);
 
       // Strictly vertical stacking: "Use My Current Location" below "Choose Another Location", never beside
       final chooseRect = tester.getRect(chooseBtn);
@@ -277,7 +271,17 @@ void main() {
       expect((chooseRect.left - currentRect.left).abs(), lessThan(4.0));
       expect((chooseRect.width - currentRect.width).abs(), lessThan(4.0));
 
-      // Open Edit Address Manually and confirm Road / Street field exists alongside Hindi switch state preservation
+      // Step 1 -> Step 2 (Native Map + Selected Delivery Location compact panel)
+      await tester.tap(chooseBtn);
+      await tester.pumpAndSettle();
+
+      final editManualBtn = find.byKey(const Key('btn_edit_address_manually'));
+      final confirmBtn = find.byKey(const Key('btn_confirm_save_address'));
+      expect(editManualBtn, findsOneWidget);
+      expect(confirmBtn, findsOneWidget);
+      expect(find.text('Selected Delivery Location'), findsOneWidget);
+
+      // Open Edit Address and confirm Road / Street field exists alongside Hindi switch state preservation
       await tester.tap(editManualBtn);
       await tester.pumpAndSettle();
 

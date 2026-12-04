@@ -42,6 +42,20 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Restore optional Customer Android release signing secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_PROPERTIES" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/customer/android/gaonbazaar-upload-keystore.jks
+            printf '%s\n' "$ANDROID_KEY_PROPERTIES" > apps/customer/android/key.properties
+            echo "Restored Customer release signing keystore and key.properties."
+          else
+            echo "::notice::ANDROID_KEYSTORE_BASE64 and ANDROID_KEY_PROPERTIES secrets are not configured in GitHub Secrets."
+          fi
+
       # Build Customer APK (with Customer Android-restricted Google Maps API key)
       - name: Build Customer Release APK
         if: ${{ inputs.target_app == 'all' || inputs.target_app == 'customer' }}

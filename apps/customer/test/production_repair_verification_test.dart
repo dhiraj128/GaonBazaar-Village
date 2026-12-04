@@ -540,6 +540,9 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const MapPickerScreen()));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('btn_choose_another_location')));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byKey(const Key('btn_edit_address_manually')));
       await tester.pumpAndSettle();
 
@@ -855,6 +858,9 @@ void main() {
 
     await HttpOverrides.runZoned(() async {
       await tester.pumpWidget(_wrapWithState(state, const MapPickerScreen()));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('btn_choose_another_location')));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('btn_edit_address_manually')));
