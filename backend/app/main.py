@@ -22,6 +22,11 @@ from app.services.catalog_service import (
     UPLOAD_IMAGES_DIR,
     ensure_categories_and_catalog_seeded,
 )
+from app.services.db_consistency_service import (
+    describe_sanitized_db_target,
+    ensure_20261204_migration_and_constraints,
+    run_db_consistency_audit,
+)
 
 import logging
 
@@ -396,15 +401,33 @@ async def init_db_and_seed():
             ))
         await session.commit()
 
+    migration_info = await ensure_20261204_migration_and_constraints(async_engine)
+    audit_info = await run_db_consistency_audit(async_engine)
+    logger.info(
+        "[DB Migration 20261204] deactivated_dupes=%d radius_violations=%d rls_hardened=%s sb_mig_synced=%s",
+        migration_info["deactivated_duplicate_payouts"],
+        migration_info["runner_radius_violations"],
+        migration_info["rls_policies_hardened"],
+        migration_info["supabase_migrations_synced"],
+    )
+    logger.info(
+        "[DB Consistency Audit] target=%s checks=%s counts=%s",
+        audit_info["db_target"],
+        audit_info["checks"],
+        audit_info["counts"],
+    )
+    return audit_info
+
 async def run_resilient_init_db(app: FastAPI):
     max_retries = 3
     retry_delay = 2
     for attempt in range(1, max_retries + 1):
         try:
             logger.info("Initializing database schema (attempt %d/%d)...", attempt, max_retries)
-            await init_db_and_seed()
+            audit_info = await init_db_and_seed()
             app.state.db_healthy = True
             app.state.db_error = None
+            app.state.db_consistency = audit_info
             logger.info("Database schema verified and admin accounts synchronized successfully.")
             return
         except Exception as exc:
@@ -423,6 +446,15 @@ async def run_resilient_init_db(app: FastAPI):
 async def lifespan(app: FastAPI):
     app.state.db_healthy = False
     app.state.db_error = None
+    app.state.db_target = describe_sanitized_db_target()
+    app.state.db_consistency = None
+    logger.info(
+        "[DB Target Startup] engine=%s provider=%s supabase_ref=%s matches_configured_supabase=%s",
+        app.state.db_target["engine"],
+        app.state.db_target["provider"],
+        app.state.db_target["supabase_ref"],
+        app.state.db_target["matches_configured_supabase"],
+    )
     from app.services.sms import log_sanitized_sms_gateway_summary
     from app.services.gemini_service import get_gemini_diagnostic
     from app.services.aadhaar_secure_qr import UidaiCertificateStore
@@ -606,13 +638,28 @@ async def health_db():
                     is_healthy = True
                 except Exception as probe_exc:
                     logger.warning("Schema readiness probe failed: %s", probe_exc)
-            return {
-                "status": "connected",
-                "database_engine": "postgresql" if "postgresql" in settings.ASYNC_DATABASE_URL else "sqlite",
-                "ping": val == 1,
-                "readiness": "ready" if is_healthy else "degraded",
-                "schema_seeded": is_healthy
-            }
+
+        db_target = getattr(app.state, "db_target", None) or describe_sanitized_db_target()
+        consistency = getattr(app.state, "db_consistency", None)
+        if consistency is None and is_healthy:
+            try:
+                consistency = await run_db_consistency_audit(async_engine)
+                app.state.db_consistency = consistency
+            except Exception as audit_exc:
+                logger.warning("Lazy consistency audit notice: %s", audit_exc)
+
+        checks = (consistency or {}).get("checks") or {}
+        return {
+            "status": "connected",
+            "database_engine": "postgresql" if "postgresql" in settings.ASYNC_DATABASE_URL else "sqlite",
+            "ping": val == 1,
+            "readiness": "ready" if is_healthy else "degraded",
+            "schema_seeded": is_healthy,
+            "db_target": db_target,
+            "migration_20261204_verified": bool(checks.get("migration_20261204_ready", False)),
+            "referential_consistency_ok": bool(checks.get("referential_consistency_ok", False)),
+            "checks": checks,
+        }
     except Exception as exc:
         logger.error("Health check database probe failed: %s", exc)
         return {
@@ -650,9 +697,10 @@ async def seed_database(
         )
 
     try:
-        await init_db_and_seed()
+        audit_info = await init_db_and_seed()
         app.state.db_healthy = True
         app.state.db_error = None
+        app.state.db_consistency = audit_info
         return {"status": "success", "message": "Database schema verified successfully"}
     except Exception as exc:
         app.state.db_healthy = False

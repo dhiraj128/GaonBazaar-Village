@@ -150,7 +150,9 @@ async def upload_photo_to_supabase(user_id: str, photo_bytes: bytes) -> Optional
     return None
 
 async def update_supabase_user(user_id: str, updates: Dict[str, Any]) -> bool:
-    """Syncs KYC attributes with Supabase public.users table via REST API"""
+    """Syncs KYC attributes with Supabase public.users table via REST API."""
+    if settings.TESTING or is_isolated_test_harness():
+        return False
     url = f"{settings.SUPABASE_URL}/rest/v1/users"
     headers = {
         "apikey": settings.SUPABASE_ANON_KEY,

@@ -24,6 +24,7 @@ from app.core.security import get_current_user_payload
 from app.core.config import settings
 from app.core.ws import ws_manager
 from app.services.geo_service import calculate_haversine_distance
+from app.services.sms import is_isolated_test_harness
 from app.services.pricing_service import (
     calculate_delivery_fee,
     calculate_runner_payout,
@@ -1840,47 +1841,48 @@ async def setup_payout(
         "updated_at": now_utc.isoformat()
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            await client.post(
-                f"{settings.SUPABASE_URL}/rest/v1/payout_accounts",
-                json=payout_db_payload,
-                headers=supabase_headers
-            )
-            await client.patch(
-                f"{settings.SUPABASE_URL}/rest/v1/users",
-                params={"or": f"(id.eq.{user_id},firebase_uid.eq.{user_id})"},
-                json={"status": "pending_admin_approval", "payout_account_verified": False, "updated_at": now_utc.isoformat()},
-                headers=supabase_headers
-            )
-            if role == "vendor":
-                store_payload = {
-                    "status": "pending_admin_approval",
-                    "is_approved": False,
-                    "upi_id": vpa if method == "upi" else None,
-                    "bank_account_info": json.dumps(payout_info) if method == "bank" else None
-                }
-                await client.patch(
-                    f"{settings.SUPABASE_URL}/rest/v1/stores",
-                    params={"or": f"(owner_id.eq.{user_id},id.eq.{user_id})"},
-                    json=store_payload,
+    if not settings.TESTING and not is_isolated_test_harness():
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                await client.post(
+                    f"{settings.SUPABASE_URL}/rest/v1/payout_accounts",
+                    json=payout_db_payload,
                     headers=supabase_headers
                 )
-            elif role == "runner":
-                runner_payload = {
-                    "status": "pending_admin_approval",
-                    "is_approved": False,
-                    "upi_id": vpa if method == "upi" else None,
-                    "bank_account_info": json.dumps(payout_info) if method == "bank" else None
-                }
                 await client.patch(
-                    f"{settings.SUPABASE_URL}/rest/v1/runners",
-                    params={"or": f"(user_id.eq.{user_id},id.eq.{user_id})"},
-                    json=runner_payload,
+                    f"{settings.SUPABASE_URL}/rest/v1/users",
+                    params={"or": f"(id.eq.{user_id},firebase_uid.eq.{user_id})"},
+                    json={"status": "pending_admin_approval", "payout_account_verified": False, "updated_at": now_utc.isoformat()},
                     headers=supabase_headers
                 )
-    except Exception as exc:
-        logger.debug("Supabase payout cloud mirror notice: %s", exc)
+                if role == "vendor":
+                    store_payload = {
+                        "status": "pending_admin_approval",
+                        "is_approved": False,
+                        "upi_id": vpa if method == "upi" else None,
+                        "bank_account_info": json.dumps(payout_info) if method == "bank" else None
+                    }
+                    await client.patch(
+                        f"{settings.SUPABASE_URL}/rest/v1/stores",
+                        params={"or": f"(owner_id.eq.{user_id},id.eq.{user_id})"},
+                        json=store_payload,
+                        headers=supabase_headers
+                    )
+                elif role == "runner":
+                    runner_payload = {
+                        "status": "pending_admin_approval",
+                        "is_approved": False,
+                        "upi_id": vpa if method == "upi" else None,
+                        "bank_account_info": json.dumps(payout_info) if method == "bank" else None
+                    }
+                    await client.patch(
+                        f"{settings.SUPABASE_URL}/rest/v1/runners",
+                        params={"or": f"(user_id.eq.{user_id},id.eq.{user_id})"},
+                        json=runner_payload,
+                        headers=supabase_headers
+                    )
+        except Exception as exc:
+            logger.debug("Supabase payout cloud mirror notice: %s", exc)
 
     return PayoutSetupResponse(
         status="pending_admin_approval",
