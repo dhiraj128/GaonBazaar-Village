@@ -84,6 +84,7 @@ async def init_db_and_seed():
 
     # Run schema additions safely in sequence
     migration_stmts = [
+        f"{add_col_prefix}preferred_language VARCHAR(5) DEFAULT 'hi';",
         f"{add_col_prefix}preferred_payment_method VARCHAR(30);",
         f"{add_col_prefix}saved_upi_id VARCHAR(120);",
         f"{add_col_prefix}saved_upi_ids TEXT;",
@@ -140,8 +141,13 @@ async def init_db_and_seed():
         f"{add_store_prefix}pin_code VARCHAR(12);",
         f"{add_store_prefix}fssai_license VARCHAR(40);",
         f"{add_store_prefix}gst_number VARCHAR(30);",
+        f"{add_store_prefix}upi_id VARCHAR(100);",
+        f"{add_store_prefix}bank_account_info TEXT;",
         f"{add_runner_prefix}rejection_reason TEXT;",
         f"{add_runner_prefix}onboarding_submitted BOOLEAN DEFAULT FALSE;",
+        f"{add_runner_prefix}upi_id VARCHAR(100);",
+        f"{add_runner_prefix}bank_account_info TEXT;",
+        f"{add_runner_prefix}last_location_updated_at TIMESTAMP WITH TIME ZONE;",
         f"{add_runner_prefix}service_area_latitude FLOAT;",
         f"{add_runner_prefix}service_area_longitude FLOAT;",
         f"{add_runner_prefix}service_area_village VARCHAR(120);",

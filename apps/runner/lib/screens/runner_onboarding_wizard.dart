@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:file_picker/file_picker.dart';
@@ -24,9 +25,11 @@ class RunnerOnboardingWizard extends StatefulWidget {
   State<RunnerOnboardingWizard> createState() => _RunnerOnboardingWizardState();
 }
 
-class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
+class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
+    with WidgetsBindingObserver {
   final PageController _pageController = PageController();
   int _currentPage = 0;
+  String? _activeDraftUserId;
   bool _isSubmitting = false;
   bool _isLocating = false;
   bool _isSearchingPlace = false;
@@ -87,11 +90,31 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadSavedDraftAndProfile();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final uid = RunnerStateProvider.of(context).currentUser?.id;
+    if (uid != null && uid.isNotEmpty) {
+      _activeDraftUserId = uid;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState appState) {
+    if (appState == AppLifecycleState.inactive ||
+        appState == AppLifecycleState.paused ||
+        appState == AppLifecycleState.detached) {
+      _persistDraft();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchDebounce?.cancel();
     _ifscDebounce?.cancel();
     _pageController.dispose();
@@ -117,76 +140,109 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
   bool get _isMotorized =>
       _vehicleType == 'Motorcycle' || _vehicleType == 'Scooter';
 
+  String? _draftKeyForUser(String? userId) {
+    final clean = (userId ?? '').trim();
+    if (clean.isEmpty) return null;
+    return 'gb_r_onboarding_draft_v2_$clean';
+  }
+
   Future<void> _loadSavedDraftAndProfile() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     final state = RunnerStateProvider.of(context);
     final prof = state.runnerProfile;
+    final uid = state.currentUser?.id;
+    _activeDraftUserId = uid;
+
+    Map<String, dynamic> draft = const {};
+    final draftKey = _draftKeyForUser(uid);
+    if (draftKey != null) {
+      final rawJson = prefs.getString(draftKey);
+      if (rawJson != null && rawJson.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(rawJson);
+          if (parsed is Map<String, dynamic> &&
+              (parsed['user_id'] == null || parsed['user_id'] == uid)) {
+            draft = parsed;
+          }
+        } catch (_) {}
+      }
+    }
+
+    String pickStr(String key, String? fallback) {
+      final v = (draft[key] ?? '').toString().trim();
+      return v.isNotEmpty ? v : (fallback ?? '');
+    }
 
     setState(() {
-      _vehicleType = (prefs.getString('gb_r_pdf_vehicle') ??
-              prof?['vehicle_type']?.toString() ??
-              'Motorcycle')
+      _vehicleType = (draft['vehicle_type']?.toString().trim().isNotEmpty == true
+              ? draft['vehicle_type'].toString()
+              : prof?['vehicle_type']?.toString() ?? 'Motorcycle')
           .trim();
       if (!['Motorcycle', 'Scooter', 'Bicycle', 'Electric Cycle'].contains(_vehicleType)) {
         _vehicleType = 'Motorcycle';
       }
-      _vehicleNumberCtrl.text = (prefs.getString('gb_r_pdf_veh_no') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_veh_no')!
-          : (prof?['vehicle_number']?.toString() ?? '');
-      _dlNumberCtrl.text = (prefs.getString('gb_r_pdf_dl') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_dl')!
-          : (prof?['dl_number']?.toString() ?? '');
+      _vehicleNumberCtrl.text = pickStr('vehicle_number', prof?['vehicle_number']?.toString());
+      _dlNumberCtrl.text = pickStr('dl_number', prof?['dl_number']?.toString());
 
-      _stateCtrl.text = (prefs.getString('gb_r_pdf_sa_state') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_sa_state')!
-          : (prof?['service_area_state']?.toString() ?? '');
-      _districtCtrl.text = (prefs.getString('gb_r_pdf_sa_district') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_sa_district')!
-          : (prof?['service_area_district']?.toString() ?? '');
-      _blockCtrl.text = (prefs.getString('gb_r_pdf_sa_block') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_sa_block')!
-          : (prof?['service_area_block']?.toString() ?? '');
-      _villageCtrl.text = (prefs.getString('gb_r_pdf_sa_village') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_sa_village')!
-          : (prof?['service_area_village']?.toString() ?? '');
-      _panchayatCtrl.text = (prefs.getString('gb_r_pdf_sa_panchayat') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_sa_panchayat')!
-          : (prof?['service_area_panchayat']?.toString() ?? '');
-      _pinCodeCtrl.text = (prefs.getString('gb_r_pdf_sa_pin') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_sa_pin')!
-          : (prof?['service_area_pin_code']?.toString() ?? '');
+      _stateCtrl.text = pickStr('state', prof?['service_area_state']?.toString());
+      _districtCtrl.text = pickStr('district', prof?['service_area_district']?.toString());
+      _blockCtrl.text = pickStr('block', prof?['service_area_block']?.toString());
+      _villageCtrl.text = pickStr('village', prof?['service_area_village']?.toString());
+      _panchayatCtrl.text = pickStr('panchayat', prof?['service_area_panchayat']?.toString());
+      _pinCodeCtrl.text = pickStr('pin_code', prof?['service_area_pin_code']?.toString());
 
-      final lat = prefs.getDouble('gb_r_pdf_sa_lat') ??
+      if (draft['edited_fields'] is List) {
+        _userEditedAreaFields.addAll(
+          (draft['edited_fields'] as List).map((e) => e.toString()),
+        );
+      }
+
+      final lat = (draft['lat'] as num?)?.toDouble() ??
           (prof?['service_area_latitude'] as num?)?.toDouble();
-      final lng = prefs.getDouble('gb_r_pdf_sa_lng') ??
+      final lng = (draft['lng'] as num?)?.toDouble() ??
           (prof?['service_area_longitude'] as num?)?.toDouble();
       if (lat != null && lng != null && !(lat == 0.0 && lng == 0.0)) {
         _serviceAreaLat = lat;
         _serviceAreaLng = lng;
-        _serviceAreaConfirmed = true;
+        _serviceAreaConfirmed = (draft['service_area_confirmed'] as bool?) ?? true;
+      } else {
+        _serviceAreaConfirmed = (draft['service_area_confirmed'] as bool?) ?? false;
       }
 
-      if (state.isAadhaarVerified) {
+      if (state.isAadhaarVerified || draft['qr_verified'] == true) {
         _qrStatus = AadhaarQrScanStatus.verified;
         _identityConsent = true;
-        _verifiedFullName = state.verifiedIdentityName ?? prof?['full_name']?.toString();
+        _verifiedFullName = state.verifiedIdentityName ??
+            (draft['verified_full_name']?.toString().trim().isNotEmpty == true
+                ? draft['verified_full_name'].toString().trim()
+                : prof?['full_name']?.toString());
+        _verifiedMaskedAadhaar = draft['verified_masked_aadhaar']?.toString();
+        _verifiedDob = draft['verified_dob']?.toString();
+        _verifiedGender = draft['verified_gender']?.toString();
+        _verifiedAddressSummary = draft['verified_address']?.toString();
+      } else {
+        _identityConsent = (draft['identity_consent'] as bool?) ?? false;
+        _manualKycReviewRequested = (draft['manual_review_requested'] as bool?) ?? false;
+        _manualLegalNameCtrl.text = draft['manual_legal_name']?.toString() ?? '';
       }
 
       final storedUpi = state.linkedUpiId;
-      _isUpiMode = prefs.getBool('gb_r_pdf_is_upi') ??
+      _isUpiMode = (draft['is_upi_mode'] as bool?) ??
           (prof?['payout_method'] == 'upi' || storedUpi.isNotEmpty);
-      _upiCtrl.text = (prefs.getString('gb_r_pdf_upi') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_upi')!
-          : storedUpi;
-      _accountHolderCtrl.text = (prefs.getString('gb_r_pdf_holder') ?? '').isNotEmpty
-          ? prefs.getString('gb_r_pdf_holder')!
-          : (_verifiedFullName ?? prof?['full_name']?.toString() ?? state.currentUser?.name ?? '');
-      _accountNumberCtrl.text = prefs.getString('gb_r_pdf_acct') ?? '';
-      _confirmAccountCtrl.text = prefs.getString('gb_r_pdf_acct_confirm') ?? _accountNumberCtrl.text;
-      _ifscCtrl.text = prefs.getString('gb_r_pdf_ifsc') ?? '';
+      _upiCtrl.text = pickStr('upi_id', storedUpi);
+      _accountHolderCtrl.text = pickStr(
+        'account_holder_name',
+        _verifiedFullName ?? prof?['full_name']?.toString() ?? state.currentUser?.name,
+      );
+      _accountNumberCtrl.text = draft['account_number']?.toString() ?? '';
+      _confirmAccountCtrl.text =
+          draft['confirm_account_number']?.toString() ?? _accountNumberCtrl.text;
+      _ifscCtrl.text = draft['ifsc_code']?.toString() ?? '';
+      _holderEditedManually = (draft['holder_edited_manually'] as bool?) ?? false;
+      _authenticityConsent = (draft['authenticity_consent'] as bool?) ?? false;
 
-      final savedPage = prefs.getInt('gb_r_pdf_page');
+      final savedPage = (draft['page'] as num?)?.toInt();
       if (savedPage != null && savedPage >= 0 && savedPage < 5) {
         _currentPage = savedPage;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -200,32 +256,56 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
 
   Future<void> _persistDraft() async {
     try {
+      final uid = _activeDraftUserId;
+      final draftKey = _draftKeyForUser(uid);
+      if (draftKey == null) return;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('gb_r_pdf_page', _currentPage);
-      await prefs.setString('gb_r_pdf_vehicle', _vehicleType);
-      await prefs.setString('gb_r_pdf_veh_no', _vehicleNumberCtrl.text.trim().toUpperCase());
-      await prefs.setString('gb_r_pdf_dl', _dlNumberCtrl.text.trim().toUpperCase());
-      await prefs.setString('gb_r_pdf_sa_state', _stateCtrl.text.trim());
-      await prefs.setString('gb_r_pdf_sa_district', _districtCtrl.text.trim());
-      await prefs.setString('gb_r_pdf_sa_block', _blockCtrl.text.trim());
-      await prefs.setString('gb_r_pdf_sa_village', _villageCtrl.text.trim());
-      await prefs.setString('gb_r_pdf_sa_panchayat', _panchayatCtrl.text.trim());
-      await prefs.setString('gb_r_pdf_sa_pin', _pinCodeCtrl.text.trim());
-      if (_serviceAreaLat != null) await prefs.setDouble('gb_r_pdf_sa_lat', _serviceAreaLat!);
-      if (_serviceAreaLng != null) await prefs.setDouble('gb_r_pdf_sa_lng', _serviceAreaLng!);
-      await prefs.setBool('gb_r_pdf_is_upi', _isUpiMode);
-      await prefs.setString('gb_r_pdf_holder', _accountHolderCtrl.text.trim());
-      await prefs.setString('gb_r_pdf_acct', _accountNumberCtrl.text.trim());
-      await prefs.setString('gb_r_pdf_acct_confirm', _confirmAccountCtrl.text.trim());
-      await prefs.setString('gb_r_pdf_ifsc', _ifscCtrl.text.trim().toUpperCase());
-      await prefs.setString('gb_r_pdf_upi', _upiCtrl.text.trim());
+      final payload = <String, dynamic>{
+        'user_id': uid,
+        'page': _currentPage,
+        'vehicle_type': _vehicleType,
+        'vehicle_number': _vehicleNumberCtrl.text.trim().toUpperCase(),
+        'dl_number': _dlNumberCtrl.text.trim().toUpperCase(),
+        'state': _stateCtrl.text.trim(),
+        'district': _districtCtrl.text.trim(),
+        'block': _blockCtrl.text.trim(),
+        'village': _villageCtrl.text.trim(),
+        'panchayat': _panchayatCtrl.text.trim(),
+        'pin_code': _pinCodeCtrl.text.trim(),
+        'edited_fields': _userEditedAreaFields.toList(),
+        if (_serviceAreaLat != null) 'lat': _serviceAreaLat,
+        if (_serviceAreaLng != null) 'lng': _serviceAreaLng,
+        'service_area_confirmed': _serviceAreaConfirmed,
+        'identity_consent': _identityConsent,
+        'manual_review_requested': _manualKycReviewRequested,
+        'manual_legal_name': _manualLegalNameCtrl.text.trim(),
+        'qr_verified': _qrStatus == AadhaarQrScanStatus.verified,
+        if (_verifiedFullName != null) 'verified_full_name': _verifiedFullName,
+        if (_verifiedMaskedAadhaar != null) 'verified_masked_aadhaar': _verifiedMaskedAadhaar,
+        if (_verifiedDob != null) 'verified_dob': _verifiedDob,
+        if (_verifiedGender != null) 'verified_gender': _verifiedGender,
+        if (_verifiedAddressSummary != null) 'verified_address': _verifiedAddressSummary,
+        'is_upi_mode': _isUpiMode,
+        'account_holder_name': _accountHolderCtrl.text.trim(),
+        'account_number': _accountNumberCtrl.text.trim(),
+        'confirm_account_number': _confirmAccountCtrl.text.trim(),
+        'ifsc_code': _ifscCtrl.text.trim().toUpperCase(),
+        'upi_id': _upiCtrl.text.trim(),
+        'holder_edited_manually': _holderEditedManually,
+        'authenticity_consent': _authenticityConsent,
+      };
+      await prefs.setString(draftKey, jsonEncode(payload));
     } catch (_) {}
   }
 
   Future<void> _clearDraft() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      const keys = [
+      final draftKey = _draftKeyForUser(_activeDraftUserId);
+      if (draftKey != null) {
+        await prefs.remove(draftKey);
+      }
+      const legacyKeys = [
         'gb_r_pdf_page',
         'gb_r_pdf_vehicle',
         'gb_r_pdf_veh_no',
@@ -245,8 +325,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
         'gb_r_pdf_ifsc',
         'gb_r_pdf_upi',
       ];
-      for (final k in keys) {
-        await prefs.remove(k);
+      for (final k in legacyKeys) {
+        if (prefs.containsKey(k)) await prefs.remove(k);
       }
     } catch (_) {}
   }
@@ -607,7 +687,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
     });
   }
 
-  void _onNext() {
+  Future<void> _onNext() async {
     final state = RunnerStateProvider.of(context);
     final isHi = state.isHindi;
 
@@ -692,15 +772,15 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
       }
     }
 
-    _persistDraft();
-
     if (_currentPage < 4) {
       _pageController.nextPage(
         duration: const Duration(milliseconds: 280),
         curve: Curves.easeOut,
       );
       setState(() => _currentPage += 1);
+      await _persistDraft();
     } else {
+      await _persistDraft();
       _submitApplication(state, isHi);
     }
   }
@@ -799,6 +879,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
                     curve: Curves.easeOut,
                   );
                   setState(() => _currentPage -= 1);
+                  _persistDraft();
                 },
               )
             : null,
@@ -1317,6 +1398,15 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
     );
   }
 
+  Future<void> _handleRetryScan() async {
+    setState(() {
+      _qrStatus = AadhaarQrScanStatus.readyToScan;
+      _qrErrorMessage = null;
+      _needsPdfPassword = false;
+    });
+    await _handleScanWithCamera();
+  }
+
   Widget _buildStep2IdentityQr(RunnerAppState state, bool isHi) {
     return ListView(
       padding: const EdgeInsets.all(20),
@@ -1325,16 +1415,13 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
           isHindi: isHi,
           status: _qrStatus,
           consentAccepted: _identityConsent,
-          onConsentChanged: (val) => setState(() => _identityConsent = val),
+          onConsentChanged: (val) {
+            setState(() => _identityConsent = val);
+            _persistDraft();
+          },
           onScanWithCamera: _handleScanWithCamera,
           onUploadDocument: _handleUploadAadhaarFile,
-          onRetry: () {
-            setState(() {
-              _qrStatus = AadhaarQrScanStatus.readyToScan;
-              _qrErrorMessage = null;
-              _needsPdfPassword = false;
-            });
-          },
+          onRetry: _handleRetryScan,
           verifiedName: _verifiedFullName ?? state.verifiedIdentityName,
           maskedAadhaar: _verifiedMaskedAadhaar,
           dob: _verifiedDob,
@@ -1353,6 +1440,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
           manualReviewRequested: _manualKycReviewRequested,
           onRequestManualReview: () {
             setState(() => _manualKycReviewRequested = !_manualKycReviewRequested);
+            _persistDraft();
           },
         ),
         if (_manualKycReviewRequested && _qrStatus != AadhaarQrScanStatus.verified) ...[
@@ -1360,6 +1448,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
           TextField(
             key: const Key('runner_manual_legal_name_field'),
             controller: _manualLegalNameCtrl,
+            onChanged: (_) => _persistDraft(),
             decoration: InputDecoration(
               labelText: isHi ? 'पूरा कानूनी नाम (मैनुअल समीक्षा हेतु) *' : 'Full Legal Name (For Manual Admin Review) *',
               prefixIcon: const Icon(Icons.person_outline),
@@ -1515,7 +1604,10 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard> {
                 : 'I declare that all submitted identity, delivery area, vehicle, and payout details are accurate.',
             style: const TextStyle(fontSize: 12.5),
           ),
-          onChanged: (val) => setState(() => _authenticityConsent = val ?? false),
+          onChanged: (val) {
+            setState(() => _authenticityConsent = val ?? false);
+            _persistDraft();
+          },
         ),
       ],
     );

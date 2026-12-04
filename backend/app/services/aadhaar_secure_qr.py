@@ -70,7 +70,10 @@ VERSIONED_FIELDS = [
 
 class AadhaarQrError(Exception):
     """Base exception for Aadhaar QR operations"""
-    pass
+    def __init__(self, message: str = "", *, reason_code: str = "qr_error", stage: str = "validation"):
+        super().__init__(message)
+        self.reason_code = reason_code
+        self.stage = stage
 
 
 class MalformedQrPayloadError(AadhaarQrError):
@@ -399,16 +402,29 @@ class AadhaarSecureQrParser:
         Parses the scanned QR string, validates the UIDAI RSA-2048 SHA-256
         digital signature, extracts permitted demographics, and decodes the photo.
         """
-        raw_qr_input = raw_qr_input.strip()
+        raw_qr_input = (raw_qr_input or "").strip()
         if not raw_qr_input:
-            raise MalformedQrPayloadError("Empty QR code data provided.")
+            raise MalformedQrPayloadError(
+                "Empty QR code data provided.",
+                reason_code="empty_payload",
+                stage="format_detection",
+            )
 
-        # 1. Convert scanned payload into bytes
-        decompressed_bytes = self._decompress_payload(raw_qr_input)
+        # 1. Classify format & convert scanned payload into decompressed bytes
+        decompressed_bytes, detected_format = self._classify_and_decompress_payload(raw_qr_input)
         total_len = len(decompressed_bytes)
 
         if total_len <= RSA_SIGNATURE_LEN:
-            raise MalformedQrPayloadError(f"Payload too short ({total_len} bytes). Expected > 256 bytes.")
+            logger.warning(
+                "Aadhaar QR stage=payload_check format=%s reason=payload_too_short decoded_len=%d",
+                detected_format,
+                total_len,
+            )
+            raise MalformedQrPayloadError(
+                "Detected QR payload is incomplete. Please rescan the entire Aadhaar QR clearly.",
+                reason_code="payload_too_short",
+                stage="payload_check",
+            )
 
         # 2. Separate signed content and signature
         signature = decompressed_bytes[-RSA_SIGNATURE_LEN:]
@@ -422,13 +438,25 @@ class AadhaarSecureQrParser:
         )
 
         if not sig_valid:
+            logger.warning(
+                "Aadhaar QR stage=signature_verify format=%s reason=signature_mismatch signed_len=%d",
+                detected_format,
+                len(signed_data),
+            )
             raise InvalidAadhaarSignatureError(
-                "UIDAI digital signature verification failed. "
-                "The QR payload has been tampered with, corrupted, or was not signed by a trusted UIDAI certificate."
+                "Aadhaar digital signature verification failed. Please scan an authentic UIDAI Secure QR or use Other identity verification options.",
+                reason_code="signature_mismatch",
+                stage="signature_verify",
             )
 
         # 4. Parse demographic fields
         demographics, photo_bytes = self._extract_demographics_and_photo(signed_data)
+        logger.info(
+            "Aadhaar QR verified stage=complete format=%s version=%s cert=%s",
+            detected_format,
+            demographics.get("version") or "V1",
+            matching_cert_name,
+        )
 
         # 5. Format address and reference info
         ref_id = demographics.get("reference_id") or ""
@@ -474,57 +502,195 @@ class AadhaarSecureQrParser:
         }
 
     def _decompress_payload(self, raw_input: str) -> bytes:
+        decompressed, _ = self._classify_and_decompress_payload(raw_input)
+        return decompressed
+
+    def _classify_and_decompress_payload(self, raw_input: str) -> Tuple[bytes, str]:
         """
-        Converts Base-10 integer string (or raw bytes) to decompressed payload bytes.
+        Classifies QR format cleanly without exposing PII and decompresses valid UIDAI Secure QR bytes.
+        Supports: Base-10 integer (V1-V5), B64: camera rawBytes, Base64/URL-safe Base64, Hex gzip/zlib, and binary streams.
         """
-        clean_input = re.sub(r"[\s\r\n]", "", raw_input)
+        sanitized = (raw_input or "").strip().strip("\ufeff\u200b\u200c\u200d\u2060\x00")
+        if len(sanitized) >= 2 and sanitized[0] == sanitized[-1] and sanitized[0] in ("'", '"'):
+            sanitized = sanitized[1:-1].strip()
 
-        # Check for legacy XML or non-Aadhaar QR formats
-        if "<PrintLetterBarcodeData" in raw_input or "<?xml" in raw_input:
-            raise UnsupportedLegacyAadhaarFormatError("This QR format isn't supported.")
+        raw_bytes: Optional[bytes] = None
+        detected_format = "unknown"
 
-        if raw_input.startswith(("upi://", "http://", "https://", "WIFI:", "BEGIN:VCARD")):
-            raise UnsupportedAadhaarFormatError("This QR format isn't supported.")
-
-        # Case A: Scanned as standard Base-10 integer string
-        if clean_input.isdigit():
-            val = int(clean_input)
-            byte_len = (val.bit_length() + 7) // 8
-            raw_bytes = val.to_bytes(byte_len, byteorder="big")
-        # Case B: Base-64 encoded gzip stream
-        elif re.match(r"^[A-Za-z0-9+/=]+$", clean_input) and len(clean_input) > 50:
+        # Case 0: Lossless Base64 binary transport from mobile camera barcode.rawBytes ('B64:...')
+        if sanitized.startswith("B64:"):
+            b64_part = re.sub(r"[\s\r\n]", "", sanitized[4:])
             try:
-                raw_bytes = base64.b64decode(clean_input)
+                raw_bytes = base64.b64decode(b64_part)
+                detected_format = "binary_camera_raw_bytes"
             except Exception:
-                raw_bytes = clean_input.encode("latin-1")
-        # Case C: Direct binary stream
+                logger.warning("Aadhaar QR stage=format_detection reason=invalid_b64_prefix len=%d", len(b64_part))
+                raise MalformedQrPayloadError(
+                    "Camera binary QR payload was corrupted. Please tap Retry Scan or upload your e-Aadhaar PDF.",
+                    reason_code="invalid_b64_prefix",
+                    stage="format_detection",
+                )
+            ascii_head = raw_bytes[:128].decode("latin-1", errors="ignore").lower()
+            if "<printletterbarcodedata" in ascii_head or ascii_head.lstrip().startswith("<?xml"):
+                logger.warning("Aadhaar QR stage=format_detection format=legacy_xml_unsigned len=%d", len(raw_bytes))
+                raise UnsupportedLegacyAadhaarFormatError(
+                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please scan the newer Secure QR from mAadhaar or an e-Aadhaar PDF, or use Other identity verification options.",
+                    reason_code="legacy_xml_unsigned",
+                    stage="format_detection",
+                )
+            if ascii_head.lstrip().startswith(("upi://", "http://", "https://", "wifi:", "begin:vcard")):
+                fmt = "upi_qr" if ascii_head.lstrip().startswith("upi://") else "non_aadhaar_url_or_text"
+                logger.warning("Aadhaar QR stage=format_detection format=%s len=%d", fmt, len(raw_bytes))
+                raise UnsupportedAadhaarFormatError(
+                    "Scanned QR is a web link or payment code, not an Aadhaar Secure QR. Please scan the large Secure QR on your Aadhaar card or e-Aadhaar PDF.",
+                    reason_code=fmt,
+                    stage="format_detection",
+                )
         else:
-            raw_bytes = raw_input.encode("latin-1")
+            lowered = sanitized.lstrip().lower()
+            if "<printletterbarcodedata" in lowered or lowered.startswith("<?xml"):
+                logger.warning("Aadhaar QR stage=format_detection format=legacy_xml_unsigned len=%d", len(sanitized))
+                raise UnsupportedLegacyAadhaarFormatError(
+                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please scan the newer Secure QR from mAadhaar or an e-Aadhaar PDF, or use Other identity verification options.",
+                    reason_code="legacy_xml_unsigned",
+                    stage="format_detection",
+                )
+
+            if lowered.startswith("upi://"):
+                logger.warning("Aadhaar QR stage=format_detection format=upi_qr len=%d", len(sanitized))
+                raise UnsupportedAadhaarFormatError(
+                    "Scanned QR is a UPI payment code, not an Aadhaar Secure QR. Please scan the large Secure QR on your Aadhaar card or e-Aadhaar PDF.",
+                    reason_code="upi_qr",
+                    stage="format_detection",
+                )
+
+            if lowered.startswith(("http://", "https://", "wifi:", "begin:vcard", "mailto:", "tel:")):
+                fmt = "url_qr" if lowered.startswith(("http://", "https://")) else "non_aadhaar_qr"
+                logger.warning("Aadhaar QR stage=format_detection format=%s len=%d", fmt, len(sanitized))
+                raise UnsupportedAadhaarFormatError(
+                    "Scanned QR is a website or utility link, not an Aadhaar Secure QR. Please scan the large Secure QR on your Aadhaar card or e-Aadhaar PDF.",
+                    reason_code=fmt,
+                    stage="format_detection",
+                )
+
+            if "\ufffd" in sanitized:
+                logger.warning("Aadhaar QR stage=format_detection format=corrupted_binary_utf8 len=%d", len(sanitized))
+                raise MalformedQrPayloadError(
+                    "Camera read binary QR bytes inaccurately. Tap Retry Scan in bright light or upload your e-Aadhaar PDF.",
+                    reason_code="corrupted_binary_utf8",
+                    stage="format_detection",
+                )
+
+            clean_input = re.sub(r"[\s\r\n\x00\ufeff\u200b\u200c\u200d\u2060]", "", sanitized)
+
+            # Case A: Standard UIDAI Base-10 Big-Endian Integer
+            if clean_input.isascii() and clean_input.isdigit():
+                if len(clean_input) < 50:
+                    logger.warning("Aadhaar QR stage=format_detection format=short_numeric_barcode len=%d", len(clean_input))
+                    raise UnsupportedAadhaarFormatError(
+                        "Scanned barcode is not a valid UIDAI Secure QR. Please scan the large square Secure QR on your Aadhaar card or e-Aadhaar PDF.",
+                        reason_code="short_numeric_barcode",
+                        stage="format_detection",
+                    )
+                val = int(clean_input)
+                byte_len = max(1, (val.bit_length() + 7) // 8)
+                raw_bytes = val.to_bytes(byte_len, byteorder="big")
+                detected_format = "base10_secure_qr"
+            # Case B: Hex-encoded gzip/zlib stream
+            elif (
+                len(clean_input) >= 100
+                and len(clean_input) % 2 == 0
+                and re.fullmatch(r"[0-9a-fA-F]+", clean_input)
+                and clean_input[:4].lower() in ("1f8b", "789c", "78da", "7801")
+            ):
+                raw_bytes = bytes.fromhex(clean_input)
+                detected_format = "hex_compressed_qr"
+            # Case C: Base-64 or URL-safe Base-64 compressed stream
+            elif len(clean_input) > 50 and re.fullmatch(r"[A-Za-z0-9+/_=-]+", clean_input):
+                padded = clean_input + ("=" * ((4 - len(clean_input) % 4) % 4))
+                decoded_b64: Optional[bytes] = None
+                try:
+                    if "-" in clean_input or "_" in clean_input:
+                        decoded_b64 = base64.urlsafe_b64decode(padded)
+                    else:
+                        decoded_b64 = base64.b64decode(padded, validate=False)
+                except Exception:
+                    decoded_b64 = None
+                if decoded_b64 is not None:
+                    raw_bytes = decoded_b64
+                    detected_format = "base64_qr"
+                else:
+                    raw_bytes = sanitized.encode("latin-1", errors="ignore")
+                    detected_format = "raw_latin1_stream"
+            # Case D: Raw binary ISO-8859-1 stream containing gzip/zlib magic bytes
+            elif any(seq in sanitized for seq in ("\x1f\x8b", "\x78\x9c", "\x78\xda", "\x78\x01")):
+                try:
+                    raw_bytes = sanitized.encode("latin-1")
+                    detected_format = "raw_binary_stream"
+                except UnicodeEncodeError:
+                    logger.warning("Aadhaar QR stage=format_detection format=non_latin1_binary len=%d", len(sanitized))
+                    raise MalformedQrPayloadError(
+                        "Camera read binary QR bytes inaccurately. Tap Retry Scan or upload your e-Aadhaar PDF.",
+                        reason_code="non_latin1_binary",
+                        stage="format_detection",
+                    )
+            else:
+                logger.warning(
+                    "Aadhaar QR stage=format_detection format=unrecognized_text_qr len=%d is_ascii=%s",
+                    len(sanitized),
+                    sanitized.isascii(),
+                )
+                raise UnsupportedAadhaarFormatError(
+                    "Scanned code is not a recognized Aadhaar Secure QR format. Scan the large official Aadhaar QR or upload your e-Aadhaar PDF.",
+                    reason_code="unrecognized_text_qr",
+                    stage="format_detection",
+                )
 
         # Decompress GZIP or ZLIB with offset resilience
+        if not raw_bytes:
+            raise MalformedQrPayloadError(
+                "Empty QR byte stream detected. Please retry.",
+                reason_code="empty_bytes",
+                stage="decompression",
+            )
+
         gzip_idx = raw_bytes.find(b"\x1f\x8b")
-        if gzip_idx != -1 and gzip_idx < 16:
+        if gzip_idx != -1 and gzip_idx < 32:
             try:
-                return gzip.decompress(raw_bytes[gzip_idx:])
+                return gzip.decompress(raw_bytes[gzip_idx:]), detected_format
             except Exception:
                 pass
 
-        if raw_bytes.startswith(b"\x1f\x8b"):
-            try:
-                return gzip.decompress(raw_bytes)
-            except Exception as exc:
-                raise MalformedQrPayloadError(f"QR detected but couldn't be read. Please retry.")
-        else:
-            try:
-                return zlib.decompress(raw_bytes, 16 + zlib.MAX_WBITS)
-            except Exception:
+        for zlib_magic in (b"\x78\x9c", b"\x78\xda", b"\x78\x01"):
+            z_idx = raw_bytes.find(zlib_magic)
+            if z_idx != -1 and z_idx < 16:
                 try:
-                    return zlib.decompress(raw_bytes)
+                    return zlib.decompress(raw_bytes[z_idx:]), detected_format
                 except Exception:
-                    try:
-                        return zlib.decompress(raw_bytes, -zlib.MAX_WBITS)
-                    except Exception as exc:
-                        raise MalformedQrPayloadError(f"QR detected but couldn't be read. Please retry.")
+                    pass
+
+        for attempt in (
+            lambda b: gzip.decompress(b),
+            lambda b: zlib.decompress(b, 16 + zlib.MAX_WBITS),
+            lambda b: zlib.decompress(b),
+            lambda b: zlib.decompress(b, -zlib.MAX_WBITS),
+        ):
+            try:
+                return attempt(raw_bytes), detected_format
+            except Exception:
+                continue
+
+        logger.warning(
+            "Aadhaar QR stage=decompression format=%s raw_len=%d head_hex=%s",
+            detected_format,
+            len(raw_bytes),
+            raw_bytes[:2].hex(),
+        )
+        raise MalformedQrPayloadError(
+            "QR code detected, but compressed Aadhaar payload could not be decoded. Retry in bright light or upload your e-Aadhaar PDF.",
+            reason_code="decompression_failed",
+            stage="decompression",
+        )
 
     def _verify_signature(
         self,
@@ -651,26 +817,68 @@ class AadhaarSecureQrParser:
                 return f"data:image/jpeg;base64,{b64}"
         except Exception as exc:
             logger.debug("Photo extraction notice: %s", exc)
-            try:
-                # Direct fallback if valid image buffer
-                b64 = base64.b64encode(photo_bytes).decode("ascii")
-                return f"data:image/jpeg;base64,{b64}"
-            except Exception:
-                return None
+            return None
+        return None
 
 
 # ---------------------------------------------------------------------------
 # Document & Image QR Extractors (Server-Side Fallback)
 # ---------------------------------------------------------------------------
+def _score_qr_candidate(raw: Optional[str]) -> int:
+    """Ranks decoded QR strings so a dense UIDAI Secure QR wins over adjacent URLs or XML headers."""
+    if not raw or not raw.strip():
+        return -1
+    clean = re.sub(r"[\s\r\n\x00\ufeff]", "", raw.strip())
+    if clean.isdigit() and len(clean) >= 120:
+        return 100
+    if raw.strip().startswith("B64:") or any(seq in raw for seq in ("\x1f\x8b", "\x78\x9c", "\x78\xda")):
+        return 95
+    if len(clean) >= 120 and re.fullmatch(r"[A-Za-z0-9+/_=-]+", clean):
+        return 85
+    if len(clean) >= 50 and clean.isdigit():
+        return 70
+    if "<printletterbarcodedata" in raw.lower() or "<?xml" in raw.lower():
+        return 15
+    if raw.strip().lower().startswith(("http://", "https://", "upi://", "wifi:", "begin:vcard")):
+        return 5
+    return 30
+
+
+def _pick_best_qr_candidate(candidates: List[str]) -> Optional[str]:
+    best: Optional[str] = None
+    best_score = -1
+    for item in candidates:
+        s = _score_qr_candidate(item)
+        if s > best_score:
+            best_score = s
+            best = item.strip()
+    return best
+
+
 def _decode_qr_variants(img) -> Optional[str]:
     detector = cv2.QRCodeDetector()
+    found: List[str] = []
 
-    def _try(mat) -> Optional[str]:
+    def _collect(mat) -> Optional[str]:
         if mat is None or mat.size == 0:
             return None
+        try:
+            ok, multi_vals, _, _ = detector.detectAndDecodeMulti(mat)
+            if ok and multi_vals:
+                for item in multi_vals:
+                    s = (item or "").strip()
+                    if s:
+                        found.append(s)
+                        if _score_qr_candidate(s) >= 90:
+                            return s
+        except Exception:
+            pass
         val, _, _ = detector.detectAndDecode(mat)
         if val and val.strip():
-            return val.strip()
+            s = val.strip()
+            found.append(s)
+            if _score_qr_candidate(s) >= 90:
+                return s
         return None
 
     # Try full image + padded quiet-zone + upscaling for high-density Aadhaar Secure QRs
@@ -684,29 +892,29 @@ def _decode_qr_variants(img) -> Optional[str]:
         candidates.append(cv2.resize(bordered, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_NEAREST))
 
     for cand in candidates:
-        res = _try(cand)
+        res = _collect(cand)
         if res:
             return res
         gray = cv2.cvtColor(cand, cv2.COLOR_BGR2GRAY) if len(cand.shape) == 3 else cand
-        res = _try(gray)
+        res = _collect(gray)
         if res:
             return res
         _, binary_mid = cv2.threshold(gray, 127, 255, cv2.THRESH_BINARY)
-        res = _try(binary_mid)
+        res = _collect(binary_mid)
         if res:
             return res
         _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-        res = _try(otsu)
+        res = _collect(otsu)
         if res:
             return res
         adaptive = cv2.adaptiveThreshold(
             gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, 5
         )
-        res = _try(adaptive)
+        res = _collect(adaptive)
         if res:
             return res
         # Inverted grayscale safeguard
-        res = _try(cv2.bitwise_not(otsu))
+        res = _collect(cv2.bitwise_not(otsu))
         if res:
             return res
 
@@ -721,25 +929,27 @@ def _decode_qr_variants(img) -> Optional[str]:
         for roi in rois:
             upscaled = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
             upscaled_pad = cv2.copyMakeBorder(upscaled, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=[255, 255, 255])
-            res = _try(upscaled_pad)
+            res = _collect(upscaled_pad)
             if res:
                 return res
             gray_roi = cv2.cvtColor(upscaled_pad, cv2.COLOR_BGR2GRAY)
             _, otsu_roi = cv2.threshold(gray_roi, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-            res = _try(otsu_roi)
+            res = _collect(otsu_roi)
             if res:
                 return res
-    return None
+
+    return _pick_best_qr_candidate(found)
 
 
 def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
     """
-    Detects and decodes QR code string from raw image bytes using OpenCV.
+    Detects and decodes the highest-priority QR code string from raw image bytes.
     """
     if not HAS_OPENCV:
         logger.warning("OpenCV is not available for server-side QR decoding.")
         return None
 
+    candidates: List[str] = []
     try:
         nparr = np.frombuffer(image_bytes, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_UNCHANGED)
@@ -751,32 +961,39 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
             img = (rgb * alpha + white * (1.0 - alpha)).astype(np.uint8)
         elif img is not None and len(img.shape) == 2:
             img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-        if img is None and HAS_PIL:
+        if img is not None:
+            cv_res = _decode_qr_variants(img)
+            if cv_res:
+                if _score_qr_candidate(cv_res) >= 90:
+                    return cv_res
+                candidates.append(cv_res)
+
+        if HAS_PIL and (img is None or _score_qr_candidate(_pick_best_qr_candidate(candidates)) < 90):
             try:
                 pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
                 bg = Image.new("RGBA", pil_img.size, (255, 255, 255, 255))
                 bg.paste(pil_img, (0, 0), pil_img)
-                img = np.array(bg.convert("RGB"))[:, :, ::-1].copy()
+                pil_bgr = np.array(bg.convert("RGB"))[:, :, ::-1].copy()
+                pil_res = _decode_qr_variants(pil_bgr)
+                if pil_res:
+                    candidates.append(pil_res)
             except Exception:
-                img = None
-        if img is None:
-            return None
-
-        return _decode_qr_variants(img)
+                pass
     except Exception as exc:
-        logger.warning("OpenCV QR extraction error: %s", exc)
+        logger.warning("OpenCV QR extraction stage=image_decode error=%s", type(exc).__name__)
 
-    return None
+    return _pick_best_qr_candidate(candidates)
 
 
 def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = None) -> Optional[str]:
     """
-    Extracts QR code from embedded images in e-Aadhaar PDF (supports optional password decryption).
+    Extracts the highest-priority QR code from embedded images in an e-Aadhaar PDF.
     """
     if not HAS_PYPDF:
         logger.warning("pypdf is not available for server-side PDF extraction.")
         return None
 
+    candidates: List[str] = []
     try:
         reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
         if reader.is_encrypted:
@@ -800,13 +1017,15 @@ def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = No
             for img_file in page.images:
                 qr_val = extract_qr_from_image_bytes(img_file.data)
                 if qr_val:
-                    return qr_val
+                    if _score_qr_candidate(qr_val) >= 90:
+                        return qr_val
+                    candidates.append(qr_val)
     except EncryptedPdfError:
         raise
     except Exception as exc:
-        logger.warning("PDF QR extraction error: %s", exc)
+        logger.warning("PDF QR extraction stage=pdf_extract error=%s", type(exc).__name__)
 
-    return None
+    return _pick_best_qr_candidate(candidates)
 
 
 # ---------------------------------------------------------------------------

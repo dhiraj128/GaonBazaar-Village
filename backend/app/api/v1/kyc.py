@@ -488,6 +488,7 @@ async def verify_aadhaar_qr(
         user_id = payload.user_id or "usr_demo"
 
     qr_string = (payload.qr_data or "").strip()
+    input_source = "camera" if qr_string else ("file_upload" if payload.file_base64 else "empty")
 
     # If file upload (image or PDF) is provided instead of direct QR string
     if not qr_string and payload.file_base64:
@@ -498,17 +499,25 @@ async def verify_aadhaar_qr(
             file_bytes = base64.b64decode(raw_b64)
 
             fname = (payload.file_name or "").lower()
-            if fname.endswith(".pdf") or file_bytes.startswith(b"%PDF"):
+            is_pdf = fname.endswith(".pdf") or file_bytes.startswith(b"%PDF")
+            if is_pdf:
                 qr_string = extract_qr_from_pdf_bytes(file_bytes, pdf_password=payload.pdf_password) or ""
             else:
                 qr_string = extract_qr_from_image_bytes(file_bytes) or ""
+            if not qr_string:
+                logger.warning(
+                    "Aadhaar QR stage=extract source=file_upload file_type=%s size_bytes=%d reason=no_qr_detected",
+                    "pdf" if is_pdf else "image",
+                    len(file_bytes),
+                )
         except EncryptedPdfError:
+            logger.info("Aadhaar QR stage=extract source=file_upload file_type=pdf reason=pdf_password_required")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="PDF_PASSWORD_REQUIRED: This e-Aadhaar PDF is password protected. Please enter your 8-character password."
             )
         except Exception as exc:
-            logger.warning("Document decode error: %s", type(exc).__name__)
+            logger.warning("Aadhaar QR stage=extract source=file_upload error=%s", type(exc).__name__)
 
     if not qr_string:
         raise HTTPException(
@@ -521,22 +530,40 @@ async def verify_aadhaar_qr(
     try:
         result = parser.parse_and_verify(qr_string, allow_test_identity=allow_test)
     except (UnsupportedAadhaarFormatError, UnsupportedLegacyAadhaarFormatError) as exc:
-        logger.warning("Unsupported Aadhaar QR format: %s", exc)
+        logger.warning(
+            "Aadhaar QR verification rejected [source=%s stage=%s reason=%s qr_len=%d]",
+            input_source,
+            getattr(exc, "stage", "format_detection"),
+            getattr(exc, "reason_code", "unsupported_format"),
+            len(qr_string),
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This QR format isn't supported."
+            detail=str(exc) or "Unsupported Aadhaar QR format. Please scan the official Secure QR or upload your e-Aadhaar PDF."
         )
     except InvalidAadhaarSignatureError as exc:
-        logger.warning("UIDAI signature verification failed: %s", exc)
+        logger.warning(
+            "Aadhaar QR verification rejected [source=%s stage=%s reason=%s qr_len=%d]",
+            input_source,
+            getattr(exc, "stage", "signature_verify"),
+            getattr(exc, "reason_code", "signature_mismatch"),
+            len(qr_string),
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Aadhaar QR verification failed."
+            detail=str(exc) or "Aadhaar digital signature verification failed."
         )
     except MalformedQrPayloadError as exc:
-        logger.warning("Malformed Aadhaar QR payload: %s", exc)
+        logger.warning(
+            "Aadhaar QR verification rejected [source=%s stage=%s reason=%s qr_len=%d]",
+            input_source,
+            getattr(exc, "stage", "payload_decode"),
+            getattr(exc, "reason_code", "malformed_payload"),
+            len(qr_string),
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="QR detected but couldn't be read. Please retry."
+            detail=str(exc) or "QR detected but couldn't be read. Please retry."
         )
     except NoCertificateConfiguredError as exc:
         logger.error("No UIDAI certificate configured: %s", exc)

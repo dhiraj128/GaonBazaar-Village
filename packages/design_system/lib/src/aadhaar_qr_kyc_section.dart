@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'colors.dart';
@@ -23,8 +24,94 @@ class PickedKycFile {
   });
 }
 
-/// Shared UI section for Aadhaar Secure QR KYC across Gaon Dukaan and Gaon Mitra.
-class AadhaarQrKycSection extends StatelessWidget {
+/// Camera barcode reading normalized across raw text and binary byte streams.
+class ScannedCameraQrCandidate {
+  final String payload;
+  final bool isLikelySecureQr;
+  final int score;
+
+  const ScannedCameraQrCandidate({
+    required this.payload,
+    required this.isLikelySecureQr,
+    required this.score,
+  });
+}
+
+/// Selects the strongest UIDAI Secure QR candidate from detected camera barcodes.
+/// Preserves binary GZIP/ZLIB byte payloads via lossless `B64:` framing when UTF-8 decoding lost bytes.
+ScannedCameraQrCandidate? selectBestCameraAadhaarQr(
+  Iterable<({String? rawValue, Uint8List? rawBytes})> barcodes,
+) {
+  ScannedCameraQrCandidate? best;
+
+  for (final barcode in barcodes) {
+    final rawVal = (barcode.rawValue ?? '').trim();
+    final rawBytes = barcode.rawBytes;
+
+    String candidate = '';
+    if (rawBytes != null && rawBytes.isNotEmpty) {
+      final hasBinaryCompressionMagic =
+          (rawBytes.length >= 2 && rawBytes[0] == 0x1F && rawBytes[1] == 0x8B) ||
+          (rawBytes.length >= 2 &&
+              rawBytes[0] == 0x78 &&
+              (rawBytes[1] == 0x9C || rawBytes[1] == 0xDA || rawBytes[1] == 0x01));
+      final hasCorruptedUtf8 = rawVal.contains('\uFFFD') || rawVal.isEmpty;
+      final hasNonAsciiBytes = rawBytes.any((b) => b >= 0x80 || (b < 0x20 && b != 0x0A && b != 0x0D && b != 0x09));
+
+      if (hasBinaryCompressionMagic || (hasCorruptedUtf8 && hasNonAsciiBytes)) {
+        candidate = 'B64:${base64Encode(rawBytes)}';
+      } else if (rawVal.isNotEmpty) {
+        candidate = rawVal;
+      } else {
+        final asciiStr = ascii.decode(rawBytes, allowInvalid: true).trim();
+        if (asciiStr.isNotEmpty && !asciiStr.contains('\uFFFD')) {
+          candidate = asciiStr;
+        } else {
+          candidate = 'B64:${base64Encode(rawBytes)}';
+        }
+      }
+    } else if (rawVal.isNotEmpty) {
+      candidate = rawVal;
+    }
+
+    if (candidate.isEmpty) continue;
+
+    final compact = candidate.replaceAll(RegExp(r'[\s\r\n\x00\uFEFF]'), '');
+    final lower = candidate.toLowerCase();
+    int score = 20;
+    bool likelySecure = false;
+
+    if (RegExp(r'^\d{120,}$').hasMatch(compact)) {
+      score = 100;
+      likelySecure = true;
+    } else if (candidate.startsWith('B64:')) {
+      score = 95;
+      likelySecure = true;
+    } else if (compact.length >= 120 && RegExp(r'^[A-Za-z0-9+/_=-]+$').hasMatch(compact)) {
+      score = 85;
+      likelySecure = true;
+    } else if (lower.contains('<printletterbarcodedata') || lower.contains('<?xml')) {
+      score = 15;
+    } else if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('upi://')) {
+      score = 5;
+    }
+
+    if (best == null || score > best.score) {
+      best = ScannedCameraQrCandidate(
+        payload: candidate,
+        isLikelySecureQr: likelySecure,
+        score: score,
+      );
+    }
+  }
+
+  return best;
+}
+
+/// Shared compact Aadhaar Secure QR verification UI across Gaon Dukaan and Gaon Mitra.
+class AadhaarQrKycSection extends StatefulWidget {
   final bool isHindi;
   final AadhaarQrScanStatus status;
   final bool consentAccepted;
@@ -70,14 +157,40 @@ class AadhaarQrKycSection extends StatelessWidget {
     this.onRequestManualReview,
   });
 
+  @override
+  State<AadhaarQrKycSection> createState() => _AadhaarQrKycSectionState();
+}
+
+class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
+  bool _showOtherOptions = false;
+
   bool get _isBusy =>
-      status == AadhaarQrScanStatus.qrDetected ||
-      status == AadhaarQrScanStatus.verifyingSignature;
+      widget.status == AadhaarQrScanStatus.qrDetected ||
+      widget.status == AadhaarQrScanStatus.verifyingSignature;
+
+  bool get _hasFailed =>
+      widget.status == AadhaarQrScanStatus.qrNotDetected ||
+      widget.status == AadhaarQrScanStatus.verificationFailed;
+
+  @override
+  void initState() {
+    super.initState();
+    _showOtherOptions = widget.manualReviewRequested;
+  }
+
+  @override
+  void didUpdateWidget(covariant AadhaarQrKycSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.manualReviewRequested && !_showOtherOptions) {
+      _showOtherOptions = true;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final isHi = isHindi;
+    final isHi = widget.isHindi;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isVerified = widget.status == AadhaarQrScanStatus.verified;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -89,23 +202,23 @@ class AadhaarQrKycSection extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           isHi
-              ? 'केवल अपने आधार कार्ड या ई-आधार PDF पर छपा आधिकारिक सुरक्षित QR स्कैन या अपलोड करें। पूरा आधार नंबर कभी संग्रहीत नहीं किया जाता।'
-              : 'Scan or upload the official Aadhaar Secure QR printed on your Aadhaar letter or e-Aadhaar PDF. Your 12-digit Aadhaar number is never stored.',
+              ? 'अपने आधार कार्ड या ई-आधार पर छपा QR स्कैन या अपलोड करें।'
+              : 'Scan or upload the QR printed on your Aadhaar card or e-Aadhaar.',
           style: TextStyle(
             fontSize: 13,
             color: isDark ? Colors.white70 : Colors.black54,
-            height: 1.4,
+            height: 1.35,
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
 
-        // Explicit KYC Consent Card
+        // Single compact consent checkbox
         Material(
           color: isDark ? const Color(0xFF1E293B) : Colors.grey.shade50,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(
-              color: consentAccepted
+              color: widget.consentAccepted
                   ? GBColors.primary.withValues(alpha: 0.45)
                   : (isDark ? Colors.white12 : Colors.grey.shade300),
             ),
@@ -113,78 +226,28 @@ class AadhaarQrKycSection extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: CheckboxListTile(
             key: const Key('kyc_consent_checkbox'),
-            value: consentAccepted,
+            value: widget.consentAccepted,
             controlAffinity: ListTileControlAffinity.leading,
+            dense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
             activeColor: GBColors.primary,
             title: Text(
-              isHi
-                  ? 'मैं अपने आधिकारिक आधार सुरक्षित QR से नाम, अंतिम 4 अंक और पता सत्यापित करने की सहमति देता/देती हूँ।'
-                  : 'I consent to verify my official Aadhaar Secure QR details (Name, Masked Last 4 Digits, and Address) for partner onboarding.',
-              style: const TextStyle(fontSize: 12.5, height: 1.35, fontWeight: FontWeight.w500),
+              isHi ? 'मैं आधार QR सत्यापन की सहमति देता/देती हूँ।' : 'I consent to Aadhaar QR verification.',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
-            onChanged: _isBusy ? null : (v) => onConsentChanged(v ?? false),
+            onChanged: _isBusy ? null : (v) => widget.onConsentChanged(v ?? false),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
 
-        // Status Card
-        _buildStatusBanner(context, isHi, isDark),
-        const SizedBox(height: 16),
-
-        // Action Buttons (Camera Scan + File Upload)
-        if (status != AadhaarQrScanStatus.verified) ...[
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              key: const Key('btn_scan_aadhaar_qr_camera'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: GBColors.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: _isBusy ? null : onScanWithCamera,
-              icon: const Icon(Icons.qr_code_scanner_rounded, size: 22),
-              label: Text(
-                isHi ? 'कैमरे से आधार QR स्कैन करें' : 'Scan Aadhaar QR with Camera',
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              key: const Key('btn_upload_aadhaar_file'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: GBColors.primary,
-                side: const BorderSide(color: GBColors.primary, width: 1.4),
-                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: _isBusy ? null : onUploadDocument,
-              icon: const Icon(Icons.upload_file_rounded, size: 22),
-              label: Text(
-                isHi
-                    ? 'आधार फ़ोटो या ई-आधार PDF अपलोड करें'
-                    : 'Upload Aadhaar Image or e-Aadhaar PDF',
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-              ),
-            ),
-          ),
-          if (selectedFileName != null && selectedFileName!.trim().isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              isHi ? 'चयनित फ़ाइल: $selectedFileName' : 'Selected file: $selectedFileName',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-          ],
+        // Progress, Error + Immediate Retry Scan, or Verified Details
+        if (widget.status != AadhaarQrScanStatus.readyToScan) ...[
+          _buildStatusBanner(context, isHi, isDark),
+          const SizedBox(height: 12),
         ],
 
-        // Password-protected e-Aadhaar PDF prompt
-        if (needsPdfPassword && pdfPasswordController != null) ...[
-          const SizedBox(height: 14),
+        // Password-protected e-Aadhaar PDF prompt right below error when needed
+        if (widget.needsPdfPassword && widget.pdfPasswordController != null) ...[
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -196,7 +259,7 @@ class AadhaarQrKycSection extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isHi ? 'ई-आधार PDF पासवर्ड आवश्यक है' : 'e-Aadhaar PDF Password Required',
+                  isHi ? 'ई-आधार PDF पासवर्ड दर्ज करें' : 'e-Aadhaar PDF Password Required',
                   style: TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 13.5,
@@ -206,8 +269,8 @@ class AadhaarQrKycSection extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   isHi
-                      ? 'पासवर्ड आमतौर पर आपके नाम के पहले 4 बड़े अक्षर और जन्म वर्ष (8 अक्षर) होता है।'
-                      : 'Usually the first 4 UPPERCASE letters of your name followed by your birth year (8 characters).',
+                      ? 'नाम के पहले 4 बड़े अक्षर और जन्म वर्ष (8 अक्षर)।'
+                      : 'First 4 UPPERCASE letters of your name + birth year (8 characters).',
                   style: const TextStyle(fontSize: 11.5, color: Colors.black87),
                 ),
                 const SizedBox(height: 10),
@@ -216,7 +279,7 @@ class AadhaarQrKycSection extends StatelessWidget {
                     Expanded(
                       child: TextField(
                         key: const Key('eaadhaar_pdf_password_field'),
-                        controller: pdfPasswordController,
+                        controller: widget.pdfPasswordController,
                         obscureText: true,
                         decoration: InputDecoration(
                           isDense: true,
@@ -235,111 +298,197 @@ class AadhaarQrKycSection extends StatelessWidget {
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       ),
-                      onPressed: _isBusy ? null : onSubmitPdfPassword,
-                      child: Text(isHi ? 'सत्यापित करें' : 'Unlock'),
+                      onPressed: _isBusy ? null : widget.onSubmitPdfPassword,
+                      child: Text(isHi ? 'अनलॉक' : 'Unlock'),
                     ),
                   ],
                 ),
               ],
             ),
           ),
-        ],
-
-        // Retry helper on failure / QR not detected
-        if ((status == AadhaarQrScanStatus.qrNotDetected ||
-                status == AadhaarQrScanStatus.verificationFailed) &&
-            onRetry != null) ...[
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              key: const Key('btn_retry_aadhaar_qr'),
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: Text(isHi ? 'पुनः प्रयास करें' : 'Retry'),
-            ),
-          ),
-        ],
-
-        // Alternative manual Admin review path if Aadhaar QR is unavailable or declined
-        if (status != AadhaarQrScanStatus.verified && onRequestManualReview != null) ...[
           const SizedBox(height: 12),
-          Container(
+        ],
+
+        // Immediate Retry Scan right below failure banner (never shown before a scan fails)
+        if (_hasFailed && widget.onRetry != null) ...[
+          SizedBox(
             width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: manualReviewRequested
-                  ? Colors.amber.withValues(alpha: 0.1)
-                  : (isDark ? const Color(0xFF1E293B) : Colors.grey.shade50),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: manualReviewRequested
-                    ? Colors.amber.shade700
-                    : (isDark ? Colors.white12 : Colors.grey.shade300),
+            height: 48,
+            child: ElevatedButton.icon(
+              key: const Key('btn_retry_aadhaar_qr'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: GBColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _isBusy ? null : widget.onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 20),
+              label: Text(
+                isHi ? 'पुनः स्कैन करें' : 'Retry Scan',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
               ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  manualReviewRequested
-                      ? (isHi
-                          ? 'वैकल्पिक मैनुअल सुपर एडमिन समीक्षा चयनित (आधार QR सत्यापित नहीं)'
-                          : 'Manual Super Admin Identity Review Selected (Aadhaar QR Not Verified)')
-                      : (isHi
-                          ? 'आधार QR उपलब्ध नहीं है या आप इसे साझा नहीं करना चाहते?'
-                          : 'Aadhaar QR unavailable or prefer not to verify via Aadhaar?'),
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12.5,
-                    color: manualReviewRequested ? Colors.amber.shade900 : null,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  isHi
-                      ? 'सुपर एडमिन खाता सक्रिय करने से पहले आपकी पहचान की मैनुअल जांच करेगा।'
-                      : 'You can submit your application for manual Super Admin identity review before account approval.',
-                  style: const TextStyle(fontSize: 11.5, color: Colors.grey, height: 1.35),
-                ),
-                const SizedBox(height: 6),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    key: const Key('btn_request_manual_kyc_review'),
-                    onPressed: _isBusy ? null : onRequestManualReview,
-                    icon: Icon(
-                      manualReviewRequested ? Icons.check_circle_outline : Icons.support_agent_rounded,
-                      size: 18,
-                    ),
-                    label: Text(
-                      manualReviewRequested
-                          ? (isHi ? 'मैनुअल समीक्षा मोड सक्रिय (बदलने के लिए टैप करें)' : 'Manual Review Selected (Tap to Cancel)')
-                          : (isHi ? 'आधार QR के बिना जारी रखें (मैनुअल समीक्षा)' : 'Continue Without Aadhaar QR (Manual Admin Review)'),
-                    ),
-                  ),
-                ),
-              ],
+          ),
+          const SizedBox(height: 10),
+        ] else if (!isVerified) ...[
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              key: const Key('btn_scan_aadhaar_qr_camera'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: GBColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _isBusy ? null : widget.onScanWithCamera,
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+              label: Text(
+                isHi ? 'आधार QR स्कैन करें' : 'Scan Aadhaar QR',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+              ),
             ),
           ),
+          const SizedBox(height: 10),
+        ],
+
+        // Secondary upload / upload-again action
+        if (!isVerified) ...[
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: OutlinedButton.icon(
+              key: const Key('btn_upload_aadhaar_file'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: GBColors.primary,
+                side: const BorderSide(color: GBColors.primary, width: 1.4),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _isBusy ? null : widget.onUploadDocument,
+              icon: const Icon(Icons.upload_file_rounded, size: 20),
+              label: Text(
+                (_hasFailed && widget.selectedFileName != null && !widget.needsPdfPassword)
+                    ? (isHi ? 'नया QR फोटो / PDF अपलोड करें' : 'Upload Another Image / PDF')
+                    : (isHi ? 'QR फोटो / PDF अपलोड करें' : 'Upload QR Image / PDF'),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+            ),
+          ),
+          if (widget.selectedFileName != null && widget.selectedFileName!.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              isHi ? 'चयनित फ़ाइल: ${widget.selectedFileName}' : 'Selected file: ${widget.selectedFileName}',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
+        ],
+
+        // Compact secondary link near bottom for alternative manual Admin review
+        if (!isVerified && widget.onRequestManualReview != null) ...[
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              key: const Key('link_other_identity_options'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: _isBusy
+                  ? null
+                  : () => setState(() => _showOtherOptions = !_showOtherOptions),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      isHi ? 'अन्य पहचान सत्यापन विकल्प' : 'Other identity verification options',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? Colors.white70 : Colors.grey.shade700,
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      _showOtherOptions ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: isDark ? Colors.white70 : Colors.grey.shade700,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_showOtherOptions || widget.manualReviewRequested) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: widget.manualReviewRequested
+                    ? Colors.amber.withValues(alpha: 0.1)
+                    : (isDark ? const Color(0xFF1E293B) : Colors.grey.shade50),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: widget.manualReviewRequested
+                      ? Colors.amber.shade700
+                      : (isDark ? Colors.white12 : Colors.grey.shade300),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.manualReviewRequested
+                        ? (isHi
+                            ? 'मैनुअल सुपर एडमिन समीक्षा चयनित (आधार QR सत्यापित नहीं)'
+                            : 'Manual Super Admin Identity Review Selected')
+                        : (isHi
+                            ? 'आधार QR उपलब्ध न होने पर एडमिन अनुमोदन से पहले मैनुअल समीक्षा का अनुरोध करें।'
+                            : 'Request manual Super Admin identity review before account approval.'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: widget.manualReviewRequested ? FontWeight.w700 : FontWeight.w500,
+                      color: widget.manualReviewRequested
+                          ? Colors.amber.shade900
+                          : (isDark ? Colors.white70 : Colors.black87),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    key: const Key('btn_request_manual_kyc_review'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: _isBusy ? null : widget.onRequestManualReview,
+                    icon: Icon(
+                      widget.manualReviewRequested
+                          ? Icons.check_circle_outline
+                          : Icons.support_agent_rounded,
+                      size: 17,
+                    ),
+                    label: Text(
+                      widget.manualReviewRequested
+                          ? (isHi ? 'चयन रद्द करें' : 'Cancel Manual Review')
+                          : (isHi ? 'मैनुअल एडमिन समीक्षा चुनें' : 'Request Manual Admin Review'),
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ],
     );
   }
 
   Widget _buildStatusBanner(BuildContext context, bool isHi, bool isDark) {
-    switch (status) {
+    switch (widget.status) {
       case AadhaarQrScanStatus.readyToScan:
-        return _statusBox(
-          bg: GBColors.primary.withValues(alpha: 0.06),
-          border: GBColors.primary.withValues(alpha: 0.25),
-          icon: Icons.verified_user_outlined,
-          iconColor: GBColors.primary,
-          title: isHi ? 'स्कैन के लिए तैयार' : 'Ready to Scan',
-          subtitle: isHi
-              ? 'ऊपर सहमति चुनें और अपना आधार QR स्कैन या अपलोड करें।'
-              : 'Accept consent above, then scan your Aadhaar QR or upload your card/PDF.',
-        );
+        return const SizedBox.shrink();
       case AadhaarQrScanStatus.qrDetected:
         return _statusBox(
           bg: Colors.blue.withValues(alpha: 0.08),
@@ -356,10 +505,10 @@ class AadhaarQrKycSection extends StatelessWidget {
           border: Colors.blue.withValues(alpha: 0.35),
           icon: Icons.security_rounded,
           iconColor: Colors.blue.shade700,
-          title: isHi ? 'हस्ताक्षर सत्यापित किया जा रहा है' : 'Verifying Signature',
+          title: isHi ? 'सत्यापन जारी है' : 'Verifying Signature',
           subtitle: isHi
               ? 'UIDAI डिजिटल हस्ताक्षर की जांच की जा रही है...'
-              : 'Validating UIDAI digital signature securely...',
+              : 'Validating UIDAI digital signature...',
           showSpinner: true,
         );
       case AadhaarQrScanStatus.verified:
@@ -390,42 +539,35 @@ class AadhaarQrKycSection extends StatelessWidget {
                   ),
                 ],
               ),
-              const Divider(height: 18),
-              if (verifiedName != null && verifiedName!.trim().isNotEmpty)
+              const Divider(height: 16),
+              if (widget.verifiedName != null && widget.verifiedName!.trim().isNotEmpty)
                 _verifiedRow(
                   isHi ? 'सत्यापित कानूनी नाम' : 'Verified Legal Name',
-                  verifiedName!.trim(),
+                  widget.verifiedName!.trim(),
                 ),
-              if (maskedAadhaar != null && maskedAadhaar!.trim().isNotEmpty)
+              if (widget.maskedAadhaar != null && widget.maskedAadhaar!.trim().isNotEmpty)
                 _verifiedRow(
                   isHi ? 'आधार (सुरक्षित)' : 'Aadhaar (Masked)',
-                  maskedAadhaar!.trim(),
+                  widget.maskedAadhaar!.trim(),
                 ),
-              if ((dob ?? '').trim().isNotEmpty || (gender ?? '').trim().isNotEmpty)
+              if ((widget.dob ?? '').trim().isNotEmpty || (widget.gender ?? '').trim().isNotEmpty)
                 _verifiedRow(
                   isHi ? 'जन्म तिथि / लिंग' : 'DOB / Gender',
                   [
-                    if ((dob ?? '').trim().isNotEmpty) dob!.trim(),
-                    if ((gender ?? '').trim().isNotEmpty) gender!.trim(),
+                    if ((widget.dob ?? '').trim().isNotEmpty) widget.dob!.trim(),
+                    if ((widget.gender ?? '').trim().isNotEmpty) widget.gender!.trim(),
                   ].join(' • '),
                 ),
-              if (addressSummary != null && addressSummary!.trim().isNotEmpty)
+              if (widget.addressSummary != null && widget.addressSummary!.trim().isNotEmpty)
                 _verifiedRow(
                   isHi ? 'सत्यापित पता' : 'Verified Address',
-                  addressSummary!.trim(),
+                  widget.addressSummary!.trim(),
                 ),
               const SizedBox(height: 6),
-              Text(
-                isHi
-                    ? 'UIDAI डिजिटल हस्ताक्षर सत्यापित है। खाता सक्रिय करने से पहले सुपर एडमिन अंतिम पहचान जांच करेगा।'
-                    : 'UIDAI digital signature verified. Final holder identity review and approval remain with Super Admin.',
-                style: const TextStyle(fontSize: 11.5, color: Colors.grey, height: 1.35),
-              ),
-              const SizedBox(height: 4),
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
-                  onPressed: onRetry ?? onScanWithCamera,
+                  onPressed: widget.onRetry ?? widget.onScanWithCamera,
                   icon: const Icon(Icons.qr_code_scanner, size: 16),
                   label: Text(isHi ? 'QR पुनः स्कैन करें' : 'Re-scan Aadhaar QR'),
                 ),
@@ -440,11 +582,11 @@ class AadhaarQrKycSection extends StatelessWidget {
           icon: Icons.warning_amber_rounded,
           iconColor: Colors.orange.shade800,
           title: isHi ? 'QR कोड नहीं मिला' : 'QR Not Detected',
-          subtitle: errorMessage?.trim().isNotEmpty == true
-              ? errorMessage!
+          subtitle: widget.errorMessage?.trim().isNotEmpty == true
+              ? widget.errorMessage!
               : (isHi
-                  ? 'साफ़ रोशनी में बड़ा QR कोड स्कैन करें या आधिकारिक ई-आधार PDF अपलोड करें।'
-                  : 'Could not read a valid Aadhaar Secure QR. Try in bright light or upload your e-Aadhaar PDF.'),
+                  ? 'QR कोड पढ़ा नहीं जा सका। कृपया पुनः प्रयास करें।'
+                  : 'No valid Aadhaar QR detected. Please try again.'),
         );
       case AadhaarQrScanStatus.verificationFailed:
         return _statusBox(
@@ -453,11 +595,11 @@ class AadhaarQrKycSection extends StatelessWidget {
           icon: Icons.error_outline_rounded,
           iconColor: GBColors.error,
           title: isHi ? 'सत्यापन विफल' : 'Verification Failed',
-          subtitle: errorMessage?.trim().isNotEmpty == true
-              ? errorMessage!
+          subtitle: widget.errorMessage?.trim().isNotEmpty == true
+              ? widget.errorMessage!
               : (isHi
-                  ? 'आधार QR सत्यापित नहीं हो सका। कृपया सही आधिकारिक आधार QR पुनः प्रयास करें।'
-                  : 'Aadhaar QR verification failed. Please retry with your official Aadhaar card or e-Aadhaar PDF.'),
+                  ? 'आधार QR सत्यापित नहीं हो सका। कृपया पुनः स्कैन करें।'
+                  : 'Aadhaar QR verification failed. Please retry.'),
         );
     }
   }

@@ -16,8 +16,12 @@ logger = logging.getLogger("gaonbazaar.auth")
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
+    create_refresh_token,
     decode_access_token,
+    decode_refresh_token,
     get_current_user_payload,
+    is_token_revoked_persistent,
+    is_user_suspended,
     persist_revoked_token,
     reinstate_user_sessions,
     revoke_token,
@@ -32,6 +36,8 @@ from app.schemas.auth import (
     SendOTPResponse,
     VerifyOTPRequest,
     TokenResponse,
+    RefreshTokenRequest,
+    LogoutRequest,
     UserInfo,
     UpdateProfileRequest,
     UploadAvatarRequest,
@@ -509,9 +515,64 @@ async def verify_otp(
         "role": user.role,
     }
     access_token = create_access_token(token_data)
+    refresh_token = create_refresh_token(token_data)
 
     return TokenResponse(
         access_token=access_token,
+        refresh_token=refresh_token,
+        token_type="bearer",
+        user=_build_user_info(user),
+    )
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh_auth_session(
+    req: RefreshTokenRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Issues a fresh access_token + rotated refresh_token from a valid non-revoked refresh token."""
+    raw_refresh = (req.refresh_token or "").strip()
+    if not raw_refresh or await is_token_revoked_persistent(db, raw_refresh):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired or revoked. Please sign in again.",
+        )
+
+    payload = decode_refresh_token(raw_refresh)
+    if not payload or not payload.get("sub"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token. Please sign in again.",
+        )
+
+    user_id = payload["sub"]
+    if is_user_suspended(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account has been suspended by administration. Please contact support.",
+        )
+
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account not found.")
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account has been suspended by administration. Please contact support.",
+        )
+
+    await persist_revoked_token(db, raw_refresh, payload)
+
+    token_data = {
+        "sub": user.id,
+        "phone": user.phone,
+        "role": user.role,
+    }
+    new_access_token = create_access_token(token_data)
+    new_refresh_token = create_refresh_token(token_data)
+    return TokenResponse(
+        access_token=new_access_token,
+        refresh_token=new_refresh_token,
         token_type="bearer",
         user=_build_user_info(user),
     )
@@ -817,16 +878,21 @@ async def verify_penny_drop(
 
 @router.post("/logout")
 async def user_logout(
+    req: Optional[LogoutRequest] = None,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Authenticated logout endpoint.
-    Revokes the bearer JWT token preventing replay attacks or unauthorized session reuse.
+    Revokes the bearer JWT token and optional refresh token preventing replay attacks or unauthorized session reuse.
     """
     if credentials and credentials.credentials:
         await persist_revoked_token(db, credentials.credentials, payload)
+    if req and req.refresh_token:
+        ref_payload = decode_refresh_token(req.refresh_token.strip())
+        if ref_payload and ref_payload.get("sub") == payload.get("sub"):
+            await persist_revoked_token(db, req.refresh_token.strip(), ref_payload)
     return {
         "status": "SUCCESS",
         "message": "सफलतापूर्वक लॉगआउट किया गया (Successfully logged out and session revoked)"

@@ -3,6 +3,7 @@ import 'package:api_client/api_client.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
@@ -31,7 +32,7 @@ class _FakeVendorApiClient extends GBApiClient {
   Future<void> probeAndSelectHost() async {}
 
   @override
-  Future<ApiResponse<bool>> logoutSession() async {
+  Future<ApiResponse<bool>> logoutSession({String? refreshToken}) async {
     logoutCalled = true;
     return ApiResponse(isSuccess: true, data: true, statusCode: 200);
   }
@@ -131,6 +132,10 @@ GBStore _sampleStore({
     );
 
 void main() {
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+  });
+
   testWidgets(
       'Vendor splash branding uses terracotta-amber color, Gaon Dukaan title, centered logo, and ~2.2s duration',
       (tester) async {

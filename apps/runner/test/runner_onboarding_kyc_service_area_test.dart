@@ -486,6 +486,9 @@ void main() {
       await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Delivery Area'));
       await tester.pumpAndSettle();
 
+      await _scrollTo(tester, find.byKey(const Key('link_other_identity_options')));
+      await tester.tap(find.byKey(const Key('link_other_identity_options')));
+      await tester.pumpAndSettle();
       await _scrollTo(tester, find.byKey(const Key('btn_request_manual_kyc_review')));
       await tester.tap(find.byKey(const Key('btn_request_manual_kyc_review')));
       await tester.pumpAndSettle();

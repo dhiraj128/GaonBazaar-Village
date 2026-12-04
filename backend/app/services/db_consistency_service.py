@@ -112,7 +112,23 @@ async def ensure_20261204_migration_and_constraints(async_engine: AsyncEngine) -
     supabase_migrations_synced = False
     rls_policies_hardened = False
 
-    # 1. Indexes compatible with both SQLite and PostgreSQL
+    # 1. Indexes & additive column repair compatible with both SQLite and PostgreSQL
+    if is_pg:
+        pg_col_repairs = (
+            "ALTER TABLE IF EXISTS public.users ADD COLUMN IF NOT EXISTS preferred_language VARCHAR(5) DEFAULT 'hi';",
+            "ALTER TABLE IF EXISTS public.stores ADD COLUMN IF NOT EXISTS upi_id VARCHAR(100);",
+            "ALTER TABLE IF EXISTS public.stores ADD COLUMN IF NOT EXISTS bank_account_info TEXT;",
+            "ALTER TABLE IF EXISTS public.runners ADD COLUMN IF NOT EXISTS upi_id VARCHAR(100);",
+            "ALTER TABLE IF EXISTS public.runners ADD COLUMN IF NOT EXISTS bank_account_info TEXT;",
+            "ALTER TABLE IF EXISTS public.runners ADD COLUMN IF NOT EXISTS last_location_updated_at TIMESTAMP WITH TIME ZONE;",
+        )
+        for stmt in pg_col_repairs:
+            try:
+                async with async_engine.begin() as conn:
+                    await conn.execute(text(stmt))
+            except Exception as exc:
+                logger.debug("20261204 PG column repair notice: %s", exc)
+
     for stmt in (
         "CREATE INDEX IF NOT EXISTS idx_revoked_tokens_user_id ON revoked_tokens (user_id);",
     ):
@@ -366,9 +382,9 @@ async def run_db_consistency_audit(async_engine: AsyncEngine) -> Dict[str, Any]:
                 await _scalar_int(
                     "SELECT count(*) FROM information_schema.columns "
                     "WHERE table_schema='public' AND table_name='runners' "
-                    "AND column_name IN ('onboarding_submitted','service_area_latitude','service_area_longitude','service_radius_km')"
+                    "AND column_name IN ('onboarding_submitted','service_area_latitude','service_area_longitude','service_radius_km','upi_id','bank_account_info')"
                 )
-            ) == 4
+            ) == 6
         else:
             revoked_tokens_exists = bool(
                 (

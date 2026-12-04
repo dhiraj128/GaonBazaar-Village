@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -18,23 +19,39 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
   );
   bool _handled = false;
   bool _torchOn = false;
+  Timer? _fallbackPopTimer;
+  String? _pendingFallbackPayload;
 
   @override
   void dispose() {
+    _fallbackPopTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
   void _onDetect(BarcodeCapture capture) {
     if (_handled) return;
-    for (final barcode in capture.barcodes) {
-      final raw = barcode.rawValue?.trim() ?? '';
-      if (raw.isNotEmpty) {
-        _handled = true;
-        Navigator.of(context).pop(raw);
-        return;
-      }
+    final best = selectBestCameraAadhaarQr(
+      capture.barcodes.map((b) => (rawValue: b.rawValue, rawBytes: b.rawBytes)),
+    );
+    if (best == null) return;
+
+    if (best.isLikelySecureQr) {
+      _fallbackPopTimer?.cancel();
+      _handled = true;
+      Navigator.of(context).pop(best.payload);
+      return;
     }
+
+    _pendingFallbackPayload = best.payload;
+    _fallbackPopTimer ??= Timer(const Duration(milliseconds: 650), () {
+      if (!mounted || _handled) return;
+      final fallback = _pendingFallbackPayload;
+      if (fallback != null && fallback.isNotEmpty) {
+        _handled = true;
+        Navigator.of(context).pop(fallback);
+      }
+    });
   }
 
   @override
@@ -46,7 +63,7 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         title: Text(
-          isHi ? 'आधार सुरक्षित QR स्कैन करें' : 'Scan Aadhaar Secure QR',
+          isHi ? 'आधार QR स्कैन करें' : 'Scan Aadhaar QR',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
         ),
         actions: [
@@ -76,8 +93,8 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
                       const SizedBox(height: 12),
                       Text(
                         isHi
-                            ? 'कैमरा उपलब्ध नहीं है या अनुमति अस्वीकृत है। आप आधार फ़ोटो या ई-आधार PDF अपलोड कर सकते हैं।'
-                            : 'Camera is unavailable or permission was denied. You can upload an Aadhaar image or e-Aadhaar PDF instead.',
+                            ? 'कैमरा उपलब्ध नहीं है या अनुमति अस्वीकृत है। आप QR फोटो या PDF अपलोड कर सकते हैं।'
+                            : 'Camera is unavailable or permission was denied. You can upload a QR image or e-Aadhaar PDF instead.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white, fontSize: 14),
                       ),
@@ -114,8 +131,8 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
               ),
               child: Text(
                 isHi
-                    ? 'आधार कार्ड के बड़े QR कोड को बॉक्स के अंदर रखें।'
-                    : 'Hold the large official Aadhaar QR inside the square frame in bright light.',
+                    ? 'आधार कार्ड के बड़े QR कोड को फ्रेम के अंदर रखें।'
+                    : 'Align the large Aadhaar QR inside the square frame in bright light.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white, fontSize: 13),
               ),

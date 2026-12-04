@@ -23,6 +23,7 @@ class Endpoints {
   // Auth
   static const String sendOtp = '/auth/otp/send';
   static const String verifyOtp = '/auth/otp/verify';
+  static const String refreshToken = '/auth/refresh';
   static const String logout = '/auth/logout';
   static const String currentUser = '/auth/me';
   static const String updateProfile = '/auth/me';

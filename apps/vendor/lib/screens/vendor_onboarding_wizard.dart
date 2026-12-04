@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:file_picker/file_picker.dart';
@@ -24,9 +25,11 @@ class VendorOnboardingWizard extends StatefulWidget {
   State<VendorOnboardingWizard> createState() => _VendorOnboardingWizardState();
 }
 
-class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
+class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
+    with WidgetsBindingObserver {
   final PageController _pageController = PageController();
   int _currentPage = 0;
+  String? _activeDraftUserId;
   bool _isSubmitting = false;
   bool _isGpsLoading = false;
   bool _isSearchingPlace = false;
@@ -105,11 +108,31 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadSavedDraftAndStore();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final uid = VendorStateProvider.of(context).currentUser?.id;
+    if (uid != null && uid.isNotEmpty) {
+      _activeDraftUserId = uid;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState appState) {
+    if (appState == AppLifecycleState.inactive ||
+        appState == AppLifecycleState.paused ||
+        appState == AppLifecycleState.detached) {
+      _persistDraft();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchDebounce?.cancel();
     _ifscDebounce?.cancel();
     _pageController.dispose();
@@ -165,76 +188,107 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     return out;
   }
 
+  String? _draftKeyForUser(String? userId) {
+    final clean = (userId ?? '').trim();
+    if (clean.isEmpty) return null;
+    return 'gb_v_onboarding_draft_v2_$clean';
+  }
+
   Future<void> _loadSavedDraftAndStore() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     final state = VendorStateProvider.of(context);
     final existing = state.myStore;
+    final uid = state.currentUser?.id;
+    _activeDraftUserId = uid;
+
+    Map<String, dynamic> draft = const {};
+    final draftKey = _draftKeyForUser(uid);
+    if (draftKey != null) {
+      final rawJson = prefs.getString(draftKey);
+      if (rawJson != null && rawJson.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(rawJson);
+          if (parsed is Map<String, dynamic> &&
+              (parsed['user_id'] == null || parsed['user_id'] == uid)) {
+            draft = parsed;
+          }
+        } catch (_) {}
+      }
+    }
+
+    String pickStr(String key, String? fallback) {
+      final v = (draft[key] ?? '').toString().trim();
+      return v.isNotEmpty ? v : (fallback ?? '');
+    }
 
     setState(() {
-      _shopNameCtrl.text = (prefs.getString('gb_v_pdf_shop') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_shop')!
-          : (existing?.shopName ?? '');
-      final rawCat = prefs.getString('gb_v_pdf_cat') ?? existing?.category;
+      _shopNameCtrl.text = pickStr('shop_name', existing?.shopName);
+      final rawCat = (draft['category']?.toString().trim().isNotEmpty == true)
+          ? draft['category'].toString()
+          : existing?.category;
       _category = _normalizeCategoryId(rawCat, _buildCategoryOptions(state));
 
-      _fssaiCtrl.text = (prefs.getString('gb_v_pdf_fssai') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_fssai')!
-          : (existing?.fssaiLicense ?? '');
-      _gstCtrl.text = (prefs.getString('gb_v_pdf_gst') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_gst')!
-          : (existing?.gstNumber ?? '');
+      _fssaiCtrl.text = pickStr('fssai', existing?.fssaiLicense);
+      _gstCtrl.text = pickStr('gst', existing?.gstNumber);
 
-      _stateCtrl.text = (prefs.getString('gb_v_pdf_state') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_state')!
-          : (existing?.state ?? '');
-      _districtCtrl.text = (prefs.getString('gb_v_pdf_district') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_district')!
-          : (existing?.district ?? '');
-      _blockCtrl.text = (prefs.getString('gb_v_pdf_block') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_block')!
-          : (existing?.block ?? '');
-      _villageCtrl.text = (prefs.getString('gb_v_pdf_village') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_village')!
-          : (existing?.village ?? '');
-      _panchayatCtrl.text = (prefs.getString('gb_v_pdf_panchayat') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_panchayat')!
-          : (existing?.panchayat ?? '');
-      _landmarkCtrl.text = (prefs.getString('gb_v_pdf_landmark') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_landmark')!
-          : (existing?.landmark ?? '');
-      _pinCodeCtrl.text = (prefs.getString('gb_v_pdf_pin') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_pin')!
-          : (existing?.pinCode ?? '');
+      _stateCtrl.text = pickStr('state', existing?.state);
+      _districtCtrl.text = pickStr('district', existing?.district);
+      _blockCtrl.text = pickStr('block', existing?.block);
+      _villageCtrl.text = pickStr('village', existing?.village);
+      _panchayatCtrl.text = pickStr('panchayat', existing?.panchayat);
+      _landmarkCtrl.text = pickStr('landmark', existing?.landmark);
+      _pinCodeCtrl.text = pickStr('pin_code', existing?.pinCode);
 
-      final lat = prefs.getDouble('gb_v_pdf_lat') ?? existing?.latitude;
-      final lng = prefs.getDouble('gb_v_pdf_lng') ?? existing?.longitude;
+      if (draft['edited_fields'] is List) {
+        _userEditedLocFields.addAll(
+          (draft['edited_fields'] as List).map((e) => e.toString()),
+        );
+      }
+
+      final lat = (draft['lat'] as num?)?.toDouble() ?? existing?.latitude;
+      final lng = (draft['lng'] as num?)?.toDouble() ?? existing?.longitude;
       if (lat != null && lng != null && !(lat == 0.0 && lng == 0.0)) {
         _latitude = lat;
         _longitude = lng;
-        _locationConfirmed = true;
+        _locationConfirmed = (draft['location_confirmed'] as bool?) ?? true;
+      } else {
+        _locationConfirmed = (draft['location_confirmed'] as bool?) ?? false;
       }
 
-      if (state.isAadhaarVerified) {
+      if (state.isAadhaarVerified || draft['qr_verified'] == true) {
         _qrStatus = AadhaarQrScanStatus.verified;
         _identityConsent = true;
-        _verifiedOwnerName = state.verifiedIdentityName ?? state.currentUser?.name;
+        _verifiedOwnerName = state.verifiedIdentityName ??
+            (draft['verified_owner_name']?.toString().trim().isNotEmpty == true
+                ? draft['verified_owner_name'].toString().trim()
+                : state.currentUser?.name);
+        _verifiedMaskedAadhaar = draft['verified_masked_aadhaar']?.toString();
+        _verifiedDob = draft['verified_dob']?.toString();
+        _verifiedGender = draft['verified_gender']?.toString();
+        _verifiedAddressSummary = draft['verified_address']?.toString();
+      } else {
+        _identityConsent = (draft['identity_consent'] as bool?) ?? false;
+        _manualKycReviewRequested = (draft['manual_review_requested'] as bool?) ?? false;
+        _manualLegalNameCtrl.text = draft['manual_legal_name']?.toString() ?? '';
       }
 
       final storedUpi = state.linkedUpiId;
-      final savedIsUpi = prefs.getBool('gb_v_pdf_is_upi');
+      final savedIsUpi = draft['is_upi_mode'] as bool?;
       _isUpiMode = savedIsUpi ?? (existing?.payoutMethod == 'upi' || storedUpi.isNotEmpty);
-      _upiCtrl.text = (prefs.getString('gb_v_pdf_upi') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_upi')!
-          : storedUpi;
-      _accountHolderCtrl.text = (prefs.getString('gb_v_pdf_holder') ?? '').isNotEmpty
-          ? prefs.getString('gb_v_pdf_holder')!
-          : (_verifiedOwnerName ?? existing?.ownerName ?? state.currentUser?.name ?? '');
-      _accountNumberCtrl.text = prefs.getString('gb_v_pdf_acct') ?? '';
-      _confirmAccountCtrl.text = prefs.getString('gb_v_pdf_acct_confirm') ?? _accountNumberCtrl.text;
-      _ifscCtrl.text = prefs.getString('gb_v_pdf_ifsc') ?? '';
+      _upiCtrl.text = pickStr('upi_id', storedUpi);
+      _accountHolderCtrl.text = pickStr(
+        'account_holder_name',
+        _verifiedOwnerName ?? existing?.ownerName ?? state.currentUser?.name,
+      );
+      _accountNumberCtrl.text = draft['account_number']?.toString() ?? '';
+      _confirmAccountCtrl.text =
+          draft['confirm_account_number']?.toString() ?? _accountNumberCtrl.text;
+      _ifscCtrl.text = draft['ifsc_code']?.toString() ?? '';
+      _holderEditedManually = (draft['holder_edited_manually'] as bool?) ?? false;
+      _authenticityConsent = (draft['authenticity_consent'] as bool?) ?? false;
 
-      final savedPage = prefs.getInt('gb_v_pdf_page');
+      final savedPage = (draft['page'] as num?)?.toInt();
       if (savedPage != null && savedPage >= 0 && savedPage < 5) {
         _currentPage = savedPage;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -248,35 +302,58 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
 
   Future<void> _persistDraft() async {
     try {
+      final uid = _activeDraftUserId;
+      final draftKey = _draftKeyForUser(uid);
+      if (draftKey == null) return;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('gb_v_pdf_page', _currentPage);
-      await prefs.setString('gb_v_pdf_shop', _shopNameCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_cat', _category);
-      await prefs.setString('gb_v_pdf_state', _stateCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_district', _districtCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_block', _blockCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_village', _villageCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_panchayat', _panchayatCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_landmark', _landmarkCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_pin', _pinCodeCtrl.text.trim());
-      if (_latitude != null) await prefs.setDouble('gb_v_pdf_lat', _latitude!);
-      if (_longitude != null) await prefs.setDouble('gb_v_pdf_lng', _longitude!);
-      await prefs.setBool('gb_v_pdf_gps', _locationConfirmed);
-      await prefs.setBool('gb_v_pdf_is_upi', _isUpiMode);
-      await prefs.setString('gb_v_pdf_holder', _accountHolderCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_acct', _accountNumberCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_acct_confirm', _confirmAccountCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_ifsc', _ifscCtrl.text.trim().toUpperCase());
-      await prefs.setString('gb_v_pdf_upi', _upiCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_fssai', _fssaiCtrl.text.trim());
-      await prefs.setString('gb_v_pdf_gst', _gstCtrl.text.trim());
+      final payload = <String, dynamic>{
+        'user_id': uid,
+        'page': _currentPage,
+        'shop_name': _shopNameCtrl.text.trim(),
+        'category': _category,
+        'fssai': _fssaiCtrl.text.trim(),
+        'gst': _gstCtrl.text.trim(),
+        'state': _stateCtrl.text.trim(),
+        'district': _districtCtrl.text.trim(),
+        'block': _blockCtrl.text.trim(),
+        'village': _villageCtrl.text.trim(),
+        'panchayat': _panchayatCtrl.text.trim(),
+        'landmark': _landmarkCtrl.text.trim(),
+        'pin_code': _pinCodeCtrl.text.trim(),
+        'edited_fields': _userEditedLocFields.toList(),
+        if (_latitude != null) 'lat': _latitude,
+        if (_longitude != null) 'lng': _longitude,
+        'location_confirmed': _locationConfirmed,
+        'identity_consent': _identityConsent,
+        'manual_review_requested': _manualKycReviewRequested,
+        'manual_legal_name': _manualLegalNameCtrl.text.trim(),
+        'qr_verified': _qrStatus == AadhaarQrScanStatus.verified,
+        if (_verifiedOwnerName != null) 'verified_owner_name': _verifiedOwnerName,
+        if (_verifiedMaskedAadhaar != null) 'verified_masked_aadhaar': _verifiedMaskedAadhaar,
+        if (_verifiedDob != null) 'verified_dob': _verifiedDob,
+        if (_verifiedGender != null) 'verified_gender': _verifiedGender,
+        if (_verifiedAddressSummary != null) 'verified_address': _verifiedAddressSummary,
+        'is_upi_mode': _isUpiMode,
+        'account_holder_name': _accountHolderCtrl.text.trim(),
+        'account_number': _accountNumberCtrl.text.trim(),
+        'confirm_account_number': _confirmAccountCtrl.text.trim(),
+        'ifsc_code': _ifscCtrl.text.trim().toUpperCase(),
+        'upi_id': _upiCtrl.text.trim(),
+        'holder_edited_manually': _holderEditedManually,
+        'authenticity_consent': _authenticityConsent,
+      };
+      await prefs.setString(draftKey, jsonEncode(payload));
     } catch (_) {}
   }
 
   Future<void> _clearDraft() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      const keys = [
+      final draftKey = _draftKeyForUser(_activeDraftUserId);
+      if (draftKey != null) {
+        await prefs.remove(draftKey);
+      }
+      const legacyKeys = [
         'gb_v_pdf_page',
         'gb_v_pdf_shop',
         'gb_v_pdf_cat',
@@ -299,8 +376,8 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
         'gb_v_pdf_fssai',
         'gb_v_pdf_gst',
       ];
-      for (final k in keys) {
-        await prefs.remove(k);
+      for (final k in legacyKeys) {
+        if (prefs.containsKey(k)) await prefs.remove(k);
       }
     } catch (_) {}
   }
@@ -673,7 +750,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     });
   }
 
-  void _onNext() {
+  Future<void> _onNext() async {
     final state = VendorStateProvider.of(context);
     final isHi = state.isHindi;
 
@@ -756,15 +833,15 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       }
     }
 
-    _persistDraft();
-
     if (_currentPage < 4) {
       _pageController.nextPage(
         duration: const Duration(milliseconds: 280),
         curve: Curves.easeOut,
       );
       setState(() => _currentPage += 1);
+      await _persistDraft();
     } else {
+      await _persistDraft();
       _submitApplication(state, isHi);
     }
   }
@@ -867,6 +944,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                     curve: Curves.easeOut,
                   );
                   setState(() => _currentPage -= 1);
+                  _persistDraft();
                 },
               )
             : null,
@@ -1356,6 +1434,15 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     );
   }
 
+  Future<void> _handleRetryScan() async {
+    setState(() {
+      _qrStatus = AadhaarQrScanStatus.readyToScan;
+      _qrErrorMessage = null;
+      _needsPdfPassword = false;
+    });
+    await _handleScanWithCamera();
+  }
+
   Widget _buildStep2IdentityQr(VendorAppState state, bool isHi) {
     return ListView(
       padding: const EdgeInsets.all(20),
@@ -1364,16 +1451,13 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
           isHindi: isHi,
           status: _qrStatus,
           consentAccepted: _identityConsent,
-          onConsentChanged: (val) => setState(() => _identityConsent = val),
+          onConsentChanged: (val) {
+            setState(() => _identityConsent = val);
+            _persistDraft();
+          },
           onScanWithCamera: _handleScanWithCamera,
           onUploadDocument: _handleUploadAadhaarFile,
-          onRetry: () {
-            setState(() {
-              _qrStatus = AadhaarQrScanStatus.readyToScan;
-              _qrErrorMessage = null;
-              _needsPdfPassword = false;
-            });
-          },
+          onRetry: _handleRetryScan,
           verifiedName: _verifiedOwnerName ?? state.verifiedIdentityName,
           maskedAadhaar: _verifiedMaskedAadhaar,
           dob: _verifiedDob,
@@ -1392,6 +1476,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
           manualReviewRequested: _manualKycReviewRequested,
           onRequestManualReview: () {
             setState(() => _manualKycReviewRequested = !_manualKycReviewRequested);
+            _persistDraft();
           },
         ),
         if (_manualKycReviewRequested && _qrStatus != AadhaarQrScanStatus.verified) ...[
@@ -1399,6 +1484,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
           TextField(
             key: const Key('vendor_manual_legal_name_field'),
             controller: _manualLegalNameCtrl,
+            onChanged: (_) => _persistDraft(),
             decoration: InputDecoration(
               labelText: isHi ? 'पूरा कानूनी नाम (मैनुअल समीक्षा हेतु) *' : 'Full Legal Name (For Manual Admin Review) *',
               prefixIcon: const Icon(Icons.person_outline),
@@ -1560,7 +1646,10 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
                 : 'I declare that all submitted store, Aadhaar QR identity, and payout details are authentic and accurate.',
             style: const TextStyle(fontSize: 12.5),
           ),
-          onChanged: (val) => setState(() => _authenticityConsent = val ?? false),
+          onChanged: (val) {
+            setState(() => _authenticityConsent = val ?? false);
+            _persistDraft();
+          },
         ),
       ],
     );

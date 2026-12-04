@@ -239,10 +239,42 @@ class GBApiClient {
     }
   }
 
-  Future<ApiResponse<bool>> logoutSession() async {
+  Future<ApiResponse<Map<String, dynamic>>> refreshSessionToken(String refreshToken) async {
     try {
       final response = await http
-          .post(Uri.parse('$baseUrl${Endpoints.logout}'), headers: _headers())
+          .post(
+            Uri.parse('$baseUrl${Endpoints.refreshToken}'),
+            headers: _headers(),
+            body: jsonEncode({'refresh_token': refreshToken}),
+          )
+          .timeout(const Duration(seconds: 25));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (data['access_token'] is String && (data['access_token'] as String).isNotEmpty) {
+          setAuthToken(data['access_token'] as String);
+        }
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<bool>> logoutSession({String? refreshToken}) async {
+    try {
+      final hasRefresh = refreshToken != null && refreshToken.trim().isNotEmpty;
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.logout}'),
+            headers: _headers(),
+            body: hasRefresh ? jsonEncode({'refresh_token': refreshToken.trim()}) : null,
+          )
           .timeout(const Duration(seconds: 8));
       return ApiResponse(isSuccess: response.statusCode == 200, data: response.statusCode == 200, statusCode: response.statusCode);
     } catch (_) {

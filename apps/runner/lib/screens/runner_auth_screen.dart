@@ -110,9 +110,9 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
       final data = res.data!;
       final user = GBUser.fromJson(data['user'] as Map<String, dynamic>);
       final token = data['access_token'] as String;
+      final refreshToken = data['refresh_token'] as String?;
 
-      state.setAuth(user, token);
-      await state.fetchProfile();
+      await state.setAuth(user, token, refreshToken: refreshToken);
       if (!mounted) return;
 
       final target = resolveRunnerStartScreen(state);

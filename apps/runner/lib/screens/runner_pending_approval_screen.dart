@@ -18,26 +18,17 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
 
   Future<void> _checkStatus(RunnerAppState state) async {
     setState(() => _isChecking = true);
-    final meRes = await state.apiClient.getCurrentUser();
-    if (meRes.statusCode == 401) {
-      await state.logout(notifyBackend: false);
-      if (!mounted) return;
+    await state.refreshAndValidateSession();
+    if (!mounted) return;
+    setState(() => _isChecking = false);
+
+    if (state.authToken == null || state.currentUser == null) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
         (r) => false,
       );
       return;
     }
-    if (meRes.statusCode == 403) {
-      state.isAccountSuspended = true;
-      state.suspensionReason = meRes.errorMessage;
-    } else if (meRes.isSuccess && meRes.data != null) {
-      state.currentUser = meRes.data!;
-      state.isAccountSuspended = !meRes.data!.isActive;
-    }
-    await state.fetchProfile();
-    if (!mounted) return;
-    setState(() => _isChecking = false);
 
     if (state.isSuspended) {
       ScaffoldMessenger.of(context).showSnackBar(

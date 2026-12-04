@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -5,16 +6,25 @@ import 'package:design_system/design_system.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:api_client/api_client.dart';
+import 'vendor_session_store.dart';
 
 class VendorAppState extends ChangeNotifier {
   final GBApiClient apiClient;
+  final VendorSessionStore sessionStore;
   final bool skipHostProbe;
 
-  VendorAppState({GBApiClient? apiClient, this.skipHostProbe = false})
-      : apiClient = apiClient ?? GBApiClient();
+  VendorAppState({
+    GBApiClient? apiClient,
+    VendorSessionStore? sessionStore,
+    this.skipHostProbe = false,
+  })  : apiClient = apiClient ?? GBApiClient(),
+        sessionStore = sessionStore ?? VendorSessionStore();
 
   GBUser? currentUser;
   String? authToken;
+  String? refreshToken;
+  Completer<bool>? _refreshCompleter;
+  Future<void>? _validationInFlight;
   String currentLocale = 'hi';
   ThemeMode themeMode = ThemeMode.light;
 
@@ -104,17 +114,115 @@ class VendorAppState extends ChangeNotifier {
   }
 
   Future<void> _clearSessionPrefs() async {
+    await sessionStore.clearTokens();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('gb_vendor_token');
       await prefs.remove('gb_vendor_user');
       await prefs.remove('gb_vendor_store');
     } catch (_) {}
   }
 
-  Future<void> _validateAndHydrateSession() async {
-    if (authToken == null || currentUser == null) return;
-    final meRes = await apiClient.getCurrentUser();
+  /// Attempts one deduplicated refresh using the stored refresh token.
+  /// Returns `true` if a fresh session was obtained; returns `false` on terminal rejection
+  /// or when transient errors should preserve the existing session.
+  Future<(bool refreshed, bool terminalRejected)> _tryRefreshTokens() async {
+    final existing = _refreshCompleter;
+    if (existing != null) {
+      final ok = await existing.future;
+      return (ok, !ok && authToken == null);
+    }
+
+    final currentRefresh = refreshToken?.trim();
+    if (currentRefresh == null || currentRefresh.isEmpty) {
+      return (false, true);
+    }
+
+    final completer = Completer<bool>();
+    _refreshCompleter = completer;
+    var terminal = false;
+    var ok = false;
+
+    try {
+      final res = await apiClient.refreshSessionToken(currentRefresh);
+      if (res.isSuccess && res.data != null) {
+        final data = res.data!;
+        final newAccess = (data['access_token'] ?? '').toString().trim();
+        final newRefresh = (data['refresh_token'] ?? currentRefresh).toString().trim();
+        if (newAccess.isNotEmpty) {
+          authToken = newAccess;
+          refreshToken = newRefresh.isNotEmpty ? newRefresh : currentRefresh;
+          apiClient.setAuthToken(newAccess);
+          if (data['user'] is Map<String, dynamic>) {
+            currentUser = GBUser.fromJson(data['user'] as Map<String, dynamic>);
+            isAccountSuspended = !currentUser!.isActive;
+          }
+          await sessionStore.saveTokens(accessToken: newAccess, refreshToken: refreshToken);
+          try {
+            if (currentUser != null) {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString('gb_vendor_user', jsonEncode(currentUser!.toJson()));
+            }
+          } catch (_) {}
+          ok = true;
+        }
+      } else if (res.statusCode == 401 || res.statusCode == 404) {
+        terminal = true;
+      } else if (res.statusCode == 403) {
+        isAccountSuspended = true;
+        suspensionReason = res.errorMessage;
+        isStoreOnline = false;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Transient network errors preserve existing tokens cleanly
+    } finally {
+      _refreshCompleter = null;
+      if (!completer.isCompleted) {
+        completer.complete(ok);
+      }
+    }
+    return (ok, terminal);
+  }
+
+  Future<void> _validateAndHydrateSession() {
+    if (_validationInFlight != null) return _validationInFlight!;
+    final future = _performValidateAndHydrateSession().whenComplete(() {
+      _validationInFlight = null;
+    });
+    _validationInFlight = future;
+    return future;
+  }
+
+  Future<void> _performValidateAndHydrateSession() async {
+    if ((authToken == null || authToken!.isEmpty) && (refreshToken == null || refreshToken!.isEmpty)) {
+      return;
+    }
+
+    if ((authToken == null || authToken!.isEmpty) && refreshToken != null && refreshToken!.isNotEmpty) {
+      final (refreshed, terminal) = await _tryRefreshTokens();
+      if (!refreshed && terminal) {
+        await logout(notifyBackend: false);
+        return;
+      }
+    }
+
+    var meRes = await apiClient.getCurrentUser();
+    if (meRes.statusCode == 401) {
+      final (refreshed, terminal) = await _tryRefreshTokens();
+      if (refreshed) {
+        meRes = await apiClient.getCurrentUser();
+      } else {
+        if (terminal || meRes.statusCode == 401) {
+          // Only terminate locally if refresh is absent or rejected as invalid/revoked
+          if (terminal) {
+            await logout(notifyBackend: false);
+            return;
+          }
+        }
+        return;
+      }
+    }
+
     if (meRes.statusCode == 401 || meRes.statusCode == 404) {
       await logout(notifyBackend: false);
       return;
@@ -147,6 +255,10 @@ class VendorAppState extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshAndValidateSession() async {
+    await _validateAndHydrateSession();
+  }
+
   Future<void> init() async {
     try {
       GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
@@ -162,31 +274,39 @@ class VendorAppState extends ChangeNotifier {
       final savedTheme = prefs.getString('gb_vendor_theme');
       themeMode = (savedTheme == 'dark') ? ThemeMode.dark : ThemeMode.light;
 
-      final token = prefs.getString('gb_vendor_token');
+      final tokens = await sessionStore.readTokens();
+      final token = tokens.accessToken;
+      final storedRefresh = tokens.refreshToken;
       final userJson = prefs.getString('gb_vendor_user');
       final storeJson = prefs.getString('gb_vendor_store');
-      if (token != null && token.isNotEmpty && userJson != null) {
-        try {
-          currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
-          authToken = token;
+
+      if ((token != null && token.isNotEmpty) || (storedRefresh != null && storedRefresh.isNotEmpty)) {
+        authToken = token;
+        refreshToken = storedRefresh;
+        if (token != null && token.isNotEmpty) {
           apiClient.setAuthToken(token);
-          if (storeJson != null && storeJson.isNotEmpty) {
+        }
+        if (userJson != null && userJson.isNotEmpty) {
+          try {
+            currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
+          } catch (_) {
+            currentUser = null;
+          }
+        }
+        if (storeJson != null && storeJson.isNotEmpty) {
+          try {
             myStore = GBStore.fromJson(jsonDecode(storeJson) as Map<String, dynamic>);
             isStoreOnline = myStore!.isOnline;
             isStoreApproved = myStore!.isApproved;
+          } catch (_) {
+            myStore = null;
           }
-        } catch (_) {
-          currentUser = null;
-          authToken = null;
-          myStore = null;
-          apiClient.clearAuthToken();
-          await _clearSessionPrefs();
         }
       }
 
-      if (authToken != null && currentUser != null) {
+      if ((authToken != null && authToken!.isNotEmpty) || (refreshToken != null && refreshToken!.isNotEmpty)) {
         await _validateAndHydrateSession().timeout(
-          const Duration(seconds: 4),
+          const Duration(seconds: 5),
           onTimeout: () {},
         );
       }
@@ -195,7 +315,8 @@ class VendorAppState extends ChangeNotifier {
         apiClient.probeAndSelectHost().then((_) {
           GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
           fetchCategories();
-          if (authToken != null && currentUser != null) {
+          if ((authToken != null && authToken!.isNotEmpty) ||
+              (refreshToken != null && refreshToken!.isNotEmpty)) {
             _validateAndHydrateSession();
           }
         }).catchError((_) {});
@@ -237,9 +358,10 @@ class VendorAppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  void setAuth(GBUser user, String token) async {
+  Future<void> setAuth(GBUser user, String token, {String? refreshToken}) async {
     currentUser = user;
     authToken = token;
+    this.refreshToken = refreshToken;
     myStore = null;
     isStoreOnline = false;
     isStoreApproved = false;
@@ -248,9 +370,9 @@ class VendorAppState extends ChangeNotifier {
     apiClient.setAuthToken(token);
     notifyListeners();
 
+    await sessionStore.saveTokens(accessToken: token, refreshToken: refreshToken);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('gb_vendor_token', token);
       await prefs.setString('gb_vendor_user', jsonEncode(user.toJson()));
       await prefs.remove('gb_vendor_store');
     } catch (_) {}
@@ -275,20 +397,24 @@ class VendorAppState extends ChangeNotifier {
   }
 
   Future<void> logout({bool notifyBackend = true}) async {
+    final oldRefresh = refreshToken;
     if (notifyBackend && authToken != null) {
       // Trigger backend JWT revocation while the current Authorization header is set.
-      apiClient.logoutSession().catchError((_) => ApiResponse<bool>(isSuccess: false, statusCode: 500));
+      apiClient
+          .logoutSession(refreshToken: oldRefresh)
+          .catchError((_) => ApiResponse<bool>(isSuccess: false, statusCode: 500));
     }
     currentUser = null;
     authToken = null;
+    refreshToken = null;
     apiClient.clearAuthToken();
     myStore = null;
     isStoreApproved = false;
     isStoreOnline = false;
     isAccountSuspended = false;
     suspensionReason = null;
-    storeOrders.clear();
-    myProducts.clear();
+    storeOrders = [];
+    myProducts = [];
     finances = null;
     notifyListeners();
 
@@ -332,7 +458,30 @@ class VendorAppState extends ChangeNotifier {
         fetchProducts();
       }
     } else if (res.statusCode == 401) {
-      await logout(notifyBackend: false);
+      final (refreshed, terminal) = await _tryRefreshTokens();
+      if (refreshed) {
+        final retryRes = await apiClient.getMyStore();
+        if (retryRes.isSuccess && retryRes.data != null) {
+          myStore = retryRes.data!;
+          isStoreOnline = myStore!.isOnline && !myStore!.isSuspended;
+          isStoreApproved = myStore!.isApproved;
+          if (myStore!.isSuspended) isAccountSuspended = true;
+          await _persistStoreCache(myStore);
+          notifyListeners();
+          if (!isSuspended) fetchProducts();
+          return;
+        }
+        if (retryRes.statusCode == 404) {
+          myStore = null;
+          isStoreOnline = false;
+          isStoreApproved = false;
+          await _persistStoreCache(null);
+          notifyListeners();
+          return;
+        }
+      } else if (terminal) {
+        await logout(notifyBackend: false);
+      }
     } else if (res.statusCode == 403) {
       isAccountSuspended = true;
       suspensionReason = res.errorMessage;
