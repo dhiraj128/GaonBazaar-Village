@@ -440,8 +440,8 @@ async def verify_otp(
                 vehicle_type="Motorcycle",
                 is_approved=is_approved,
                 is_online=is_approved,
-                current_latitude=26.2230,
-                current_longitude=85.3520,
+                current_latitude=26.2230 if is_approved else None,
+                current_longitude=85.3520 if is_approved else None,
             )
             db.add(runner)
             await db.commit()

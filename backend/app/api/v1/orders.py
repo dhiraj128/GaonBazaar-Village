@@ -1139,7 +1139,11 @@ async def get_runner_profile(
         "has_payout_account": has_upi or has_bank,
         "today_earnings": total_delivery_fees,
         "cash_to_remit": cash_to_remit,
-        "completed_trips": len(delivered_orders)
+        "completed_trips": len(delivered_orders),
+        "current_latitude": runner.current_latitude,
+        "current_longitude": runner.current_longitude,
+        "latitude": runner.current_latitude,
+        "longitude": runner.current_longitude,
     }
 
 @router.patch("/runner/status")
@@ -1536,7 +1540,7 @@ async def _format_order_response(
         ),
         delivery_latitude=order.delivery_address.latitude if (order.delivery_address and (is_cust or is_assigned_runner or is_admin)) else None,
         delivery_longitude=order.delivery_address.longitude if (order.delivery_address and (is_cust or is_assigned_runner or is_admin)) else None,
-        distance_km=getattr(order, "distance_km", None) or 1.2,
+        distance_km=getattr(order, "distance_km", None) if getattr(order, "distance_km", None) is not None else 0.0,
         cancellation_reason=getattr(order, "cancellation_reason", None),
         status=order.status,
         subtotal=order.subtotal,

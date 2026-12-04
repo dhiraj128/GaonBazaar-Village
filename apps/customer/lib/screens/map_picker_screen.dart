@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:flutter_map/flutter_map.dart';
@@ -13,10 +14,12 @@ import 'package:shared_models/shared_models.dart';
 import '../state/app_state.dart';
 
 const String _compiledGoogleMapsKey = String.fromEnvironment('GOOGLE_MAPS_API_KEY');
+const MethodChannel _mapsConfigChannel = MethodChannel('com.gaonbazaar.customer/maps_config');
 
 bool get _hasValidGoogleMapsKey {
   final k = _compiledGoogleMapsKey.trim();
   return k.isNotEmpty &&
+      k.startsWith('AIza') &&
       k != 'AIzaSyGaonBazaarVillageMapsKeyMinapurMuzaffarpur' &&
       k != 'AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc';
 }
@@ -36,6 +39,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   int _step = 0;
 
   gmaps.GoogleMapController? _googleMapController;
+  bool _hasManifestGoogleMapsKey = false;
+  bool _forceOsmFallback = false;
+  gmaps.MapType _googleMapType = gmaps.MapType.normal;
+  double _googleZoom = 15.5;
+  bool _googlePanningByUser = false;
+  bool _suppressNextCameraIdle = false;
+  double? _pendingCameraLat;
+  double? _pendingCameraLng;
   final MapController _osmMapController = MapController();
   final TileProvider _osmTileProvider = NetworkTileProvider(
     headers: {
@@ -198,6 +209,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   @override
   void initState() {
     super.initState();
+    _checkAndroidManifestMapsKey();
     _calculateServiceability();
   }
 
@@ -649,20 +661,34 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     }
   }
 
+  Future<void> _checkAndroidManifestMapsKey() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android || _hasValidGoogleMapsKey) {
+      return;
+    }
+    try {
+      final hasKey = await _mapsConfigChannel.invokeMethod<bool>('hasManifestApiKey');
+      if (mounted && hasKey == true && !_hasManifestGoogleMapsKey) {
+        setState(() => _hasManifestGoogleMapsKey = true);
+      }
+    } catch (_) {}
+  }
+
   void _movePinToCoordinates(
     double lat,
     double lng, {
     bool triggerReverseGeocode = true,
     double? targetZoom,
     bool recenterOsmMap = true,
+    bool animateCamera = true,
   }) {
     setState(() {
       _currentLat = lat;
       _currentLng = lng;
     });
 
-    if (_googleMapController != null) {
+    if (animateCamera && _googleMapController != null) {
       try {
+        _suppressNextCameraIdle = true;
         _googleMapController!.animateCamera(
           targetZoom != null
               ? gmaps.CameraUpdate.newLatLngZoom(gmaps.LatLng(lat, lng), targetZoom)
@@ -1169,7 +1195,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   // STEP 0: Strict Top-to-Bottom Vertical Flipkart-Style Mobile Location Flow
   Widget _buildStep0LocationPicker(GBLocalizations loc, bool isDark) {
     final useGoogleSdk = !kIsWeb &&
-        _hasValidGoogleMapsKey &&
+        !_forceOsmFallback &&
+        (_hasValidGoogleMapsKey || _hasManifestGoogleMapsKey) &&
         (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
     final localityPrimary = _dedupeParts([
@@ -1342,9 +1369,44 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 gmaps.GoogleMap(
                   initialCameraPosition: gmaps.CameraPosition(
                     target: gmaps.LatLng(_currentLat, _currentLng),
-                    zoom: 15.0,
+                    zoom: _googleZoom,
                   ),
+                  mapType: _googleMapType,
+                  buildingsEnabled: true,
+                  compassEnabled: true,
+                  zoomGesturesEnabled: true,
+                  scrollGesturesEnabled: true,
+                  rotateGesturesEnabled: true,
                   onMapCreated: (ctrl) => _googleMapController = ctrl,
+                  onCameraMoveStarted: () {
+                    if (!_suppressNextCameraIdle) {
+                      _googlePanningByUser = true;
+                    }
+                  },
+                  onCameraMove: (pos) {
+                    _pendingCameraLat = pos.target.latitude;
+                    _pendingCameraLng = pos.target.longitude;
+                    _googleZoom = pos.zoom;
+                  },
+                  onCameraIdle: () {
+                    if (_suppressNextCameraIdle) {
+                      _suppressNextCameraIdle = false;
+                      _googlePanningByUser = false;
+                      return;
+                    }
+                    if (_googlePanningByUser && _pendingCameraLat != null && _pendingCameraLng != null) {
+                      _googlePanningByUser = false;
+                      final dLat = (_pendingCameraLat! - _currentLat).abs();
+                      final dLng = (_pendingCameraLng! - _currentLng).abs();
+                      if (dLat > 0.00012 || dLng > 0.00012) {
+                        _movePinToCoordinates(
+                          _pendingCameraLat!,
+                          _pendingCameraLng!,
+                          animateCamera: false,
+                        );
+                      }
+                    }
+                  },
                   markers: {
                     gmaps.Marker(
                       markerId: const gmaps.MarkerId('delivery_pin'),
@@ -1360,6 +1422,97 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 )
               else
                 _buildInteractiveOsmMap(isDark),
+
+              if (useGoogleSdk)
+                Positioned(
+                  right: 12,
+                  bottom: 14,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Material(
+                        elevation: 3,
+                        borderRadius: BorderRadius.circular(20),
+                        color: isDark ? GBColors.cardDark : Colors.white,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () {
+                            setState(() {
+                              _googleMapType = _googleMapType == gmaps.MapType.normal
+                                  ? gmaps.MapType.hybrid
+                                  : gmaps.MapType.normal;
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _googleMapType == gmaps.MapType.normal ? Icons.satellite_alt : Icons.map_outlined,
+                                  size: 16,
+                                  color: GBColors.primary,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  _googleMapType == gmaps.MapType.normal
+                                      ? (loc.isHindi ? 'सैटेलाइट' : 'Satellite')
+                                      : (loc.isHindi ? 'सड़क मैप' : 'Standard'),
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Material(
+                        elevation: 3,
+                        borderRadius: BorderRadius.circular(10),
+                        color: isDark ? GBColors.cardDark : Colors.white,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: () => _googleMapController?.animateCamera(gmaps.CameraUpdate.zoomIn()),
+                              child: const Padding(
+                                padding: EdgeInsets.all(8),
+                                child: Icon(Icons.add, size: 20),
+                              ),
+                            ),
+                            const Divider(height: 1, thickness: 1),
+                            InkWell(
+                              onTap: () => _googleMapController?.animateCamera(gmaps.CameraUpdate.zoomOut()),
+                              child: const Padding(
+                                padding: EdgeInsets.all(8),
+                                child: Icon(Icons.remove, size: 20),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Material(
+                        elevation: 3,
+                        shape: const CircleBorder(),
+                        color: isDark ? GBColors.cardDark : Colors.white,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: _isLocating ? null : () => _fetchDeviceGpsLocation(),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Icon(
+                              Icons.my_location,
+                              size: 20,
+                              color: _isLocating ? Colors.grey : GBColors.primary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
 
               // Store Serviceability Badge (8.0 km from approved online stores)
               Positioned(
@@ -1755,9 +1908,13 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      isHi ? 'आपकी सटीक GPS लोकेशन प्राप्त की जा रही है...' : 'Acquiring accurate GPS position...',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    Flexible(
+                      child: Text(
+                        isHi ? 'आपकी सटीक GPS लोकेशन प्राप्त की जा रही है...' : 'Acquiring accurate GPS position...',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ],
                 ),

@@ -42,16 +42,18 @@ jobs:
           channel: 'stable'
           cache: true
 
-      # Build Customer APK
+      # Build Customer APK (with Customer Android-restricted Google Maps API key)
       - name: Build Customer Release APK
         if: ${{ inputs.target_app == 'all' || inputs.target_app == 'customer' }}
+        env:
+          GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         run: |
           cd apps/customer
           flutter pub get
           if [ "${{ inputs.build_mode }}" == "universal" ]; then
-            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village-api.onrender.com/api/v1
+            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 --dart-define=GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
           else
-            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village-api.onrender.com/api/v1
+            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 --dart-define=GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
           fi
           echo "=== Customer APK Sizes ==="
           ls -lh build/app/outputs/flutter-apk/*.apk
@@ -71,9 +73,9 @@ jobs:
           cd apps/vendor
           flutter pub get
           if [ "${{ inputs.build_mode }}" == "universal" ]; then
-            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village-api.onrender.com/api/v1
+            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
           else
-            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village-api.onrender.com/api/v1
+            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
           fi
           echo "=== Vendor APK Sizes ==="
           ls -lh build/app/outputs/flutter-apk/*.apk
@@ -93,9 +95,9 @@ jobs:
           cd apps/runner
           flutter pub get
           if [ "${{ inputs.build_mode }}" == "universal" ]; then
-            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village-api.onrender.com/api/v1
+            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
           else
-            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village-api.onrender.com/api/v1
+            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
           fi
           echo "=== Runner APK Sizes ==="
           ls -lh build/app/outputs/flutter-apk/*.apk

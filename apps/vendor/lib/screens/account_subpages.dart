@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import '../state/vendor_state.dart';
+import 'store_location_picker_screen.dart';
 
 // ============================================================================
 // 1. VENDOR PERSONAL PROFILE SCREEN
@@ -236,6 +237,9 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
   final _landmarkCtrl = TextEditingController();
   final _blockCtrl = TextEditingController();
   final _districtCtrl = TextEditingController();
+  double? _lat;
+  double? _lng;
+  bool _isSaving = false;
   bool _initialized = false;
 
   @override
@@ -244,6 +248,8 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
     if (_initialized) return;
     _initialized = true;
     final state = VendorStateProvider.of(context);
+    _lat = state.myStore?.latitude;
+    _lng = state.myStore?.longitude;
     _villageCtrl.text = state.myStore?.village ?? '';
     _landmarkCtrl.text = state.myStore?.landmark ?? '';
     _blockCtrl.text = state.myStore?.block ?? '';
@@ -259,12 +265,36 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
     super.dispose();
   }
 
+  Future<void> _openStorePinPicker() async {
+    final picked = await Navigator.of(context).push<VendorPickedStoreLocation>(
+      MaterialPageRoute(
+        builder: (_) => VendorStoreLocationPickerScreen(
+          initialLat: _lat,
+          initialLng: _lng,
+          initialVillage: _villageCtrl.text.trim(),
+          initialLandmark: _landmarkCtrl.text.trim(),
+          initialBlock: _blockCtrl.text.trim(),
+          initialDistrict: _districtCtrl.text.trim(),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _lat = picked.latitude;
+      _lng = picked.longitude;
+      _villageCtrl.text = picked.village;
+      _landmarkCtrl.text = picked.landmark;
+      if (picked.block.isNotEmpty) _blockCtrl.text = picked.block;
+      if (picked.district.isNotEmpty) _districtCtrl.text = picked.district;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = VendorStateProvider.of(context);
     final isHi = state.isHindi;
-    final lat = state.myStore?.latitude ?? 0.0;
-    final lng = state.myStore?.longitude ?? 0.0;
+    final lat = _lat ?? state.myStore?.latitude ?? 0.0;
+    final lng = _lng ?? state.myStore?.longitude ?? 0.0;
 
     return Scaffold(
       appBar: AppBar(
@@ -280,31 +310,54 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: GBColors.primary.withValues(alpha: 0.3)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.location_on, color: GBColors.primary, size: 28),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${isHi ? "जीपीएस निर्देशांक:" : "GPS Coordinates:"} ${lat.toStringAsFixed(4)}° N, ${lng.toStringAsFixed(4)}° E',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                Row(
+                  children: [
+                    const Icon(Icons.storefront, color: GBColors.primary, size: 28),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${isHi ? "स्टोर पिन निर्देशांक:" : "Store Pin Coordinates:"} ${lat.toStringAsFixed(5)}° N, ${lng.toStringAsFixed(5)}° E',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isHi ? '8 किमी की स्थानीय डिलीवरी परिधि सक्रिय' : '8 km rural delivery radius anchored to this pin',
+                            style: const TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isHi ? '8 किमी की ग्रामीण परिधि में डिलीवरी सक्रिय' : '8 km rural delivery radius active',
-                        style: const TextStyle(fontSize: 11, color: Colors.grey),
-                      ),
-                    ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const Key('btn_open_vendor_pin_picker'),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: GBColors.primary),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: _openStorePinPicker,
+                    icon: const Icon(Icons.travel_explore, color: GBColors.primary),
+                    label: Text(
+                      isHi ? 'स्थान खोजें व मानचित्र पर पिन चुनें' : 'Search Store Location & Pick Pin',
+                      style: const TextStyle(fontWeight: FontWeight.w700, color: GBColors.primary),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 20),
-          Text(isHi ? 'गाँव / टोला' : 'Village / Locality', style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(isHi ? 'गाँव / बाज़ार' : 'Village / Market', style: const TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           TextField(controller: _villageCtrl, decoration: InputDecoration(border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)))),
           const SizedBox(height: 16),
@@ -340,33 +393,56 @@ class _VendorStoreLocationScreenState extends State<VendorStoreLocationScreen> {
           const SizedBox(height: 24),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, padding: const EdgeInsets.symmetric(vertical: 12)),
-            onPressed: () async {
-              if (state.myStore != null) {
-                final updated = state.myStore!.copyWith(
-                  village: _villageCtrl.text.trim(),
-                  landmark: _landmarkCtrl.text.trim(),
-                  block: _blockCtrl.text.trim(),
-                  district: _districtCtrl.text.trim(),
-                );
-                state.updateStore(updated);
-                await state.onboardStore({
-                  'shop_name': updated.shopName,
-                  'owner_name': updated.ownerName,
-                  'category': updated.category,
-                  'latitude': updated.latitude,
-                  'longitude': updated.longitude,
-                  'village': _villageCtrl.text.trim(),
-                  'landmark': _landmarkCtrl.text.trim(),
-                  'block': _blockCtrl.text.trim(),
-                  'district': _districtCtrl.text.trim(),
-                });
-              }
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(isHi ? 'स्थान पता अपडेट हो गया' : 'Location address updated'), backgroundColor: GBColors.success),
-              );
-              Navigator.of(context).pop();
-            },
+            onPressed: _isSaving
+                ? null
+                : () async {
+                    if (_villageCtrl.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(isHi ? 'गाँव का नाम आवश्यक है' : 'Village / market name is required'),
+                          backgroundColor: GBColors.error,
+                        ),
+                      );
+                      return;
+                    }
+                    setState(() => _isSaving = true);
+                    bool savedOk = false;
+                    if (state.myStore != null) {
+                      final updated = state.myStore!.copyWith(
+                        latitude: lat,
+                        longitude: lng,
+                        village: _villageCtrl.text.trim(),
+                        landmark: _landmarkCtrl.text.trim(),
+                        block: _blockCtrl.text.trim(),
+                        district: _districtCtrl.text.trim(),
+                      );
+                      state.updateStore(updated);
+                      savedOk = await state.onboardStore({
+                        'shop_name': updated.shopName,
+                        'owner_name': updated.ownerName,
+                        'category': updated.category,
+                        'latitude': lat,
+                        'longitude': lng,
+                        'village': _villageCtrl.text.trim(),
+                        'landmark': _landmarkCtrl.text.trim(),
+                        'block': _blockCtrl.text.trim(),
+                        'district': _districtCtrl.text.trim(),
+                      });
+                    }
+                    if (mounted) setState(() => _isSaving = false);
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          savedOk
+                              ? (isHi ? 'दुकान का स्थान सहेजा गया' : 'Store location updated')
+                              : (isHi ? 'स्थान सहेजने में त्रुटि' : 'Failed to save store location'),
+                        ),
+                        backgroundColor: savedOk ? GBColors.success : GBColors.error,
+                      ),
+                    );
+                    if (savedOk) Navigator.of(context).pop();
+                  },
             child: Text(isHi ? 'स्थान सुरक्षित करें' : 'Save Location', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           ),
         ],
