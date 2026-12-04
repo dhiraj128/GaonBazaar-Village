@@ -109,7 +109,6 @@ Map<String, dynamic> _sampleRunnerProfile({
       'full_name': 'Santosh Partner',
       'vehicle_type': 'Motorcycle',
       'vehicle_number': 'BR-06-AB-1234',
-      'dl_number': 'DL-BR06-2022001',
       'is_approved': approved,
       'onboarding_submitted': onboardingSubmitted,
       'rejection_reason': rejectionReason,

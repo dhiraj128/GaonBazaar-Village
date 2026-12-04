@@ -825,12 +825,10 @@ class RunnerAppState extends ChangeNotifier {
   Future<Map<String, dynamic>> updateVehicle({
     required String vehicleType,
     String? vehicleNumber,
-    String? drivingLicenceNo,
   }) async {
     final res = await apiClient.updateRunnerVehicle(
       vehicleType: vehicleType,
       vehicleNumber: vehicleNumber,
-      drivingLicenceNo: drivingLicenceNo,
     );
     if (res.isSuccess) {
       await fetchProfile();

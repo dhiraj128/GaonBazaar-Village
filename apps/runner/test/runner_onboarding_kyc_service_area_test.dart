@@ -282,6 +282,8 @@ void main() {
       expect(find.textContaining('Emergency Contact'), findsNothing);
       await _scrollTo(tester, find.byKey(const Key('runner_vehicle_number_field')));
       expect(find.byKey(const Key('runner_vehicle_number_field')), findsOneWidget);
+      expect(find.byKey(const Key('runner_dl_number_field')), findsNothing);
+      expect(find.textContaining('Driving Licence'), findsNothing);
 
       await _scrollTo(tester, find.byKey(const Key('vehicle_option_bicycle')));
       await tester.tap(find.byKey(const Key('vehicle_option_bicycle')));
@@ -516,6 +518,81 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(api.submittedRunnerPayload!['full_name'], equals('Suresh Yadav'));
+      expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
+    }, createHttpClient: (_) => _SilentTileHttpClient());
+  });
+
+  testWidgets('Motorized Motorcycle registration requires no Driving Licence field, validation, or payload',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_runner_locale': 'en'});
+    final api = _OnboardingMockRunnerApi();
+    final state = RunnerAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'tok_r'
+      ..currentUser = GBUser(id: 'u_r1', phone: '9800000003', name: 'New Runner', role: 'runner');
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(
+        _wrapRunner(
+          state,
+          RunnerOnboardingWizard(
+            onCaptureQrWithCamera: () async => '98765432109876543210',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default is Motorcycle: no DL field anywhere
+      await _scrollTo(tester, find.byKey(const Key('runner_vehicle_number_field')));
+      expect(find.byKey(const Key('runner_vehicle_number_field')), findsOneWidget);
+      expect(find.byKey(const Key('runner_dl_number_field')), findsNothing);
+      expect(find.textContaining('Driving Licence'), findsNothing);
+      await tester.enterText(find.byKey(const Key('runner_vehicle_number_field')), 'BR-06-XY-9876');
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+      await tester.pumpAndSettle();
+
+      // Step 1: Delivery Area
+      expect(find.text('Choose Your Delivery Area'), findsOneWidget);
+      await _scrollTo(tester, find.byKey(const Key('runner_wizard_area_search')));
+      await tester.enterText(find.byKey(const Key('runner_wizard_area_search')), 'Chaturshi');
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Chaturshi').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Confirm Delivery Area'));
+      await tester.pumpAndSettle();
+
+      // Step 2: Aadhaar QR
+      await _scrollTo(tester, find.byKey(const Key('kyc_consent_checkbox')));
+      await tester.tap(find.byKey(const Key('kyc_consent_checkbox')));
+      await tester.pumpAndSettle();
+      await _scrollTo(tester, find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
+      await tester.tap(find.byKey(const Key('btn_scan_aadhaar_qr_camera')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+      await tester.pumpAndSettle();
+
+      // Step 3: Payout
+      await _scrollTo(tester, find.byKey(const Key('payout_option_upi')));
+      await tester.tap(find.byKey(const Key('payout_option_upi')));
+      await tester.pumpAndSettle();
+      await _scrollTo(tester, find.byKey(const Key('payout_upi_field')));
+      await tester.enterText(find.byKey(const Key('payout_upi_field')), 'mahesh@oksbi');
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
+      await tester.pumpAndSettle();
+
+      // Step 4: Review omits DL completely & submits cleanly without driving_licence_no
+      expect(find.text('DL Number'), findsNothing);
+      await _scrollTo(tester, find.byKey(const Key('runner_authenticity_checkbox')));
+      await tester.tap(find.byKey(const Key('runner_authenticity_checkbox')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GBPrimaryButton, 'Submit Application'));
+      await tester.pumpAndSettle();
+
+      expect(api.submittedRunnerPayload!['vehicle_type'], equals('Motorcycle'));
+      expect(api.submittedRunnerPayload!['vehicle_number'], equals('BR-06-XY-9876'));
+      expect(api.submittedRunnerPayload!.containsKey('driving_licence_no'), isFalse);
       expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
     }, createHttpClient: (_) => _SilentTileHttpClient());
   });

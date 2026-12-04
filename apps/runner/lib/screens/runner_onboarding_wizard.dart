@@ -38,7 +38,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
   // Step 0: Delivery Vehicle (No manual Full Name / Father's Name / Emergency Contact)
   String _vehicleType = 'Motorcycle';
   final _vehicleNumberCtrl = TextEditingController();
-  final _dlNumberCtrl = TextEditingController();
 
   // Step 1: Independent 8 km Delivery Service Area
   final _areaSearchCtrl = TextEditingController();
@@ -119,7 +118,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     _ifscDebounce?.cancel();
     _pageController.dispose();
     _vehicleNumberCtrl.dispose();
-    _dlNumberCtrl.dispose();
     _areaSearchCtrl.dispose();
     _stateCtrl.dispose();
     _districtCtrl.dispose();
@@ -183,7 +181,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         _vehicleType = 'Motorcycle';
       }
       _vehicleNumberCtrl.text = pickStr('vehicle_number', prof?['vehicle_number']?.toString());
-      _dlNumberCtrl.text = pickStr('dl_number', prof?['dl_number']?.toString());
 
       _stateCtrl.text = pickStr('state', prof?['service_area_state']?.toString());
       _districtCtrl.text = pickStr('district', prof?['service_area_district']?.toString());
@@ -265,7 +262,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         'page': _currentPage,
         'vehicle_type': _vehicleType,
         'vehicle_number': _vehicleNumberCtrl.text.trim().toUpperCase(),
-        'dl_number': _dlNumberCtrl.text.trim().toUpperCase(),
         'state': _stateCtrl.text.trim(),
         'district': _districtCtrl.text.trim(),
         'block': _blockCtrl.text.trim(),
@@ -697,10 +693,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           _showError(isHi ? 'कृपया वाहन नंबर दर्ज करें' : 'Please enter Vehicle Number');
           return;
         }
-        if (_dlNumberCtrl.text.trim().length < 4) {
-          _showError(isHi ? 'कृपया ड्राइविंग लाइसेंस नंबर दर्ज करें' : 'Please enter Driving Licence Number');
-          return;
-        }
       }
     } else if (_currentPage == 1) {
       if (_serviceAreaLat == null || _serviceAreaLng == null || !_serviceAreaConfirmed) {
@@ -811,7 +803,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       if (resolvedName.trim().isNotEmpty) 'full_name': resolvedName.trim(),
       'vehicle_type': _vehicleType,
       if (_isMotorized) 'vehicle_number': _vehicleNumberCtrl.text.trim().toUpperCase(),
-      if (_isMotorized) 'driving_licence_no': _dlNumberCtrl.text.trim().toUpperCase(),
       'service_area_latitude': _serviceAreaLat ?? 26.2230,
       'service_area_longitude': _serviceAreaLng ?? 85.3520,
       'service_area_village': _villageCtrl.text.trim(),
@@ -1023,7 +1014,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         const SizedBox(height: 4),
         Text(
           isHi
-              ? 'अपनी डिलीवरी सवारी चुनें। मोटरसाइकिल/स्कूटर के लिए केवल गाड़ी व लाइसेंस नंबर दर्ज करें।'
+              ? 'अपनी डिलीवरी सवारी चुनें। मोटरसाइकिल/स्कूटर के लिए केवल गाड़ी नंबर दर्ज करें।'
               : 'Choose how you will deliver orders. No extra manual personal fields needed — your legal name is verified via Aadhaar QR.',
           style: const TextStyle(fontSize: 13, color: Colors.grey),
         ),
@@ -1046,7 +1037,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         _vehicleOptionCard(
           value: 'Bicycle',
           title: isHi ? 'साइकिल' : 'Bicycle',
-          subtitle: isHi ? 'ड्राइविंग लाइसेंस या आरसी की आवश्यकता नहीं' : 'No driving licence or RC required',
+          subtitle: isHi ? 'गाड़ी नंबर की आवश्यकता नहीं' : 'No vehicle registration number required',
           icon: Icons.pedal_bike_rounded,
         ),
         const SizedBox(height: 10),
@@ -1071,19 +1062,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
             ),
             onChanged: (_) => _persistDraft(),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('runner_dl_number_field'),
-            controller: _dlNumberCtrl,
-            textCapitalization: TextCapitalization.characters,
-            decoration: InputDecoration(
-              labelText: isHi ? 'ड्राइविंग लाइसेंस नंबर *' : 'Driving Licence Number *',
-              hintText: 'DL-06-20220012345',
-              prefixIcon: const Icon(Icons.credit_card_outlined),
-              border: const OutlineInputBorder(),
-            ),
-            onChanged: (_) => _persistDraft(),
-          ),
         ] else ...[
           const SizedBox(height: 16),
           Container(
@@ -1100,8 +1078,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
                 Expanded(
                   child: Text(
                     isHi
-                        ? 'साइकिल डिलीवरी के लिए ड्राइविंग लाइसेंस आवश्यक नहीं है।'
-                        : 'Driving licence is not required for bicycle delivery.',
+                        ? 'साइकिल डिलीवरी के लिए गाड़ी नंबर आवश्यक नहीं है।'
+                        : 'Vehicle registration number is not required for bicycle delivery.',
                     style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -1534,7 +1512,6 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           [
             _reviewLine(isHi ? 'प्रकार' : 'Vehicle Type', _vehicleType),
             if (_isMotorized) _reviewLine(isHi ? 'वाहन नंबर' : 'Number', _vehicleNumberCtrl.text.trim().toUpperCase()),
-            if (_isMotorized) _reviewLine(isHi ? 'लाइसेंस' : 'DL Number', _dlNumberCtrl.text.trim().toUpperCase()),
           ],
         ),
         const SizedBox(height: 12),

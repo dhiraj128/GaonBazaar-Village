@@ -111,7 +111,6 @@ class RunnerVehicleDetailsScreen extends StatefulWidget {
 class _RunnerVehicleDetailsScreenState extends State<RunnerVehicleDetailsScreen> {
   late String _vehicleType;
   final _vehNoCtrl = TextEditingController();
-  final _dlCtrl = TextEditingController();
   bool _isSaving = false;
   bool _initialized = false;
 
@@ -123,13 +122,11 @@ class _RunnerVehicleDetailsScreenState extends State<RunnerVehicleDetailsScreen>
     final state = RunnerStateProvider.of(context);
     _vehicleType = state.runnerProfile?['vehicle_type'] ?? 'Motorcycle';
     _vehNoCtrl.text = state.runnerProfile?['vehicle_number'] ?? '';
-    _dlCtrl.text = state.runnerProfile?['dl_number'] ?? state.runnerProfile?['driving_licence_no'] ?? '';
   }
 
   @override
   void dispose() {
     _vehNoCtrl.dispose();
-    _dlCtrl.dispose();
     super.dispose();
   }
 
@@ -170,20 +167,12 @@ class _RunnerVehicleDetailsScreenState extends State<RunnerVehicleDetailsScreen>
               textCapitalization: TextCapitalization.characters,
               decoration: InputDecoration(hintText: 'BR-06-AB-1234', border: OutlineInputBorder(borderRadius: BorderRadius.circular(10))),
             ),
-            const SizedBox(height: 16),
-            Text(isHi ? 'ड्राइविंग लाइसेंस नंबर *' : 'Driving Licence Number *', style: const TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _dlCtrl,
-              textCapitalization: TextCapitalization.characters,
-              decoration: InputDecoration(hintText: 'DL-06-20220012345', border: OutlineInputBorder(borderRadius: BorderRadius.circular(10))),
-            ),
           ] else ...[
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
               child: Text(
-                isHi ? 'साइकिल डिलीवरी हेतु ड्राइविंग लाइसेंस आवश्यक नहीं है।' : 'Driving licence is exempt for bicycle delivery.',
+                isHi ? 'साइकिल डिलीवरी हेतु गाड़ी नंबर आवश्यक नहीं है।' : 'Vehicle number is not required for bicycle delivery.',
                 style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12),
               ),
             ),
@@ -199,7 +188,6 @@ class _RunnerVehicleDetailsScreenState extends State<RunnerVehicleDetailsScreen>
                       'full_name': state.runnerProfile?['full_name'] ?? state.currentUser?.name ?? 'Runner',
                       'vehicle_type': _vehicleType,
                       'vehicle_number': isMotorized ? _vehNoCtrl.text.trim().toUpperCase() : 'BICYCLE',
-                      'driving_licence_no': isMotorized ? _dlCtrl.text.trim().toUpperCase() : 'EXEMPT',
                     });
                     setState(() => _isSaving = false);
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -295,17 +283,6 @@ class RunnerIdentityDocumentsScreen extends StatelessWidget {
                 style: TextStyle(fontSize: 11, color: aadhaarVerified ? Colors.green : Colors.orange.shade800),
               ),
               backgroundColor: aadhaarVerified ? const Color(0xFFE8F5E9) : Colors.orange.shade50,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
-            leading: const Icon(Icons.credit_card_outlined, color: GBColors.secondary),
-            title: Text(isHi ? 'ड्राइविंग लाइसेंस' : 'Driving Licence'),
-            subtitle: Text(state.runnerProfile?['dl_number']?.toString() ?? 'EXEMPT-BICYCLE'),
-            trailing: Chip(
-              label: Text(isApproved ? 'Approved' : 'Pending', style: TextStyle(fontSize: 11, color: isApproved ? Colors.green : Colors.amber.shade900)),
-              backgroundColor: isApproved ? const Color(0xFFE8F5E9) : Colors.amber.shade100,
             ),
           ),
         ],

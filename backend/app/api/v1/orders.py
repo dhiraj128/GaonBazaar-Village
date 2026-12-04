@@ -1131,7 +1131,6 @@ class RunnerOnboardRequest(BaseModel):
     full_name: Optional[str] = None
     vehicle_type: str = "Motorcycle"
     vehicle_number: Optional[str] = None
-    driving_licence_no: Optional[str] = None
     payout_method: Optional[str] = None
     upi_id: Optional[str] = None
     confirm_upi_id: Optional[str] = None
@@ -1199,7 +1198,6 @@ def _serialize_runner_profile(
         "full_name": runner.full_name,
         "vehicle_type": runner.vehicle_type,
         "vehicle_number": runner.vehicle_number,
-        "dl_number": runner.driving_licence_no,
         "is_online": bool(runner.is_online and is_active),
         "is_approved": bool(runner.is_approved),
         "onboarding_submitted": bool(getattr(runner, "onboarding_submitted", False)),
@@ -1306,8 +1304,6 @@ async def onboard_runner(
         runner.vehicle_type = (data.vehicle_type or "Motorcycle").strip()
         if data.vehicle_number is not None:
             runner.vehicle_number = data.vehicle_number.strip() or None
-        if data.driving_licence_no is not None:
-            runner.driving_licence_no = data.driving_licence_no.strip() or None
         if has_bank_input:
             runner.bank_account_info = bank_info_str
             runner.upi_id = None
@@ -1340,7 +1336,6 @@ async def onboard_runner(
             full_name=resolved_full_name,
             vehicle_type=(data.vehicle_type or "Motorcycle").strip(),
             vehicle_number=(data.vehicle_number or "").strip() or None,
-            driving_licence_no=(data.driving_licence_no or "").strip() or None,
             upi_id=clean_upi,
             bank_account_info=bank_info_str,
             is_approved=False,
@@ -2209,7 +2204,6 @@ async def update_runner_bank(
 class RunnerUpdateVehicleRequest(BaseModel):
     vehicle_type: str # Motorcycle, Bicycle
     vehicle_number: Optional[str] = None
-    driving_licence_no: Optional[str] = None
 
 @router.post("/runner/update-vehicle")
 @router.post("/orders/runner/update-vehicle")
@@ -2226,8 +2220,6 @@ async def update_runner_vehicle(
     runner.vehicle_type = req.vehicle_type
     if req.vehicle_number:
         runner.vehicle_number = req.vehicle_number
-    if req.driving_licence_no:
-        runner.driving_licence_no = req.driving_licence_no
     await db.commit()
     return {"success": True, "message": "Vehicle details updated successfully", "vehicle_type": runner.vehicle_type}
 

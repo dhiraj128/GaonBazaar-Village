@@ -1771,7 +1771,6 @@ class GBApiClient {
   Future<ApiResponse<Map<String, dynamic>>> updateRunnerVehicle({
     required String vehicleType,
     String? vehicleNumber,
-    String? drivingLicenceNo,
   }) async {
     try {
       final response = await http.post(
@@ -1780,7 +1779,6 @@ class GBApiClient {
         body: jsonEncode({
           'vehicle_type': vehicleType,
           if (vehicleNumber != null) 'vehicle_number': vehicleNumber,
-          if (drivingLicenceNo != null) 'driving_licence_no': drivingLicenceNo,
         }),
       ).timeout(const Duration(seconds: 25));
 

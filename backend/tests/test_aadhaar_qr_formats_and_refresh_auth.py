@@ -217,3 +217,52 @@ async def test_refresh_token_rotation_revocation_and_runner_schema_columns():
 
         after_out_ref = await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_2})
         assert after_out_ref.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_runner_motorcycle_registration_and_vehicle_update_require_no_driving_licence():
+    suffix = secrets.randbelow(899999) + 100000
+    phone = f"9811{suffix}"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        send_res = await client.post("/api/v1/auth/otp/send", json={"phone": phone, "role": "runner"})
+        assert send_res.status_code == 200
+        sess = send_res.json()["session_id"]
+
+        from app.api.v1.auth import OTP_STORAGE
+        otp_code = OTP_STORAGE[phone]["otp"]
+
+        verify_res = await client.post(
+            "/api/v1/auth/otp/verify",
+            json={"phone": phone, "otp": otp_code, "session_id": sess, "role": "runner"},
+        )
+        assert verify_res.status_code == 200
+        headers = {"Authorization": f"Bearer {verify_res.json()['access_token']}"}
+
+        onboard_res = await client.post(
+            "/api/v1/runner/onboard",
+            headers=headers,
+            json={
+                "full_name": "Karan Delivery",
+                "vehicle_type": "Motorcycle",
+                "vehicle_number": "BR-06-XY-4321",
+                "service_area_latitude": 26.2230,
+                "service_area_longitude": 85.3520,
+                "service_area_village": "Chaturshi",
+                "service_area_district": "Muzaffarpur",
+                "payout_method": "upi",
+                "upi_id": f"karan{suffix}@oksbi",
+            },
+        )
+        assert onboard_res.status_code == 200
+        body = onboard_res.json()
+        assert body["vehicle_type"] == "Motorcycle"
+        assert body["vehicle_number"] == "BR-06-XY-4321"
+        assert "dl_number" not in body
+
+        upd_res = await client.post(
+            "/api/v1/runner/update-vehicle",
+            headers=headers,
+            json={"vehicle_type": "Scooter", "vehicle_number": "BR-06-AB-9999"},
+        )
+        assert upd_res.status_code == 200
+        assert upd_res.json()["vehicle_type"] == "Scooter"
