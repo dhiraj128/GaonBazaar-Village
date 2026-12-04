@@ -35,6 +35,23 @@ class RunnerAppState extends ChangeNotifier {
 
   bool get isHindi => currentLocale == 'hi';
 
+  double? get currentLatitude {
+    final raw = (runnerProfile?['current_latitude'] as num?)?.toDouble() ??
+        (runnerProfile?['latitude'] as num?)?.toDouble();
+    return hasValidCoordinates(raw, currentLongitudeRaw) ? raw : null;
+  }
+
+  double? get currentLongitudeRaw =>
+      (runnerProfile?['current_longitude'] as num?)?.toDouble() ??
+      (runnerProfile?['longitude'] as num?)?.toDouble();
+
+  double? get currentLongitude {
+    final lat = (runnerProfile?['current_latitude'] as num?)?.toDouble() ??
+        (runnerProfile?['latitude'] as num?)?.toDouble();
+    final lng = currentLongitudeRaw;
+    return hasValidCoordinates(lat, lng) ? lng : null;
+  }
+
   double get totalDeliveryEarnings => (finances?['total_delivery_earnings'] as num?)?.toDouble() ?? todayEarnings;
   double get todayEarningsTotal => (finances?['today_earnings'] as num?)?.toDouble() ?? todayEarnings;
   double get weeklyEarnings => (finances?['weekly_earnings'] as num?)?.toDouble() ?? 0.0;
@@ -466,6 +483,14 @@ class RunnerAppState extends ChangeNotifier {
   }
 
   Future<void> sendLocationUpdate(double lat, double lng) async {
+    if (!hasValidCoordinates(lat, lng)) return;
+    final updated = Map<String, dynamic>.from(runnerProfile ?? <String, dynamic>{});
+    updated['current_latitude'] = lat;
+    updated['current_longitude'] = lng;
+    updated['latitude'] = lat;
+    updated['longitude'] = lng;
+    runnerProfile = updated;
+    notifyListeners();
     await apiClient.updateRunnerLocation(latitude: lat, longitude: lng);
   }
 }

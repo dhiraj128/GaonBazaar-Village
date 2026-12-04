@@ -90,7 +90,7 @@ void main() {
     expect(user.savedUpiIds.first.verified, isFalse);
   });
 
-  testWidgets('AccountTab exposes exact 8 clean navigation items without Monthly Ration or Logout clutter', (tester) async {
+  testWidgets('AccountTab exposes exact 8 clean navigation items plus Logout without Monthly Ration clutter', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -106,13 +106,16 @@ void main() {
     expect(find.text('My Orders'), findsOneWidget);
     expect(find.text('Help & Support'), findsOneWidget);
     expect(find.text('App Settings'), findsOneWidget);
-    expect(find.text('Policies & Terms'), findsOneWidget);
+    expect(find.text('FAQ & Terms'), findsOneWidget);
     expect(find.text('Privacy & Security'), findsOneWidget);
     expect(find.text('Monthly Ration List'), findsNothing);
-    expect(find.text('Logout'), findsNothing);
+    expect(find.text('Notifications Settings'), findsNothing);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Logout'), findsOneWidget);
   });
 
-  testWidgets('PaymentSettingsScreen shows Saved UPI IDs, Saved Cards empty state, and zero internal diagnostics', (tester) async {
+  testWidgets('PaymentSettingsScreen shows Bank Accounts & Saved UPI IDs only, without Cards or diagnostics', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -120,7 +123,7 @@ void main() {
       id: 'u1',
       phone: '9876543210',
       role: 'customer',
-      preferredPaymentMethod: 'CARD',
+      preferredPaymentMethod: 'UPI_GPAY',
       savedUpiId: 'dh*****ar@okaxis',
       savedUpiIds: [
         SavedUpiEntry(
@@ -137,11 +140,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('Saved Payment Methods'), findsOneWidget);
-    expect(find.text('1. Bank Accounts'), findsOneWidget);
-    expect(find.text('2. Debit & Credit Cards'), findsOneWidget);
-    expect(find.text('3. UPI IDs'), findsOneWidget);
+    expect(find.text('Bank Accounts'), findsOneWidget);
+    expect(find.text('UPI IDs'), findsOneWidget);
+    expect(find.textContaining('Debit & Credit Cards'), findsNothing);
+    expect(find.textContaining('Add New Card'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('section_upi_header')));
+    await tester.pump(const Duration(milliseconds: 200));
+
     expect(find.text('dh*****ar@okaxis'), findsOneWidget);
-    expect(find.textContaining('Unverified'), findsOneWidget);
     expect(find.textContaining('Gateway Active'), findsNothing);
     expect(find.textContaining('Live Mode'), findsNothing);
     expect(find.textContaining('Merchant API Connected'), findsNothing);
@@ -205,7 +212,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('PrivacySecurityScreen separates Privacy info, Logout, and bottom Delete Account', (tester) async {
+  testWidgets('PrivacySecurityScreen opens Privacy Center with exact 6 items and zero Support Chat or Logout clutter', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -214,24 +221,27 @@ void main() {
     await tester.pumpWidget(_wrap(state, const PrivacySecurityScreen()));
     await tester.pump(const Duration(milliseconds: 250));
 
-    expect(find.text('Privacy & Security'), findsOneWidget);
-    expect(find.text('Privacy Information'), findsOneWidget);
-    expect(find.text('Account & Login Security'), findsOneWidget);
-    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Logout'), findsOneWidget);
-    expect(find.text('Delete Account & Data'), findsWidgets);
+    expect(find.text('Privacy Center'), findsOneWidget);
+    expect(find.text('Privacy Policy'), findsOneWidget);
+    expect(find.text('Request My Data'), findsOneWidget);
+    expect(find.text('Consent Management'), findsOneWidget);
+    expect(find.text('Grievance Redressal'), findsOneWidget);
+    expect(find.text('Deactivate My Account'), findsOneWidget);
+    expect(find.text('Delete My Account'), findsOneWidget);
+    expect(find.text('OTP-Verified Mobile Session'), findsNothing);
+    expect(find.text('Contact Support Chat'), findsNothing);
+    expect(find.text('Logout'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('SupportHubScreen shows Support Chat launcher, Apna GaonBazaar Customer Support, and official email', (tester) async {
+  testWidgets('SupportHubScreen shows Contact Support Chat, Apna GaonBazaar Customer Support, and official email', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
 
     await tester.pumpWidget(_wrap(state, const SupportHubScreen()));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Support Chat'), findsOneWidget);
+    expect(find.text('Contact Support Chat'), findsOneWidget);
 
     await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
     await tester.pump(const Duration(milliseconds: 200));
@@ -332,7 +342,7 @@ void main() {
     expect(restored.getItemQuantity('p_milk'), 2);
   });
 
-  testWidgets('PaymentSettingsScreen shows 3 vertical payment sections without Google Pay / PhonePe / Paytm promo cards', (tester) async {
+  testWidgets('PaymentSettingsScreen shows 2 vertical payment sections without Card or Google Pay / PhonePe / Paytm promo cards', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -340,9 +350,9 @@ void main() {
     await tester.pumpWidget(_wrap(state, const PaymentSettingsScreen()));
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('1. Bank Accounts'), findsOneWidget);
-    expect(find.text('2. Debit & Credit Cards'), findsOneWidget);
-    expect(find.text('3. UPI IDs'), findsOneWidget);
+    expect(find.text('Bank Accounts'), findsOneWidget);
+    expect(find.text('UPI IDs'), findsOneWidget);
+    expect(find.textContaining('Debit & Credit Cards'), findsNothing);
     expect(find.text('Other Installed UPI App'), findsNothing);
     expect(find.text('Google Pay'), findsNothing);
     expect(find.text('PhonePe'), findsNothing);
@@ -380,9 +390,10 @@ void main() {
 
     expect(find.textContaining('Tubanaghara'), findsNothing);
     expect(find.textContaining('Tulsi Ganj'), findsNothing);
-    expect(find.text('Edit Address Manually'), findsOneWidget);
+    expect(find.byKey(const Key('btn_edit_address_manually')), findsOneWidget);
+    expect(find.text('Edit Address'), findsWidgets);
 
-    await tester.tap(find.text('Edit Address Manually'));
+    await tester.tap(find.byKey(const Key('btn_edit_address_manually')));
     await tester.pump(const Duration(milliseconds: 300));
 
     await tester.scrollUntilVisible(find.text('Tola / Ward / Mohalla'), 200, scrollable: find.byType(Scrollable).first);

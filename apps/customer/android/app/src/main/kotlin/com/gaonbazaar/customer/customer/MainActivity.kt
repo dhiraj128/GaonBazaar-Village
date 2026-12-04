@@ -18,6 +18,7 @@ import java.util.Locale
 class MainActivity : FlutterActivity() {
     private val upiAppsChannel = "com.gaonbazaar.customer/upi_apps"
     private val ttsChannel = "com.gaonbazaar.customer/tts"
+    private val mapsConfigChannel = "com.gaonbazaar.customer/maps_config"
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
@@ -36,6 +37,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mapsConfigChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasManifestApiKey" -> result.success(hasValidManifestMapsKey())
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ttsChannel)
             .setMethodCallHandler { call, result ->
@@ -174,6 +183,28 @@ class MainActivity : FlutterActivity() {
                 packageManager.getPackageInfo(packageName, 0)
             }
             true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hasValidManifestMapsKey(): Boolean {
+        return try {
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getApplicationInfo(
+                    packageName,
+                    PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong())
+                )
+            } else {
+                packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
+            }
+            val raw = appInfo.metaData?.getString("com.google.android.geo.API_KEY")?.trim().orEmpty()
+            val blocked = setOf(
+                "AIzaSyGaonBazaarVillageMapsKeyMinapurMuzaffarpur",
+                "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc"
+            )
+            raw.startsWith("AIza") && raw.length >= 20 && raw !in blocked
         } catch (_: Exception) {
             false
         }

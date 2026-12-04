@@ -1,7 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
+import 'faq_terms_documents.dart';
+import 'privacy_security_screen.dart';
+import 'support_hub_screen.dart';
 
+/// Main FAQ & Terms screen accessed from Account -> FAQ & Terms.
+/// Houses:
+///   1. Browse Help (live keyword filter + category pills + clean link to Help & Support)
+///   2. Expandable FAQs across all 15 genuine customer & platform topics
+///   3. Terms, Policies & Licenses (Terms of Use, Privacy Policy, Applicable Marketplace Policies, Third-Party Licenses)
 class PoliciesScreen extends StatefulWidget {
   const PoliciesScreen({super.key});
 
@@ -19,416 +27,174 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
     super.dispose();
   }
 
+  List<Map<String, String>> _buildFaqList(bool isHi) {
+    return [
+      {
+        'category': 'Orders',
+        'q': isHi
+            ? '1. अपना गाँव बाज़ार पर ऑर्डर कैसे करें?'
+            : '1. How do I place an order on Apna GaonBazaar?',
+        'a': isHi
+            ? 'अपना डिलीवरी पता या वर्तमान जीपीएस लोकेशन कन्फर्म करें, अपने 8.0 किमी दायरे की नजदीकी दुकान चुनें, कार्ट में सामान जोड़ें और चेकआउट पर UPI या कैश ऑन डिलीवरी चुनकर ऑर्डर पूरा करें।'
+            : 'Confirm your delivery location, pick any active neighborhood store within 8.0 km, add items to your cart, and complete checkout using UPI or Cash on Delivery (COD).',
+      },
+      {
+        'category': 'Orders',
+        'q': isHi
+            ? '2. मेरे गांव या पते पर डिलीवरी उपलब्ध है या नहीं, यह कैसे तय होता है?'
+            : '2. How does the 8.0 km delivery serviceability check work?',
+        'a': isHi
+            ? 'ऐप प्रत्येक सक्रिय दुकान से आपके पिन किए गए डिलीवरी निर्देशांक तक सटीक हैवर्सिन दूरी (अधिकतम 8.0 किमी) की जांच करता है। 8.0 किमी से अधिक दूरी वाली दुकानें चेकआउट पर स्वतः ब्लॉक रहती हैं।'
+            : 'Serviceability is checked dynamically using Haversine distance from each local store to your confirmed map pin, up to a strict maximum radius of 8.0 km.',
+      },
+      {
+        'category': 'Location',
+        'q': isHi
+            ? '3. यदि जीपीएस में गांव या पिनकोड थोड़ा गलत दिखे तो मैं क्या करूँ?'
+            : '3. How can I adjust my map pin or fix my village, tola, and PIN code?',
+        'a': isHi
+            ? 'पता चुनें स्क्रीन पर आप वर्तमान जीपीएस स्थान पुनः जांच सकते हैं, मानचित्र पर पिन को अपने घर तक खिसका सकते हैं, या नीचे दिए गए बॉक्स में गांव, टोला, पिनकोड और लैंडमार्क मैन्युअल रूप से सुधार कर सहेज सकते हैं।'
+            : 'On the location picker, use Current Location for fresh GPS coordinates, drag the map pin to your exact doorstep, search any Indian village or town, and edit your house, tola, village, landmark, or PIN code before saving.',
+      },
+      {
+        'category': 'Payments',
+        'q': isHi
+            ? '4. प्लेटफ़ॉर्म शुल्क और दूरी आधारित डिलीवरी शुल्क कितना लगता है?'
+            : '4. What are the platform fee and delivery charges?',
+        'a': isHi
+            ? 'हर ऑर्डर पर ₹3.00 का निश्चित प्लेटफ़ॉर्म शुल्क लगता है। डिलीवरी शुल्क दुकान से दूरी पर आधारित है: 0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।'
+            : 'A fixed ₹3.00 platform fee applies per order. Distance-based delivery fees are: 0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35, with zero surge pricing.',
+      },
+      {
+        'category': 'Payments',
+        'q': isHi
+            ? '5. क्या डेबिट या क्रेडिट कार्ड से भुगतान उपलब्ध है?'
+            : '5. Which payment methods are accepted? Are debit or credit cards supported?',
+        'a': isHi
+            ? 'वर्तमान में चेकआउट पर केवल UPI (GPay, PhonePe, Paytm, BHIM, अन्य UPI ऐप या सत्यापित UPI ID) और कैश ऑन डिलीवरी (COD) उपलब्ध हैं। डेबिट और क्रेडिट कार्ड भुगतान समर्थित नहीं हैं।'
+            : 'Checkout supports strictly UPI (GPay, PhonePe, Paytm, BHIM, saved UPI IDs, or Razorpay UPI Checkout) and Cash on Delivery (COD). Debit and Credit Card payments are not supported.',
+      },
+      {
+        'category': 'Payments',
+        'q': isHi
+            ? '6. कैश ऑन डिलीवरी (COD) पर ₹10 अतिरिक्त शुल्क क्यों लगता है?'
+            : '6. Why is there a ₹10 handling fee on Cash on Delivery (COD)?',
+        'a': isHi
+            ? 'नकद संग्रह व डोरस्टेप सेटलमेंट प्रबंधन के लिए केवल COD ऑर्डर पर ₹10.00 नकद हैंडलिंग शुल्क लागू होता है। यदि आप UPI से ऑनलाइन भुगतान करते हैं, तो हैंडलिंग शुल्क ₹0 रहता है।'
+            : 'Cash on Delivery orders include a ₹10.00 cash-handling fee. Choosing UPI online payment avoids this fee completely (₹0 handling charge).',
+      },
+      {
+        'category': 'Payments',
+        'q': isHi
+            ? '7. सहेजे गए बैंक खाते और UPI ID कैसे काम करते हैं?'
+            : '7. How do Saved Bank Accounts and Saved UPI IDs work?',
+        'a': isHi
+            ? 'खाता → सहेजे गए भुगतान तरीके के अंतर्गत दो अनुभाग हैं: बैंक खाते (केवल रिफ़ंड प्राप्त करने हेतु IFSC सत्यापन व सुरक्षित मास्किंग के साथ) और UPI IDs (ऑनलाइन चेकआउट व सत्यापन स्थिति के साथ)।'
+            : 'Under Account -> Saved Payment Methods, Bank Accounts store your masked IFSC-verified account strictly for refunds, while UPI IDs store and optionally verify your VPA for quicker UPI checkout.',
+      },
+      {
+        'category': 'Payments',
+        'q': isHi
+            ? '8. यदि मेरा UPI भुगतान अटक जाए या असफल हो जाए तो क्या होगा?'
+            : '8. What happens if my online UPI payment fails or stays pending?',
+        'a': isHi
+            ? 'सफल Razorpay सत्यापन के बिना कोई ऑनलाइन ऑर्डर कन्फर्म नहीं होता। यदि UPI भुगतान लंबित या असफल हो जाए, तो आप तुरंत पुनः प्रयास कर सकते हैं या उसी ऑर्डर को कैश ऑन डिलीवरी (COD) में बदल सकते हैं।'
+            : 'Orders never confirm prematurely on an incomplete UPI attempt. If payment fails or remains pending, you can retry UPI immediately or switch the pending order to Cash on Delivery (COD).',
+      },
+      {
+        'category': 'Refunds',
+        'q': isHi
+            ? '9. मैं अपना ऑर्डर कितने समय में और कैसे रद्द कर सकता हूँ?'
+            : '9. How do I cancel an order, and what is the cancellation window?',
+        'a': isHi
+            ? 'आप ऑर्डर देने के बाद 180 सेकंड (3 मिनट) के भीतर बिना किसी शुल्क के ऑर्डर ट्रैकिंग स्क्रीन से रद्द कर सकते हैं, बशर्ते दुकानदार ने पैकिंग शुरू न की हो।'
+            : 'You can cancel penalty-free directly from Order Tracking within 180 seconds (3 minutes) of placement, provided the store has not already started packing your items.',
+      },
+      {
+        'category': 'Orders',
+        'q': isHi
+            ? '10. 4-अंकीय डिलीवरी सत्यापन पिन क्या है?'
+            : '10. What is the 4-digit delivery verification PIN?',
+        'a': isHi
+            ? 'प्रत्येक ऑर्डर पर एक सुरक्षित 4-अंकीय पिन बनता है। कृपया दरवाज़े पर अपना पूरा सामान जांचने के बाद ही डिलीवरी साथी को यह पिन बताएं ताकि डिलीवरी सुरक्षित रूप से पूरी हो।'
+            : 'Every order shows a unique 4-digit delivery PIN on Order Tracking. Verify your physical items at the doorstep first, then share the PIN with your delivery partner to complete handover.',
+      },
+      {
+        'category': 'Refunds',
+        'q': isHi
+            ? '11. सामान गायब होने, गलत आने या खराब होने पर रिफ़ंड कैसे मिलता है?'
+            : '11. How do missing/damaged item reports and refunds work?',
+        'a': isHi
+            ? 'खाता → सहायता केंद्र खोलकर अपने ऑर्डर की शिकायत दर्ज करें। स्वीकृत रिफ़ंड ऑनलाइन भुगतान वाले ऑर्डर के लिए मूल UPI खाते में या आपके सहेजे गए बैंक खाते में भेजे जाते हैं।'
+            : 'Report missing, wrong, or damaged goods under Help & Support. Approved refunds credit back to your original UPI payment source or your saved refund bank account.',
+      },
+      {
+        'category': 'Orders',
+        'q': isHi
+            ? '12. बोलकर खरीदारी और मासिक राशन सूची का उपयोग कैसे करें?'
+            : '12. How do Voice Shopping Assistant and Monthly Ration Lists work?',
+        'a': isHi
+            ? 'होम स्क्रीन के सर्च बार या स्मार्ट सहायता बटन से आप हिंदी या अंग्रेजी में बोलकर कई सामान एक साथ कार्ट में जोड़ सकते हैं। आप नियमित राशन सूची को सहेजकर एक टैप में दोबारा ऑर्डर भी कर सकते हैं।'
+            : 'Use the microphone assistant in Hindi or English to dictate multiple groceries at once and match available nearby items, or save your recurring Monthly Ration list for one-tap reordering.',
+      },
+      {
+        'category': 'Location',
+        'q': isHi
+            ? '13. भाषा बदलने (हिंदी / अंग्रेजी) पर क्या मेरा पता या कार्ट हट जाएगा?'
+            : '13. Does switching between English and Hindi erase my saved location or cart?',
+        'a': isHi
+            ? 'नहीं। आप ऊपर दाईं ओर भाषा बटन या ऐप सेटिंग्स से जब चाहें हिंदी और अंग्रेजी के बीच स्विच कर सकते हैं; आपका सहेजा गया पता, चयनित लोकेशन, भुगतान विकल्प और कार्ट सुरक्षित रहते हैं।'
+            : 'No. Switching between English and Hindi updates all screens immediately while keeping your confirmed delivery location, saved addresses, cart items, and account details intact.',
+      },
+      {
+        'category': 'Location',
+        'q': isHi
+            ? '14. अस्थायी खाता निष्क्रियण और स्थायी खाता विलोपन में क्या अंतर है?'
+            : '14. What is the difference between Deactivate My Account and Delete My Account?',
+        'a': isHi
+            ? 'खाता अस्थायी रूप से बंद करने पर आपका प्रोफाइल व सहेजे गए पते सुरक्षित रहते हैं और अगली बार OTP लॉगिन करने पर पुनः सक्रिय हो जाते हैं। खाता स्थायी रूप से हटाने पर व्यक्तिगत पहचान डेटा स्थायी रूप से मिटा दिया जाता है।'
+            : 'Temporary deactivation pauses your account while preserving your profile and addresses until you sign back in via OTP. Permanent deletion irreversibly erases personal details.',
+      },
+      {
+        'category': 'Location',
+        'q': isHi
+            ? '15. डेटा निर्यात, सहमति नियंत्रण या गोपनीयता शिकायत कहाँ दर्ज करें?'
+            : '15. Where can I request my data, manage consents, or file a grievance?',
+        'a': isHi
+            ? 'खाता → गोपनीयता और सुरक्षा में जाकर गोपनीयता केंद्र खोलें। वहाँ से आप अपना डेटा निर्यात कर सकते हैं, सहमति सेटिंग्स बदल सकते हैं, और ट्रैकिंग नंबर (GRV) के साथ शिकायत दर्ज कर सकते हैं।'
+            : 'Open Account -> Privacy & Security to access Privacy Center, where you can download a copy of your account data, adjust optional consents, and file tracked grievances (GRV reference ID).',
+      },
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = GBLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isHi = loc.isHindi;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final List<Map<String, dynamic>> allClauses = [
-      {
-        'num': 1,
-        'category': 'Orders',
-        'badge': isHi ? 'मूल सेवा शर्तें' : 'General Terms',
-        'icon': Icons.description_outlined,
-        'title': isHi ? '1. सेवा शर्तें (Terms of Service)' : '1. Terms of Service',
-        'body': isHi
-            ? 'गाँव बाज़ार एक ग्रामीण क्विक-कॉमर्स प्लेटफ़ॉर्म है जो स्थानीय गाँव के दुकानदारों, किसानों, डिलीवरी साथियों और उपभोक्ताओं को जोड़ता है। प्लेटफ़ॉर्म का उपयोग इन शर्तों के पूर्ण अनुपालन के अधीन है।'
-            : 'GaonBazaar is a rural quick-commerce platform connecting village shopkeepers, farmers, delivery partners, and consumers. Platform use is subject to full acceptance of these commercial terms.',
-        'bullets': isHi
-            ? ['ग्रामीण व्यापार सशक्तिकरण हेतु 0% कमीशन पर संचालित', 'प्लेटफ़ॉर्म की सभी सेवाएं पारदर्शी नियमों पर आधारित हैं', 'किसी भी शर्त का उल्लंघन खाता निलंबन का आधार बन सकता है']
-            : ['Operates on 0% commission to empower local village commerce', 'All transactions governed by transparent rural standards', 'Violations may lead to suspension or deactivation'],
-      },
-      {
-        'num': 2,
-        'category': 'Orders',
-        'badge': isHi ? 'पात्रता' : 'Eligibility',
-        'icon': Icons.how_to_reg_outlined,
-        'title': isHi ? '2. पात्रता एवं खाता उपयोग (Eligibility and Account Use)' : '2. Eligibility and Account Use',
-        'body': isHi
-            ? 'केवल 18 वर्ष या उससे अधिक आयु के भारतीय नागरिक जिनके पास वैध भारतीय मोबाइल नंबर है, वे गाँव बाज़ार पर ऑर्डर करने या सेवाएं प्रदान करने के पात्र हैं।'
-            : 'Users must be 18 years or older with an active Indian mobile number to register, place orders, or operate as a partner on GaonBazaar.',
-        'bullets': isHi
-            ? ['एक मोबाइल नंबर से केवल एक सक्रिय खाता मान्य', 'खाता जानकारी सत्य और अद्यतन रखना उपयोगकर्ता का दायित्व है']
-            : ['Single active account per authenticated mobile number', 'Users are responsible for maintaining accurate profile records'],
-      },
-      {
-        'num': 3,
-        'category': 'Privacy',
-        'badge': isHi ? 'ओटीपी सुरक्षा' : 'Security',
-        'icon': Icons.lock_outline,
-        'title': isHi ? '3. प्रमाणीकरण व खाता सुरक्षा (Authentication & Security)' : '3. Authentication & Account Security',
-        'body': isHi
-            ? 'लॉगिन केवल सिंगल-यूज़, एक्सपायरिंग एसएमएस ओटीपी (600s TTL) द्वारा होता है। अपना लॉगिन ओटीपी कभी भी किसी अन्य व्यक्ति के साथ साझा न करें।'
-            : 'Access is guarded exclusively by single-use, expiring SMS OTPs (600s TTL). Never disclose your login OTP to anyone, including delivery partners or staff.',
-        'bullets': isHi
-            ? ['ओटीपी साझा करने से हुए अनधिकृत लेन-देन के लिए उपयोगकर्ता स्वयं उत्तरदायी होगा', 'संदेहास्पद गतिविधि पर तुरंत ग्राहक सहायता को सूचित करें']
-            : ['Users bear responsibility for transactions under shared credentials', 'Report suspicious account activity immediately to helpline'],
-      },
-      {
-        'num': 4,
-        'category': 'Orders',
-        'badge': isHi ? 'कैटलॉग' : 'Catalog',
-        'icon': Icons.storefront_outlined,
-        'title': isHi ? '4. उत्पाद सूची व उपलब्धता (Product Listing & Availability)' : '4. Product Listing and Availability',
-        'body': isHi
-            ? 'कैटलॉग में प्रदर्शित किराना, फल, सब्जियाँ और डेयरी उत्पाद स्थानीय पंजीकृत दुकानों द्वारा वास्तविक समय के स्टॉक के अनुसार सूचीबद्ध किए जाते हैं।'
-            : 'All groceries, perishables, and essentials listed in the catalog reflect real-time stock published by local verified village stores.',
-        'bullets': isHi
-            ? ['स्टॉक समाप्त होने पर दुकानदार उत्पाद को तुरंत आउट-ऑफ-स्टॉक कर सकते हैं', 'उत्पाद की वास्तविक पैकेजिंग व चित्र में मामूली अंतर संभव है']
-            : ['Stores dynamically toggle availability based on counter stock', 'Packaging and images may vary slightly from real products'],
-      },
-      {
-        'num': 5,
-        'category': 'Payments',
-        'badge': isHi ? '₹3.00 स्थिर' : '₹3.00 Fixed',
-        'icon': Icons.currency_rupee,
-        'title': isHi ? '5. मूल्य निर्धारण व प्लेटफ़ॉर्म शुल्क (Pricing and Fees)' : '5. Pricing and Fees',
-        'body': isHi
-            ? 'प्रति आर्डर मात्र ₹3.00 का निश्चित प्लेटफ़ॉर्म शुल्क लिया जाता है। 5-स्तरीय दूरी आधारित पारदर्शी डिलीवरी शुल्क (₹15 - ₹40) लागू होता है। कोई छुपा हुआ सर्ज शुल्क नहीं है।'
-            : 'A strict flat platform fee of ₹3.00 applies per completed order. Transparent 5-tier delivery fees (₹15 - ₹40) apply strictly by distance with zero surge fees.',
-        'bullets': isHi
-            ? ['0-1 किमी: ₹15 | 1-2 किमी: ₹20 | 2-4 किमी: ₹25 | 4-6 किमी: ₹30 | 6-8 किमी: ₹40', 'दुकानदार से 0% कमीशन लिया जाता है']
-            : ['0-1km: ₹15 | 1-2km: ₹20 | 2-4km: ₹25 | 4-6km: ₹30 | 6-8km: ₹40', '100% zero-commission model for rural village vendors'],
-      },
-      {
-        'num': 6,
-        'category': 'Orders',
-        'badge': isHi ? 'आर्डर स्वीकृति' : 'Acceptance',
-        'icon': Icons.check_circle_outline,
-        'title': isHi ? '6. ऑर्डर प्लेसमेंट व स्वीकृति (Order Placement & Acceptance)' : '6. Order Placement and Acceptance',
-        'body': isHi
-            ? 'ग्राहक द्वारा ऐप में चेकआउट करने पर आर्डर स्थानीय दुकानदार को भेजा जाता है। दुकानदार द्वारा स्वीकार किए जाने पर आर्डर की पुष्टि होती है।'
-            : 'Orders placed on checkout are dispatched to the closest serviceable village store. Official confirmation occurs upon store acceptance.',
-        'bullets': isHi
-            ? ['दुकानदार 10 मिनट के भीतर ऑर्डर स्वीकार और पैक करते हैं', 'अस्वीकार होने पर प्रीपेड भुगतान तुरंत वापस कर दिया जाता है']
-            : ['Stores accept and pack items within 10 minutes target', 'Instant refund issued if a store cannot fulfill an order'],
-      },
-      {
-        'num': 7,
-        'category': 'Payments',
-        'badge': isHi ? 'कैश / यूपीआई' : 'COD / UPI',
-        'icon': Icons.payment_outlined,
-        'title': isHi ? '7. भुगतान शर्तें (Payment Terms)' : '7. Payment Terms',
-        'body': isHi
-            ? 'ग्राहक डिलीवरी पर नकद (COD) या ऑनलाइन यूपीआई / कार्ड द्वारा भुगतान कर सकते हैं। सीओडी भुगतान सामान की डिलीवरी के समय रनर को दिया जाना अनिवार्य है।'
-            : 'Payments can be made via Cash on Delivery (COD) or verified digital UPI/Card gateways. COD cash must be handed to runner on physical delivery.',
-        'bullets': isHi
-            ? ['कोई काल्पनिक या अनधिकृत वॉलेट बैलेंस स्वीकार्य नहीं है', 'ऑनलाइन लेनदेन अधिकृत सुरक्षित पेमेंट गेटवे द्वारा प्रोसेस होते हैं']
-            : ['No fabricated or mock wallet balances exist on platform', 'Online payments processed securely via certified gateways'],
-      },
-      {
-        'num': 8,
-        'category': 'Orders',
-        'badge': isHi ? '15-25 मिनट' : '15-25 Mins',
-        'icon': Icons.two_wheeler_outlined,
-        'title': isHi ? '8. डिलीवरी शर्तें (Delivery Terms)' : '8. Delivery Terms',
-        'body': isHi
-            ? 'डिलीवरी केवल पंजीकृत ग्रामीण पते पर 15-25 मिनट के औसत समय में की जाती है। ग्राहक को सामान प्राप्त करते समय 4-अंकीय ओटीपी कोड रनर को बताना होगा।'
-            : 'Deliveries target 15-25 minutes across village doorsteps. The customer must provide the 4-digit verification PIN to runner upon physical handover.',
-        'bullets': isHi
-            ? ['बिना 4-अंकीय डिलीवरी ओटीपी के डिलीवरी पूर्ण नहीं मानी जाएगी', 'मौसम या सड़क अवरोध पर डिलीवरी साथी ऐप में सूचित करेंगे']
-            : ['Handover requires customer-verbalized 4-digit delivery PIN', 'Severe weather or rural road blocks communicated in real time'],
-      },
-      {
-        'num': 9,
-        'category': 'Orders',
-        'badge': isHi ? '8.0 किमी सीमा' : '8.0 km Geofence',
-        'icon': Icons.radar_outlined,
-        'title': isHi ? '9. सेवा क्षेत्र व पता सटीकता (Service Area & Address Accuracy)' : '9. Service Area and Address Accuracy',
-        'body': isHi
-            ? 'गाँव बाज़ार मीनापुर हब से अधिकतम 8.0 किमी दायरे में सेवा प्रदान करता है। हैवर्सिन फॉर्मूला द्वारा दूरी की गणना होती है। 8.0 किमी से परे आर्डर स्वतः ब्लॉक होते हैं।'
-            : 'Delivery serviceability is strictly checked within an 8.0 km Haversine radius from each participating approved vendor store to your delivery address.',
-        'bullets': isHi
-            ? ['पायलट क्षेत्र: चतुरसी, तुबनाघरा/बेनाघरा, सिवाय पट्टी, तुलसी गंज/बनगांव', 'गलत पता दर्ज करने पर डिलीवरी रद्द हो सकती है']
-            : ['Pilot villages: Chaturshi, Benaghara, Sivay Patti, Bangaon', 'Accurate landmark and village selection required at checkout'],
-      },
-      {
-        'num': 10,
-        'category': 'Orders',
-        'badge': isHi ? '180 सेकंड' : '180 Seconds',
-        'icon': Icons.timer_outlined,
-        'title': isHi ? '10. रद्दीकरण नीति (Cancellation Policy)' : '10. Cancellation Policy',
-        'body': isHi
-            ? 'ग्राहक ऑर्डर देने के 180 सेकंड के भीतर बिना किसी शुल्क के ऑर्डर रद्द कर सकते हैं। 180 सेकंड समाप्त होने या दुकानदार द्वारा पैकिंग शुरू करने के बाद रद्दीकरण लॉक हो जाता है।'
-            : 'Customers enjoy a zero-penalty cancellation window for exactly 180 seconds after order placement. Once 180s expires or packing starts, cancellation locks.',
-        'bullets': isHi
-            ? ['180 सेकंड के भीतर 100% तुरंत रिफ़ंड', 'दुकानदार द्वारा सामान पैक करने के बाद भोजन की बर्बादी रोकने हेतु रद्दीकरण बंद']
-            : ['100% instant refund on cancellations within 180s', 'Prevents perishable food wastage once shopkeeper packs items'],
-      },
-      {
-        'num': 11,
-        'category': 'Payments',
-        'badge': isHi ? '100% रिफ़ंड' : 'Direct Refund',
-        'icon': Icons.replay_outlined,
-        'title': isHi ? '11. रिफ़ंड नीति (Refund Policy)' : '11. Refund Policy',
-        'body': isHi
-            ? 'स्वीकृत रिफ़ंड उसी भुगतान माध्यम (बैंक / यूपीआई) में 24-48 घंटों के भीतर प्रोसेस कर दिया जाता है। सीओडी ऑर्डर में रिफ़ंड बैंक खाते में अंतरित होता है।'
-            : 'Approved refunds are credited directly to the source payment method or designated UPI within 24-48 hours. COD refunds transfer directly via UPI.',
-        'bullets': isHi
-            ? ['कोई गैर-वापसी योग्य कूपन या नकली टोकन नहीं दिया जाता', 'रिफ़ंड की स्थिति ऐप के सहायता केंद्र में ट्रैक की जा सकती है']
-            : ['No synthetic tokens or locked store balances used', 'Refund status trackable live through in-app support desk'],
-      },
-      {
-        'num': 12,
-        'category': 'Orders',
-        'badge': isHi ? 'डोरस्टेप जांच' : 'Inspection',
-        'icon': Icons.change_circle_outlined,
-        'title': isHi ? '12. वापसी एवं प्रतिस्थापन (Replacement and Return Policy)' : '12. Replacement and Return Policy',
-        'body': isHi
-            ? 'पैकेजिंग फटी होने या गलत सामान डिलीवर होने पर ग्राहक डिलीवरी साथी के समक्ष सामान अस्वीकार कर सकते हैं या 2 घंटे के भीतर ऐप पर फोटो अपलोड कर शिकायत कर सकते हैं।'
-            : 'Items damaged in transit or incorrect items can be inspected and rejected at doorstep or reported with photo proof within 2 hours in the app.',
-        'bullets': isHi
-            ? ['दुकानदार द्वारा सही सामग्री का त्वरित प्रतिस्थापन भेजा जाएगा', 'गैर-खराब सामान मूल सीलबंद पैकेजिंग में ही वापस हो सकता है']
-            : ['Expedited replacement dispatched directly from the store', 'Non-perishables must retain intact manufacturer seal'],
-      },
-      {
-        'num': 13,
-        'category': 'Orders',
-        'badge': isHi ? 'ताज़ा उत्पाद' : 'Perishables',
-        'icon': Icons.eco_outlined,
-        'title': isHi ? '13. नाशवान सामग्री नीति (Perishable Goods Policy)' : '13. Perishable Goods Policy',
-        'body': isHi
-            ? 'दूध, दही, पनीर, ताज़ी सब्जियाँ और फल नाशवान हैं। ग्राहक डिलीवरी के समय गुणवत्ता की जांच करें। डिलीवरी पूर्ण होने के 2 घंटे बाद नाशवान सामान की वापसी संभव नहीं है।'
-            : 'Dairy, curd, fresh vegetables and fruits are perishable commodities. Inspect freshness at doorstep. Quality disputes must be lodged within 2 hours.',
-        'bullets': isHi
-            ? ['स्थानीय किसानों व डेरियों से सीधे ताज़ा आपूर्ति', 'खराब पाए जाने पर 100% तुरंत रिप्लेसमेंट या रिफ़ंड']
-            : ['Direct village farm and local Sudha dairy sourcing', 'Immediate resolution or replacement if freshness compromised'],
-      },
-      {
-        'num': 14,
-        'category': 'Partner',
-        'badge': isHi ? 'सहायता केंद्र' : 'Complaints',
-        'icon': Icons.support_agent_outlined,
-        'title': isHi ? '14. ग्राहक शिकायत प्रक्रिया (Customer Complaint Procedure)' : '14. Customer Complaint Procedure',
-        'body': isHi
-            ? 'किसी भी समस्या के लिए ऐप के "सहायता केंद्र" में टिकट बनाएं या आधिकारिक ईमेल contact@apnagaonbazaar.in पर संपर्क करें।'
-            : 'Submit an in-app ticket under Help & Support or email our official desk at contact@apnagaonbazaar.in.',
-        'bullets': isHi
-            ? ['ऑर्डर-विशिष्ट सहायता और टिकट ट्रैकिंग उपलब्ध है', 'प्रत्येक शिकायत का एक अद्वितीय टिकट नंबर जनरेट होता है']
-            : ['Order-specific ticket and support assistant available', 'Unique tracking ticket generated for every complaint'],
-      },
-      {
-        'num': 15,
-        'category': 'Privacy',
-        'badge': isHi ? 'डेटा सुरक्षा' : 'Privacy',
-        'icon': Icons.privacy_tip_outlined,
-        'title': isHi ? '15. गोपनीयता नीति (Privacy Policy)' : '15. Privacy Policy',
-        'body': isHi
-            ? 'हम केवल सेवा प्रदान करने हेतु आवश्यक व्यक्तिगत डेटा (नाम, फोन नंबर, गाँव, जीपीएस पता) एकत्र करते हैं। आपका डेटा कभी किसी तीसरे पक्ष को नहीं बेचा जाता।'
-            : 'We collect only essential data needed to fulfill village orders (name, phone, delivery locality, GPS coordinates). Data is never sold to third parties.',
-        'bullets': isHi
-            ? ['डेटा एन्क्रिप्शन मानकों का कड़ाई से पालन', 'उपयोगकर्ता जब चाहें खाता व डेटा हटाने का अनुरोध कर सकते हैं']
-            : ['Strict database encryption and least-privilege access', 'Users may request complete account deletion at any time'],
-      },
-      {
-        'num': 16,
-        'category': 'Privacy',
-        'badge': isHi ? 'जीपीएस सहमति' : 'GPS Consent',
-        'icon': Icons.location_searching_outlined,
-        'title': isHi ? '16. लोकेशन व लाइव ट्रैकिंग सहमति (Location & Tracking Consent)' : '16. Location and Live Tracking Consent',
-        'body': isHi
-            ? 'सटीक 8.0 किमी जियोफेंस सत्यापन और डिलीवरी साथी की लाइव दूरी प्रदर्शित करने के लिए ऐप लोकेशन अनुमतियों का उपयोग करता है। ट्रैकिंग केवल सक्रिय आर्डर के दौरान होती है।'
-            : 'GPS coordinates verify 8.0 km serviceability and display runner live progress. Tracking operates strictly during active delivery assignments.',
-        'bullets': isHi
-            ? ['ऑर्डर पूरा होने पर लाइव लोकेशन शेयरिंग स्वतः समाप्त हो जाती है', 'पृष्ठभूमि में अनाधिकृत लोकेशन ट्रैकिंग प्रतिबंधित है']
-            : ['Tracking automatically halts once delivery is completed', 'Zero unauthorized background surveillance'],
-      },
-      {
-        'num': 17,
-        'category': 'Privacy',
-        'badge': isHi ? 'केवाईसी सुरक्षा' : 'KYC Privacy',
-        'icon': Icons.badge_outlined,
-        'title': isHi ? '17. पहचान सत्यापन व दस्तावेज़ गोपनीयता (Identity Verification Privacy)' : '17. Identity Verification & Document Privacy',
-        'body': isHi
-            ? 'स्टेजिंग परीक्षण मोड में वास्तविक आधार/पैन अपलोड नहीं कराया जाता। उत्पादन वातावरण में अधिकृत डिजीलॉकर एपीआई द्वारा सुरक्षित सत्यापन किया जाएगा।'
-            : 'In staging preview mode, real Aadhaar/PAN documents are never stored. In production, official DigiLocker sandboxes manage verification securely.',
-        'bullets': isHi
-            ? ['स्टेजिंग पर केवल परीक्षण डेटा प्रयुक्त होता है', 'गोपनीय पहचान विवरण एन्क्रिप्टेड डेटाबेस में सुरक्षित रहते हैं']
-            : ['Explicit "TEST MODE" badge displayed in staging wizards', 'Confidential partner documents protected under Indian IT rules'],
-      },
-      {
-        'num': 18,
-        'category': 'Partner',
-        'badge': isHi ? '0% कमीशन' : '0% Commission',
-        'icon': Icons.store_mall_directory_outlined,
-        'title': isHi ? '18. विक्रेता / दुकानदार नियम (Vendor Terms)' : '18. Vendor Terms',
-        'body': isHi
-            ? 'गाँव बाज़ार स्थानीय दुकानदारों से 0% कमीशन लेता है। दुकानदार केवल असली, शुद्ध और उचित एमआरपी वाले उत्पाद बेचने और 10 मिनट में पैक करने के लिए बाध्य हैं।'
-            : 'GaonBazaar levies 0% commission on registered village shopkeepers. Vendors agree to stock authentic, fresh goods and pack accepted orders within 10 minutes.',
-        'bullets': isHi
-            ? ['दुकान का दैनिक सेटलमेंट T+1 आधार पर यूपीआई/बैंक में भेजा जाता है', 'मिलावटी या एक्सपायर्ड सामान बेचने पर दुकान स्थायी रूप से ब्लैकलिस्ट होगी']
-            : ['Daily T+1 settlements processed directly to vendor UPI/Bank', 'Strict zero-tolerance policy against adulterated or expired items'],
-      },
-      {
-        'num': 19,
-        'category': 'Partner',
-        'badge': isHi ? 'डिलीवरी साथी' : 'Partner Code',
-        'icon': Icons.directions_bike_outlined,
-        'title': isHi ? '19. डिलीवरी पार्टनर नियम (Delivery Partner Terms)' : '19. Delivery Partner Terms',
-        'body': isHi
-            ? 'डिलीवरी साथी स्वतंत्र ग्रामीण सेवा प्रदाता हैं। वे सुरक्षित ड्राइविंग, विनम्र व्यवहार और समय पर सामान पहुंचाने के लिए प्रतिबद्ध हैं। साइकिल साथियों को डीएल की छूट है।'
-            : 'Delivery partners operate as independent rural delivery partners. Bicycle runners are explicitly exempt from motor DL/RC rules.',
-        'bullets': isHi
-            ? ['मोटरसाइकिल साथियों के पास वैध ड्राइविंग लाइसेंस होना अनिवार्य है', 'सड़क सुरक्षा नियमों व हेलमेट/रिफ्लेक्टर का अनुपालन अनिवार्य']
-            : ['Motorized partners must maintain valid driving licence', 'Helmet and road safety compliance strictly enforced'],
-      },
-      {
-        'num': 20,
-        'category': 'Partner',
-        'badge': isHi ? '5-स्तरीय पेआउट' : '5-Tier Payout',
-        'icon': Icons.monetization_on_outlined,
-        'title': isHi ? '20. पार्टनर पेआउट संरचना (Delivery Partner Earnings)' : '20. Delivery Partner Earnings',
-        'body': isHi
-            ? 'दूरी के अनुसार पैसे-पैसे का पारदर्शी पेआउट: 0-1 किमी: ₹10 | 1-2 किमी: ₹14 | 2-4 किमी: ₹18 | 4-6 किमी: ₹22 | 6-8 किमी: ₹28। मल्टी-ऑर्डर बैच पर अतिरिक्त प्रोत्साहन।'
-            : 'Paisa-accurate 5-tier distance payouts: 0-1km: ₹10 | 1-2km: ₹14 | 2-4km: ₹18 | 4-6km: ₹22 | 6-8km: ₹28. Multi-order batches earn incremental bonuses.',
-        'bullets': isHi
-            ? ['प्रत्येक पूर्ण ट्रिप का पेआउट दैनिक रूप से यूपीआई पर भेजा जाता है', 'बिना किसी अनुचित कटौती के पारदर्शी वित्तीय लेज़र']
-            : ['Daily automated settlements to linked partner UPI IDs', 'Clear ledger breakdown visible in Runner earnings dashboard'],
-      },
-      {
-        'num': 21,
-        'category': 'Payments',
-        'badge': isHi ? 'दैनिक जमा' : 'COD Remittance',
-        'icon': Icons.attach_money_outlined,
-        'title': isHi ? '21. सीओडी नकद संग्रह व जमा (COD Collection & Remittance)' : '21. COD Collection and Remittance',
-        'body': isHi
-            ? 'डिलीवरी पार्टनर ग्राहकों से नकद राशि एकत्र करने के लिए अधिकृत हैं। एकत्र की गई पूरी राशि निर्धारित प्रक्रिया या यूपीआई द्वारा सिस्टम में सेटल करनी होगी।'
-            : 'Runners collecting Cash on Delivery are custodians of platform funds and must remit all cash or settle daily via verified UPI channels.',
-        'bullets': isHi
-            ? ['सीओडी राशि का गबन या रोक गैरकानूनी है और कानूनी कार्रवाई होगी', 'रनर ऐप में नकद दायित्व की वास्तविक समय ट्रैकिंग उपलब्ध है']
-            : ['Diversion of cash is strictly prohibited and subject to legal action', 'Live cash-in-hand liability tracked in the Runner app'],
-      },
-      {
-        'num': 22,
-        'category': 'Payments',
-        'badge': isHi ? 'T+1 सेटलमेंट' : 'Settlements',
-        'icon': Icons.account_balance_outlined,
-        'title': isHi ? '22. विक्रेता व रनर सेटलमेंट (Vendor & Runner Settlements)' : '22. Vendor and Runner Settlements',
-        'body': isHi
-            ? 'सभी वैध ऑर्डर के भुगतान का निपटारा T+1 कार्य दिवस में बैंक या यूपीआई के माध्यम से किया जाता है। कोई भी पेंडिंग सेटलमेंट 48 घंटे से अधिक नहीं रुकेगा।'
-            : 'All completed order proceeds and delivery payouts settle within T+1 banking days directly to verified UPI/Bank accounts without hidden holdbacks.',
-        'bullets': isHi
-            ? ['दुकानदार डैशबोर्ड में संपूर्ण सेटलमेंट इतिहास उपलब्ध', 'विवादित ऑर्डर की जांच तक केवल विवादित राशि होल्ड होती है']
-            : ['Complete settlement statements downloadable in vendor portal', 'Only disputed portion held during active grievance reviews'],
-      },
-      {
-        'num': 23,
-        'category': 'Partner',
-        'badge': isHi ? 'पारदर्शी समायोजन' : 'Adjustments',
-        'icon': Icons.balance_outlined,
-        'title': isHi ? '23. वित्तीय विवाद व समायोजन (Disputes & Financial Adjustments)' : '23. Disputes and Financial Adjustments',
-        'body': isHi
-            ? 'यदि किसी ऑर्डर पर ग्राहक ने आंशिक रिफ़ंड मांगा हो, तो सुपर एडमिन द्वारा दुकानदार और रनर के साथ निष्पक्ष सत्यापन के बाद ही समायोजन किया जाता है।'
-            : 'If partial returns or missing items arise, Super Admin reconciles with store and runner before financial adjustments are booked to the ledger.',
-        'bullets': isHi
-            ? ['दुकानदार को अपनी बात रखने का पूरा अवसर दिया जाता है', 'गलत कटौती के विरुद्ध अपील का अधिकार सुरक्षित']
-            : ['Vendors provided fair hearing prior to any ledger debit', 'Full right to appeal dispute decisions through admin desk'],
-      },
-      {
-        'num': 24,
-        'category': 'Privacy',
-        'badge': isHi ? 'सदाचार नियम' : 'Conduct',
-        'icon': Icons.gavel_outlined,
-        'title': isHi ? '24. उपयोगकर्ता आचरण व दुरुपयोग रोकथाम (User Conduct & Abuse)' : '24. User Conduct and Abuse Prevention',
-        'body': isHi
-            ? 'प्लेटफ़ॉर्म पर किसी भी प्रकार की धोखाधड़ी, नकली ऑर्डर, अभद्र भाषा, डिलीवरी साथियों से दुर्व्यवहार या सिस्टम में हेरफेर पूरी तरह प्रतिबंधित है।'
-            : 'Abusive language, harassment of delivery partners, fraudulent orders, price manipulation, or malicious cancellations are strictly banned.',
-        'bullets': isHi
-            ? ['दुर्व्यवहार करने वाले उपयोगकर्ताओं का फोन नंबर स्थायी रूप से ब्लॉक होगा', 'गंभीर मामलों में स्थानीय पुलिस में रिपोर्ट दर्ज कराई जाएगी']
-            : ['Perpetrators will face immediate and permanent phone banning', 'Serious offenses reported to local law enforcement'],
-      },
-      {
-        'num': 25,
-        'category': 'Privacy',
-        'badge': isHi ? 'निलंबन नियम' : 'Suspension',
-        'icon': Icons.block_outlined,
-        'title': isHi ? '25. खाता निलंबन व समाप्ति (Account Suspension & Deactivation)' : '25. Account Suspension and Deactivation',
-        'body': isHi
-            ? 'नीति उल्लंघन, लगातार ऑर्डर अस्वीकार करने, नकद जमा न करने या खराब रेटिंग की स्थिति में गाँव बाज़ार को किसी भी खाते को निलंबित करने का अधिकार है।'
-            : 'GaonBazaar reserves the right to suspend or deactivate accounts exhibiting policy violations, chronic order rejections, or unremitted cash.',
-        'bullets': isHi
-            ? ['निलंबन से पहले नोटिस और स्पष्टीकरण का अवसर दिया जाएगा', 'बकाया वैध पेआउट का भुगतान नियमानुसार पूर्ण किया जाएगा']
-            : ['Advance notice provided where feasible before termination', 'Legitimate earned balances settled prior to final closure'],
-      },
-      {
-        'num': 26,
-        'category': 'Privacy',
-        'badge': isHi ? 'डेटा अधिकार' : 'Data Retention',
-        'icon': Icons.delete_sweep_outlined,
-        'title': isHi ? '26. डेटा प्रतिधारण व विलोपन (Data Retention and Deletion)' : '26. Data Retention and Deletion',
-        'body': isHi
-            ? 'उपयोगकर्ता प्रोफाइल डेटा केवल खाता सक्रिय रहने तक सुरक्षित रखा जाता है। खाता हटाने के अनुरोध पर व्यक्तिगत पहचान विवरण 30 दिनों में मिटा दिया जाता है।'
-            : 'User profile records remain stored while account is active. Upon account deletion requests, PII is securely purged within 30 days under Indian law.',
-        'bullets': isHi
-            ? ['कानूनी वित्तीय ऑडिट रिकॉर्ड नियमानुसार 7 वर्ष तक सुरक्षित रहते हैं', 'खाता हटाने का विकल्प प्रोफ़ाइल सेटिंग्स में उपलब्ध है']
-            : ['Financial ledger records retained as required by tax statutes', 'Data purge request can be submitted via profile settings'],
-      },
-      {
-        'num': 27,
-        'category': 'Orders',
-        'badge': isHi ? 'कानूनी दायित्व' : 'Liability',
-        'icon': Icons.shield_outlined,
-        'title': isHi ? '27. देयता की सीमा (Limitation of Liability)' : '27. Limitation of Liability, subject to applicable law',
-        'body': isHi
-            ? 'गाँव बाज़ार एक प्रौद्योगिकी प्लेटफ़ॉर्म है। स्थानीय दुकानदारों द्वारा निर्मित या पैक किए गए उत्पादों की आंतरिक निर्माण गुणवत्ता हेतु संबंधित निर्माता/दुकानदार उत्तरदायी हैं।'
-            : 'GaonBazaar operates as a technology facilitator. Third-party product manufacturing and original packaging defects rest with the merchant/brand.',
-        'bullets': isHi
-            ? ['प्लेटफ़ॉर्म की कुल देयता संबंधित आर्डर के कुल मूल्य तक सीमित है', 'प्राकृतिक आपदा या नेटवर्क विफलता पर अप्रत्याशित देरी संभव']
-            : ['Platform monetary liability is capped at the respective order value', 'Acts of nature, heavy monsoon floods, or cellular blackouts excused'],
-      },
-      {
-        'num': 28,
-        'category': 'Partner',
-        'badge': isHi ? 'शिकायत निवारण' : 'Redressal',
-        'icon': Icons.supervisor_account_outlined,
-        'title': isHi ? '28. शिकायत निवारण (Grievance Redressal)' : '28. Grievance Redressal',
-        'body': isHi
-            ? 'भारतीय उपभोक्ता संरक्षण (ई-कॉमर्स) नियम, 2020 के तहत शिकायत सहायता: अपना गाँव बाज़ार शिकायत डेस्क, ईमेल: contact@apnagaonbazaar.in।'
-            : 'Designated Grievance Desk under Consumer Protection (E-Commerce) Rules, 2020: Apna GaonBazaar Grievance Desk, Email: contact@apnagaonbazaar.in.',
-        'bullets': isHi
-            ? ['शिकायत प्राप्ति की पावती 48 घंटों में दी जाएगी', 'समस्या का अंतिम समाधान अधिकतम 30 दिनों के भीतर अनिवार्य है']
-            : ['Acknowledgement of grievance issued within 48 business hours', 'Complete disposal of grievance within 30 days maximum'],
-      },
-      {
-        'num': 29,
-        'category': 'Partner',
-        'badge': isHi ? 'संपर्क केंद्र' : 'Contacts',
-        'icon': Icons.contact_mail_outlined,
-        'title': isHi ? '29. ग्राहक सहायता एवं आधिकारिक संपर्क (Support Contacts)' : '29. Customer Support and Official Contacts',
-        'body': isHi
-            ? 'अपना गाँव बाज़ार ग्राहक सहायता: ईमेल: contact@apnagaonbazaar.in। कृपया किसी भी सहायता या विधिक सूचना के लिए ऐप में टिकट दर्ज करें या आधिकारिक ईमेल पर लिखें।'
-            : 'Apna GaonBazaar Customer Support: contact@apnagaonbazaar.in. Please raise a support ticket in-app or write to our official email.',
-        'bullets': isHi
-            ? ['आधिकारिक सहायता एवं विधिक ईमेल: contact@apnagaonbazaar.in']
-            : ['Official customer support & grievance email: contact@apnagaonbazaar.in'],
-      },
-      {
-        'num': 30,
-        'category': 'Orders',
-        'badge': isHi ? 'संस्करण 2.4' : 'v2.4 Nov 2026',
-        'icon': Icons.update_outlined,
-        'title': isHi ? '30. नीति अद्यतन व प्रभावी तिथि (Policy Updates & Effective Dates)' : '30. Policy Updates and Effective Dates',
-        'body': isHi
-            ? 'यह नीति संस्करण 2.4 नवंबर 2026 से प्रभावी है। प्लेटफ़ॉर्म समय-समय पर नियमों को अद्यतन कर सकता है। महत्वपूर्ण परिवर्तनों की सूचना ऐप में 7 दिन पूर्व दी जाएगी।'
-            : 'This policy Version 2.4 is effective as of November 2026. GaonBazaar may revise terms periodically. Material updates communicated 7 days in advance via in-app banner.',
-        'bullets': isHi
-            ? ['नवीनतम नीतियां हमेशा इस स्क्रीन पर उपलब्ध रहेंगी', 'सेवाओं का निरंतर उपयोग अद्यतन शर्तों की स्वीकृति माना जाएगा']
-            : ['Latest policies remain accessible anytime under Account → Policies', 'Continued use of the platform constitutes acceptance of updated terms'],
-      },
+    final categories = [
+      {'id': 'All', 'label': isHi ? 'सभी' : 'All'},
+      {'id': 'Orders', 'label': isHi ? 'ऑर्डर व डिलीवरी' : 'Orders & Delivery'},
+      {'id': 'Payments', 'label': isHi ? 'शुल्क व UPI/COD' : 'Fees & UPI/COD'},
+      {'id': 'Refunds', 'label': isHi ? 'रद्दीकरण व रिफ़ंड' : 'Cancellations & Refunds'},
+      {'id': 'Location', 'label': isHi ? 'GPS, भाषा व खाता' : 'GPS, Language & Account'},
     ];
 
-    final query = _searchCtrl.text.trim().toLowerCase();
-    final filteredClauses = allClauses.where((c) {
-      if (_selectedCategory != 'All' && c['category'] != _selectedCategory) {
+    final allFaqs = _buildFaqList(isHi);
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filteredFaqs = allFaqs.where((f) {
+      if (_selectedCategory != 'All' && f['category'] != _selectedCategory) {
         return false;
       }
-      if (query.isEmpty) return true;
-      final title = (c['title'] as String).toLowerCase();
-      final body = (c['body'] as String).toLowerCase();
-      final badge = (c['badge'] as String).toLowerCase();
-      return title.contains(query) || body.contains(query) || badge.contains(query);
+      if (q.isEmpty) return true;
+      return f['q']!.toLowerCase().contains(q) || f['a']!.toLowerCase().contains(q);
     }).toList();
+
+    final cardColor = isDark ? GBColors.cardDark : Colors.white;
+    final borderColor = isDark ? GBColors.borderDark : GBColors.borderLight;
+    final subtitleColor =
+        isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight;
 
     return Scaffold(
       appBar: AppBar(
@@ -443,19 +209,36 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
         ),
       ),
       body: SafeArea(
-        child: Column(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
           children: [
-            // Top Search & Category Filter Header
+            // Section 1: Browse Help (Search + Category Filter + Support Link)
+            Text(
+              isHi ? 'सहायता विषय खोजें' : 'Browse Help',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: subtitleColor,
+              ),
+            ),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              color: isDark ? const Color(0xFF1E293B) : Colors.grey.shade100,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: borderColor),
+              ),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   TextField(
                     controller: _searchCtrl,
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
-                      hintText: isHi ? '30 धाराओं में खोजें (उदा. रिफ़ंड, 8 किमी, पेआउट)' : 'Search 30 clauses (e.g. refund, fee, runner)',
+                      hintText: isHi
+                          ? 'सवाल खोजें (जैसे 8 किमी, ₹3, UPI, रिफ़ंड, पिन)'
+                          : 'Search FAQs & help topics (e.g. UPI, 8 km, ₹3, refund)',
                       prefixIcon: const Icon(Icons.search, size: 20),
                       suffixIcon: _searchCtrl.text.isNotEmpty
                           ? IconButton(
@@ -464,8 +247,13 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
                             )
                           : null,
                       filled: true,
-                      fillColor: Theme.of(context).cardColor,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
+                      fillColor: isDark
+                          ? const Color(0xFF0F172A)
+                          : Colors.grey.shade100,
+                      contentPadding: const EdgeInsets.symmetric(
+                        vertical: 0,
+                        horizontal: 14,
+                      ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10),
                         borderSide: BorderSide.none,
@@ -473,219 +261,356 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _buildFilterPill('All', isHi ? 'सभी 30 धाराएं' : 'All 30 Clauses'),
-                        const SizedBox(width: 8),
-                        _buildFilterPill('Orders', isHi ? 'ऑर्डर व डिलीवरी' : 'Orders & Delivery'),
-                        const SizedBox(width: 8),
-                        _buildFilterPill('Payments', isHi ? 'भुगतान व रिफ़ंड' : 'Payments & Refunds'),
-                        const SizedBox(width: 8),
-                        _buildFilterPill('Partner', isHi ? 'विक्रेता व साथी' : 'Vendors & Partners'),
-                        const SizedBox(width: 8),
-                        _buildFilterPill('Privacy', isHi ? 'गोपनीयता व सुरक्षा' : 'Privacy & Security'),
-                      ],
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: categories.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (context, idx) {
+                        final cat = categories[idx];
+                        final selected = _selectedCategory == cat['id'];
+                        return FilterChip(
+                          label: Text(
+                            cat['label']!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: selected
+                                  ? Colors.white
+                                  : (isDark ? Colors.white70 : Colors.black87),
+                            ),
+                          ),
+                          selected: selected,
+                          selectedColor: GBColors.primary,
+                          backgroundColor: isDark
+                              ? const Color(0xFF0F172A)
+                              : Colors.grey.shade100,
+                          checkmarkColor: Colors.white,
+                          onSelected: (_) =>
+                              setState(() => _selectedCategory = cat['id']!),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const SupportHubScreen()),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: GBColors.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: GBColors.primary.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.support_agent_outlined,
+                            color: GBColors.primary,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  isHi
+                                      ? 'ऑर्डर सहायता या रिफ़ंड स्टेटस चाहिए?'
+                                      : 'Need order help or refund tracking?',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  isHi
+                                      ? 'सीधे सहायता केंद्र व टिकट पोर्टल खोलें'
+                                      : 'Open Help & Support for live order tickets and refunds',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: subtitleColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: GBColors.primary,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
 
-            // Clauses List
-            Expanded(
-              child: filteredClauses.isEmpty
-                  ? Center(
-                      child: Text(
-                        isHi ? 'कोई धारा नहीं मिली।' : 'No matching policy clauses found.',
-                        style: const TextStyle(color: Colors.grey),
-                      ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: filteredClauses.length + 1,
-                      itemBuilder: (context, idx) {
-                        if (idx == 0) {
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 14),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: GBColors.primary.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: GBColors.primary.withValues(alpha: 0.2)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.verified_outlined, color: GBColors.primary, size: 30),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        isHi ? 'आधिकारिक 30 ग्रामीण वाणिज्य नीतियां' : 'Official 30 Commercial Clauses',
-                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: GBColors.primary),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        isHi
-                                            ? 'अपना गाँव बाज़ार ग्रामीण वाणिज्य नीतियां — संस्करण 2.4'
-                                            : 'Apna GaonBazaar Marketplace Policies — Version 2.4 Active',
-                                        style: TextStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }
+            const SizedBox(height: 22),
 
-                        final clause = filteredClauses[idx - 1];
-                        return _buildPolicyCard(
-                          context: context,
-                          icon: clause['icon'] as IconData,
-                          badge: clause['badge'] as String,
-                          title: clause['title'] as String,
-                          body: clause['body'] as String,
-                          bulletPoints: (clause['bullets'] as List).cast<String>(),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFilterPill(String categoryKey, String label) {
-    final isSelected = _selectedCategory == categoryKey;
-    return InkWell(
-      onTap: () => setState(() => _selectedCategory = categoryKey),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? GBColors.primary : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? GBColors.primary : Colors.grey.shade300,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: isSelected ? Colors.white : Colors.black87,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPolicyCard({
-    required BuildContext context,
-    required IconData icon,
-    required String badge,
-    required String title,
-    required String body,
-    required List<String> bulletPoints,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark ? GBColors.cardDark : Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? GBColors.borderDark : GBColors.borderLight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 4,
-            offset: const Offset(0, 1),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: GBColors.primary.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(icon, color: GBColors.primary, size: 20),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: GBColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  badge,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: GBColors.primary,
+            // Section 2: Frequently Asked Questions
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  isHi
+                      ? 'अक्सर पूछे जाने वाले सवाल'
+                      : 'Frequently Asked Questions',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: subtitleColor,
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            body,
-            style: TextStyle(
-              fontSize: 12.5,
-              height: 1.45,
-              color: isDark ? Colors.white70 : Colors.black87,
+                Text(
+                  '${filteredFaqs.length}/${allFaqs.length}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: subtitleColor,
+                  ),
+                ),
+              ],
             ),
-          ),
-          if (bulletPoints.isNotEmpty) ...[
             const SizedBox(height: 8),
-            ...bulletPoints.map(
-              (bp) => Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+
+            if (filteredFaqs.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: cardColor,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Column(
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 4, right: 8),
-                      child: Icon(Icons.check_circle, size: 13, color: GBColors.primary),
+                    const Icon(
+                      Icons.search_off_rounded,
+                      size: 34,
+                      color: GBColors.primary,
                     ),
-                    Expanded(
-                      child: Text(
-                        bp,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-                        ),
+                    const SizedBox(height: 8),
+                    Text(
+                      isHi
+                          ? 'इस खोज से जुड़ा कोई सवाल नहीं मिला।'
+                          : 'No matching FAQs found for your query.',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => const SupportHubScreen()),
+                        );
+                      },
+                      icon: const Icon(Icons.support_agent_outlined, size: 18),
+                      label: Text(
+                        isHi ? 'सहायता केंद्र खोलें' : 'Go to Help & Support',
                       ),
                     ),
                   ],
                 ),
+              )
+            else
+              Material(
+                color: cardColor,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: borderColor),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: List.generate(filteredFaqs.length, (i) {
+                    final item = filteredFaqs[i];
+                    return Column(
+                      children: [
+                        if (i > 0) Divider(height: 1, color: borderColor),
+                        Theme(
+                          data: Theme.of(context).copyWith(
+                            dividerColor: Colors.transparent,
+                          ),
+                          child: ExpansionTile(
+                            tilePadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 4,
+                            ),
+                            childrenPadding: const EdgeInsets.fromLTRB(
+                              14,
+                              0,
+                              14,
+                              14,
+                            ),
+                            iconColor: GBColors.primary,
+                            collapsedIconColor: subtitleColor,
+                            title: Text(
+                              item['q']!,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            children: [
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  item['a']!,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.48,
+                                    color: subtitleColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  }),
+                ),
+              ),
+
+            const SizedBox(height: 22),
+
+            // Section 3: Terms, Policies & Licenses
+            Text(
+              isHi ? 'शर्तें, नीतियां और लाइसेंस' : 'Terms, Policies & Licenses',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: subtitleColor,
               ),
             ),
+            const SizedBox(height: 8),
+            Material(
+              color: cardColor,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: borderColor),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  _LegalDocRow(
+                    icon: Icons.description_outlined,
+                    title: isHi ? 'उपयोग की शर्तें' : 'Terms of Use',
+                    subtitle: isHi
+                        ? 'पात्रता, ऑर्डर नियम, 180s रद्दीकरण व 4-अंकीय पिन'
+                        : 'Eligibility, order rules, fees, 180s cancellation & conduct',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => const TermsOfUseScreen()),
+                    ),
+                  ),
+                  Divider(height: 1, indent: 52, color: borderColor),
+                  _LegalDocRow(
+                    icon: Icons.privacy_tip_outlined,
+                    title: isHi ? 'गोपनीयता नीति' : 'Privacy Policy',
+                    subtitle: isHi
+                        ? 'डेटा संग्रह, GPS उपयोग, UPI सुरक्षा व डेटा अधिकार'
+                        : 'Data collection, location handling, UPI security & rights',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => const PrivacyPolicyScreen()),
+                    ),
+                  ),
+                  Divider(height: 1, indent: 52, color: borderColor),
+                  _LegalDocRow(
+                    icon: Icons.policy_outlined,
+                    title: isHi
+                        ? 'लागू बाज़ार नीतियां'
+                        : 'Applicable Marketplace Policies',
+                    subtitle: isHi
+                        ? '8 किमी दायरा, दुकानदार नियम, रिफ़ंड व पार्टनर पेआउट'
+                        : '8.0 km serviceability, 0% vendor commission, refunds & payouts',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => const MarketplacePoliciesScreen()),
+                    ),
+                  ),
+                  Divider(height: 1, indent: 52, color: borderColor),
+                  _LegalDocRow(
+                    icon: Icons.code_outlined,
+                    title: isHi ? 'तृतीय-पक्ष लाइसेंस' : 'Third-Party Licenses',
+                    subtitle: isHi
+                        ? 'इस ऐप में उपयोग किए गए ओपन-सोर्स पैकेज लाइसेंस'
+                        : 'Open-source software licenses included in Apna GaonBazaar',
+                    onTap: () {
+                      showLicensePage(
+                        context: context,
+                        applicationName:
+                            isHi ? 'अपना गाँव बाज़ार' : 'Apna GaonBazaar',
+                        applicationVersion: '1.0.0+1',
+                        applicationLegalese: '© 2026 Apna GaonBazaar',
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 24),
           ],
-        ],
+        ),
       ),
+    );
+  }
+}
+
+class _LegalDocRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _LegalDocRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: GBColors.primary.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, color: GBColors.primary, size: 20),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: TextStyle(
+          fontSize: 12,
+          color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+        ),
+      ),
+      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+      onTap: onTap,
     );
   }
 }

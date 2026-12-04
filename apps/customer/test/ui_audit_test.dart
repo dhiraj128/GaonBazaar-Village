@@ -239,7 +239,7 @@ void main() {
       platformFee: 3.0,
       totalAmount: 354.0,
       paymentMethod: 'ONLINE',
-      paymentStatus: 'PENDING',
+      paymentStatus: 'PAID',
       deliveryOtp: '4829',
       runnerPayout: 12.0,
       placedAt: DateTime.now(),

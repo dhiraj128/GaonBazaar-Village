@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../state/vendor_state.dart';
 import 'vendor_auth_screen.dart';
 import 'vendor_pending_approval_screen.dart';
+import 'store_location_picker_screen.dart';
 
 class VendorOnboardingWizard extends StatefulWidget {
   const VendorOnboardingWizard({super.key});
@@ -44,6 +45,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
   // Raw coordinates display.
   // ---------------------------------------------------------------------------
   final _districtCtrl = TextEditingController();
+  final _blockCtrl = TextEditingController();
   final _villageCtrl = TextEditingController();
   final _landmarkCtrl = TextEditingController();
   double? _latitude;
@@ -92,6 +94,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     _shopNameCtrl.dispose();
     _ownerNameCtrl.dispose();
     _districtCtrl.dispose();
+    _blockCtrl.dispose();
     _villageCtrl.dispose();
     _landmarkCtrl.dispose();
     _accountHolderCtrl.dispose();
@@ -114,6 +117,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       _category = prefs.getString('gb_v_pdf_cat') ?? 'Kirana';
 
       _districtCtrl.text = prefs.getString('gb_v_pdf_district') ?? '';
+      _blockCtrl.text = prefs.getString('gb_v_pdf_block') ?? '';
       _villageCtrl.text = prefs.getString('gb_v_pdf_village') ?? '';
       _landmarkCtrl.text = prefs.getString('gb_v_pdf_landmark') ?? '';
 
@@ -159,6 +163,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     await prefs.setString('gb_v_pdf_owner', _ownerNameCtrl.text.trim());
     await prefs.setString('gb_v_pdf_cat', _category);
     await prefs.setString('gb_v_pdf_district', _districtCtrl.text.trim());
+    await prefs.setString('gb_v_pdf_block', _blockCtrl.text.trim());
     await prefs.setString('gb_v_pdf_village', _villageCtrl.text.trim());
     await prefs.setString('gb_v_pdf_landmark', _landmarkCtrl.text.trim());
     if (_latitude != null) await prefs.setDouble('gb_v_pdf_lat', _latitude!);
@@ -182,7 +187,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     final prefs = await SharedPreferences.getInstance();
     final keys = [
       'gb_v_pdf_page', 'gb_v_pdf_shop', 'gb_v_pdf_owner', 'gb_v_pdf_cat',
-      'gb_v_pdf_district', 'gb_v_pdf_village', 'gb_v_pdf_landmark', 'gb_v_pdf_lat', 'gb_v_pdf_lng',
+      'gb_v_pdf_district', 'gb_v_pdf_block', 'gb_v_pdf_village', 'gb_v_pdf_landmark', 'gb_v_pdf_lat', 'gb_v_pdf_lng',
       'gb_v_pdf_gps', 'gb_v_pdf_adh_front', 'gb_v_pdf_adh_back', 'gb_v_pdf_selfie',
       'gb_v_pdf_is_upi', 'gb_v_pdf_holder', 'gb_v_pdf_acct', 'gb_v_pdf_ifsc',
       'gb_v_pdf_upi', 'gb_v_pdf_fssai', 'gb_v_pdf_gst', 'gb_v_pdf_fssai_doc', 'gb_v_pdf_gst_doc'
@@ -312,6 +317,32 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
     }
   }
 
+  Future<void> _openMapLocationPicker() async {
+    final picked = await Navigator.of(context).push<VendorPickedStoreLocation>(
+      MaterialPageRoute(
+        builder: (_) => VendorStoreLocationPickerScreen(
+          initialLat: _latitude,
+          initialLng: _longitude,
+          initialVillage: _villageCtrl.text.trim(),
+          initialLandmark: _landmarkCtrl.text.trim(),
+          initialBlock: _blockCtrl.text.trim(),
+          initialDistrict: _districtCtrl.text.trim(),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _latitude = picked.latitude;
+      _longitude = picked.longitude;
+      _gpsDetected = true;
+      _villageCtrl.text = picked.village;
+      _landmarkCtrl.text = picked.landmark;
+      if (picked.block.isNotEmpty) _blockCtrl.text = picked.block;
+      if (picked.district.isNotEmpty) _districtCtrl.text = picked.district;
+    });
+    await _persistDraft();
+  }
+
   Future<void> _detectGPS() async {
     final state = VendorStateProvider.of(context);
     final isHi = state.isHindi;
@@ -351,6 +382,24 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
         _gpsDetected = true;
         _isGpsLoading = false;
       });
+      try {
+        final geo = await state.apiClient.reverseGeocodeCoordinates(position.latitude, position.longitude);
+        if (mounted && geo.isSuccess && geo.data != null) {
+          final data = geo.data!;
+          final blk = (data['block'] ?? '').toString().trim();
+          final vlg = (data['village'] ?? '').toString().trim();
+          final dst = (data['district'] ?? '').toString().trim();
+          final lmk = (data['landmark'] ?? '').toString().trim();
+          setState(() {
+            if (_blockCtrl.text.trim().isEmpty && blk.isNotEmpty) _blockCtrl.text = blk;
+            if (_districtCtrl.text.trim().isEmpty && dst.isNotEmpty) _districtCtrl.text = dst;
+            if (_villageCtrl.text.trim().isEmpty && vlg.isNotEmpty && vlg.toLowerCase() != blk.toLowerCase()) {
+              _villageCtrl.text = vlg;
+            }
+            if (_landmarkCtrl.text.trim().isEmpty && lmk.isNotEmpty) _landmarkCtrl.text = lmk;
+          });
+        }
+      } catch (_) {}
       _persistDraft();
 
       if (mounted) {
@@ -426,7 +475,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
       'district': _districtCtrl.text.trim(),
       'village': _villageCtrl.text.trim(),
       'landmark': _landmarkCtrl.text.trim(),
-      'block': 'Minapur',
+      'block': _blockCtrl.text.trim(),
       'upi_id': cleanUpi,
       'account_holder_name': !_isUpiMode ? _accountHolderCtrl.text.trim() : null,
       'account_number': !_isUpiMode ? _accountNumberCtrl.text.trim() : null,
@@ -679,6 +728,24 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
         ),
         const SizedBox(height: 20),
 
+        // Search Store Location & Pin Picker Button
+        ElevatedButton.icon(
+          key: const Key('btn_vendor_wizard_search_pin'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: GBColors.primary,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          icon: const Icon(Icons.travel_explore),
+          label: Text(
+            isHi ? 'स्थान खोजें और मानचित्र पर पिन चुनें *' : 'Search Store Location & Pick Pin *',
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+          onPressed: _openMapLocationPicker,
+        ),
+        const SizedBox(height: 10),
+
         // Detect GPS Button
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
@@ -719,6 +786,18 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
         const SizedBox(height: 16),
 
         TextField(
+          controller: _blockCtrl,
+          decoration: InputDecoration(
+            labelText: isHi ? 'प्रखंड / ब्लॉक' : 'Block / Taluka',
+            hintText: isHi ? 'उदा: मीनापुर, कांटी...' : 'e.g. Minapur, Kanti...',
+            prefixIcon: const Icon(Icons.account_balance_outlined),
+            border: const OutlineInputBorder(),
+          ),
+          onChanged: (_) => _persistDraft(),
+        ),
+        const SizedBox(height: 16),
+
+        TextField(
           controller: _villageCtrl,
           decoration: InputDecoration(
             labelText: isHi ? 'गाँव / पंचायत *' : 'Village / Panchayat *',
@@ -742,7 +821,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
           onChanged: (_) => _persistDraft(),
         ),
 
-        // Hidden raw coordinates confirmation per PDF
+        // Raw coordinates confirmation
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(10),
@@ -757,8 +836,10 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard> {
               Expanded(
                 child: Text(
                   _gpsDetected
-                      ? 'Raw Coordinates: ${_latitude?.toStringAsFixed(6)}, ${_longitude?.toStringAsFixed(6)} (Confirmed)'
-                      : (isHi ? 'जीपीएस निर्देशांक अभी तक प्राप्त नहीं हुए' : 'Raw Coordinates: Pending GPS acquisition'),
+                      ? (isHi
+                          ? 'सत्यापित निर्देशांक: ${_latitude?.toStringAsFixed(6)}, ${_longitude?.toStringAsFixed(6)}'
+                          : 'Confirmed Coordinates: ${_latitude?.toStringAsFixed(6)}, ${_longitude?.toStringAsFixed(6)}')
+                      : (isHi ? 'जीपीएस निर्देशांक अभी तक प्राप्त नहीं हुए' : 'Coordinates: Pending location pin or GPS'),
                   style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Colors.black87),
                 ),
               ),

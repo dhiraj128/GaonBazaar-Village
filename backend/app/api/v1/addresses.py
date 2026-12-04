@@ -12,6 +12,9 @@ from app.services.geo_service import (
     is_within_service_radius,
     search_places,
     reverse_geocode_location,
+    fetch_nearby_references,
+    lookup_indian_pincode,
+    get_geo_diagnostics,
 )
 from app.core.config import settings
 
@@ -66,8 +69,38 @@ async def reverse_geocode_coordinates(
     lat: float = Query(...),
     lng: float = Query(...),
 ):
-    """Reverse geocode map coordinates into village, tola, block, district, state, and PIN code."""
+    """Reverse geocode map coordinates into village, tola, block, district, state, nearby places, and verified PIN code."""
     return await reverse_geocode_location(lat, lng)
+
+
+@router.get("/nearby")
+async def get_nearby_landmarks_and_villages(
+    lat: float = Query(...),
+    lng: float = Query(...),
+    village: str = Query(""),
+    block: str = Query(""),
+    district: str = Query(""),
+):
+    """Returns genuinely nearby verified landmarks and up to 2 neighboring villages sorted by proximity."""
+    return await fetch_nearby_references(
+        lat,
+        lng,
+        current_village=village,
+        current_block=block,
+        current_district=district,
+    )
+
+
+@router.get("/postal-pincode/{pin_code}")
+async def get_postal_pincode_details(pin_code: str):
+    """Returns India Post offices, block, district, and state for a 6-digit Indian PIN code."""
+    return await lookup_indian_pincode(pin_code)
+
+
+@router.get("/geo-status")
+async def get_geo_provider_status():
+    """Returns sanitized, non-secret status for Places API (New) and Geocoding providers."""
+    return get_geo_diagnostics()
 
 
 @router.get("", response_model=List[AddressResponse])

@@ -81,6 +81,9 @@ class User(Base):
     aadhaar_data = Column(JSON, nullable=True)
     kyc_photo_url = Column(String(500), nullable=True)
     payout_account_verified = Column(Boolean, default=False)
+    consent_preferences = Column(Text, nullable=True)
+    deactivated_at = Column(UTCDateTime, nullable=True)
+    data_export_requested_at = Column(UTCDateTime, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
@@ -376,6 +379,24 @@ class TicketMessage(Base):
 
     ticket = relationship("SupportTicket", back_populates="messages")
     sender = relationship("User")
+
+
+class PrivacyGrievance(Base):
+    __tablename__ = "privacy_grievances"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    reference_number = Column(String(40), unique=True, index=True, nullable=False)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    category = Column(String(60), nullable=False, default="PRIVACY_CONCERN")
+    subject = Column(String(160), nullable=False)
+    description = Column(Text, nullable=False)
+    contact_email = Column(String(120), nullable=True)
+    status = Column(String(30), nullable=False, default="SUBMITTED")
+    resolution_notes = Column(Text, nullable=True)
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User")
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

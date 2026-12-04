@@ -454,11 +454,16 @@ class GBApiClient {
     required String paymentMethod,
     required List<Map<String, dynamic>> items,
     String? customerNotes,
+    String? idempotencyKey,
   }) async {
     try {
+      final headers = Map<String, String>.from(_headers());
+      if (idempotencyKey != null && idempotencyKey.trim().isNotEmpty) {
+        headers['X-Idempotency-Key'] = idempotencyKey.trim();
+      }
       final response = await http.post(
         Uri.parse('$baseUrl${Endpoints.createOrder}'),
-        headers: _headers(),
+        headers: headers,
         body: jsonEncode({
           'store_id': storeId,
           'delivery_address_id': deliveryAddressId,
@@ -654,6 +659,22 @@ class GBApiClient {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         return ApiResponse(isSuccess: true, data: data, statusCode: response.statusCode);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> lookupPostalPincode(String pinCode) async {
+    try {
+      final cleanPin = pinCode.replaceAll(RegExp(r'[^0-9]'), '');
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.postalPincode(cleanPin)}'), headers: _headers())
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
       }
       return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
     } catch (e) {
@@ -1223,6 +1244,50 @@ class GBApiClient {
           .get(Uri.parse('$baseUrl${Endpoints.upiStatus(orderId)}'), headers: _headers())
           .timeout(const Duration(seconds: 25));
 
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> markRazorpayFailed({
+    required String orderId,
+    String? reason,
+    bool pendingVerification = false,
+    bool abandon = false,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.razorpayMarkFailed}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'order_id': orderId,
+              if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+              'pending_verification': pendingVerification,
+              'abandon': abandon,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> getPendingVerifications() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.pendingVerifications}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
         return ApiResponse(isSuccess: true, data: data, statusCode: 200);
@@ -1910,29 +1975,15 @@ class GBApiClient {
     }
   }
 
-  Future<ApiResponse<Map<String, dynamic>>> getSavedCards() async {
+  Future<ApiResponse<Map<String, dynamic>>> validateCustomerUpiVpa(String vpa) async {
     try {
       final response = await http
-          .get(Uri.parse('$baseUrl${Endpoints.customerSavedCards}'), headers: _headers())
-          .timeout(const Duration(seconds: 20));
-      if (response.statusCode == 200) {
-        return ApiResponse(
-          isSuccess: true,
-          data: jsonDecode(response.body) as Map<String, dynamic>,
-          statusCode: 200,
-        );
-      }
-      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
-    } catch (e) {
-      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
-    }
-  }
-
-  Future<ApiResponse<Map<String, dynamic>>> deleteSavedCard(String tokenId) async {
-    try {
-      final response = await http
-          .delete(Uri.parse('$baseUrl${Endpoints.deleteSavedCard(tokenId)}'), headers: _headers())
-          .timeout(const Duration(seconds: 20));
+          .post(
+            Uri.parse('$baseUrl${Endpoints.customerUpiValidate}'),
+            headers: _headers(),
+            body: jsonEncode({'vpa': vpa.trim().toLowerCase()}),
+          )
+          .timeout(const Duration(seconds: 15));
       if (response.statusCode == 200) {
         return ApiResponse(
           isSuccess: true,
@@ -2015,6 +2066,251 @@ class GBApiClient {
       return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
     } catch (e) {
       return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> lookupIfscDetails(String ifscCode) async {
+    final clean = ifscCode.trim().toUpperCase();
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.lookupIfsc(clean)}'), headers: _headers())
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      if (response.statusCode == 404) {
+        // Fallback directly to Razorpay IFSC public directory if backend route is not yet deployed
+        try {
+          final rzpIfsc = await http
+              .get(Uri.parse('https://ifsc.razorpay.com/$clean'))
+              .timeout(const Duration(seconds: 8));
+          if (rzpIfsc.statusCode == 200) {
+            final meta = jsonDecode(rzpIfsc.body) as Map<String, dynamic>;
+            return ApiResponse(
+              isSuccess: true,
+              data: {
+                'valid': true,
+                'ifsc': clean,
+                'bank': meta['BANK'] ?? '',
+                'branch': meta['BRANCH'] ?? '',
+                'city': meta['CITY'] ?? '',
+                'state': meta['STATE'] ?? '',
+              },
+              statusCode: 200,
+            );
+          }
+          if (rzpIfsc.statusCode == 404) {
+            return ApiResponse(isSuccess: false, errorMessage: 'IFSC not found in bank directory.', statusCode: 404);
+          }
+        } catch (_) {}
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  // --- Privacy Center APIs ---
+  Future<ApiResponse<Map<String, dynamic>>> requestMyDataExport() async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.privacyDataExport}'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: response.statusCode,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> getPrivacyConsents() async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl${Endpoints.privacyConsents}'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> updatePrivacyConsents({
+    bool? promotionalUpdates,
+    bool? personalizedSuggestions,
+    bool? analyticsDiagnostics,
+  }) async {
+    try {
+      final body = <String, dynamic>{};
+      if (promotionalUpdates != null) body['promotional_updates'] = promotionalUpdates;
+      if (personalizedSuggestions != null) body['personalized_suggestions'] = personalizedSuggestions;
+      if (analyticsDiagnostics != null) body['analytics_diagnostics'] = analyticsDiagnostics;
+      final response = await http
+          .put(
+            Uri.parse('$baseUrl${Endpoints.privacyConsents}'),
+            headers: _headers(),
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> getPrivacyGrievances() async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl${Endpoints.privacyGrievances}'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> submitPrivacyGrievance({
+    required String category,
+    required String subject,
+    required String description,
+    String? contactEmail,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.privacyGrievances}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'category': category,
+              'subject': subject,
+              'description': description,
+              if (contactEmail != null && contactEmail.trim().isNotEmpty)
+                'contact_email': contactEmail.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: response.statusCode,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> deactivateAccount({String? reason}) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl${Endpoints.privacyDeactivate}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'reason': reason ?? 'Customer requested temporary deactivation',
+              'confirm': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
     }
   }
 }

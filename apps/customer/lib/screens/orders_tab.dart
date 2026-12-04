@@ -23,7 +23,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      AppStateProvider.of(context).fetchOrders();
+      final state = AppStateProvider.of(context);
+      state.fetchOrders();
+      state.fetchPendingPaymentVerifications();
     });
   }
 
@@ -37,13 +39,43 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     return status != 'DELIVERED' && status != 'CANCELLED';
   }
 
+  String _formatOrderDateTime(DateTime dt, bool isHi) {
+    final local = dt.toLocal();
+    const enMonths = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const hiMonths = ['', 'जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'];
+    final month = isHi ? hiMonths[local.month] : enMonths[local.month];
+    final hr = local.hour > 12 ? local.hour - 12 : (local.hour == 0 ? 12 : local.hour);
+    final ampm = local.hour >= 12 ? 'PM' : 'AM';
+    return '${local.day} $month ${local.year}, $hr:${local.minute.toString().padLeft(2, '0')} $ampm';
+  }
+
+  Future<void> _reconcilePendingOrder(BuildContext context, String orderId) async {
+    final state = AppStateProvider.of(context);
+    final isHi = GBLocalizations.of(context).isHindi;
+    final res = await state.apiClient.getUpiStatus(orderId);
+    await state.fetchPendingPaymentVerifications();
+    await state.fetchOrders();
+    if (!context.mounted) return;
+    final status = (res.data?['payment_status'] ?? 'PENDING').toString();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          status == 'PAID'
+              ? (isHi ? 'भुगतान पुष्ट हो गया! ऑर्डर सूची अपडेट हो गई।' : 'Payment confirmed! Your order is now in Current Orders.')
+              : (isHi ? 'भुगतान स्थिति: $status' : 'Current payment status: $status'),
+        ),
+        backgroundColor: status == 'PAID' ? GBColors.success : Colors.amber.shade800,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
     final loc = GBLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final allOrders = state.myOrders;
+    final allOrders = state.myOrders.where(state.isOrderConfirmedForDisplay).toList();
     final activeOrders = allOrders.where((o) => _isActiveOrder(o.status)).toList();
     final pastOrders = allOrders.where((o) => !_isActiveOrder(o.status)).toList();
 
@@ -105,7 +137,9 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     required bool isDark,
     required CustomerAppState state,
   }) {
-    if (orders.isEmpty) {
+    final pendingList = isActive ? state.pendingVerificationOrders : const <Map<String, dynamic>>[];
+
+    if (orders.isEmpty && pendingList.isEmpty) {
       return GBEmptyState(
         title: isActive
             ? (loc.isHindi ? 'कोई सक्रिय ऑर्डर नहीं है' : 'No Active Orders')
@@ -119,13 +153,60 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     }
 
     return RefreshIndicator(
-      onRefresh: state.fetchOrders,
+      onRefresh: () async {
+        await state.fetchOrders();
+        await state.fetchPendingPaymentVerifications();
+      },
       color: GBColors.primary,
       child: ListView.builder(
         padding: const EdgeInsets.all(16),
-        itemCount: orders.length,
+        itemCount: orders.length + pendingList.length,
         itemBuilder: (context, index) {
-          final order = orders[index];
+          if (index < pendingList.length) {
+            final pending = pendingList[index];
+            final oid = (pending['order_id'] ?? '').toString();
+            final shortPendingId = oid.length > 8 ? oid.substring(0, 8) : oid;
+            final amt = (pending['amount'] as num?)?.toDouble() ?? 0.0;
+            return Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.amber.shade400),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.hourglass_top_rounded, color: Colors.amber.shade900, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          loc.tr('payment_verification_pending'),
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Colors.amber.shade900),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    loc.isHindi
+                        ? 'प्रयास #$shortPendingId • ₹${amt.toStringAsFixed(0)} — बैंक/UPI पुष्टि की प्रतीक्षा है। पुष्टि होने तक ऑर्डर सक्रिय नहीं होगा।'
+                        : 'Attempt #$shortPendingId • ₹${amt.toStringAsFixed(0)} — awaiting bank/Razorpay confirmation. Order activates only after verified payment.',
+                    style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: oid.isEmpty ? null : () => _reconcilePendingOrder(context, oid),
+                    child: Text(loc.isHindi ? 'भुगतान स्थिति जांचें' : 'Check Payment Status'),
+                  ),
+                ],
+              ),
+            );
+          }
+          final order = orders[index - pendingList.length];
           final shortId = order.id.length > 8 ? order.id.substring(0, 8) : order.id;
 
           final itemsSummary = order.items.isNotEmpty
@@ -185,6 +266,15 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                         fontWeight: FontWeight.w800,
                         fontSize: 14,
                         color: GBColors.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _formatOrderDateTime(order.placedAt, loc.isHindi),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
                       ),
                     ),
                     if (itemsSummary.isNotEmpty) ...[

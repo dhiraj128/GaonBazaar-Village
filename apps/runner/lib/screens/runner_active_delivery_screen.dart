@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../state/runner_state.dart';
+import '../widgets/runner_route_map.dart';
 import 'order_chat_screen.dart';
 
 class RunnerActiveDeliveryScreen extends StatefulWidget {
@@ -28,30 +29,14 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
   }
 
   Future<void> _launchMaps(double? lat, double? lng, String fallbackQuery) async {
-    Uri uri;
-    if (lat != null && lng != null && (lat != 0 || lng != 0)) {
-      uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
-    } else {
-      uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(fallbackQuery)}');
-    }
-
-    try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not launch Google Maps')),
-          );
-        }
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open map URL')),
-        );
-      }
-    }
+    final state = RunnerStateProvider.of(context);
+    await launchExternalGoogleMapsNavigation(
+      context,
+      lat: lat,
+      lng: lng,
+      destinationLabel: fallbackQuery,
+      isHindi: state.isHindi,
+    );
   }
 
   Future<void> _makeCall(String? phone) async {
@@ -293,6 +278,16 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                   ),
                 ],
               ),
+            ),
+
+            const SizedBox(height: 16),
+
+            RunnerRouteOverviewMap(
+              order: order,
+              runnerLatitude: state.currentLatitude,
+              runnerLongitude: state.currentLongitude,
+              isHindi: isHi,
+              height: 220,
             ),
 
             const SizedBox(height: 16),

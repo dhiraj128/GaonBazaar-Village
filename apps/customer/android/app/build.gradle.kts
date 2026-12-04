@@ -13,12 +13,17 @@ if (localPropertiesFile.exists()) {
     localProperties.load(FileInputStream(localPropertiesFile))
 }
 
-val googleMapsApiKey: String = (
-    System.getenv("GOOGLE_MAPS_API_KEY")
-        ?: localProperties.getProperty("GOOGLE_MAPS_API_KEY")
-        ?: ""
-).trim().let { raw ->
-    if (raw == "AIzaSyGaonBazaarVillageMapsKeyMinapurMuzaffarpur" || raw == "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc") "" else raw
+val blockedMapsKeys = setOf(
+    "AIzaSyGaonBazaarVillageMapsKeyMinapurMuzaffarpur",
+    "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc"
+)
+val googleMapsApiKey: String = listOf(
+    System.getenv("GOOGLE_MAPS_ANDROID_API_KEY"),
+    System.getenv("GOOGLE_MAPS_API_KEY"),
+    localProperties.getProperty("GOOGLE_MAPS_ANDROID_API_KEY"),
+    localProperties.getProperty("GOOGLE_MAPS_API_KEY")
+).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty().let { raw ->
+    if (raw in blockedMapsKeys) "" else raw
 }
 
 plugins {

@@ -56,12 +56,12 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
     final isHi = loc.isHindi;
 
     final categories = [
-      {'id': 'DELAYED_DELIVERY', 'title': isHi ? 'डिलीवरी में देरी (Delayed Delivery)' : 'Delayed Delivery'},
-      {'id': 'MISSING_ITEM', 'title': isHi ? 'सामान कम मिला (Missing Item)' : 'Missing Item'},
-      {'id': 'DAMAGED_ITEM', 'title': isHi ? 'सामान खराब या टूटा (Damaged Item)' : 'Damaged Item'},
-      {'id': 'WRONG_ITEM', 'title': isHi ? 'गलत सामान मिला (Wrong Product)' : 'Wrong Product'},
-      {'id': 'REFUND_REQUEST', 'title': isHi ? 'रिफ़ंड पूछताछ (Refund Inquiry)' : 'Refund Inquiry'},
-      {'id': 'GENERAL_HELP', 'title': isHi ? 'अन्य सहायता (General Assistance)' : 'General Assistance'},
+      {'id': 'DELAYED_DELIVERY', 'title': isHi ? 'डिलीवरी में देरी' : 'Delayed Delivery'},
+      {'id': 'MISSING_ITEM', 'title': isHi ? 'सामान कम मिला' : 'Missing Item'},
+      {'id': 'DAMAGED_ITEM', 'title': isHi ? 'सामान खराब या टूटा' : 'Damaged Item'},
+      {'id': 'WRONG_ITEM', 'title': isHi ? 'गलत सामान मिला' : 'Wrong Product'},
+      {'id': 'REFUND_REQUEST', 'title': isHi ? 'रिफ़ंड पूछताछ' : 'Refund Inquiry'},
+      {'id': 'GENERAL_HELP', 'title': isHi ? 'अन्य सहायता' : 'General Assistance'},
     ];
 
     String selectedCategory = categories[0]['id']!;
@@ -370,6 +370,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
 
             // 2. Action Hub: Dedicated Full Support Chat Launcher
             InkWell(
+              key: const Key('tile_help_contact_support_chat'),
               borderRadius: BorderRadius.circular(14),
               onTap: () async {
                 final res = await Navigator.of(context).push<Map<String, dynamic>>(
@@ -405,7 +406,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            isHi ? 'सपोर्ट चैट (AI सहायता)' : 'Support Chat',
+                            isHi ? 'सपोर्ट चैट से संपर्क करें' : 'Contact Support Chat',
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                           ),
                           const SizedBox(height: 3),
@@ -593,10 +594,13 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  isHi ? 'रिफ़ंड एवं रिप्लेसमेंट स्थिति' : 'Refund & Replacement Records',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                Expanded(
+                  child: Text(
+                    isHi ? 'रिफ़ंड एवं रिप्लेसमेंट स्थिति' : 'Refund & Replacement Records',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  ),
                 ),
+                const SizedBox(width: 8),
                 TextButton(
                   onPressed: _loadRefunds,
                   child: Text(isHi ? 'रिफ्रेश' : 'Refresh', style: const TextStyle(fontSize: 12)),
@@ -680,9 +684,11 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                     children: [
                       const Icon(Icons.support_agent_outlined, color: GBColors.primary, size: 20),
                       const SizedBox(width: 8),
-                      Text(
-                        isHi ? 'अपना गाँव बाज़ार ग्राहक सहायता' : 'Apna GaonBazaar Customer Support',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      Expanded(
+                        child: Text(
+                          isHi ? 'अपना गाँव बाज़ार ग्राहक सहायता' : 'Apna GaonBazaar Customer Support',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
                       ),
                     ],
                   ),

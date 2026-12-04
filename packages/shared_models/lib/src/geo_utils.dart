@@ -1,0 +1,47 @@
+import 'dart:math' as math;
+
+bool hasValidCoordinates(double? lat, double? lng) {
+  if (lat == null || lng == null) return false;
+  if (lat.isNaN || lng.isNaN) return false;
+  if (lat == 0.0 && lng == 0.0) return false;
+  return lat.abs() <= 90.0 && lng.abs() <= 180.0;
+}
+
+double calculateHaversineKm(
+  double lat1,
+  double lng1,
+  double lat2,
+  double lng2,
+) {
+  if (!hasValidCoordinates(lat1, lng1) || !hasValidCoordinates(lat2, lng2)) {
+    return 0.0;
+  }
+  const earthRadiusKm = 6371.0;
+  final dLat = _toRadians(lat2 - lat1);
+  final dLng = _toRadians(lng2 - lng1);
+  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+      math.cos(_toRadians(lat1)) *
+          math.cos(_toRadians(lat2)) *
+          math.sin(dLng / 2) *
+          math.sin(dLng / 2);
+  final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  return earthRadiusKm * c;
+}
+
+double _toRadians(double deg) => deg * math.pi / 180.0;
+
+String formatDistanceKmLabel(double distanceKm, {bool isHindi = false}) {
+  final safe = distanceKm < 0 ? 0.0 : distanceKm;
+  final unit = isHindi ? 'किमी' : 'km';
+  return '${safe.toStringAsFixed(1)} $unit';
+}
+
+Uri buildGoogleMapsDirectionsUri(double lat, double lng) {
+  return Uri.parse(
+    'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=driving',
+  );
+}
+
+Uri buildGoogleNavigationUri(double lat, double lng) {
+  return Uri.parse('google.navigation:q=$lat,$lng&mode=d');
+}

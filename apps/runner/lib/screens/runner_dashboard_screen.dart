@@ -6,6 +6,7 @@ import 'package:shared_models/shared_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../state/runner_state.dart';
+import '../widgets/runner_route_map.dart';
 import 'runner_auth_screen.dart';
 import 'runner_account_subpages.dart';
 
@@ -46,30 +47,36 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
     super.dispose();
   }
 
-  void _setupGpsTracking(RunnerAppState state) {
-    _gpsTimer?.cancel();
-    // PDF Page 3: Duty ON triggers background GPS tracking every 10s
-    _gpsTimer = Timer.periodic(const Duration(seconds: 10), (timer) async {
-      if (state.isOnline) {
-        try {
-          final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-          if (serviceEnabled) {
-            final permission = await Geolocator.checkPermission();
-            if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
-              final pos = await Geolocator.getCurrentPosition(
-                locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 5)),
-              );
-              state.sendLocationUpdate(pos.latitude, pos.longitude);
-              return;
-            }
-          }
-        } catch (_) {}
-        final profLat = (state.runnerProfile?['latitude'] as num?)?.toDouble();
-        final profLng = (state.runnerProfile?['longitude'] as num?)?.toDouble();
-        if (profLat != null && profLng != null && profLat != 0.0 && profLng != 0.0) {
-          state.sendLocationUpdate(profLat, profLng);
+  Future<void> _syncRunnerGpsOnce(RunnerAppState state) async {
+    if (!state.isOnline && state.activeMission == null) return;
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (serviceEnabled) {
+        final permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
+          final pos = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              timeLimit: Duration(seconds: 5),
+            ),
+          );
+          await state.sendLocationUpdate(pos.latitude, pos.longitude);
+          return;
         }
       }
+    } catch (_) {}
+    final profLat = state.currentLatitude;
+    final profLng = state.currentLongitude;
+    if (profLat != null && profLng != null) {
+      await state.sendLocationUpdate(profLat, profLng);
+    }
+  }
+
+  void _setupGpsTracking(RunnerAppState state) {
+    _gpsTimer?.cancel();
+    _syncRunnerGpsOnce(state);
+    _gpsTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      _syncRunnerGpsOnce(state);
     });
   }
 
@@ -869,8 +876,29 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
         : double.parse((order.deliveryFee * 0.80).toStringAsFixed(0));
     final storeName = order.storeName.isNotEmpty ? order.storeName : (isHi ? 'गाँव बाज़ार स्टोर' : 'GaonBazaar Store');
     final customerAddress = order.deliveryAddress.isNotEmpty ? order.deliveryAddress : (isHi ? 'ग्राम पंचायत क्षेत्र' : 'Gram Panchayat Area');
-    final pickupDistance = '0.6 km';
-    final dropDistance = '${(order.distanceKm != null && order.distanceKm! > 0) ? order.distanceKm! : 1.2} km';
+    final runnerLat = state.currentLatitude;
+    final runnerLng = state.currentLongitude;
+    final pickupKm = (hasValidCoordinates(runnerLat, runnerLng) &&
+            hasValidCoordinates(order.storeLatitude, order.storeLongitude))
+        ? calculateHaversineKm(runnerLat!, runnerLng!, order.storeLatitude!, order.storeLongitude!)
+        : null;
+    final pickupDistance = pickupKm != null
+        ? formatDistanceKmLabel(pickupKm, isHindi: isHi)
+        : (isHi ? 'GPS प्रतीक्षारत' : 'GPS pending');
+
+    final double? computedDropKm = order.distanceKm ??
+        ((hasValidCoordinates(order.storeLatitude, order.storeLongitude) &&
+                hasValidCoordinates(order.deliveryLatitude, order.deliveryLongitude))
+            ? calculateHaversineKm(
+                order.storeLatitude!,
+                order.storeLongitude!,
+                order.deliveryLatitude!,
+                order.deliveryLongitude!,
+              )
+            : null);
+    final dropDistance = computedDropKm != null
+        ? formatDistanceKmLabel(computedDropKm, isHindi: isHi)
+        : (isHi ? 'उपलब्ध नहीं' : 'N/A');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -1061,7 +1089,17 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+
+        RunnerRouteOverviewMap(
+          order: order,
+          runnerLatitude: state.currentLatitude,
+          runnerLongitude: state.currentLongitude,
+          isHindi: isHi,
+          height: 205,
+        ),
+
+        const SizedBox(height: 14),
 
         // PICKUP PHASE DETAILS (PDF Page 4)
         if (isPickupPhase) ...[
@@ -1107,13 +1145,16 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                       Expanded(
                         child: OutlinedButton.icon(
                           icon: const Icon(Icons.navigation),
-                          label: Text(isHi ? 'नेविगेट करें' : 'Navigate'),
-                          onPressed: () async {
-                            final url = (order.storeLatitude != null && order.storeLongitude != null)
-                                ? Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${order.storeLatitude},${order.storeLongitude}')
-                                : Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(order.storeAddress ?? order.storeName)}');
-                            if (await canLaunchUrl(url)) await launchUrl(url);
-                          },
+                          label: Text(isHi ? 'दुकान पर नेविगेट करें' : 'Navigate to Store'),
+                          onPressed: () => launchExternalGoogleMapsNavigation(
+                            context,
+                            lat: order.storeLatitude,
+                            lng: order.storeLongitude,
+                            destinationLabel: order.storeName.isNotEmpty
+                                ? order.storeName
+                                : (isHi ? 'दुकान' : 'Store'),
+                            isHindi: isHi,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -1155,12 +1196,15 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.navigation, color: GBColors.primary),
                       label: Text(isHi ? 'ग्राहक पते पर नेविगेट करें' : 'Navigate to Customer Coordinates'),
-                      onPressed: () async {
-                        final url = (order.deliveryLatitude != null && order.deliveryLongitude != null)
-                            ? Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${order.deliveryLatitude},${order.deliveryLongitude}')
-                            : Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(order.deliveryAddress)}');
-                        if (await canLaunchUrl(url)) await launchUrl(url);
-                      },
+                      onPressed: () => launchExternalGoogleMapsNavigation(
+                        context,
+                        lat: order.deliveryLatitude,
+                        lng: order.deliveryLongitude,
+                        destinationLabel: order.customerName?.isNotEmpty == true
+                            ? order.customerName!
+                            : (isHi ? 'ग्राहक स्थान' : 'Customer'),
+                        isHindi: isHi,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),

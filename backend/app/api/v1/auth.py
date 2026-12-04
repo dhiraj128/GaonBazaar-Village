@@ -18,6 +18,7 @@ from app.core.security import (
     create_access_token,
     decode_access_token,
     get_current_user_payload,
+    reinstate_user_sessions,
     revoke_token,
     revoke_user_sessions,
     security_bearer,
@@ -439,12 +440,23 @@ async def verify_otp(
                 vehicle_type="Motorcycle",
                 is_approved=is_approved,
                 is_online=is_approved,
-                current_latitude=26.2230,
-                current_longitude=85.3520,
+                current_latitude=26.2230 if is_approved else None,
+                current_longitude=85.3520 if is_approved else None,
             )
             db.add(runner)
             await db.commit()
     else:
+        if (
+            not user.is_active
+            and getattr(user, "deactivated_at", None) is not None
+            and not str(user.phone or "").startswith("del_")
+        ):
+            # Restore self-deactivated account cleanly upon verified SMS OTP sign-in
+            user.is_active = True
+            user.deactivated_at = None
+            reinstate_user_sessions(user.id)
+            await db.commit()
+            await db.refresh(user)
         if is_non_prod and clean_phone in PRE_APPROVED_PERSONAS:
             if matched_role == "vendor":
                 store_q = await db.execute(select(Store).where(Store.owner_id == user.id))
@@ -492,8 +504,7 @@ _ALLOWED_PREF_METHODS = {
     "UPI_PHONEPE",
     "UPI_PAYTM",
     "UPI_OTHER",
-    "CARD",
-    "NETBANKING",
+    "UPI_STANDARD",
     "COD",
 }
 
@@ -533,7 +544,7 @@ def parse_saved_upi_ids(user: User) -> list[dict]:
                             "id": str(item.get("id") or f"upi_{idx + 1}"),
                             "masked_vpa": mvpa,
                             "label": (str(item.get("label")).strip()[:40] if item.get("label") else None),
-                            "verified": False,  # Never report user-added VPA as verified unless server-verified
+                            "verified": bool(item.get("verified", False)),
                             "is_default": bool(item.get("is_default", False)),
                         }
                     )
@@ -577,8 +588,11 @@ def normalize_saved_upi_entries(raw_entries: list[dict], existing_entries: list[
             if not _UPI_VPA_RE.fullmatch(raw_vpa):
                 raise HTTPException(status_code=400, detail="Invalid UPI ID (VPA) format. Example: name@okaxis")
             masked_vpa = mask_upi_vpa(raw_vpa)
+            # Only preserve server-verified flag when existing entry matches unmodified VPA server-side
+            vpa_verified = bool(item.get("_server_verified", False))
         elif existing:
             masked_vpa = existing["masked_vpa"]
+            vpa_verified = bool(existing.get("verified", False))
         else:
             candidate_masked = str(item.get("masked_vpa") or "").strip().lower()
             if not candidate_masked or "@" not in candidate_masked:
@@ -587,6 +601,7 @@ def normalize_saved_upi_entries(raw_entries: list[dict], existing_entries: list[
                 if not _UPI_VPA_RE.fullmatch(candidate_masked):
                     raise HTTPException(status_code=400, detail="Invalid UPI ID (VPA) format. Example: name@okaxis")
                 masked_vpa = mask_upi_vpa(candidate_masked)
+                vpa_verified = False
             else:
                 raise HTTPException(status_code=400, detail="Please enter the full UPI ID when adding a new entry.")
 
@@ -596,7 +611,7 @@ def normalize_saved_upi_entries(raw_entries: list[dict], existing_entries: list[
                 "id": eid,
                 "masked_vpa": masked_vpa,
                 "label": label_raw[:40] if label_raw else None,
-                "verified": False,
+                "verified": vpa_verified,
                 "is_default": bool(item.get("is_default", False)),
             }
         )
@@ -899,6 +914,9 @@ async def delete_user_account(
     user.preferred_payment_method = None
     user.saved_upi_id = None
     user.saved_upi_ids = None
+    user.saved_bank_accounts = None
+    user.consent_preferences = None
+    user.deactivated_at = None
     user.razorpay_customer_id = None
     user.is_active = False
 

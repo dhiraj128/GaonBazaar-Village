@@ -52,8 +52,16 @@ class CustomerAppState extends ChangeNotifier {
 
   // Orders
   List<GBOrder> myOrders = [];
+  List<Map<String, dynamic>> pendingVerificationOrders = [];
   bool isLoadingOrders = false;
   List<GBOrder> get orders => myOrders;
+
+  bool isOrderConfirmedForDisplay(GBOrder order) {
+    final pm = order.paymentMethod.trim().toUpperCase();
+    if (pm == 'COD') return true;
+    final ps = order.paymentStatus.trim().toUpperCase();
+    return ps == 'PAID' || ps == 'REFUNDED' || ps == 'PARTIALLY_REFUNDED';
+  }
 
   // Notifications (Part 1 & Part 2.2)
   List<GBNotification> notifications = [];
@@ -148,9 +156,13 @@ class CustomerAppState extends ChangeNotifier {
         authToken = token;
         apiClient.setAuthToken(token);
         currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
-        _preferredPaymentMethod = currentUser?.preferredPaymentMethod ?? prefs.getString('gb_pref_pay_${currentUser!.id}');
         _savedUpiId = currentUser?.savedUpiId ?? prefs.getString('gb_saved_upi_${currentUser!.id}');
         _savedUpiIds = List<SavedUpiEntry>.from(currentUser?.savedUpiIds ?? const []);
+        _preferredPaymentMethod = _sanitizePreferredMethod(
+          currentUser?.preferredPaymentMethod ?? prefs.getString('gb_pref_pay_${currentUser!.id}'),
+          upiId: _savedUpiId,
+          upiList: _savedUpiIds,
+        );
       }
 
       // 4. Load Selected Address & Saved Cart immediately
@@ -208,12 +220,31 @@ class CustomerAppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  String? _sanitizePreferredMethod(
+    String? raw, {
+    String? upiId,
+    List<SavedUpiEntry>? upiList,
+  }) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final norm = raw.trim().toUpperCase();
+    if (norm == 'CARD' || norm == 'NETBANKING') {
+      final hasUpi = (upiList != null && upiList.isNotEmpty) ||
+          (upiId != null && upiId.trim().isNotEmpty);
+      return hasUpi ? 'UPI_STANDARD' : null;
+    }
+    return norm;
+  }
+
   void setAuth(GBUser user, String token) async {
     currentUser = user;
     authToken = token;
-    _preferredPaymentMethod = user.preferredPaymentMethod;
     _savedUpiId = user.savedUpiId;
     _savedUpiIds = List<SavedUpiEntry>.from(user.savedUpiIds);
+    _preferredPaymentMethod = _sanitizePreferredMethod(
+      user.preferredPaymentMethod,
+      upiId: _savedUpiId,
+      upiList: _savedUpiIds,
+    );
     selectedAddress = _emptyAddress();
     savedAddresses.clear();
     apiClient.setAuthToken(token);
@@ -224,8 +255,12 @@ class CustomerAppState extends ChangeNotifier {
       await prefs.setString('gb_auth_token', token);
       await prefs.setString('gb_user_data', jsonEncode(user.toJson()));
       await prefs.remove('gb_selected_address');
-      _preferredPaymentMethod ??= prefs.getString('gb_pref_pay_${user.id}');
       _savedUpiId ??= prefs.getString('gb_saved_upi_${user.id}');
+      _preferredPaymentMethod ??= _sanitizePreferredMethod(
+        prefs.getString('gb_pref_pay_${user.id}'),
+        upiId: _savedUpiId,
+        upiList: _savedUpiIds,
+      );
     } catch (_) {}
 
     fetchProfile();
@@ -246,6 +281,7 @@ class CustomerAppState extends ChangeNotifier {
     currentCartStoreId = null;
     currentCartStoreName = null;
     myOrders.clear();
+    pendingVerificationOrders.clear();
     savedAddresses.clear();
     notifyListeners();
 
@@ -257,6 +293,29 @@ class CustomerAppState extends ChangeNotifier {
       await prefs.remove('gb_saved_addresses');
       await prefs.remove('gb_cart_v1');
     } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> deactivateAccount({String? reason}) async {
+    if (authToken == null) {
+      logout();
+      return {'success': true};
+    }
+    final res = await apiClient.deactivateAccount(reason: reason);
+    if (res.isSuccess) {
+      final data = res.data ?? <String, dynamic>{};
+      logout();
+      return {
+        'success': true,
+        'message': data['message']?.toString(),
+        'deactivated_at': data['deactivated_at']?.toString(),
+      };
+    } else {
+      return {
+        'success': false,
+        'message': res.errorMessage ??
+            (isHindi ? 'खाता अस्थायी रूप से बंद करने में त्रुटि हुई' : 'Failed to deactivate account'),
+      };
+    }
   }
 
   Future<Map<String, dynamic>> deleteAccount() async {
@@ -277,7 +336,8 @@ class CustomerAppState extends ChangeNotifier {
     } else {
       return {
         'success': false,
-        'message': res.errorMessage ?? 'खाता हटाने में त्रुटि हुई (Failed to delete account)',
+        'message': res.errorMessage ??
+            (isHindi ? 'खाता हटाने में त्रुटि हुई' : 'Failed to delete account'),
       };
     }
   }
@@ -347,9 +407,26 @@ class CustomerAppState extends ChangeNotifier {
     final res = await apiClient.getCustomerOrders();
     isLoadingOrders = false;
     if (res.isSuccess && res.data != null) {
-      myOrders = res.data!;
+      myOrders = res.data!.where(isOrderConfirmedForDisplay).toList();
     }
     notifyListeners();
+  }
+
+  Future<void> fetchPendingPaymentVerifications() async {
+    if (authToken == null) return;
+    final res = await apiClient.getPendingVerifications();
+    if (res.isSuccess && res.data != null) {
+      final rawPending = res.data!['pending_orders'];
+      pendingVerificationOrders = rawPending is List
+          ? rawPending.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          : [];
+      final reconciledIds = res.data!['reconciled_paid_order_ids'];
+      if (reconciledIds is List && reconciledIds.isNotEmpty) {
+        await fetchOrders();
+      } else {
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> fetchAddresses() async {
@@ -374,7 +451,6 @@ class CustomerAppState extends ChangeNotifier {
     if (authToken == null) return null;
     final res = await apiClient.getCustomerPaymentPreferences();
     if (res.isSuccess && res.data != null) {
-      _preferredPaymentMethod = res.data!['preferred_payment_method'] as String?;
       _savedUpiId = res.data!['saved_upi_id'] as String?;
       final rawUpis = res.data!['saved_upi_ids'];
       if (rawUpis is List) {
@@ -383,6 +459,11 @@ class CustomerAppState extends ChangeNotifier {
             .map((e) => SavedUpiEntry.fromJson(Map<String, dynamic>.from(e)))
             .toList();
       }
+      _preferredPaymentMethod = _sanitizePreferredMethod(
+        res.data!['preferred_payment_method'] as String?,
+        upiId: _savedUpiId,
+        upiList: _savedUpiIds,
+      );
       if (currentUser != null) {
         currentUser = currentUser!.copyWith(
           preferredPaymentMethod: _preferredPaymentMethod,
@@ -393,6 +474,8 @@ class CustomerAppState extends ChangeNotifier {
           final prefs = await SharedPreferences.getInstance();
           if (_preferredPaymentMethod != null) {
             await prefs.setString('gb_pref_pay_${currentUser!.id}', _preferredPaymentMethod!);
+          } else {
+            await prefs.remove('gb_pref_pay_${currentUser!.id}');
           }
           if (_savedUpiId != null) {
             await prefs.setString('gb_saved_upi_${currentUser!.id}', _savedUpiId!);
@@ -757,6 +840,11 @@ class CustomerAppState extends ChangeNotifier {
   }
 
   void upsertOrder(GBOrder order) {
+    if (!isOrderConfirmedForDisplay(order)) {
+      myOrders.removeWhere((o) => o.id == order.id);
+      notifyListeners();
+      return;
+    }
     final idx = myOrders.indexWhere((o) => o.id == order.id);
     if (idx >= 0) {
       myOrders[idx] = order;

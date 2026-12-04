@@ -258,17 +258,11 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const MapPickerScreen()));
       await tester.pumpAndSettle();
 
-      expect(find.text('Add New Address'), findsOneWidget);
+      expect(find.text('Choose Delivery Location'), findsOneWidget);
       final chooseBtn = find.byKey(const Key('btn_choose_another_location'));
       final currentBtn = find.byKey(const Key('btn_use_current_location'));
-      final editManualBtn = find.byKey(const Key('btn_edit_address_manually'));
-      final confirmBtn = find.byKey(const Key('btn_confirm_save_address'));
-
       expect(chooseBtn, findsOneWidget);
       expect(currentBtn, findsOneWidget);
-      expect(editManualBtn, findsOneWidget);
-      expect(confirmBtn, findsOneWidget);
-      expect(find.text('Selected Delivery Location'), findsOneWidget);
 
       // Strictly vertical stacking: "Use My Current Location" below "Choose Another Location", never beside
       final chooseRect = tester.getRect(chooseBtn);
@@ -277,7 +271,17 @@ void main() {
       expect((chooseRect.left - currentRect.left).abs(), lessThan(4.0));
       expect((chooseRect.width - currentRect.width).abs(), lessThan(4.0));
 
-      // Open Edit Address Manually and confirm Road / Street field exists alongside Hindi switch state preservation
+      // Step 1 -> Step 2 (Native Map + Selected Delivery Location compact panel)
+      await tester.tap(chooseBtn);
+      await tester.pumpAndSettle();
+
+      final editManualBtn = find.byKey(const Key('btn_edit_address_manually'));
+      final confirmBtn = find.byKey(const Key('btn_confirm_save_address'));
+      expect(editManualBtn, findsOneWidget);
+      expect(confirmBtn, findsOneWidget);
+      expect(find.text('Selected Delivery Location'), findsOneWidget);
+
+      // Open Edit Address and confirm Road / Street field exists alongside Hindi switch state preservation
       await tester.tap(editManualBtn);
       await tester.pumpAndSettle();
 
@@ -287,7 +291,7 @@ void main() {
   });
 
   testWidgets(
-      'Part 2.1: Saved Payment Methods shows only Bank Accounts, Cards, and UPI IDs with no promo cards',
+      'Part 2.1: Saved Payment Methods shows only Bank Accounts and UPI IDs with no Cards or promo cards',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -339,21 +343,6 @@ void main() {
           'supported_purpose': 'refunds_only',
         });
       }
-      if (uri.path.endsWith('/saved-cards')) {
-        return const _MockApiResponse(200, {
-          'cards': [
-            {
-              'token_id': 'tok_card_1',
-              'network': 'Visa',
-              'last4': '4242',
-              'expiry_month': 12,
-              'expiry_year': 2029,
-              'issuer': 'SBI',
-            }
-          ],
-          'tokenized_cards_supported': true,
-        });
-      }
       return const _MockApiResponse(200, <String, dynamic>{});
     }
 
@@ -361,15 +350,23 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const PaymentSettingsScreen()));
       await tester.pumpAndSettle();
 
-      // Strictly 3 vertical headings
-      expect(find.text('1. Bank Accounts'), findsOneWidget);
-      expect(find.text('2. Debit & Credit Cards'), findsOneWidget);
-      expect(find.text('3. UPI IDs'), findsOneWidget);
+      // Strictly 2 vertical headings: Bank Accounts & UPI IDs (no Debit/Credit Cards)
+      expect(find.text('Bank Accounts'), findsOneWidget);
+      expect(find.text('UPI IDs'), findsOneWidget);
+      expect(find.textContaining('Debit & Credit Cards'), findsNothing);
+      expect(find.textContaining('Add New Card'), findsNothing);
 
-      // Masked records rendered cleanly
+      await tester.tap(find.byKey(const Key('section_banks_header')));
+      await tester.tap(find.byKey(const Key('section_upi_header')));
+      await tester.pumpAndSettle();
+
+      // Masked records & refund-only notice rendered cleanly inside inline expanded sections
       expect(find.text('State Bank of India ••••1234'), findsOneWidget);
-      expect(find.textContaining('Visa •••• 4242'), findsOneWidget);
+      expect(find.textContaining('eligible refund credits'), findsOneWidget);
       expect(find.text('ra***r@okaxis'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_add_saved_upi')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('btn_verify_upi_vpa')), findsOneWidget);
 
       // No Preferred Payment Method promo cards for Google Pay / PhonePe / Paytm
       expect(find.text('Preferred Payment Method'), findsNothing);
@@ -470,28 +467,19 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const CheckoutScreen()));
       await tester.pumpAndSettle();
 
+      // Strictly 2 sections: 1. UPI and 2. Cash on Delivery (COD)
       // Default UPI accordion expanded -> Pay ₹228, no ₹10 COD handling fee in bill summary
       expect(find.byKey(const Key('btn_checkout_upi_pay')), findsOneWidget);
       expect(find.text('Pay ₹228'), findsOneWidget);
       expect(find.byKey(const Key('btn_checkout_cod_confirm')), findsNothing);
-      expect(find.byKey(const Key('btn_checkout_card_pay')), findsNothing);
+      expect(find.text('2. Debit / Credit Card'), findsNothing);
       expect(find.text('NetBanking'), findsNothing);
+      expect(find.text('Select Saved Card'), findsNothing);
+      expect(find.text('Add New Card'), findsNothing);
 
-      // Expand Card accordion -> UPI collapses, saved card + Add New Card visible, still ₹228
-      await tester.ensureVisible(find.text('2. Debit / Credit Card'));
-      await tester.tap(find.text('2. Debit / Credit Card'));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('btn_checkout_card_pay')), findsOneWidget);
-      expect(find.byKey(const Key('btn_checkout_upi_pay')), findsNothing);
-      expect(find.text('Select Saved Card'), findsOneWidget);
-      expect(find.textContaining('Mastercard •••• 8899'), findsOneWidget);
-      expect(find.text('Add New Card'), findsOneWidget);
-      expect(find.text('Pay ₹228'), findsOneWidget);
-
-      // Expand COD accordion -> Card collapses, ₹10 handling fee shown & Total becomes ₹238
-      await tester.ensureVisible(find.text('3. Cash on Delivery (COD)'));
-      await tester.tap(find.text('3. Cash on Delivery (COD)'));
+      // Expand 2. COD accordion -> UPI collapses, ₹10 handling fee shown & Total becomes ₹238
+      await tester.ensureVisible(find.text('2. Cash on Delivery (COD)'));
+      await tester.tap(find.text('2. Cash on Delivery (COD)'));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('btn_checkout_cod_confirm')), findsOneWidget);

@@ -42,6 +42,7 @@ class Endpoints {
   static const String pilotLocalities = '/addresses/pilot-localities';
   static const String searchPlaces = '/addresses/search';
   static const String reverseGeocode = '/addresses/reverse-geocode';
+  static String postalPincode(String pin) => '/addresses/postal-pincode/$pin';
 
   // Cart & Orders
   static const String syncCart = '/cart/sync';
@@ -83,12 +84,14 @@ class Endpoints {
   static const String paymentStatus = '/payments/status';
   static const String merchantConfig = '/payments/merchant-config';
   static const String customerPaymentPreferences = '/payments/customer-preferences';
-  static const String customerSavedCards = '/payments/saved-cards';
-  static String deleteSavedCard(String tokenId) => '/payments/saved-cards/$tokenId';
+  static const String customerUpiValidate = '/payments/customer-upi/validate';
   static const String customerSavedBanks = '/payments/saved-banks';
   static String deleteSavedBank(String bankId) => '/payments/saved-banks/$bankId';
+  static String lookupIfsc(String ifscCode) => '/payments/ifsc/$ifscCode';
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
+  static const String razorpayMarkFailed = '/payments/razorpay/mark-failed';
+  static const String pendingVerifications = '/payments/pending-verifications';
   static const String verifyUpi = '/payments/verify-upi';
   static String upiStatus(String id) => '/payments/upi-status/$id';
   static String switchToCod(String id) => '/orders/$id/switch-to-cod';
@@ -99,4 +102,10 @@ class Endpoints {
   // Notifications
   static const String notifications = '/notifications';
   static const String notificationsMarkAllRead = '/notifications/mark-all-read';
+
+  // Privacy Center (DPDP Act & Consumer Grievance Redressal)
+  static const String privacyDataExport = '/privacy/data-export';
+  static const String privacyConsents = '/privacy/consents';
+  static const String privacyGrievances = '/privacy/grievances';
+  static const String privacyDeactivate = '/privacy/deactivate';
 }
