@@ -20,10 +20,20 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
   bool _isLoadingRefunds = false;
   String _selectedSection = 'WHERE_IS_ORDER'; // WHERE_IS_ORDER, REPORT_ISSUE, MY_TICKETS, REFUNDS, CONTACT
 
+  String _shortRef(dynamic raw) {
+    final s = (raw ?? '').toString().trim();
+    return s.length > 8 ? s.substring(0, 8) : s;
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = AppStateProvider.of(context);
+      if (state.authToken != null) {
+        state.fetchOrders();
+      }
       _loadTickets();
       _loadRefunds();
     });
@@ -168,7 +178,17 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                       ? null
                       : () async {
                           final msg = messageCtrl.text.trim();
-                          if (msg.isEmpty) return;
+                          if (msg.isEmpty) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isHi ? 'कृपया अपनी समस्या का विवरण लिखें।' : 'Please enter details of your issue.',
+                                ),
+                                backgroundColor: GBColors.warning,
+                              ),
+                            );
+                            return;
+                          }
 
                           setDialogState(() => isSubmitting = true);
                           final res = await state.apiClient.createSupportTicket(
@@ -181,12 +201,13 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
 
                           if (res.isSuccess && mounted) {
                             Navigator.of(ctx).pop();
+                            final shortTicketId = _shortRef(res.data?['id']);
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
                                   isHi
-                                      ? 'सहायता टिकट #${res.data!['id']?.toString().substring(0, 8)} सफलतापूर्वक दर्ज हुआ।'
-                                      : 'Support ticket #${res.data!['id']?.toString().substring(0, 8)} created successfully.',
+                                      ? 'सहायता टिकट #$shortTicketId सफलतापूर्वक दर्ज हुआ।'
+                                      : 'Support ticket #$shortTicketId created successfully.',
                                 ),
                                 backgroundColor: GBColors.success,
                               ),
@@ -641,7 +662,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Order #${r['order_id']?.toString().substring(0, 8)}',
+                              'Order #${_shortRef(r['order_id'])}',
                               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                             ),
                             Text(

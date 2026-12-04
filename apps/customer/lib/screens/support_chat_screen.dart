@@ -131,6 +131,10 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   void _handleSuggestedAction(String action) {
     final lower = action.toLowerCase();
     final state = AppStateProvider.of(context);
+    if (lower.contains('my support tickets') || lower.contains('मेरे टिकट देखें') || lower.contains('view tickets')) {
+      Navigator.of(context).pop({'open_my_tickets': true});
+      return;
+    }
     if (lower.contains('ticket') || lower.contains('टिकट') || lower.contains('समस्या') || lower.contains('report')) {
       Navigator.of(context).pop({'open_create_ticket': true});
       return;

@@ -235,7 +235,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return true;
     }
     if (choice == 'USE_COD') {
-      setState(() => _selectedPaymentOption = 'COD');
+      setState(() {
+        _expandedSection = 'COD';
+        _selectedPaymentOption = 'COD';
+      });
       if (_pendingOnlineOrder != null) {
         await _switchPendingOrderToCod();
       }
@@ -546,7 +549,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       });
       _showOrderSuccessSheet(paidOrder);
     } else {
-      _pendingOnlineOrder = pending.copyWith(paymentStatus: status);
+      setState(() {
+        _pendingOnlineOrder = pending.copyWith(paymentStatus: status);
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -640,12 +645,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 6),
-            Text(
-              isHi
-                  ? 'आपका ऑर्डर दर्ज कर लिया गया है (30-60 मिनट में डिलीवरी)'
-                  : 'Your order has been placed (30-60 min delivery target)',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            Builder(
+              builder: (_) {
+                final etaMins = estimateDeliveryMinutes(order.distanceKm, includePrepBuffer: true);
+                final msg = etaMins != null
+                    ? (isHi
+                        ? 'आपका ऑर्डर दर्ज कर लिया गया है (अनुमानित डिलीवरी: ~$etaMins मिनट)'
+                        : 'Your order has been placed (Estimated delivery: ~$etaMins mins)')
+                    : (isHi
+                        ? 'आपका ऑर्डर सफलतापूर्वक दर्ज कर लिया गया है।'
+                        : 'Your order has been placed and sent to the store.');
+                return Text(
+                  msg,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13, color: Colors.grey),
+                );
+              },
             ),
             const SizedBox(height: 16),
             Container(
@@ -738,10 +753,26 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                       ),
                       TextButton(
-                        onPressed: () {
-                          Navigator.of(context).push(
+                        onPressed: () async {
+                          final prevAddrId = state.selectedAddress.id;
+                          await Navigator.of(context).push(
                             MaterialPageRoute(builder: (_) => const MapPickerScreen()),
                           );
+                          if (!mounted) return;
+                          final oldPending = _pendingOnlineOrder;
+                          if (oldPending != null && state.selectedAddress.id != prevAddrId) {
+                            setState(() {
+                              _pendingOnlineOrder = null;
+                              _pendingStatusNote = null;
+                              _pendingVerificationFlag = false;
+                              _attemptSalt = DateTime.now().microsecondsSinceEpoch.toString();
+                            });
+                            state.apiClient.markRazorpayFailed(
+                              orderId: oldPending.id,
+                              reason: 'Customer changed delivery address during checkout',
+                              abandon: true,
+                            );
+                          }
                         },
                         child: Text(
                           state.hasConfirmedAddress
@@ -982,7 +1013,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           const SizedBox(height: 10),
                           _buildCodFeeRow(loc.tr('subtotal'), '₹${state.cartSubtotal.toStringAsFixed(0)}'),
                           const SizedBox(height: 4),
-                          _buildCodFeeRow(loc.tr('delivery_fee'), '₹${state.cartDeliveryFee.toStringAsFixed(0)}'),
+                          _buildCodFeeRow(
+                            loc.tr('delivery_fee'),
+                            state.hasValidCartDistance
+                                ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
+                                : loc.tr('delivery_fee_after_location'),
+                          ),
                           const SizedBox(height: 4),
                           _buildCodFeeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${state.cartPlatformFee.toStringAsFixed(0)}'),
                           const SizedBox(height: 4),
@@ -1080,7 +1116,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           const Divider(height: 20),
                           _buildCodFeeRow(loc.tr('subtotal'), '₹${state.cartSubtotal.toStringAsFixed(0)}'),
                           const SizedBox(height: 6),
-                          _buildCodFeeRow(loc.tr('delivery_fee'), '₹${state.cartDeliveryFee.toStringAsFixed(0)}'),
+                          _buildCodFeeRow(
+                            loc.tr('delivery_fee'),
+                            state.hasValidCartDistance
+                                ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
+                                : loc.tr('delivery_fee_after_location'),
+                          ),
                           const SizedBox(height: 6),
                           _buildCodFeeRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${state.cartPlatformFee.toStringAsFixed(0)}'),
                           if (!_isOnlinePayment) ...[
@@ -1399,7 +1440,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Widget _buildCodFeeRow(String label, String value, {bool highlight = false}) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Text(
@@ -1411,12 +1452,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             ),
           ),
         ),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: highlight ? FontWeight.w800 : FontWeight.w600,
-            color: highlight ? Colors.orange.shade800 : null,
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: highlight ? FontWeight.w800 : FontWeight.w600,
+              color: highlight ? Colors.orange.shade800 : null,
+            ),
           ),
         ),
       ],

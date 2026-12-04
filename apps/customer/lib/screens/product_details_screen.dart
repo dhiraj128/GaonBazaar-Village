@@ -7,11 +7,15 @@ import '../state/app_state.dart';
 class ProductDetailsScreen extends StatelessWidget {
   final GBProduct product;
   final String storeName;
+  final double? storeLatitude;
+  final double? storeLongitude;
 
   const ProductDetailsScreen({
     super.key,
     required this.product,
     required this.storeName,
+    this.storeLatitude,
+    this.storeLongitude,
   });
 
   @override
@@ -209,8 +213,8 @@ class ProductDetailsScreen extends StatelessWidget {
                         const SizedBox(height: 8),
                         Text(
                           loc.isHindi
-                              ? '• ताज़ा एवं जाँचा-परखा सामान सीधे स्थानीय गाँव की दुकान से।\n• 30-60 मिनट के अंदर गाँव डिलीवरी।\n• केवल ₹3.00 प्लेटफ़ॉर्म शुल्क।'
-                              : '• Fresh, quality-checked items directly from local village stores.\n• Village doorstep delivery in 30-60 minutes.\n• Flat ₹3.00 platform fee with 180s cancellation protection.',
+                              ? '• ताज़ा एवं जाँचा-परखा सामान सीधे स्थानीय गाँव की दुकान से।\n• आपके डिलीवरी स्थान के 8.0 किमी दायरे में गाँव डिलीवरी।\n• केवल ₹3.00 प्लेटफ़ॉर्म शुल्क व 180 सेकंड रद्दीकरण सुरक्षा।'
+                              : '• Fresh, quality-checked items directly from local village stores.\n• Local doorstep delivery within 8.0 km of your store.\n• Flat ₹3.00 platform fee with 180s cancellation protection.',
                           style: TextStyle(
                             fontSize: 12,
                             height: 1.5,
@@ -248,6 +252,8 @@ class ProductDetailsScreen extends StatelessWidget {
                       context,
                       product,
                       storeName,
+                      storeLatitude: storeLatitude,
+                      storeLongitude: storeLongitude,
                       isHindiOverride: loc.isHindi,
                     ),
                     onIncrement: () {

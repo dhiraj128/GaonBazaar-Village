@@ -455,11 +455,10 @@ class RazorpayCheckoutHelper {
         'display': {
           'blocks': {
             'upi_block': {
-              'name': 'Pay via UPI App',
+              'name': 'Pay via UPI',
               'instruments': [
                 {
                   'method': 'upi',
-                  'flows': ['intent'],
                 }
               ],
             }

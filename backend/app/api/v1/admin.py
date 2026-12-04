@@ -330,7 +330,10 @@ async def get_admin_overview(
     runners_res = await db.execute(select(Runner))
     runners = runners_res.scalars().all()
 
-    orders_res = await db.execute(select(Order))
+    confirmed_filter = (Order.payment_method == "COD") | (
+        Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))
+    )
+    orders_res = await db.execute(select(Order).where(confirmed_filter))
     orders = orders_res.scalars().all()
 
     now = datetime.now(timezone.utc)
@@ -527,7 +530,10 @@ async def get_hourly_order_trends(
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday_start = today_start - timedelta(days=1)
 
-    orders_res = await db.execute(select(Order))
+    confirmed_filter = (Order.payment_method == "COD") | (
+        Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))
+    )
+    orders_res = await db.execute(select(Order).where(confirmed_filter))
     orders = orders_res.scalars().all()
 
     today_hours: Dict[int, int] = {h: 0 for h in range(8, 23)}
@@ -1182,11 +1188,16 @@ async def reject_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db
 # Module 3: Order Management & God Mode
 # ---------------------------------------------------------
 @router.get("/orders")
-async def get_all_orders(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
+async def get_all_orders(
+    include_unconfirmed: bool = False,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
     """
     Live Order Feed: Columns: Order ID, Customer, Vendor, Runner, Status, Timer, Amount.
+    Excludes unpaid/unconfirmed ONLINE payment attempts by default.
     """
-    res = await db.execute(
+    stmt = (
         select(Order)
         .options(
             selectinload(Order.items),
@@ -1195,8 +1206,12 @@ async def get_all_orders(db: AsyncSession = Depends(get_db), _admin: dict = Depe
             selectinload(Order.customer),
             selectinload(Order.delivery_address)
         )
-        .order_by(Order.placed_at.desc())
     )
+    if not include_unconfirmed:
+        stmt = stmt.where(
+            (Order.payment_method == "COD") | (Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED")))
+        )
+    res = await db.execute(stmt.order_by(Order.placed_at.desc()))
     orders = res.scalars().all()
     results = []
     now = datetime.now(timezone.utc)
@@ -1245,7 +1260,7 @@ async def get_all_orders(db: AsyncSession = Depends(get_db), _admin: dict = Depe
             "delivery_village": o.delivery_address.village if o.delivery_address else "Muzaffarpur",
             "elapsed_minutes": elapsed_mins,
             "created_at": p_at.isoformat() if p_at else None,
-            "is_cancellable": o.status == "PLACED" and c_until is not None and c_until > now
+            "is_cancellable": o.status in ("PLACED", "CONFIRMED") and c_until is not None and c_until > now
         })
     return results
 
@@ -1262,7 +1277,7 @@ async def update_order_status(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    valid_statuses = ["PLACED", "ACCEPTED", "PACKED", "RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]
+    valid_statuses = ["PLACED", "CONFIRMED", "ACCEPTED", "PACKED", "READY_FOR_PICKUP", "RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]
     if req.status not in valid_statuses:
         raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}")
 

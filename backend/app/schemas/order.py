@@ -15,12 +15,14 @@ class CartSyncRequest(BaseModel):
 
 class CartPriceBreakdown(BaseModel):
     subtotal: float
-    delivery_fee: float
+    delivery_fee: Optional[float] = None
     platform_fee: float # ₹3.00
     cod_fee: float = 0.0
     total_amount: float
     is_serviceable: bool
-    distance_km: Optional[float]
+    distance_km: Optional[float] = None
+    estimated_arrival_minutes: Optional[int] = None
+    distance_type: Optional[str] = None
     warning: Optional[str] = None
 
 class CreateOrderRequest(BaseModel):

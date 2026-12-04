@@ -23,9 +23,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _nameController = TextEditingController();
     _emailController = TextEditingController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final state = AppStateProvider.of(context);
-      _nameController.text = state.currentUser?.name ?? '';
-      _emailController.text = state.currentUser?.email ?? '';
+      setState(() {
+        _nameController.text = state.currentUser?.name ?? '';
+        _emailController.text = state.currentUser?.email ?? '';
+      });
     });
   }
 
@@ -89,11 +92,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _handleSave() async {
     final state = AppStateProvider.of(context);
     final loc = GBLocalizations.of(context);
+    final emailTrimmed = _emailController.text.trim();
+    if (emailTrimmed.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(emailTrimmed)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(loc.isHindi ? 'कृपया मान्य ईमेल पता दर्ज करें।' : 'Please enter a valid email address.'),
+          backgroundColor: GBColors.warning,
+        ),
+      );
+      return;
+    }
 
     setState(() => _isSaving = true);
     final success = await state.updateProfile(
       name: _nameController.text.trim(),
-      email: _emailController.text.trim(),
+      email: emailTrimmed,
     );
     setState(() => _isSaving = false);
 
@@ -248,6 +261,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
             const SizedBox(height: 28),
+
+            if (phone.isNotEmpty) ...[
+              Text(
+                loc.isHindi ? 'पंजीकृत मोबाइल नंबर' : 'Registered Mobile Number',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.04) : Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: isDark ? GBColors.borderDark : Colors.grey.shade300),
+                ),
+                child: Text(
+                  '+91 $phone',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
 
             // Save Changes Button
             GBPrimaryButton(

@@ -111,8 +111,14 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
       setState(() => _messages.add(res.data!));
       _scrollToBottom();
     } else {
+      final isHi = GBLocalizations.of(context).isHindi;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.errorMessage ?? 'Failed to send message'), backgroundColor: GBColors.error),
+        SnackBar(
+          content: Text(
+            res.errorMessage ?? (isHi ? 'संदेश भेजने में त्रुटि हुई।' : 'Failed to send message'),
+          ),
+          backgroundColor: GBColors.error,
+        ),
       );
     }
   }
@@ -252,8 +258,11 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } else {
       if (mounted) {
+        final isHi = GBLocalizations.of(context).isHindi;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open Google Maps')),
+          SnackBar(
+            content: Text(isHi ? 'Google Maps नहीं खुल सका।' : 'Could not open Google Maps'),
+          ),
         );
       }
     }

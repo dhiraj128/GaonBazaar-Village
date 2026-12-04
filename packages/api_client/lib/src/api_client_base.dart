@@ -529,6 +529,59 @@ class GBApiClient {
     }
   }
 
+  Future<ApiResponse<GBOrderTracking>> getOrderTracking(String orderId) async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${Endpoints.orderTracking(orderId)}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(
+          isSuccess: true,
+          data: GBOrderTracking.fromJson(data),
+          statusCode: response.statusCode,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> syncCart({
+    required String storeId,
+    double? deliveryLatitude,
+    double? deliveryLongitude,
+    String paymentMethod = 'ONLINE',
+    required List<Map<String, dynamic>> items,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl${Endpoints.syncCart}'),
+        headers: _headers(),
+        body: jsonEncode({
+          'store_id': storeId,
+          if (deliveryLatitude != null) 'delivery_latitude': deliveryLatitude,
+          if (deliveryLongitude != null) 'delivery_longitude': deliveryLongitude,
+          'payment_method': paymentMethod,
+          'items': items,
+        }),
+      ).timeout(const Duration(seconds: 20));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
   Future<ApiResponse<Map<String, dynamic>>> cancelOrder(String orderId, String reason) async {
     try {
       final response = await http.post(
@@ -697,6 +750,22 @@ class GBApiClient {
     }
   }
 
+  Future<ApiResponse<GBAddress>> setDefaultAddress(String addressId) async {
+    try {
+      final response = await http
+          .patch(Uri.parse('$baseUrl${Endpoints.defaultAddress(addressId)}'), headers: _headers())
+          .timeout(const Duration(seconds: 20));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: GBAddress.fromJson(data), statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   // --- AI Voice Assistant Query ---
   Future<ApiResponse<Map<String, dynamic>>> queryAI({
     required String query,
@@ -842,7 +911,7 @@ class GBApiClient {
   Future<ApiResponse<List<Map<String, dynamic>>>> getRefundStatus() async {
     try {
       final response = await http
-          .get(Uri.parse('$baseUrl/api/v1/support/refund-status'), headers: _headers())
+          .get(Uri.parse('$baseUrl/support/refund-status'), headers: _headers())
           .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
@@ -1686,7 +1755,7 @@ class GBApiClient {
   }) async {
     try {
       final response = await http.put(
-        Uri.parse("$baseUrl/orders/runner/location"),
+        Uri.parse('$baseUrl${Endpoints.runnerLocation}'),
         headers: _headers(),
         body: jsonEncode({
           'latitude': latitude,

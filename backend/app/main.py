@@ -122,7 +122,7 @@ async def init_db_and_seed():
         f"{add_ticket_prefix}resolution_notes TEXT;",
         f"{add_ticket_prefix}resolved_at TIMESTAMP WITH TIME ZONE;",
         f"{add_ticket_prefix}updated_at TIMESTAMP WITH TIME ZONE;",
-        f"{add_order_prefix}distance_km FLOAT DEFAULT 0.8;",
+        f"{add_order_prefix}distance_km FLOAT;",
         f"{add_order_prefix}runner_payout FLOAT DEFAULT 10.0;",
         f"{add_order_prefix}vendor_processing_deduction FLOAT;",
         f"{add_order_prefix}vendor_processing_gst FLOAT;",

@@ -38,6 +38,7 @@ class Endpoints {
   // Addresses
   static const String addresses = '/addresses';
   static String addressDetails(String id) => '/addresses/$id';
+  static String defaultAddress(String id) => '/addresses/$id/default';
   static const String checkServiceability = '/addresses/serviceability/check';
   static const String pilotLocalities = '/addresses/pilot-localities';
   static const String searchPlaces = '/addresses/search';
@@ -49,8 +50,10 @@ class Endpoints {
   static const String createOrder = '/orders';
   static const String customerOrders = '/orders';
   static String orderDetails(String id) => '/orders/$id';
+  static String orderTracking(String id) => '/orders/$id/tracking';
   static String cancelOrder(String id) => '/orders/$id/cancel';
   static String orderMessages(String id) => '/orders/$id/messages';
+  static const String runnerLocation = '/runner/location';
 
   // Support & Tickets
   static const String supportTickets = '/support/tickets';

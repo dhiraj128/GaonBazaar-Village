@@ -22,10 +22,13 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
   @override
   void initState() {
     super.initState();
-    _fetchProducts();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _fetchProducts();
+    });
   }
 
   Future<void> _fetchProducts() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     final state = AppStateProvider.of(context);
     final res = await state.apiClient.getStoreProducts(widget.store.id);
@@ -82,7 +85,9 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                             const Icon(Icons.star, size: 14, color: Colors.amber),
                             const SizedBox(width: 4),
                             Text(
-                              '${widget.store.rating} • ${widget.store.distanceKm ?? 0.8} ${loc.isHindi ? "किमी दूर" : "km away"}',
+                              widget.store.distanceKm != null
+                                  ? '${widget.store.rating} • ${widget.store.distanceKm!.toStringAsFixed(1)} ${loc.isHindi ? "किमी दूर" : "km away"}'
+                                  : '${widget.store.rating}',
                               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                             ),
                           ],
@@ -175,6 +180,8 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                                     builder: (_) => ProductDetailsScreen(
                                       product: product,
                                       storeName: widget.store.shopName,
+                                      storeLatitude: widget.store.latitude,
+                                      storeLongitude: widget.store.longitude,
                                     ),
                                   ),
                                 );

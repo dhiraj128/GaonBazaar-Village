@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -85,35 +84,39 @@ class CustomerAppState extends ChangeNotifier {
   double get cartSubtotal =>
       _cartItems.values.fold(0.0, (sum, i) => sum + i.totalPrice);
 
-  double _haversineKm(double lat1, double lon1, double lat2, double lon2) {
-    const r = 6371.0;
-    final dLat = (lat2 - lat1) * math.pi / 180.0;
-    final dLon = (lon2 - lon1) * math.pi / 180.0;
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(lat1 * math.pi / 180.0) *
-            math.cos(lat2 * math.pi / 180.0) *
-            math.sin(dLon / 2) *
-            math.sin(dLon / 2);
-    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
-  }
+  double? get cartStoreLatitude => _cartStoreLat;
+  double? get cartStoreLongitude => _cartStoreLng;
 
-  double get cartDistanceKm {
-    if (_cartStoreLat == null || _cartStoreLng == null || !hasConfirmedAddress) return 0.8;
-    return _haversineKm(
-      _cartStoreLat!,
-      _cartStoreLng!,
+  double? get cartDistanceKm {
+    if (!hasConfirmedAddress || !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
+      return null;
+    }
+    return tryCalculateHaversineKm(
+      _cartStoreLat,
+      _cartStoreLng,
       selectedAddress.latitude,
       selectedAddress.longitude,
     );
   }
 
+  bool get hasValidCartDistance => cartDistanceKm != null;
+
+  int? get estimatedCartDeliveryMinutes =>
+      estimateDeliveryMinutes(cartDistanceKm, includePrepBuffer: true);
+
   double get cartDeliveryFee {
     if (_cartItems.isEmpty) return 0.0;
     final dist = cartDistanceKm;
+    if (dist == null) return 0.0;
     if (dist <= 2.0) return 15.0;
     if (dist <= 4.0) return 20.0;
     if (dist <= 6.0) return 25.0;
     return 35.0;
+  }
+
+  double? get cartDeliveryFeeOrNull {
+    if (_cartItems.isEmpty || !hasValidCartDistance) return null;
+    return cartDeliveryFee;
   }
   double get cartPlatformFee => _cartItems.isEmpty ? 0.0 : 3.0; // Strict ₹3 fee
   double cartCodFee({required bool isCod}) =>
@@ -140,6 +143,7 @@ class CustomerAppState extends ChangeNotifier {
         currentLocale = savedLang;
         hasSavedLocale = true;
       }
+      apiClient.setLanguage(currentLocale);
 
       // 2. Load Theme (Explicit Light or Dark)
       final savedTheme = prefs.getString('gb_app_theme');
@@ -204,6 +208,7 @@ class CustomerAppState extends ChangeNotifier {
   void setLocale(String lang) async {
     currentLocale = lang;
     hasSavedLocale = true;
+    apiClient.setLanguage(lang);
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -267,6 +272,7 @@ class CustomerAppState extends ChangeNotifier {
     fetchOrders();
     fetchAddresses();
     fetchCustomerPaymentPreferences();
+    fetchNotifications();
   }
 
   void logout() async {
@@ -280,6 +286,8 @@ class CustomerAppState extends ChangeNotifier {
     _cartItems.clear();
     currentCartStoreId = null;
     currentCartStoreName = null;
+    _cartStoreLat = null;
+    _cartStoreLng = null;
     myOrders.clear();
     pendingVerificationOrders.clear();
     savedAddresses.clear();
@@ -820,6 +828,8 @@ class CustomerAppState extends ChangeNotifier {
         if (_cartItems.isEmpty) {
           currentCartStoreId = null;
           currentCartStoreName = null;
+          _cartStoreLat = null;
+          _cartStoreLng = null;
         }
       }
       notifyListeners();
@@ -831,6 +841,8 @@ class CustomerAppState extends ChangeNotifier {
     _cartItems.clear();
     currentCartStoreId = null;
     currentCartStoreName = null;
+    _cartStoreLat = null;
+    _cartStoreLng = null;
     notifyListeners();
     _persistCartState();
   }
@@ -856,6 +868,9 @@ class CustomerAppState extends ChangeNotifier {
 
   Future<void> fetchNotifications() async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final uid = currentUser?.id ?? 'guest';
+      final welcomeRead = prefs.getBool('gb_notif_welcome_read_$uid') ?? false;
       final res = await apiClient.getNotifications();
       if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
         notifications = res.data!;
@@ -866,7 +881,7 @@ class CustomerAppState extends ChangeNotifier {
             title: isHindi ? 'अपना गाँव बाज़ार में आपका स्वागत है!' : 'Welcome to Apna GaonBazaar!',
             body: isHindi ? 'नजदीकी स्वीकृत दुकानों से ताज़ा किराना व सब्जियाँ सीधे घर तक।' : 'Fresh groceries and daily essentials from approved stores near your location.',
             timestamp: DateTime.now().subtract(const Duration(minutes: 15)),
-            isRead: false,
+            isRead: welcomeRead,
             type: 'system',
           ),
           GBNotification(
@@ -889,6 +904,9 @@ class CustomerAppState extends ChangeNotifier {
     notifications = notifications.map((n) => n.copyWith(isRead: true)).toList();
     notifyListeners();
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final uid = currentUser?.id ?? 'guest';
+      await prefs.setBool('gb_notif_welcome_read_$uid', true);
       await apiClient.markAllNotificationsRead();
     } catch (_) {}
   }

@@ -445,11 +445,15 @@ async def deactivate_my_account(
     if user.role in {"admin", "super_admin", "hub_manager"} or user.phone in {"9800000099", "9800000098"}:
         raise HTTPException(status_code=403, detail="Administrator accounts cannot be self-deactivated.")
 
+    confirmed_filter = (Order.payment_method == "COD") | (
+        Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))
+    )
     active_cust_order = (
         await db.execute(
             select(Order).where(
                 Order.customer_id == user_id,
                 Order.status.in_(ACTIVE_ORDER_STATUSES),
+                confirmed_filter,
             )
         )
     ).scalars().first()

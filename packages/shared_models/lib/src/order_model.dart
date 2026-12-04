@@ -259,11 +259,105 @@ class GBOrder {
   }
 
   static double _deriveRunnerPayout(double deliveryFee) {
-    if (deliveryFee <= 15.0) return 10.0;
-    if (deliveryFee <= 20.0) return 14.0;
-    if (deliveryFee <= 25.0) return 18.0;
-    if (deliveryFee <= 30.0) return 22.0;
+    if (deliveryFee <= 15.0) return 12.0;
+    if (deliveryFee <= 20.0) return 16.0;
+    if (deliveryFee <= 25.0) return 20.0;
     return 28.0;
+  }
+}
+
+class GBOrderTracking {
+  final String orderId;
+  final String status;
+  final bool isLiveTrackingActive;
+  final String gpsStatus; // LIVE, STALE, UNAVAILABLE, AWAITING_PICKUP, AWAITING_RUNNER, COMPLETED, STOPPED
+  final int? gpsAgeSeconds;
+  final String? runnerName;
+  final String? runnerPhone;
+  final String? runnerVehicle;
+  final double? runnerLatitude;
+  final double? runnerLongitude;
+  final DateTime? lastLocationUpdatedAt;
+  final double? orderDistanceKm;
+  final double? remainingDistanceKm;
+  final int? estimatedArrivalMinutes;
+  final String? distanceType;
+  final bool distanceIsApproximate;
+  final double? destinationLatitude;
+  final double? destinationLongitude;
+  final String? destinationAddress;
+  final String? destinationVillage;
+  final String? destinationLandmark;
+  final String? storeName;
+  final double? storeLatitude;
+  final double? storeLongitude;
+  final List<GBOrderTimelineItem> timeline;
+
+  GBOrderTracking({
+    required this.orderId,
+    required this.status,
+    required this.isLiveTrackingActive,
+    required this.gpsStatus,
+    this.gpsAgeSeconds,
+    this.runnerName,
+    this.runnerPhone,
+    this.runnerVehicle,
+    this.runnerLatitude,
+    this.runnerLongitude,
+    this.lastLocationUpdatedAt,
+    this.orderDistanceKm,
+    this.remainingDistanceKm,
+    this.estimatedArrivalMinutes,
+    this.distanceType,
+    this.distanceIsApproximate = true,
+    this.destinationLatitude,
+    this.destinationLongitude,
+    this.destinationAddress,
+    this.destinationVillage,
+    this.destinationLandmark,
+    this.storeName,
+    this.storeLatitude,
+    this.storeLongitude,
+    this.timeline = const [],
+  });
+
+  factory GBOrderTracking.fromJson(Map<String, dynamic> json) {
+    DateTime? parsedLastUpdated;
+    final rawUpdated = json['last_location_updated_at'];
+    if (rawUpdated != null && rawUpdated.toString().trim().isNotEmpty) {
+      parsedLastUpdated = parseApiDateTimeToLocal(rawUpdated);
+    }
+
+    return GBOrderTracking(
+      orderId: (json['order_id'] ?? '').toString(),
+      status: (json['status'] ?? 'PLACED').toString(),
+      isLiveTrackingActive: json['is_live_tracking_active'] as bool? ?? false,
+      gpsStatus: (json['gps_status'] ?? 'UNAVAILABLE').toString(),
+      gpsAgeSeconds: (json['gps_age_seconds'] as num?)?.toInt(),
+      runnerName: json['runner_name'] as String?,
+      runnerPhone: json['runner_phone'] as String?,
+      runnerVehicle: json['runner_vehicle'] as String?,
+      runnerLatitude: (json['runner_latitude'] as num?)?.toDouble(),
+      runnerLongitude: (json['runner_longitude'] as num?)?.toDouble(),
+      lastLocationUpdatedAt: parsedLastUpdated,
+      orderDistanceKm: (json['order_distance_km'] as num?)?.toDouble(),
+      remainingDistanceKm: (json['remaining_distance_km'] as num?)?.toDouble(),
+      estimatedArrivalMinutes: (json['estimated_arrival_minutes'] as num?)?.toInt(),
+      distanceType: json['distance_type'] as String?,
+      distanceIsApproximate: json['distance_is_approximate'] as bool? ?? true,
+      destinationLatitude: (json['destination_latitude'] as num?)?.toDouble(),
+      destinationLongitude: (json['destination_longitude'] as num?)?.toDouble(),
+      destinationAddress: json['destination_address'] as String?,
+      destinationVillage: json['destination_village'] as String?,
+      destinationLandmark: json['destination_landmark'] as String?,
+      storeName: json['store_name'] as String?,
+      storeLatitude: (json['store_latitude'] as num?)?.toDouble(),
+      storeLongitude: (json['store_longitude'] as num?)?.toDouble(),
+      timeline: (json['timeline'] as List<dynamic>?)
+              ?.map((item) => GBOrderTimelineItem.fromJson(item as Map<String, dynamic>))
+              .toList() ??
+          [],
+    );
   }
 }
 

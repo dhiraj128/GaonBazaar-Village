@@ -226,6 +226,22 @@ PILOT_LOCALITIES = [
     },
 ]
 
+def has_valid_coordinates(lat: Optional[float], lon: Optional[float]) -> bool:
+    """Validates geographic coordinates, rejecting missing values, NaNs, out-of-range values, and (0.0, 0.0)."""
+    if lat is None or lon is None:
+        return False
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(lat_f) and math.isfinite(lon_f)):
+        return False
+    if abs(lat_f) < 1e-6 and abs(lon_f) < 1e-6:
+        return False
+    return abs(lat_f) <= 90.0 and abs(lon_f) <= 180.0
+
+
 def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """
     Calculate the great circle distance in kilometers between two points
@@ -245,6 +261,38 @@ def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: fl
     c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
     distance = R * c
     return round(distance, 2)
+
+
+def try_calculate_haversine_distance(
+    lat1: Optional[float],
+    lon1: Optional[float],
+    lat2: Optional[float],
+    lon2: Optional[float],
+) -> Optional[float]:
+    """Safely computes Haversine straight-line distance in km, returning None when either point lacks valid coordinates."""
+    if not has_valid_coordinates(lat1, lon1) or not has_valid_coordinates(lat2, lon2):
+        return None
+    return calculate_haversine_distance(float(lat1), float(lon1), float(lat2), float(lon2))
+
+
+def estimate_delivery_minutes(
+    distance_km: Optional[float],
+    *,
+    include_prep_buffer: bool = False,
+) -> Optional[int]:
+    """
+    Dynamically estimates travel/delivery duration in minutes from straight-line distance.
+    Assumes ~20 km/h rural bike speed (~3 min/km) plus optional store prep buffer when pre-pickup.
+    Returns None when distance is unavailable.
+    """
+    if distance_km is None:
+        return None
+    dist = max(0.0, float(distance_km))
+    if include_prep_buffer:
+        return max(10, min(90, int(round(10.0 + dist * 3.0))))
+    buffer_mins = 2.0 if dist > 0.1 else 0.0
+    return max(1, min(90, int(round(dist * 3.0 + buffer_mins))))
+
 
 def is_within_service_radius(store_lat: float, store_lon: float, customer_lat: float, customer_lon: float) -> Tuple[bool, float]:
     """

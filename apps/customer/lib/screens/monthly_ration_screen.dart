@@ -408,6 +408,8 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
       state.clearCart();
     }
 
+    final storeLat = (val['store_latitude'] as num?)?.toDouble();
+    final storeLng = (val['store_longitude'] as num?)?.toDouble();
     int addedCount = 0;
     for (final it in availableItems) {
       final price = (it['current_price'] as num?)?.toDouble() ?? 0.0;
@@ -426,7 +428,12 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
         stockQuantity: 99,
       );
       for (int i = 0; i < qty; i++) {
-        state.addToCart(prod, storeName);
+        state.addToCart(
+          prod,
+          storeName,
+          storeLatitude: storeLat,
+          storeLongitude: storeLng,
+        );
       }
       addedCount++;
     }

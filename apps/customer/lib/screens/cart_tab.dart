@@ -74,18 +74,30 @@ class CartTab extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            state.currentCartStoreName ?? (loc.isHindi ? 'माँ शारदा किराना स्टोर' : 'Maa Sharda Kirana Store'),
+                            state.currentCartStoreName ?? (loc.isHindi ? 'स्थानीय दुकान' : 'Local Store'),
                             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                           ),
                         ),
-                        Text(
-                          loc.isHindi ? '~35 मिनट' : '~35 mins',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: GBColors.primary,
+                        if (state.estimatedCartDeliveryMinutes != null)
+                          Text(
+                            loc.isHindi
+                                ? 'लगभग ${state.estimatedCartDeliveryMinutes} मिनट'
+                                : 'Approx. ${state.estimatedCartDeliveryMinutes} mins',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: GBColors.primary,
+                            ),
+                          )
+                        else if (state.cartDistanceKm != null)
+                          Text(
+                            '${state.cartDistanceKm!.toStringAsFixed(1)} ${loc.isHindi ? "किमी" : "km"}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: GBColors.primary,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -246,7 +258,28 @@ class CartTab extends StatelessWidget {
                         const SizedBox(height: 12),
                         _buildBillRow(loc.tr('subtotal'), '₹${state.cartSubtotal.toStringAsFixed(0)}'),
                         const SizedBox(height: 8),
-                        _buildBillRow(loc.tr('delivery_fee'), '₹${state.cartDeliveryFee.toStringAsFixed(0)}'),
+                        _buildBillRow(
+                          loc.tr('delivery_fee'),
+                          state.hasValidCartDistance
+                              ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
+                              : loc.tr('delivery_fee_after_location'),
+                        ),
+                        if (state.hasValidCartDistance)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              '${state.cartDistanceKm!.toStringAsFixed(1)} ${loc.isHindi ? "किमी" : "km"} • ${loc.tr('approximate_straight_line_note')}',
+                              style: TextStyle(fontSize: 10.5, color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight),
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              loc.tr('distance_unavailable_label'),
+                              style: const TextStyle(fontSize: 10.5, color: GBColors.warning),
+                            ),
+                          ),
                         const SizedBox(height: 8),
                         _buildBillRow(
                           loc.isHindi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee',
@@ -343,18 +376,24 @@ class CartTab extends StatelessWidget {
 
   Widget _buildBillRow(String label, String value) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Text(
             label,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 13),
           ),
         ),
-        const SizedBox(width: 8),
-        Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
       ],
     );
   }

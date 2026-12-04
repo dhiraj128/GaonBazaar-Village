@@ -257,7 +257,7 @@ class Order(Base):
     platform_fee = Column(Float, default=3.0) # Strict ₹3 platform fee
     cod_fee = Column(Float, default=0.0) # Strict ₹10 handling fee when Cash on Delivery (COD) is selected
     total_amount = Column(Float, nullable=False)
-    distance_km = Column(Float, default=0.8)
+    distance_km = Column(Float, default=None, nullable=True)
     runner_payout = Column(Float, default=10.0)
     
     payment_method = Column(String(20), default="COD") # COD, ONLINE

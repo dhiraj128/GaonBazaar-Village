@@ -230,7 +230,7 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    '#${_ticket!['id']?.toString().substring(0, 8) ?? ''}',
+                                    '#${(_ticket!['id']?.toString() ?? '').length > 8 ? _ticket!['id'].toString().substring(0, 8) : (_ticket!['id']?.toString() ?? '')}',
                                     style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: Colors.grey),
                                   ),
                                 ),
@@ -242,7 +242,7 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
-                                      'Order: #${_ticket!['order_id']?.toString().substring(0, 8)}',
+                                      'Order: #${_ticket!['order_id'].toString().length > 8 ? _ticket!['order_id'].toString().substring(0, 8) : _ticket!['order_id']}',
                                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: GBColors.primary),
                                     ),
                                   ),

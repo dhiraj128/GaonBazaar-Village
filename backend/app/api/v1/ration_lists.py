@@ -519,7 +519,9 @@ async def validate_ration_list_for_cart(
         list_id=lst.id,
         list_name=lst.name,
         store_id=target_store.id if target_store else None,
-        store_name=target_store.shop_name if target_store else "GaonBazaar Central Kirana",
+        store_name=target_store.shop_name if target_store else None,
+        store_latitude=target_store.latitude if target_store else None,
+        store_longitude=target_store.longitude if target_store else None,
         total_estimated_amount=round(total_amount, 2),
         items=validated_items,
         all_available=all_available

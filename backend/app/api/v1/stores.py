@@ -32,7 +32,11 @@ from app.services.catalog_service import (
     serialize_store_product,
     validate_and_store_product_image,
 )
-from app.services.geo_service import calculate_haversine_distance, is_within_service_radius
+from app.services.geo_service import (
+    calculate_haversine_distance,
+    has_valid_coordinates,
+    is_within_service_radius,
+)
 from app.services.pricing_service import compute_item_pricing
 
 router = APIRouter(tags=["Stores & Products"])
@@ -182,10 +186,13 @@ async def get_nearby_stores(
     all_stores = result.scalars().all()
     
     nearby = []
-    for store in all_stores:
-        is_serv, dist = is_within_service_radius(store.latitude, store.longitude, latitude, longitude)
-        if dist <= effective_radius_km and store.is_online:
-            nearby.append((store, dist, is_serv and dist <= settings.MAX_DELIVERY_RADIUS_KM))
+    if has_valid_coordinates(latitude, longitude):
+        for store in all_stores:
+            if not store.is_online or not has_valid_coordinates(store.latitude, store.longitude):
+                continue
+            is_serv, dist = is_within_service_radius(store.latitude, store.longitude, latitude, longitude)
+            if dist <= effective_radius_km:
+                nearby.append((store, dist, is_serv and dist <= settings.MAX_DELIVERY_RADIUS_KM))
             
     # Sort by distance
     nearby.sort(key=lambda x: x[1])

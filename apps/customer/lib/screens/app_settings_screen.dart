@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:localization/localization.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../state/app_state.dart';
 
 class AppSettingsScreen extends StatefulWidget {
@@ -12,6 +14,39 @@ class AppSettingsScreen extends StatefulWidget {
 
 class _AppSettingsScreenState extends State<AppSettingsScreen> {
   bool _orderNotifications = true;
+  bool? _locationGranted;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettingsAndPermissions();
+  }
+
+  Future<void> _loadSettingsAndPermissions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedNotif = prefs.getBool('gb_order_notifications');
+      if (mounted && savedNotif != null) {
+        setState(() => _orderNotifications = savedNotif);
+      }
+    } catch (_) {}
+    try {
+      final perm = await Geolocator.checkPermission();
+      if (mounted) {
+        setState(() {
+          _locationGranted = perm == LocationPermission.always || perm == LocationPermission.whileInUse;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleNotifications(bool val) async {
+    setState(() => _orderNotifications = val);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('gb_order_notifications', val);
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -148,9 +183,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                   loc.isHindi ? 'ऑर्डर की स्थिति में बदलाव की तुरंत सूचना' : 'Real-time order stage updates',
                   style: TextStyle(fontSize: 12, color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight),
                 ),
-                onChanged: (val) {
-                  setState(() => _orderNotifications = val);
-                },
+                onChanged: _toggleNotifications,
               ),
             ),
 
@@ -177,13 +210,18 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                   _buildPermissionRow(
                     icon: Icons.mic_none,
                     title: loc.isHindi ? 'माइक्रोफ़ोन अनुमति' : 'Microphone Permission',
-                    subtitle: loc.isHindi ? 'वॉयस शॉपिंग और खोज के लिए' : 'For voice search and shopping assistant',
+                    subtitle: loc.isHindi ? 'वॉयस शॉपिंग और खोज के लिए सिस्टम सेटिंग्स में प्रबंधित' : 'Managed by system settings when using voice shopping',
+                    isGranted: null,
+                    isHi: loc.isHindi,
                   ),
                   const Divider(height: 20),
                   _buildPermissionRow(
                     icon: Icons.location_on_outlined,
                     title: loc.isHindi ? 'लोकेशन (जीपीएस) अनुमति' : 'Location (GPS) Permission',
                     subtitle: loc.isHindi ? 'नज़दीकी दुकान और डिलीवरी पता जांचने के लिए' : 'For local store matching & delivery accuracy',
+                    isGranted: _locationGranted,
+                    isHi: loc.isHindi,
+                    onTap: () => Geolocator.openAppSettings(),
                   ),
                 ],
               ),
@@ -223,22 +261,45 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
     );
   }
 
-  Widget _buildPermissionRow({required IconData icon, required String title, required String subtitle}) {
-    return Row(
-      children: [
-        Icon(icon, color: GBColors.primary, size: 22),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-              Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-            ],
+  Widget _buildPermissionRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    bool? isGranted,
+    required bool isHi,
+    VoidCallback? onTap,
+  }) {
+    final Widget trailing;
+    if (isGranted == true) {
+      trailing = const Icon(Icons.check_circle, color: GBColors.success, size: 18);
+    } else if (isGranted == false) {
+      trailing = Text(
+        isHi ? 'अनुमति दें' : 'Allow',
+        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GBColors.warning),
+      );
+    } else {
+      trailing = Icon(Icons.settings_outlined, color: Colors.grey.shade500, size: 18);
+    }
+    return InkWell(
+      onTap: onTap ?? () => Geolocator.openAppSettings(),
+      borderRadius: BorderRadius.circular(8),
+      child: Row(
+        children: [
+          Icon(icon, color: GBColors.primary, size: 22),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ],
+            ),
           ),
-        ),
-        const Icon(Icons.check_circle, color: GBColors.primary, size: 18),
-      ],
+          const SizedBox(width: 8),
+          trailing,
+        ],
+      ),
     );
   }
 }

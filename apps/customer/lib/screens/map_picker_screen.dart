@@ -995,6 +995,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                             TextButton(
                               onPressed: () {
                                 state.setAddress(item);
+                                if (state.authToken != null) {
+                                  state.apiClient.setDefaultAddress(item.id);
+                                }
                                 Navigator.of(ctx).pop();
                                 Navigator.of(this.context).pop(true);
                               },
@@ -1736,7 +1739,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 prefixIcon: const Icon(Icons.person_outline),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              validator: (val) => (val == null || val.trim().isEmpty) ? 'Name is required' : null,
+              validator: (val) => (val == null || val.trim().isEmpty)
+                  ? (loc.isHindi ? 'नाम आवश्यक है' : 'Name is required')
+                  : null,
             ),
             const SizedBox(height: 12),
 
@@ -1750,8 +1755,12 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               ),
               validator: (val) {
-                if (val == null || val.trim().isEmpty) return 'Phone number is required';
-                if (!RegExp(r'^[6-9]\d{9}$').hasMatch(val.trim())) return 'Enter a valid 10-digit mobile number';
+                if (val == null || val.trim().isEmpty) {
+                  return loc.isHindi ? 'मोबाइल नंबर आवश्यक है' : 'Phone number is required';
+                }
+                if (!RegExp(r'^[6-9]\d{9}$').hasMatch(val.trim())) {
+                  return loc.isHindi ? 'मान्य 10 अंकों का मोबाइल नंबर दर्ज करें' : 'Enter a valid 10-digit mobile number';
+                }
                 return null;
               },
             ),
@@ -1800,7 +1809,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 prefixIcon: const Icon(Icons.location_city_outlined),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              validator: (val) => (val == null || val.trim().isEmpty) ? 'Village / Locality is required' : null,
+              validator: (val) => (val == null || val.trim().isEmpty)
+                  ? (loc.isHindi ? 'गाँव / मोहल्ला आवश्यक है' : 'Village / Locality is required')
+                  : null,
             ),
             const SizedBox(height: 12),
 
@@ -1917,7 +1928,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               validator: (val) {
                 final v = (val ?? '').trim();
                 if (v.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(v)) {
-                  return 'Enter a valid 6-digit PIN code';
+                  return loc.isHindi ? 'मान्य 6 अंकों का पिन कोड दर्ज करें' : 'Enter a valid 6-digit PIN code';
                 }
                 return null;
               },

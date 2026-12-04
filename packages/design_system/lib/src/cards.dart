@@ -11,6 +11,7 @@ class GBStoreCard extends StatelessWidget {
   final double? distanceKm;
   final String? bannerUrl;
   final bool isOnline;
+  final bool isHindi;
   final VoidCallback onTap;
 
   const GBStoreCard({
@@ -22,6 +23,7 @@ class GBStoreCard extends StatelessWidget {
     this.distanceKm,
     this.bannerUrl,
     this.isOnline = true,
+    this.isHindi = false,
     required this.onTap,
   });
 
@@ -157,7 +159,7 @@ class GBStoreCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  isOnline ? 'Open' : 'Closed',
+                  isOnline ? (isHindi ? 'खुला' : 'Open') : (isHindi ? 'बंद' : 'Closed'),
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
@@ -321,11 +323,21 @@ class GBOrderStatusBadge extends StatelessWidget {
         fg = GBColors.placedText;
         label = 'Placed (पुष्टि हुई)';
         break;
+      case 'CONFIRMED':
+        bg = GBColors.placed;
+        fg = GBColors.placedText;
+        label = 'Confirmed (पुष्ट)';
+        break;
       case 'ACCEPTED':
       case 'PACKED':
         bg = GBColors.packing;
         fg = GBColors.packingText;
         label = 'Packing (तैयार हो रहा)';
+        break;
+      case 'READY_FOR_PICKUP':
+        bg = GBColors.packing;
+        fg = GBColors.packingText;
+        label = 'Ready for Pickup (पिकअप तैयार)';
         break;
       case 'RUNNER_ASSIGNED':
       case 'PICKED_UP':

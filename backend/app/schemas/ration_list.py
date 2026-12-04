@@ -87,6 +87,8 @@ class RationValidateCartResponse(BaseModel):
     list_name: str
     store_id: Optional[str] = None
     store_name: Optional[str] = None
+    store_latitude: Optional[float] = None
+    store_longitude: Optional[float] = None
     total_estimated_amount: float
     items: List[RationValidateCartItem]
     serviceable_items: Optional[List[RationValidateCartItem]] = []

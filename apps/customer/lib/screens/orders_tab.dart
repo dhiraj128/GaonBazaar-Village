@@ -36,7 +36,8 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
   }
 
   bool _isActiveOrder(String status) {
-    return status != 'DELIVERED' && status != 'CANCELLED';
+    final norm = status.trim().toUpperCase();
+    return norm != 'DELIVERED' && norm != 'CANCELLED' && norm != 'REJECTED' && norm != 'RETURNED';
   }
 
   String _formatOrderDateTime(DateTime dt, bool isHi) {
@@ -211,7 +212,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
 
           final itemsSummary = order.items.isNotEmpty
               ? order.items.map((i) => '${i.quantity}x ${loc.isHindi ? i.nameHi : i.nameEn}').join(', ')
-              : '${order.items.length} items';
+              : (loc.isHindi ? '${order.items.length} सामान' : '${order.items.length} items');
 
           return Container(
             margin: const EdgeInsets.only(bottom: 14),
@@ -261,7 +262,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '₹${order.totalAmount.toStringAsFixed(0)} • ${order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी" : "Cash on Delivery") : "Online"}',
+                      '₹${order.totalAmount.toStringAsFixed(0)} • ${order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी" : "Cash on Delivery") : (loc.isHindi ? "ऑनलाइन UPI" : "Online UPI")}',
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 14,

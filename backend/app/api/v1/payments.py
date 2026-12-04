@@ -900,7 +900,8 @@ async def confirm_upi_payment_admin(
 
     now = datetime.now(timezone.utc)
     order.payment_status = "PAID"
-    order.payment_method = "UPI"
+    order.payment_method = "ONLINE"
+    order.collection_mode = order.collection_mode or "RAZORPAY"
     order.status = "CONFIRMED"
     if data.bank_reference:
         order.transaction_id = data.bank_reference.strip().upper()
@@ -1286,16 +1287,31 @@ async def razorpay_webhook(
                     fee_paise=fee_paise,
                     tax_paise=tax_paise,
                 )
-                if not updated and order.payment_status == "PAID":
-                    if rzp_payment_id and order.transaction_id != rzp_payment_id:
+                if not updated:
+                    if order.payment_status == "PAID":
+                        if rzp_payment_id and order.transaction_id != rzp_payment_id:
+                            db.add(OrderTimeline(
+                                order_id=order.id,
+                                status=order.status,
+                                title="डुप्लीकेट भुगतान चेतावनी (Duplicate Payment Alert)",
+                                description=f"Ignored duplicate Razorpay capture {rzp_payment_id}; order already paid via {order.transaction_id}.",
+                                timestamp=now
+                            ))
+                            await db.commit()
+                        return {"status": "ok"}
+                    if order.status == "CANCELLED" and order.payment_method != "COD":
+                        order.refund_status = order.refund_status or "MANUAL_REVIEW_REQUIRED"
+                        if rzp_payment_id and not order.transaction_id:
+                            order.transaction_id = rzp_payment_id
                         db.add(OrderTimeline(
                             order_id=order.id,
                             status=order.status,
-                            title="डुप्लीकेट भुगतान चेतावनी (Duplicate Payment Alert)",
-                            description=f"Ignored duplicate Razorpay capture {rzp_payment_id}; order already paid via {order.transaction_id}.",
-                            timestamp=now
+                            title="रद्द ऑर्डर पर विलंबित भुगतान (Late Payment After Cancel)",
+                            description=f"Webhook captured Razorpay payment {rzp_payment_id} after order cancellation/abandonment; flagged for refund review.",
+                            timestamp=now,
                         ))
                         await db.commit()
+                        return {"status": "late_capture_flagged_for_refund"}
                     return {"status": "ok"}
 
         elif event == "payment.failed":
@@ -2457,7 +2473,7 @@ class SavedBankAccountItem(BaseModel):
 class SavedBankAccountsResponse(BaseModel):
     banks: List[SavedBankAccountItem] = []
     supported_purpose: str = "refunds_only"
-    note: str = "Saved bank accounts can be used for supported refund credits. Checkout online payments use UPI or Debit/Credit Cards."
+    note: str = "Saved bank accounts are used strictly for supported refund credits. Checkout payments support UPI and Cash on Delivery (COD)."
 
 
 def _parse_saved_bank_accounts(user: User) -> List[Dict[str, Any]]:

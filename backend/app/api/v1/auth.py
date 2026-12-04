@@ -844,7 +844,13 @@ async def delete_user_account(
             detail="एडमिनिस्ट्रेटर खाते को इस एंडपॉइंट से नहीं हटाया जा सकता (Administrator and platform operational accounts cannot be deleted)"
         )
 
-    ACTIVE_ORDER_STATUSES = ["PLACED", "ACCEPTED", "PACKED", "RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"]
+    ACTIVE_ORDER_STATUSES = [
+        "PLACED", "CONFIRMED", "ACCEPTED", "PACKED", "READY_FOR_PICKUP",
+        "RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"
+    ]
+    confirmed_filter = (Order.payment_method == "COD") | (
+        Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))
+    )
 
     # 2. Guard Vendor with active orders or unsettled payouts
     if user.role == "vendor":
@@ -854,7 +860,8 @@ async def delete_user_account(
             active_orders_res = await db.execute(
                 select(Order).where(
                     Order.store_id == store.id,
-                    Order.status.in_(ACTIVE_ORDER_STATUSES)
+                    Order.status.in_(ACTIVE_ORDER_STATUSES),
+                    confirmed_filter,
                 )
             )
             if active_orders_res.scalars().first():
@@ -886,11 +893,12 @@ async def delete_user_account(
             runner.is_online = False
             runner.is_approved = False
 
-    # 4. Guard Customer with active orders in transit
+    # 4. Guard Customer with active confirmed orders in transit
     active_cust_res = await db.execute(
         select(Order).where(
             Order.customer_id == user_id,
-            Order.status.in_(ACTIVE_ORDER_STATUSES)
+            Order.status.in_(ACTIVE_ORDER_STATUSES),
+            confirmed_filter,
         )
     )
     if active_cust_res.scalars().first():

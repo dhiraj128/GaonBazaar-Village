@@ -443,6 +443,8 @@ void main() {
         imageUrl: '',
       ),
       'Maa Sharda Store',
+      storeLatitude: 26.2230,
+      storeLongitude: 85.3520,
     );
 
     _MockApiResponse handler(Uri uri, String method) {

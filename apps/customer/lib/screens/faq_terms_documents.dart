@@ -279,8 +279,8 @@ class _MarketplacePoliciesScreenState extends State<MarketplacePoliciesScreen> {
         'icon': Icons.verified_user_outlined,
         'title': isHi ? '8. डेटा अधिकार, खाता निष्क्रियण व शिकायत निवारण' : '8. DPDP Data Rights, Deactivation & Grievance Desk',
         'body': isHi
-            ? 'ग्राहक गोपनीयता केंद्र से अपना डेटा निर्यात मांग सकते हैं, सहमति प्राथमिकताएं बदल सकते हैं, अस्थायी खाता निष्क्रियण चुन सकते हैं या स्थायी खाता विलोपन कर सकते हैं। शिकायत सहायता: contact@apnagaonbazaar.in (48 घंटे में पावती, 30 दिनों में समाधान)।'
-            : 'Customers control data export requests, promotional consents, temporary account deactivation, and permanent deletion directly inside Privacy Center. Consumer Grievance Desk: contact@apnagaonbazaar.in (48-hour acknowledgement, 30-day resolution).',
+            ? 'ग्राहक गोपनीयता केंद्र से अपना डेटा निर्यात मांग सकते हैं, सहमति प्राथमिकताएं बदल सकते हैं, अस्थायी खाता निष्क्रियण चुन सकते हैं या स्थायी खाता विलोपन कर सकते हैं। शिकायत सहायता: contact@apnagaonbazaar.in (48 घंटे में पावती, 15 दिनों में समाधान)।'
+            : 'Customers control data export requests, promotional consents, temporary account deactivation, and permanent deletion directly inside Privacy Center. Consumer Grievance Desk: contact@apnagaonbazaar.in (48-hour acknowledgement, 15-day resolution).',
         'bullets': isHi
             ? ['कानूनी कर व बिलिंग रिकॉर्ड लागू भारतीय कानून के अनुसार सुरक्षित', 'गोपनीयता केंद्र में सभी शिकायतों के लिए विशिष्ट GRV संदर्भ संख्या']
             : ['Tax and ledger audit logs are retained solely as required by Indian law', 'Every submitted grievance generates a unique trackable GRV reference ID'],

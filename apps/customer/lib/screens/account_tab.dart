@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
@@ -65,16 +66,27 @@ class AccountTab extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: GBColors.primary.withOpacity(0.12),
-                    ),
-                    child: const Center(
-                      child: Icon(Icons.person, size: 32, color: GBColors.primary),
-                    ),
+                  Builder(
+                    builder: (_) {
+                      final avatarUrl = state.currentUser?.avatarUrl ?? '';
+                      ImageProvider? avatarImg;
+                      if (avatarUrl.startsWith('data:image')) {
+                        try {
+                          final idx = avatarUrl.indexOf(',');
+                          if (idx != -1) avatarImg = MemoryImage(base64Decode(avatarUrl.substring(idx + 1)));
+                        } catch (_) {}
+                      } else if (avatarUrl.startsWith('http')) {
+                        avatarImg = NetworkImage(avatarUrl);
+                      }
+                      return CircleAvatar(
+                        radius: 28,
+                        backgroundColor: GBColors.primary.withValues(alpha: 0.12),
+                        backgroundImage: avatarImg,
+                        child: avatarImg == null
+                            ? const Icon(Icons.person, size: 32, color: GBColors.primary)
+                            : null,
+                      );
+                    },
                   ),
                   const SizedBox(width: 16),
                   Expanded(

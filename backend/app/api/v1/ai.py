@@ -23,7 +23,7 @@ from app.services.gemini_service import (
     generate_structured_shopping_response,
     get_gemini_diagnostic,
 )
-from app.services.geo_service import is_within_service_radius
+from app.services.geo_service import has_valid_coordinates, is_within_service_radius
 
 router = APIRouter(prefix="/ai", tags=["AI Voice Assistant"])
 
@@ -64,7 +64,11 @@ def _tokenize_product_keywords(p: StoreProduct) -> List[str]:
     return list(dict.fromkeys(parts))
 
 
-def _serialize_store_product(p: StoreProduct, store_name_map: Dict[str, str]) -> Dict[str, Any]:
+def _serialize_store_product(
+    p: StoreProduct,
+    store_name_map: Dict[str, str],
+    store_coords_map: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     cust_price = float(p.customer_price if getattr(p, "customer_price", None) is not None else p.price)
     img = (p.image_url or "").strip()
     if is_legacy_bad_image_url(img) and p.global_item and (p.global_item.image_url or "").strip():
@@ -72,11 +76,14 @@ def _serialize_store_product(p: StoreProduct, store_name_map: Dict[str, str]) ->
             img = p.global_item.image_url.strip()
     if is_legacy_bad_image_url(img):
         img = ""
+    coords = (store_coords_map or {}).get(p.store_id)
     return {
         "id": p.id,
         "global_product_id": p.global_product_id,
         "store_id": p.store_id,
         "store_name": store_name_map.get(p.store_id, ""),
+        "store_latitude": coords[0] if coords else None,
+        "store_longitude": coords[1] if coords else None,
         "name_en": p.custom_name_en or (p.global_item.name_en if p.global_item else "Product"),
         "name_hi": p.custom_name_hi or (p.global_item.name_hi if p.global_item else "उत्पाद"),
         "unit": p.unit or (p.global_item.default_unit if p.global_item else "1 unit"),
@@ -191,6 +198,7 @@ async def process_ai_query(
     all_stores = (await db.execute(store_query)).scalars().all()
     nearby_stores: List[Dict[str, Any]] = []
     store_name_map: Dict[str, str] = {s.id: s.shop_name for s in all_stores}
+    store_coords_map: Dict[str, Any] = {s.id: (s.latitude, s.longitude) for s in all_stores}
     candidate_store_ids: List[str] = []
 
     if data.store_id:
@@ -199,14 +207,14 @@ async def process_ai_query(
             if s.id == data.store_id:
                 dist = (
                     is_within_service_radius(s.latitude, s.longitude, lat, lng)[1]
-                    if lat is not None and lng is not None
-                    else 0.0
+                    if has_valid_coordinates(s.latitude, s.longitude) and has_valid_coordinates(lat, lng)
+                    else None
                 )
                 nearby_stores.append({"id": s.id, "shop_name": s.shop_name, "is_online": s.is_online, "distance_km": dist})
-    elif lat is not None and lng is not None:
+    elif has_valid_coordinates(lat, lng):
         ranked = []
         for s in all_stores:
-            if not s.is_online:
+            if not s.is_online or not has_valid_coordinates(s.latitude, s.longitude):
                 continue
             ok, dist = is_within_service_radius(s.latitude, s.longitude, lat, lng)
             if ok:
@@ -233,7 +241,7 @@ async def process_ai_query(
             )
         )
         for sp in sp_res.scalars().all():
-            item_dict = _serialize_store_product(sp, store_name_map)
+            item_dict = _serialize_store_product(sp, store_name_map, store_coords_map)
             product_by_id[sp.id] = item_dict
             if item_dict["in_stock"]:
                 serialized_products.append(item_dict)

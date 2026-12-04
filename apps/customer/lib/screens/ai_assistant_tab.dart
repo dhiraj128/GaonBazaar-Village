@@ -191,10 +191,12 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       inStock: true,
       stockQuantity: stockQty,
     );
+    final storeLat = (p['store_latitude'] as num?)?.toDouble();
+    final storeLng = (p['store_longitude'] as num?)?.toDouble();
     final beforeQty = state.getItemQuantity(prod.id);
     final addTimes = reqQty.clamp(1, stockQty);
     for (int i = 0; i < addTimes; i++) {
-      if (!state.addToCart(prod, pStoreName)) break;
+      if (!state.addToCart(prod, pStoreName, storeLatitude: storeLat, storeLongitude: storeLng)) break;
     }
     final afterQty = state.getItemQuantity(prod.id);
     final actualAdded = afterQty - beforeQty;
@@ -353,9 +355,11 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           stockQuantity: stockQty,
         );
 
+        final storeLat = (p['store_latitude'] as num?)?.toDouble();
+        final storeLng = (p['store_longitude'] as num?)?.toDouble();
         final int beforeQty = state.getItemQuantity(prod.id);
         for (int i = 0; i < reqQty; i++) {
-          if (!state.addToCart(prod, pStoreName)) break;
+          if (!state.addToCart(prod, pStoreName, storeLatitude: storeLat, storeLongitude: storeLng)) break;
         }
         final int afterQty = state.getItemQuantity(prod.id);
         final int actualAdded = afterQty - beforeQty;

@@ -30,7 +30,13 @@ from app.schemas.order import (
     OrderItemDetail, OrderTimelineDetail, OrderActionRequest, SendOrderMessageRequest, OrderMessageResponse
 )
 from app.core.security import get_current_user_payload
-from app.services.geo_service import calculate_haversine_distance, is_within_service_radius
+from app.services.geo_service import (
+    calculate_haversine_distance,
+    estimate_delivery_minutes,
+    has_valid_coordinates,
+    is_within_service_radius,
+    try_calculate_haversine_distance,
+)
 from app.services.pricing_service import (
     calculate_order_totals,
     calculate_vendor_order_earnings,
@@ -80,11 +86,15 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
     store = res.scalars().first()
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
-        
-    # 2. Check distance
-    distance_km = 2.5 # Default fallback estimate
-    is_serv = True
-    if data.delivery_latitude and data.delivery_longitude:
+
+    # 2. Check distance honestly from real coordinates (never manufacture a fallback distance)
+    has_coords = (
+        has_valid_coordinates(store.latitude, store.longitude)
+        and has_valid_coordinates(data.delivery_latitude, data.delivery_longitude)
+    )
+    distance_km: Optional[float] = None
+    is_serv = False
+    if has_coords:
         is_serv, distance_km = is_within_service_radius(
             store.latitude, store.longitude, data.delivery_latitude, data.delivery_longitude
         )
@@ -99,9 +109,15 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
             total_amount=0.0,
             is_serviceable=is_serv,
             distance_km=distance_km,
-            warning=None
+            estimated_arrival_minutes=None,
+            distance_type="approximate_straight_line" if distance_km is not None else None,
+            warning=(
+                None
+                if has_coords
+                else "Select a confirmed delivery address to calculate distance and serviceability."
+            ),
         )
-        
+
     # 4. Calculate subtotal from products in store
     subtotal = 0.0
     for itm in data.items:
@@ -111,16 +127,35 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
         prod = pres.scalars().first()
         if prod:
             subtotal += prod.price * itm.quantity
-            
+
     sync_pm = (data.payment_method or "ONLINE").strip().upper()
-    totals = calculate_order_totals(subtotal, distance_km, payment_method="COD" if sync_pm == "COD" else "ONLINE")
-    
+    is_cod = sync_pm == "COD"
+
+    if not has_coords or distance_km is None:
+        from app.services.pricing_service import ACTIVE_PRICING_POLICY, COD_HANDLING_FEE_PAISE
+        subtotal_paise = int(round(subtotal * 100))
+        platform_paise = int(round(ACTIVE_PRICING_POLICY["platform_fee"] * 100))
+        cod_paise = int(round(ACTIVE_PRICING_POLICY.get("cod_fee_paise", COD_HANDLING_FEE_PAISE))) if is_cod else 0
+        return CartPriceBreakdown(
+            subtotal=round(subtotal_paise / 100.0, 2),
+            delivery_fee=None,
+            platform_fee=round(platform_paise / 100.0, 2),
+            cod_fee=round(cod_paise / 100.0, 2),
+            total_amount=round((subtotal_paise + platform_paise + cod_paise) / 100.0, 2),
+            is_serviceable=False,
+            distance_km=None,
+            estimated_arrival_minutes=None,
+            distance_type=None,
+            warning="Delivery distance and delivery fee require confirmed store and delivery coordinates.",
+        )
+
+    totals = calculate_order_totals(subtotal, distance_km, payment_method="COD" if is_cod else "ONLINE")
+
     max_km = settings.MAX_DELIVERY_RADIUS_KM
-    max_km_label = int(max_km) if float(max_km).is_integer() else max_km
     warning = None
     if not is_serv:
         warning = f"Delivery address is {distance_km} km away, exceeding maximum {max_km} km policy."
-        
+
     return CartPriceBreakdown(
         subtotal=totals["subtotal"],
         delivery_fee=totals["delivery_fee"],
@@ -129,6 +164,8 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
         total_amount=totals["total_amount"],
         is_serviceable=is_serv,
         distance_km=distance_km,
+        estimated_arrival_minutes=estimate_delivery_minutes(distance_km, include_prep_buffer=True) if is_serv else None,
+        distance_type="approximate_straight_line",
         warning=warning
     )
 
@@ -176,6 +213,11 @@ async def create_order(
         raise HTTPException(status_code=404, detail="Delivery address not found")
         
     # Check service radius distance limit (strictly store -> delivery address)
+    if not has_valid_coordinates(store.latitude, store.longitude) or not has_valid_coordinates(address.latitude, address.longitude):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Confirmed store and delivery GPS coordinates are required before placing an order."
+        )
     max_km = settings.MAX_DELIVERY_RADIUS_KM
     max_km_label = int(max_km) if float(max_km).is_integer() else max_km
     is_serv, dist_km = is_within_service_radius(store.latitude, store.longitude, address.latitude, address.longitude)
@@ -282,11 +324,16 @@ async def create_order(
             detail="Order subtotal must be greater than zero."
         )
 
-    # Genuine payment methods: COD or ONLINE (map UPI/CARD/NETBANKING -> ONLINE)
+    # Genuine payment methods: COD or ONLINE (strictly UPI for online; reject Card / NetBanking)
     raw_method = (data.payment_method or "COD").strip().upper()
+    if raw_method in ["CARD", "DEBIT_CARD", "CREDIT_CARD", "NETBANKING"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Debit/Credit Cards and Net Banking are not supported. Use UPI or Cash on Delivery (COD)."
+        )
     payment_method = (
         "ONLINE"
-        if (raw_method in ["ONLINE", "UPI", "CARD", "NETBANKING"] or raw_method.startswith("UPI_"))
+        if (raw_method in ["ONLINE", "UPI"] or raw_method.startswith("UPI_"))
         else "COD"
     )
     totals = calculate_order_totals(subtotal, dist_km, payment_method=payment_method)
@@ -482,11 +529,14 @@ async def track_order_delivery(
 ):
     """
     Authenticated live tracking endpoint.
-    Only the customer who placed the order or an admin can access tracking.
-    Runner live coordinates are only shared during active transit (PICKED_UP / OUT_FOR_DELIVERY).
+    Only the customer who placed the order or an authorized admin can access tracking.
+    Runner live coordinates are only shared during active delivery transit (PICKED_UP / OUT_FOR_DELIVERY).
+    Computes dynamic straight-line Haversine remaining distance and dynamic arrival estimate
+    without fabricating distances or ETAs when Runner GPS telemetry is missing or stale.
     """
     user_id = payload.get("sub")
-    role = payload.get("role")
+    role = (payload.get("role") or "").lower()
+    is_admin = role in ("admin", "super_admin", "hub_manager")
 
     res = await db.execute(
         select(Order)
@@ -502,7 +552,7 @@ async def track_order_delivery(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if order.customer_id != user_id and role != "admin":
+    if order.customer_id != user_id and not is_admin:
         raise HTTPException(status_code=403, detail="Not authorized to track this order")
     if not _is_confirmed_order(order):
         raise HTTPException(
@@ -510,8 +560,11 @@ async def track_order_delivery(
             detail="Live tracking is unavailable until online payment is confirmed."
         )
 
+    now = datetime.now(timezone.utc)
+    order_status_upper = (order.status or "").strip().upper()
+    is_closed = order_status_upper in ("DELIVERED", "CANCELLED", "REJECTED", "RETURNED")
     runner = order.runner
-    is_live = order.status in ["ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"] and runner is not None
+    is_live = (not is_closed) and order_status_upper in ("PICKED_UP", "OUT_FOR_DELIVERY") and runner is not None
 
     runner_phone = None
     if runner and runner.user and runner.user.phone:
@@ -519,16 +572,67 @@ async def track_order_delivery(
     elif runner and hasattr(runner, "phone"):
         runner_phone = getattr(runner, "phone", None)
 
+    dest_lat = order.delivery_address.latitude if order.delivery_address else None
+    dest_lng = order.delivery_address.longitude if order.delivery_address else None
+    store_lat = order.store.latitude if order.store else None
+    store_lng = order.store.longitude if order.store else None
+
+    runner_lat = None
+    runner_lng = None
     location_timestamp = None
-    if is_live and runner and getattr(runner, "last_location_updated_at", None):
-        location_timestamp = runner.last_location_updated_at.isoformat()
+    gps_age_seconds: Optional[int] = None
+    remaining_distance_km: Optional[float] = None
+    estimated_arrival_minutes: Optional[int] = None
+    gps_status = "STOPPED"
+
+    if order_status_upper == "DELIVERED":
+        gps_status = "COMPLETED"
+        remaining_distance_km = 0.0
+        estimated_arrival_minutes = 0
+    elif is_closed:
+        gps_status = "STOPPED"
+    elif is_live:
+        raw_r_lat = getattr(runner, "current_latitude", None)
+        raw_r_lng = getattr(runner, "current_longitude", None)
+        raw_ts = getattr(runner, "last_location_updated_at", None)
+        if raw_ts is not None:
+            ts_utc = raw_ts.replace(tzinfo=timezone.utc) if raw_ts.tzinfo is None else raw_ts.astimezone(timezone.utc)
+            location_timestamp = ts_utc.isoformat()
+            gps_age_seconds = max(0, int((now - ts_utc).total_seconds()))
+
+        if has_valid_coordinates(raw_r_lat, raw_r_lng):
+            runner_lat = float(raw_r_lat)
+            runner_lng = float(raw_r_lng)
+            remaining_distance_km = try_calculate_haversine_distance(runner_lat, runner_lng, dest_lat, dest_lng)
+            estimated_arrival_minutes = estimate_delivery_minutes(remaining_distance_km, include_prep_buffer=False)
+            if gps_age_seconds is not None and gps_age_seconds <= 300:
+                gps_status = "LIVE"
+            else:
+                gps_status = "STALE"
+        else:
+            gps_status = "UNAVAILABLE"
+    elif runner is not None or order_status_upper in ("RUNNER_ASSIGNED", "ASSIGNED"):
+        gps_status = "AWAITING_PICKUP"
+        order_dist = getattr(order, "distance_km", None)
+        if order_dist is None:
+            order_dist = try_calculate_haversine_distance(store_lat, store_lng, dest_lat, dest_lng)
+        estimated_arrival_minutes = estimate_delivery_minutes(order_dist, include_prep_buffer=True)
+    else:
+        gps_status = "AWAITING_RUNNER"
+        order_dist = getattr(order, "distance_km", None)
+        if order_dist is None:
+            order_dist = try_calculate_haversine_distance(store_lat, store_lng, dest_lat, dest_lng)
+        estimated_arrival_minutes = estimate_delivery_minutes(order_dist, include_prep_buffer=True)
 
     timeline_items = [
         {
             "status": t.status,
             "title": t.title,
             "description": t.description,
-            "timestamp": t.timestamp.isoformat() if t.timestamp else None
+            "timestamp": (
+                (t.timestamp.replace(tzinfo=timezone.utc) if t.timestamp.tzinfo is None else t.timestamp.astimezone(timezone.utc)).isoformat()
+                if t.timestamp else None
+            )
         }
         for t in sorted(order.timeline, key=lambda x: x.timestamp or datetime.min)
     ]
@@ -537,20 +641,27 @@ async def track_order_delivery(
         "order_id": order.id,
         "status": order.status,
         "is_live_tracking_active": is_live,
+        "gps_status": gps_status,
+        "gps_age_seconds": gps_age_seconds,
         "runner_name": runner.full_name if runner else None,
         "runner_phone": runner_phone,
         "runner_vehicle": runner.vehicle_type if runner else None,
-        "runner_latitude": runner.current_latitude if is_live else None,
-        "runner_longitude": runner.current_longitude if is_live else None,
+        "runner_latitude": runner_lat,
+        "runner_longitude": runner_lng,
         "last_location_updated_at": location_timestamp,
-        "destination_latitude": order.delivery_address.latitude if order.delivery_address else None,
-        "destination_longitude": order.delivery_address.longitude if order.delivery_address else None,
+        "order_distance_km": getattr(order, "distance_km", None),
+        "remaining_distance_km": remaining_distance_km,
+        "estimated_arrival_minutes": estimated_arrival_minutes,
+        "distance_type": "approximate_straight_line",
+        "distance_is_approximate": True,
+        "destination_latitude": dest_lat,
+        "destination_longitude": dest_lng,
         "destination_address": f"{order.delivery_address.village}, Near {order.delivery_address.landmark}" if (order.delivery_address and order.delivery_address.landmark) else (order.delivery_address.village if order.delivery_address else None),
         "destination_village": order.delivery_address.village if order.delivery_address else None,
         "destination_landmark": order.delivery_address.landmark if order.delivery_address else None,
         "store_name": order.store.shop_name if order.store else None,
-        "store_latitude": order.store.latitude if order.store else None,
-        "store_longitude": order.store.longitude if order.store else None,
+        "store_latitude": store_lat,
+        "store_longitude": store_lng,
         "timeline": timeline_items
     }
 
@@ -911,7 +1022,7 @@ async def get_runner_finances(
             "delivered_at": o.delivered_at.isoformat() if o.delivered_at else (o.placed_at.isoformat() if o.placed_at else None),
             "store_name": o.store.shop_name if o.store else "GaonBazaar Store",
             "customer_village": o.delivery_address.village if o.delivery_address else "Local Delivery",
-            "distance_km": getattr(o, "distance_km", None) or 1.2,
+            "distance_km": getattr(o, "distance_km", None),
             "runner_payout": _get_payout(o),
             "payment_method": o.payment_method,
             "cod_amount": o.total_amount if o.payment_method == "COD" else 0.0,
@@ -1274,8 +1385,8 @@ async def vendor_order_action(
                 "store_id": order.store_id,
                 "total_amount": order.total_amount,
                 "delivery_fee": order.delivery_fee,
-                "distance_km": getattr(order, "distance_km", 1.8),
-                "runner_payout": getattr(order, "runner_payout", 25.0)
+                "distance_km": getattr(order, "distance_km", None),
+                "runner_payout": getattr(order, "runner_payout", None)
             })
     except Exception:
         pass
@@ -1454,9 +1565,9 @@ async def _format_order_response(
     cancel_deadline = _ensure_utc(order.cancel_until)
 
     seconds_remaining = max(0, int((cancel_deadline - now).total_seconds()))
-    can_cancel = (order.status == "PLACED" and seconds_remaining > 0)
+    can_cancel = (order.status in ("PLACED", "CONFIRMED") and seconds_remaining > 0)
     
-    # Security: Delivery PIN is strictly customer-only. Never expose to Vendor or Runner.
+    # Security: Delivery PIN is strictly customer-only (never Vendor or Runner; dedicated /delivery-otp & Customer UI also gate on payment confirmation).
     is_cust = (current_user_id and order.customer_id == current_user_id)
     is_admin = (role == "admin")
     exposed_otp = order.delivery_otp if (is_cust or is_admin) else None
@@ -1540,7 +1651,7 @@ async def _format_order_response(
         ),
         delivery_latitude=order.delivery_address.latitude if (order.delivery_address and (is_cust or is_assigned_runner or is_admin)) else None,
         delivery_longitude=order.delivery_address.longitude if (order.delivery_address and (is_cust or is_assigned_runner or is_admin)) else None,
-        distance_km=getattr(order, "distance_km", None) if getattr(order, "distance_km", None) is not None else 0.0,
+        distance_km=getattr(order, "distance_km", None),
         cancellation_reason=getattr(order, "cancellation_reason", None),
         status=order.status,
         subtotal=order.subtotal,
@@ -1623,7 +1734,7 @@ async def get_order_messages(
         select(OrderMessage).where(OrderMessage.order_id == order_id).order_by(OrderMessage.created_at.asc())
     )
     msgs = msg_res.scalars().all()
-    if order.status in ("DELIVERED", "CANCELLED"):
+    if (order.status or "").upper() in ("DELIVERED", "CANCELLED", "REJECTED", "RETURNED"):
         msgs = [m for m in msgs if (m.message_type or "").upper() != "LIVE_LOCATION"]
     elif not (is_cust or is_assigned_runner or is_admin):
         msgs = [m for m in msgs if (m.message_type or "").upper() != "LIVE_LOCATION"]
@@ -1641,7 +1752,7 @@ async def send_order_message(
     )
     msg_type = (req.message_type or "TEXT").strip().upper()
     if msg_type == "LIVE_LOCATION":
-        if _order.status in ("DELIVERED", "CANCELLED"):
+        if (_order.status or "").upper() in ("DELIVERED", "CANCELLED", "REJECTED", "RETURNED"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Live location sharing ends once the order is delivered or cancelled."
@@ -1851,11 +1962,22 @@ async def switch_order_to_cod(
     if order.customer_id != user_id and role != "admin":
         raise HTTPException(status_code=403, detail="Not authorized to modify this order")
 
-    if order.payment_status == "PAID":
-        raise HTTPException(status_code=400, detail="Cannot switch paid order to COD")
+    if (order.payment_status or "").upper() in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED"):
+        raise HTTPException(status_code=400, detail="Cannot switch paid or refunded order to COD")
 
-    if order.status in ["CANCELLED", "DELIVERED"]:
+    if order.status in ["CANCELLED", "DELIVERED", "REJECTED", "RETURNED"]:
         raise HTTPException(status_code=400, detail="Cannot modify closed order")
+
+    if (order.payment_method or "").upper() == "COD":
+        return {
+            "success": True,
+            "order_id": order.id,
+            "payment_method": "COD",
+            "payment_status": order.payment_status,
+            "cod_fee": order.cod_fee,
+            "total_amount": order.total_amount,
+            "message": "Order is already set to Cash on Delivery"
+        }
 
     # Duplicate collection guard: verify with Razorpay Orders API that pending payment didn't just capture
     if order.payment_order_id:
@@ -1938,6 +2060,7 @@ async def switch_order_to_cod(
             cust_name = cust_res.scalars().first() or "Rural Customer"
             await ws_manager.emit_new_order({
                 "id": order.id,
+                "order_id": order.id,
                 "store_id": order.store_id,
                 "customer_name": cust_name,
                 "total_amount": order.total_amount,

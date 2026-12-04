@@ -675,6 +675,7 @@ class _HomeTabState extends State<HomeTab> {
                                   distanceKm: store.distanceKm,
                                   bannerUrl: store.bannerUrl,
                                   isOnline: store.isOnline,
+                                  isHindi: loc.isHindi,
                                   onTap: () {
                                     Navigator.of(context).push(
                                       MaterialPageRoute(
@@ -798,7 +799,7 @@ class _HomeTabState extends State<HomeTab> {
                           final product = section.value[index];
                           final qty = state.getItemQuantity(product.id);
                           final store = section.key;
-                          final storeName = store?.shopName ?? 'Nearby Store';
+                          final storeName = store?.shopName ?? (loc.isHindi ? 'नज़दीकी दुकान' : 'Nearby Store');
 
                           return GBProductCard(
                             name: product.getLocalizedName(loc.isHindi),
@@ -813,6 +814,8 @@ class _HomeTabState extends State<HomeTab> {
                                   builder: (_) => ProductDetailsScreen(
                                     product: product,
                                     storeName: storeName,
+                                    storeLatitude: store?.latitude,
+                                    storeLongitude: store?.longitude,
                                   ),
                                 ),
                               );
