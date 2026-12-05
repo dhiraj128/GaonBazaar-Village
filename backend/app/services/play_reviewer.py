@@ -80,11 +80,35 @@ def _read_setting_or_env(key: str) -> str:
     return str(getattr(settings, key, "") or "").strip()
 
 
+def get_shared_play_reviewer_config() -> Optional[Dict[str, str]]:
+    """
+    Returns configured shared reviewer phone and verification secret (plain 6-digit
+    code or sha256 digest) used across Customer, Vendor, and Runner apps when
+    PLAY_STORE_REVIEW_ENABLED is active. Never uses hardcoded credentials.
+    """
+    if not is_play_review_enabled():
+        return None
+    phone = _normalize_reviewer_phone(_read_setting_or_env("PLAY_REVIEW_SHARED_PHONE"))
+    code = _read_setting_or_env("PLAY_REVIEW_SHARED_CODE")
+    code_hash = _read_setting_or_env("PLAY_REVIEW_SHARED_CODE_HASH")
+    if not phone:
+        return None
+    if code and re.fullmatch(r"\d{6}", code):
+        return {"phone": phone, "code": code, "code_hash": "", "mode": "shared"}
+    if code_hash:
+        clean_hash = code_hash.lower().removeprefix("sha256:").strip()
+        if re.fullmatch(r"[0-9a-f]{64}", clean_hash):
+            return {"phone": phone, "code": "", "code_hash": clean_hash, "mode": "shared"}
+    return None
+
+
 def get_play_reviewer_role_config(role: str) -> Optional[Dict[str, str]]:
     """
     Returns configured reviewer phone and verification secret (plain 6-digit code
     or sha256 digest) for a role when PLAY_STORE_REVIEW_ENABLED is active.
-    Returns None if disabled or incomplete. Never uses hardcoded credentials.
+    Prefers explicit per-role variables if set, falling back to shared reviewer
+    credentials (`PLAY_REVIEW_SHARED_PHONE` + `PLAY_REVIEW_SHARED_CODE`).
+    Returns None if disabled, invalid role, or incomplete.
     """
     if not is_play_review_enabled():
         return None
@@ -97,24 +121,50 @@ def get_play_reviewer_role_config(role: str) -> Optional[Dict[str, str]]:
     code = _read_setting_or_env(f"PLAY_REVIEW_{upper}_CODE")
     code_hash = _read_setting_or_env(f"PLAY_REVIEW_{upper}_CODE_HASH")
 
-    if not phone:
-        return None
-    if code and re.fullmatch(r"\d{6}", code):
-        return {"role": norm_role, "phone": phone, "code": code, "code_hash": ""}
-    if code_hash:
-        clean_hash = code_hash.lower().removeprefix("sha256:").strip()
-        if re.fullmatch(r"[0-9a-f]{64}", clean_hash):
-            return {"role": norm_role, "phone": phone, "code": "", "code_hash": clean_hash}
+    if phone:
+        if code and re.fullmatch(r"\d{6}", code):
+            return {"role": norm_role, "phone": phone, "code": code, "code_hash": "", "mode": "per_role"}
+        if code_hash:
+            clean_hash = code_hash.lower().removeprefix("sha256:").strip()
+            if re.fullmatch(r"[0-9a-f]{64}", clean_hash):
+                return {"role": norm_role, "phone": phone, "code": "", "code_hash": clean_hash, "mode": "per_role"}
+
+    shared = get_shared_play_reviewer_config()
+    if shared is not None:
+        return {
+            "role": norm_role,
+            "phone": shared["phone"],
+            "code": shared["code"],
+            "code_hash": shared["code_hash"],
+            "mode": "shared",
+        }
     return None
 
 
-def find_play_reviewer_role_by_phone(clean_phone: str) -> Optional[str]:
+def is_any_play_reviewer_phone(clean_phone: str) -> bool:
     if not is_play_review_enabled() or not clean_phone:
-        return None
+        return False
+    shared = get_shared_play_reviewer_config()
+    if shared and secrets.compare_digest(clean_phone, shared["phone"]):
+        return True
     for role in REVIEWER_ROLES:
         cfg = get_play_reviewer_role_config(role)
         if cfg and secrets.compare_digest(clean_phone, cfg["phone"]):
-            return role
+            return True
+    return False
+
+
+def find_play_reviewer_role_by_phone(clean_phone: str) -> Optional[str]:
+    """Returns a unique role ONLY when the phone is restricted to a single per-role reviewer."""
+    if not is_play_review_enabled() or not clean_phone:
+        return None
+    matches = []
+    for role in REVIEWER_ROLES:
+        cfg = get_play_reviewer_role_config(role)
+        if cfg and secrets.compare_digest(clean_phone, cfg["phone"]):
+            matches.append(role)
+    if len(matches) == 1:
+        return matches[0]
     return None
 
 
@@ -185,7 +235,7 @@ def is_reviewer_payload(payload: Optional[dict]) -> bool:
 def is_reviewer_token_active(payload: Optional[dict]) -> bool:
     """
     Validates that a JWT carrying reviewer status (or belonging to a reviewer user ID)
-    remains active and matches currently enabled Play Review environment config.
+    remains active, matches its bound role + user ID, and matches active Play Review env config.
     Disabling PLAY_STORE_REVIEW_ENABLED or rotating/clearing env credentials immediately
     revokes existing reviewer tokens.
     """
@@ -195,6 +245,12 @@ def is_reviewer_token_active(payload: Optional[dict]) -> bool:
     if not payload.get("is_reviewer") and not is_reviewer_user_id(sub):
         return True
     role = (payload.get("reviewer_role") or payload.get("role") or "").strip().lower()
+    if role not in REVIEWER_ROLES:
+        return False
+    if (payload.get("role") or "").strip().lower() != role:
+        return False
+    if str(sub or "").strip() != reviewer_user_id_for_role(role):
+        return False
     phone = _normalize_reviewer_phone(payload.get("phone"))
     cfg = get_play_reviewer_role_config(role)
     if not cfg or not phone:
@@ -206,24 +262,85 @@ def _safe_non_dialable_phone(tag: str) -> str:
     return tag[:15]
 
 
+def _role_phone_prefix(role: str) -> str:
+    norm = (role or "").strip().lower()
+    if norm == "vendor":
+        return "rv"
+    if norm == "runner":
+        return "rr"
+    return "rc"
+
+
+def sandbox_storage_phone(role: str, real_phone: Optional[str]) -> str:
+    """
+    Encodes a role-scoped unique DB phone key (`rc_<10d>`, `rv_<10d>`, `rr_<10d>`)
+    so PostgreSQL `users.phone` stays unique across all 3 reviewer roles sharing
+    one Play Review mobile number and never matches a normal 10-digit user lookup.
+    """
+    clean = _normalize_reviewer_phone(real_phone)
+    prefix = _role_phone_prefix(role)
+    if clean:
+        return f"{prefix}_{clean}"[:15]
+    return _safe_non_dialable_phone(f"rev_{prefix}_00")
+
+
+def public_reviewer_phone_for_user(user: Any) -> str:
+    """Returns the external 10-digit reviewer phone for JWT/API display."""
+    if user is None:
+        return ""
+    role = (getattr(user, "role", None) or "").strip().lower()
+    cfg = get_play_reviewer_role_config(role)
+    if cfg and cfg.get("phone"):
+        return cfg["phone"]
+    raw_phone = str(getattr(user, "phone", "") or "").strip()
+    if len(raw_phone) == 13 and raw_phone[:3] in ("rc_", "rv_", "rr_"):
+        normalized = _normalize_reviewer_phone(raw_phone[3:])
+        if normalized:
+            return normalized
+    normalized = _normalize_reviewer_phone(raw_phone)
+    return normalized or raw_phone
+
+
+async def check_reviewer_real_user_phone_collision(db: AsyncSession, clean_phone: Optional[str]) -> None:
+    normalized = _normalize_reviewer_phone(clean_phone)
+    if not normalized:
+        return
+    conflict = (
+        await db.execute(
+            select(User).where(
+                User.phone == normalized,
+                ~User.id.like(f"{REVIEWER_USER_PREFIX}%"),
+            )
+        )
+    ).scalars().first()
+    if conflict is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Configured reviewer phone collides with an existing non-reviewer user account.",
+        )
+
+
 async def _upsert_sandbox_user(
     db: AsyncSession,
     *,
     user_id: str,
-    phone: str,
+    storage_phone: str,
+    real_phone: Optional[str] = None,
     name: str,
     role: str,
     lang: str,
     kyc_verified: bool = False,
     payout_verified: bool = False,
 ) -> User:
+    if real_phone:
+        await check_reviewer_real_user_phone_collision(db, real_phone)
+
     user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    target_phone = storage_phone[:15]
     if user is None:
-        # Ensure phone is not claimed by any other non-reviewer account
-        conflict = (await db.execute(select(User).where(User.phone == phone))).scalars().first()
+        conflict = (await db.execute(select(User).where(User.phone == target_phone))).scalars().first()
         if conflict is not None and conflict.id != user_id:
             if is_reviewer_user_id(conflict.id):
-                # Reclaim stale helper placeholder if configured phone moved
                 conflict.phone = _safe_non_dialable_phone(f"rev_old_{secrets.token_hex(3)}")
                 await db.flush()
             else:
@@ -233,13 +350,13 @@ async def _upsert_sandbox_user(
                 )
         user = User(
             id=user_id,
-            phone=phone,
+            phone=target_phone,
             name=name,
             role=role,
             preferred_language=lang,
             primary_village="Chaturshi" if role == "customer" else "Minapur",
             primary_panchayat="Minapur",
-            kyc_status="aadhaar_qr_verified" if kyc_verified else "unverified",
+            kyc_status="sandbox_demo_approved" if kyc_verified else "unverified",
             aadhaar_number="XXXX-XXXX-0001" if kyc_verified else None,
             aadhaar_data=(
                 {
@@ -247,7 +364,9 @@ async def _upsert_sandbox_user(
                     "dob": "1991-01-15",
                     "age_years": 35,
                     "age_verified_18_plus": True,
-                    "verification_method": "SANDBOX_REVIEW_VERIFIED",
+                    "digital_signature_verified": False,
+                    "is_sandbox_demo": True,
+                    "verification_method": "PLAY_REVIEW_SANDBOX_DEMO",
                 }
                 if kyc_verified
                 else None
@@ -257,8 +376,8 @@ async def _upsert_sandbox_user(
         )
         db.add(user)
     else:
-        if user.phone != phone:
-            conflict = (await db.execute(select(User).where(User.phone == phone))).scalars().first()
+        if user.phone != target_phone:
+            conflict = (await db.execute(select(User).where(User.phone == target_phone))).scalars().first()
             if conflict is not None and conflict.id != user_id:
                 if is_reviewer_user_id(conflict.id):
                     conflict.phone = _safe_non_dialable_phone(f"rev_old_{secrets.token_hex(3)}")
@@ -268,14 +387,23 @@ async def _upsert_sandbox_user(
                         status_code=status.HTTP_409_CONFLICT,
                         detail="Configured reviewer phone collides with an existing non-reviewer user account.",
                     )
-            user.phone = phone
+            user.phone = target_phone
         user.role = role
         user.is_active = True
         user.deactivated_at = None
         if lang in ("hi", "en"):
             user.preferred_language = lang
         if kyc_verified:
-            user.kyc_status = "aadhaar_qr_verified"
+            user.kyc_status = "sandbox_demo_approved"
+            user.aadhaar_data = {
+                "name": name,
+                "dob": "1991-01-15",
+                "age_years": 35,
+                "age_verified_18_plus": True,
+                "digital_signature_verified": False,
+                "is_sandbox_demo": True,
+                "verification_method": "PLAY_REVIEW_SANDBOX_DEMO",
+            }
             user.payout_account_verified = payout_verified
     await db.flush()
     return user
@@ -287,11 +415,11 @@ async def _ensure_sandbox_store_and_products(
     vendor_phone: Optional[str],
     lang: str,
 ) -> tuple[User, Store, list[StoreProduct]]:
-    v_phone = vendor_phone or _safe_non_dialable_phone("rev_vnd_00")
     v_user = await _upsert_sandbox_user(
         db,
         user_id=REVIEWER_VENDOR_USER_ID,
-        phone=v_phone,
+        storage_phone=sandbox_storage_phone("vendor", vendor_phone),
+        real_phone=vendor_phone,
         name="Sharda Gramin Demo Store",
         role="vendor",
         lang=lang,
@@ -411,11 +539,11 @@ async def _ensure_sandbox_runner(
     runner_phone: Optional[str],
     lang: str,
 ) -> tuple[User, Runner]:
-    r_phone = runner_phone or _safe_non_dialable_phone("rev_run_00")
     r_user = await _upsert_sandbox_user(
         db,
         user_id=REVIEWER_RUNNER_USER_ID,
-        phone=r_phone,
+        storage_phone=sandbox_storage_phone("runner", runner_phone),
+        real_phone=runner_phone,
         name="Manoj Demo Delivery Partner",
         role="runner",
         lang=lang,
@@ -594,11 +722,14 @@ async def ensure_play_reviewer_sandbox_seeded(
         lang=lang,
     )
 
-    c_phone = clean_phone if role == "customer" else (cust_cfg["phone"] if cust_cfg else _safe_non_dialable_phone("rev_cust_00"))
+    await check_reviewer_real_user_phone_collision(db, clean_phone)
+
+    c_phone = clean_phone if role == "customer" else (cust_cfg["phone"] if cust_cfg else "")
     c_user = await _upsert_sandbox_user(
         db,
         user_id=REVIEWER_CUSTOMER_USER_ID,
-        phone=c_phone,
+        storage_phone=sandbox_storage_phone("customer", c_phone),
+        real_phone=c_phone,
         name="Asha Demo Customer",
         role="customer",
         lang=lang,
@@ -613,7 +744,7 @@ async def ensure_play_reviewer_sandbox_seeded(
                 user_id=REVIEWER_CUSTOMER_USER_ID,
                 title="Home",
                 recipient_name="Asha Demo Customer",
-                phone=c_phone,
+                phone=c_phone or _safe_non_dialable_phone("rev_rc_addr"),
                 latitude=26.2650,
                 longitude=85.3200,
                 village="Chaturshi",
@@ -630,7 +761,8 @@ async def ensure_play_reviewer_sandbox_seeded(
     helper_cust = await _upsert_sandbox_user(
         db,
         user_id=REVIEWER_SANDBOX_CUSTOMER_HELPER_ID,
-        phone=_safe_non_dialable_phone("rev_scust_00"),
+        storage_phone=_safe_non_dialable_phone("rev_scust_00"),
+        real_phone=None,
         name="Demo Village Buyer",
         role="customer",
         lang="en",

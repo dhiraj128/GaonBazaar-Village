@@ -11,6 +11,7 @@ from app.services.play_reviewer import (
     REVIEWER_CUSTOMER_USER_ID,
     REVIEWER_ORDER_PREFIX,
     REVIEWER_RUNNER_ID,
+    REVIEWER_RUNNER_USER_ID,
     REVIEWER_STORE_ID,
     REVIEWER_USER_PREFIX,
     REVIEWER_VENDOR_USER_ID,
@@ -379,5 +380,191 @@ async def test_reviewer_phone_collision_does_not_hijack_real_user(monkeypatch):
         v = await client.post(
             "/api/v1/auth/otp/verify",
             json={"phone": colliding_phone, "otp": "112233", "session_id": s.json()["session_id"], "role": "customer"},
+        )
+        assert v.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_shared_reviewer_phone_and_code_across_all_three_apps(monkeypatch, admin_headers):
+    shared_phone = "6000088001"
+    shared_code = "594827"
+    for prefix in ("CUSTOMER", "VENDOR", "RUNNER"):
+        monkeypatch.delenv(f"PLAY_REVIEW_{prefix}_PHONE", raising=False)
+        monkeypatch.delenv(f"PLAY_REVIEW_{prefix}_CODE", raising=False)
+        monkeypatch.delenv(f"PLAY_REVIEW_{prefix}_CODE_HASH", raising=False)
+
+    monkeypatch.setenv("PLAY_STORE_REVIEW_ENABLED", "true")
+    monkeypatch.setenv("PLAY_REVIEW_SHARED_PHONE", shared_phone)
+    monkeypatch.setenv("PLAY_REVIEW_SHARED_CODE", shared_code)
+    monkeypatch.delenv("PLAY_REVIEW_SHARED_CODE_HASH", raising=False)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "TESTING", False)
+    monkeypatch.setenv("TWOFACTOR_API_KEY", "fake-live-2factor-key-for-prod-sim")
+
+    sms_dispatched = []
+
+    async def fake_send_sms(phone: str, role: str = "customer"):
+        sms_dispatched.append((phone, role))
+        return {"session_id": f"2f_live_real_{phone}_{role}"}
+
+    async def fake_verify_sms(session_id: str, otp: str):
+        return {"Status": "Success", "Details": "OTP Matched"}
+
+    import app.api.v1.auth as auth_mod
+    monkeypatch.setattr(auth_mod, "send_sms_otp", fake_send_sms)
+    monkeypatch.setattr(auth_mod, "verify_sms_otp", fake_verify_sms)
+
+    hdrs = {}
+    tokens = {}
+    refresh_tokens = {}
+    sess_ids = {}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1. Authenticate Customer, Vendor, Runner immediately back-to-back with SAME phone + SAME code
+        for idx, role in enumerate(("customer", "vendor", "runner")):
+            req_phone = f"+91{shared_phone}" if idx == 1 else shared_phone
+            s_res = await client.post("/api/v1/auth/otp/send", json={"phone": req_phone, "role": role})
+            assert s_res.status_code == 200, s_res.text
+            s_json = s_res.json()
+            assert s_json.get("mock_otp") is None
+            sess_ids[role] = s_json["session_id"]
+
+            # Wrong OTP rejected
+            bad_v = await client.post(
+                "/api/v1/auth/otp/verify",
+                json={"phone": req_phone, "otp": "000000", "session_id": sess_ids[role], "role": role},
+            )
+            assert bad_v.status_code == 400
+
+            # Valid shared OTP succeeds and opens exact role dashboard persona
+            v_res = await client.post(
+                "/api/v1/auth/otp/verify",
+                json={"phone": req_phone, "otp": shared_code, "session_id": sess_ids[role], "role": role, "preferred_language": "en"},
+            )
+            assert v_res.status_code == 200, v_res.text
+            v_data = v_res.json()
+            assert v_data["user"]["role"] == role
+            assert v_data["user"]["phone"] == shared_phone
+            tokens[role] = v_data["access_token"]
+            refresh_tokens[role] = v_data["refresh_token"]
+            hdrs[role] = {"Authorization": f"Bearer {tokens[role]}"}
+
+        assert sms_dispatched == []
+        assert len({tokens["customer"], tokens["vendor"], tokens["runner"]}) == 3
+
+        # 2. Verify distinct isolated personas + honest non-UIDAI KYC demo state
+        c_me = (await client.get("/api/v1/auth/me", headers=hdrs["customer"])).json()
+        v_me = (await client.get("/api/v1/auth/me", headers=hdrs["vendor"])).json()
+        r_me = (await client.get("/api/v1/auth/me", headers=hdrs["runner"])).json()
+        assert c_me["id"] == REVIEWER_CUSTOMER_USER_ID and c_me["role"] == "customer"
+        assert v_me["id"] == REVIEWER_VENDOR_USER_ID and v_me["role"] == "vendor"
+        assert r_me["id"] == REVIEWER_RUNNER_USER_ID and r_me["role"] == "runner"
+        assert v_me["kyc_status"] == "sandbox_demo_approved" and v_me["aadhaar_verified"] is False
+        assert r_me["kyc_status"] == "sandbox_demo_approved" and r_me["aadhaar_verified"] is False
+
+        # Customer lands cleanly with pre-seeded Minapur address and demo kirana store
+        cust_addrs = (await client.get("/api/v1/addresses", headers=hdrs["customer"])).json()
+        assert len(cust_addrs) >= 1 and cust_addrs[0]["village"] == "Chaturshi"
+        rev_stores = (await client.get("/api/v1/stores/nearby?latitude=26.2650&longitude=85.3200&radius_km=8.0", headers=hdrs["customer"])).json()
+        assert [s["id"] for s in rev_stores] == [REVIEWER_STORE_ID]
+
+        # Vendor lands cleanly on approved store dashboard (never alters real payout/KYC)
+        v_store = await client.get("/api/v1/stores/me", headers=hdrs["vendor"])
+        assert v_store.status_code == 200 and v_store.json()["id"] == REVIEWER_STORE_ID and v_store.json()["is_approved"] is True
+        assert (await client.post("/api/v1/stores/onboard", headers=hdrs["vendor"], json={
+            "shop_name": "Evil", "owner_name": "Evil", "category": "Grocery", "latitude": 26.2, "longitude": 85.3, "village": "Minapur"
+        })).status_code == 400
+        assert (await client.post("/api/v1/stores/update-bank", headers=hdrs["vendor"], json={
+            "account_holder_name": "Test", "account_number": "123456789012", "ifsc_code": "SBIN0000001", "otp": shared_code
+        })).status_code == 400
+
+        # Runner lands cleanly on approved delivery dashboard
+        r_prof = await client.get("/api/v1/runner/me", headers=hdrs["runner"])
+        assert r_prof.status_code == 200 and r_prof.json()["id"] == REVIEWER_RUNNER_ID and r_prof.json()["is_approved"] is True
+        assert (await client.post("/api/v1/runner/update-bank", headers=hdrs["runner"], json={
+            "account_holder_name": "Test", "account_number": "123456789012", "ifsc_code": "SBIN0000001", "otp": shared_code
+        })).status_code == 400
+
+        # 3. Cross-role isolation & privilege escalation blocks
+        assert (await client.get("/api/v1/vendor/orders", headers=hdrs["customer"])).status_code == 403
+        assert (await client.get("/api/v1/runner/jobs", headers=hdrs["vendor"])).status_code == 403
+        assert (await client.get("/api/v1/admin/overview", headers=hdrs["vendor"])).status_code == 403
+        assert (await client.get("/api/v1/admin/overview", headers=hdrs["runner"])).status_code == 403
+
+        # Admin role request with shared reviewer phone blocked before SMS (Pydantic 422 or 403)
+        adm_send = await client.post("/api/v1/auth/otp/send", json={"phone": shared_phone, "role": "admin"})
+        assert adm_send.status_code in (403, 422)
+        assert sms_dispatched == []
+
+        # Forged reviewer JWT claiming admin or mismatched role is immediately rejected
+        from app.core.security import create_access_token
+        forged_adm = create_access_token({"sub": REVIEWER_VENDOR_USER_ID, "phone": shared_phone, "role": "admin", "reviewer_role": "admin", "is_reviewer": True})
+        assert (await client.get("/api/v1/admin/overview", headers={"Authorization": f"Bearer {forged_adm}"})).status_code in (401, 403)
+        assert (await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {forged_adm}"})).status_code == 401
+        forged_cross = create_access_token({"sub": REVIEWER_CUSTOMER_USER_ID, "phone": shared_phone, "role": "vendor", "reviewer_role": "vendor", "is_reviewer": True})
+        assert (await client.get("/api/v1/stores/me", headers={"Authorization": f"Bearer {forged_cross}"})).status_code == 401
+
+        # Cross-role session replay rejected
+        c_sess = (await client.post("/api/v1/auth/otp/send", json={"phone": shared_phone, "role": "customer"})).json()["session_id"]
+        replay = await client.post(
+            "/api/v1/auth/otp/verify",
+            json={"phone": shared_phone, "otp": shared_code, "session_id": c_sess, "role": "vendor"},
+        )
+        assert replay.status_code == 403
+        # Sessionless wrong-OTP attempt cap (3 wrong guesses -> 429)
+        s_brute = (await client.post("/api/v1/auth/otp/send", json={"phone": shared_phone, "role": "vendor"})).json()["session_id"]
+        for _ in range(3):
+            w = await client.post("/api/v1/auth/otp/verify", json={"phone": shared_phone, "otp": "111111", "session_id": s_brute, "role": "vendor"})
+            assert w.status_code == 400
+        w4 = await client.post("/api/v1/auth/otp/verify", json={"phone": shared_phone, "otp": shared_code, "session_id": s_brute, "role": "vendor"})
+        assert w4.status_code == 429
+
+        # Per-role send burst rate limit (exceeding 5 sends/min for one role returns 429)
+        last_status = 200
+        for _ in range(6):
+            r_lim = await client.post("/api/v1/auth/otp/send", json={"phone": shared_phone, "role": "customer"})
+            last_status = r_lim.status_code
+            if last_status == 429:
+                break
+        assert last_status == 429
+
+        # Normal real user still goes through 2Factor SMS flow cleanly without interference
+        real_s = await client.post("/api/v1/auth/otp/send", json={"phone": "9876540011", "role": "customer"})
+        assert real_s.status_code == 200
+        assert sms_dispatched == [("9876540011", "customer")]
+        real_v = await client.post(
+            "/api/v1/auth/otp/verify",
+            json={"phone": "9876540011", "otp": "123456", "session_id": real_s.json()["session_id"], "role": "customer"},
+        )
+        assert real_v.status_code == 200
+        real_user_id = real_v.json()["user"]["id"]
+        assert not real_user_id.startswith(REVIEWER_USER_PREFIX)
+
+        # Disabling PLAY_STORE_REVIEW_ENABLED immediately revokes ALL 3 active sessions + refresh tokens
+        monkeypatch.setenv("PLAY_STORE_REVIEW_ENABLED", "false")
+        for role in ("customer", "vendor", "runner"):
+            assert (await client.get("/api/v1/auth/me", headers=hdrs[role])).status_code == 401
+            assert (await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_tokens[role]})).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_shared_reviewer_phone_collision_blocked(monkeypatch):
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "TESTING", False)
+    async with AsyncSessionLocal() as db:
+        real_u = (await db.execute(select(User).where(User.role == "customer", ~User.id.like(f"{REVIEWER_USER_PREFIX}%")))).scalars().first()
+        assert real_u is not None
+        colliding_phone = real_u.phone
+
+    monkeypatch.setenv("PLAY_STORE_REVIEW_ENABLED", "true")
+    monkeypatch.setenv("PLAY_REVIEW_SHARED_PHONE", colliding_phone)
+    monkeypatch.setenv("PLAY_REVIEW_SHARED_CODE", "918273")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        s = await client.post("/api/v1/auth/otp/send", json={"phone": colliding_phone, "role": "vendor"})
+        assert s.status_code == 200
+        v = await client.post(
+            "/api/v1/auth/otp/verify",
+            json={"phone": colliding_phone, "otp": "918273", "session_id": s.json()["session_id"], "role": "vendor"},
         )
         assert v.status_code == 409

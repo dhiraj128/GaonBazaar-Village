@@ -237,6 +237,9 @@ class Settings(BaseSettings):
         return (os.getenv("CASHFREE_CLIENT_SECRET") or self.CASHFREE_CLIENT_SECRET or "").strip()
 
     PLAY_STORE_REVIEW_ENABLED: bool = False
+    PLAY_REVIEW_SHARED_PHONE: str = ""
+    PLAY_REVIEW_SHARED_CODE: str = ""
+    PLAY_REVIEW_SHARED_CODE_HASH: str = ""
     PLAY_REVIEW_CUSTOMER_PHONE: str = ""
     PLAY_REVIEW_CUSTOMER_CODE: str = ""
     PLAY_REVIEW_CUSTOMER_CODE_HASH: str = ""

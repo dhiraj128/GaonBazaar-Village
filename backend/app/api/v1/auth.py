@@ -68,8 +68,10 @@ from app.services.play_reviewer import (
     ensure_play_reviewer_sandbox_seeded,
     find_play_reviewer_role_by_phone,
     is_active_play_reviewer_login,
+    is_any_play_reviewer_phone,
     is_reviewer_token_active,
     is_reviewer_user_id,
+    public_reviewer_phone_for_user,
     verify_play_reviewer_code,
 )
 
@@ -166,6 +168,25 @@ async def _enforce_send_cooldown(clean_phone: str, now: datetime, now_ts: float,
             )
 
 
+async def _enforce_reviewer_send_rate_limit(clean_phone: str, role: str, now: datetime, db: AsyncSession) -> None:
+    if getattr(settings, "TESTING", False):
+        return
+    cutoff = now - timedelta(seconds=60)
+    recent_res = await db.execute(
+        select(OtpChallenge.id).where(
+            OtpChallenge.phone == clean_phone,
+            OtpChallenge.role == role,
+            OtpChallenge.delivery_status == "reviewer_challenge",
+            OtpChallenge.created_at >= cutoff,
+        )
+    )
+    if len(recent_res.scalars().all()) >= 5:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many reviewer verification requests. Please wait a minute before trying again.",
+        )
+
+
 async def _consume_challenge_atomically(db: AsyncSession, challenge: OtpChallenge, clean_phone: str) -> None:
     consume_res = await db.execute(
         update(OtpChallenge)
@@ -179,6 +200,7 @@ async def _consume_challenge_atomically(db: AsyncSession, challenge: OtpChalleng
             detail="ओटीपी सत्र पहले ही उपयोग हो चुका है। कृपया नया ओटीपी अनुरोध करें (OTP session already used. Please request a new OTP)",
         )
     OTP_STORAGE.pop(clean_phone, None)
+    OTP_STORAGE.pop(f"rev:{challenge.role}:{clean_phone}", None)
 
 
 async def verify_active_phone_otp_challenge(
@@ -212,6 +234,11 @@ async def verify_active_phone_otp_challenge(
     )
     if _is_valid_session_id(session_id):
         query = query.where(OtpChallenge.session_id == session_id.strip())
+    elif expected_role in {"customer", "vendor", "runner"} and is_active_play_reviewer_login(clean_phone, expected_role):
+        query = query.where(
+            OtpChallenge.role == expected_role,
+            OtpChallenge.delivery_status == "reviewer_challenge",
+        )
     query = query.order_by(OtpChallenge.created_at.desc())
 
     result = await db.execute(query)
@@ -246,11 +273,17 @@ async def verify_active_phone_otp_challenge(
         matched_role = challenge.role if challenge.role in {"customer", "vendor", "runner"} else "customer"
 
         if challenge.delivery_status == "reviewer_challenge":
-            if expected_role and expected_role != matched_role:
+            if expected_role and expected_role != challenge.role:
                 await db.commit()
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Reviewer credentials are restricted to the {matched_role} application.",
+                    detail=f"Reviewer credentials are restricted to the {challenge.role} application.",
+                )
+            if challenge.role not in {"customer", "vendor", "runner"}:
+                await db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Reviewer credentials cannot be used for privileged roles.",
                 )
             if not is_active_play_reviewer_login(clean_phone, matched_role):
                 challenge.is_used = True
@@ -369,11 +402,14 @@ async def send_otp(
 ):
     clean_phone = normalize_indian_phone(payload.phone)
     masked_phone = mask_indian_phone(clean_phone)
+    requested_role = (payload.role or "customer").strip().lower()
+    is_reviewer_session = is_active_play_reviewer_login(clean_phone, requested_role)
+    inflight_key = f"rev:{requested_role}:{clean_phone}" if is_reviewer_session else clean_phone
 
     # Coalesce simultaneous double-taps / weak-network bursts onto a single dispatch.
     # Register inflight_future synchronously BEFORE any `await` so concurrent coroutines
     # queuing on the DB cooldown check still join this same dispatch instead of hitting 429.
-    existing_inflight = _IN_FLIGHT_OTP_SENDS.get(clean_phone)
+    existing_inflight = _IN_FLIGHT_OTP_SENDS.get(inflight_key)
     if existing_inflight is not None and not existing_inflight.done():
         logger.info("[Send OTP] Coalesced concurrent OTP send request for %s onto active dispatch", masked_phone)
         return await asyncio.shield(existing_inflight)
@@ -381,23 +417,29 @@ async def send_otp(
     loop = asyncio.get_running_loop()
     inflight_future: asyncio.Future = loop.create_future()
     inflight_future.add_done_callback(_ignore_unretrieved_future_exception)
-    _IN_FLIGHT_OTP_SENDS[clean_phone] = inflight_future
+    _IN_FLIGHT_OTP_SENDS[inflight_key] = inflight_future
 
-    lock = _get_otp_send_lock(clean_phone)
+    lock = _get_otp_send_lock(inflight_key)
     try:
         async with lock:
             now = datetime.now(timezone.utc)
             now_ts = now.timestamp()
 
-            reviewer_role_owner = find_play_reviewer_role_by_phone(clean_phone)
-            if reviewer_role_owner and reviewer_role_owner != payload.role:
+            if not is_reviewer_session and is_any_play_reviewer_phone(clean_phone):
+                reviewer_role_owner = find_play_reviewer_role_by_phone(clean_phone)
+                detail_msg = (
+                    f"Configured Play review number is restricted to the {reviewer_role_owner} application."
+                    if reviewer_role_owner
+                    else f"Configured Play review number is not authorized for the {requested_role} application."
+                )
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Configured Play review number is restricted to the {reviewer_role_owner} application.",
+                    detail=detail_msg,
                 )
-            is_reviewer_session = is_active_play_reviewer_login(clean_phone, payload.role)
 
-            if not is_reviewer_session:
+            if is_reviewer_session:
+                await _enforce_reviewer_send_rate_limit(clean_phone, requested_role, now, db)
+            else:
                 await _enforce_send_cooldown(clean_phone, now, now_ts, db)
 
             api_key, _, _, _ = resolve_twofactor_credentials()
@@ -405,7 +447,7 @@ async def send_otp(
             use_provider = (not is_reviewer_session) and ((not is_non_prod) or bool(api_key))
 
             if is_reviewer_session:
-                session_id = f"sess_rev_{payload.role}_{int(now_ts)}_{secrets.token_hex(4)}"
+                session_id = f"sess_rev_{requested_role}_{int(now_ts)}_{secrets.token_hex(4)}"
                 delivery_status = "reviewer_challenge"
                 delivery_channel = "review_sandbox"
                 otp_hashed = hash_otp(f"__REVIEWER_SESSION__:{session_id}")
@@ -434,19 +476,32 @@ async def send_otp(
                 stored_code = otp_code
                 expires_at = now + timedelta(seconds=300)
 
-            # Supersede older unused challenges only after the new session is confirmed accepted
-            await db.execute(
-                update(OtpChallenge)
-                .where(OtpChallenge.phone == clean_phone, OtpChallenge.is_used == False)
-                .values(is_used=True, used=True)
-            )
+            # Supersede older unused challenges only after the new session is confirmed accepted.
+            # Reviewer challenges supersede per role so Customer/Vendor/Runner sessions never cancel one another.
+            if is_reviewer_session:
+                await db.execute(
+                    update(OtpChallenge)
+                    .where(
+                        OtpChallenge.phone == clean_phone,
+                        OtpChallenge.role == requested_role,
+                        OtpChallenge.delivery_status == "reviewer_challenge",
+                        OtpChallenge.is_used == False,
+                    )
+                    .values(is_used=True, used=True)
+                )
+            else:
+                await db.execute(
+                    update(OtpChallenge)
+                    .where(OtpChallenge.phone == clean_phone, OtpChallenge.is_used == False)
+                    .values(is_used=True, used=True)
+                )
 
             challenge = OtpChallenge(
                 phone=clean_phone,
                 session_id=session_id,
                 otp_hash=otp_hashed,
                 code=stored_code,
-                role=payload.role,
+                role=requested_role,
                 attempts=0,
                 is_used=False,
                 used=False,
@@ -468,7 +523,7 @@ async def send_otp(
 
             cache_entry = {
                 "session_id": session_id,
-                "role": payload.role,
+                "role": requested_role,
                 "expires_at": now_ts + 300,
                 "attempts": 0,
                 "last_sent_at": now_ts,
@@ -476,7 +531,7 @@ async def send_otp(
             }
             if not use_provider and not is_reviewer_session:
                 cache_entry["otp"] = stored_code
-            OTP_STORAGE[clean_phone] = cache_entry
+            OTP_STORAGE[inflight_key] = cache_entry
 
             msg_text = (
                 "Reviewer verification session created for app review."
@@ -500,8 +555,8 @@ async def send_otp(
             inflight_future.set_exception(exc)
         raise
     finally:
-        if _IN_FLIGHT_OTP_SENDS.get(clean_phone) is inflight_future:
-            _IN_FLIGHT_OTP_SENDS.pop(clean_phone, None)
+        if _IN_FLIGHT_OTP_SENDS.get(inflight_key) is inflight_future:
+            _IN_FLIGHT_OTP_SENDS.pop(inflight_key, None)
 
 
 @router.post("/otp/verify", response_model=TokenResponse)
@@ -632,12 +687,13 @@ async def verify_otp(
                     if changed:
                         await db.commit()
 
+    is_rev_account = is_reviewer_login or is_reviewer_user_id(user.id)
     token_data = {
         "sub": user.id,
-        "phone": user.phone,
+        "phone": public_reviewer_phone_for_user(user) if is_rev_account else user.phone,
         "role": user.role,
     }
-    if is_reviewer_login or is_reviewer_user_id(user.id):
+    if is_rev_account:
         token_data["is_reviewer"] = True
         token_data["reviewer_role"] = user.role
     access_token = create_access_token(token_data)
@@ -695,12 +751,13 @@ async def refresh_auth_session(
 
     await persist_revoked_token(db, raw_refresh, payload)
 
+    is_rev_account = bool(payload.get("is_reviewer") or is_reviewer_user_id(user.id))
     token_data = {
         "sub": user.id,
-        "phone": user.phone,
+        "phone": public_reviewer_phone_for_user(user) if is_rev_account else user.phone,
         "role": user.role,
     }
-    if payload.get("is_reviewer") or is_reviewer_user_id(user.id):
+    if is_rev_account:
         token_data["is_reviewer"] = True
         token_data["reviewer_role"] = user.role
     new_access_token = create_access_token(token_data)
@@ -861,9 +918,10 @@ def _build_user_info(user: User) -> UserInfo:
     from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 
     kyc_info = evaluate_user_onboarding_kyc(user)
+    display_phone = public_reviewer_phone_for_user(user) if is_reviewer_user_id(user.id) else user.phone
     return UserInfo(
         id=user.id,
-        phone=user.phone,
+        phone=display_phone,
         name=user.name,
         email=user.email,
         role=user.role,
@@ -1296,7 +1354,7 @@ async def public_deletion_request(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator accounts cannot be deleted via the public web form."
         )
-    if (user and is_reviewer_user_id(user.id)) or find_play_reviewer_role_by_phone(clean_phone):
+    if (user and is_reviewer_user_id(user.id)) or is_any_play_reviewer_phone(clean_phone):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Dedicated Google Play review test accounts are managed and revoked cleanly via deployment configuration.",

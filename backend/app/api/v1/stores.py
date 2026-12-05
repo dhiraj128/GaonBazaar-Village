@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.security import get_current_user_payload, get_optional_user_payload
-from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
+from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id, is_reviewer_user_id
 from app.db.session import get_db
 from app.models.base import Category, GlobalCatalogItem, PayoutAccount, Store, StoreProduct, User
 from app.schemas.store import (
@@ -126,6 +126,11 @@ async def onboard_store(
     db: AsyncSession = Depends(get_db)
 ):
     owner_id = payload.get("sub")
+    if is_reviewer_payload(payload) or is_reviewer_user_id(owner_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Play review sandbox store onboarding is already configured with demo data.",
+        )
     owner_user = await _ensure_active_owner(db, owner_id)
 
     kyc_info = evaluate_user_onboarding_kyc(owner_user)
@@ -409,6 +414,8 @@ async def get_my_store(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    if is_reviewer_payload(payload) and payload.get("role") != "vendor":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewer token is restricted to another application.")
     owner_id = payload.get("sub")
     owner_user = (await db.execute(select(User).where(User.id == owner_id))).scalars().first()
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
@@ -497,6 +504,8 @@ async def get_vendor_own_products(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    if is_reviewer_payload(payload) and payload.get("role") != "vendor":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewer token is restricted to another application.")
     user_id = payload.get("sub")
     res = await db.execute(select(Store).where(Store.owner_id == user_id))
     store = res.scalars().first()
@@ -763,6 +772,11 @@ async def update_store_bank(
     db: AsyncSession = Depends(get_db)
 ):
     owner_id = payload.get("sub")
+    if is_reviewer_payload(payload) or is_reviewer_user_id(owner_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Play review sandbox store payout details are fixed for safe demonstration.",
+        )
     owner_user = await _ensure_active_owner(db, owner_id)
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
     store = res.scalars().first()

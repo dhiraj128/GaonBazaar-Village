@@ -60,6 +60,7 @@ from app.services.play_reviewer import (
     is_reviewer_payload,
     is_reviewer_runner_id,
     is_reviewer_store_id,
+    is_reviewer_user_id,
 )
 
 router = APIRouter(tags=["Orders & Checkout"])
@@ -812,6 +813,8 @@ async def list_vendor_orders(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    if is_reviewer_payload(payload) and payload.get("role") != "vendor":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewer token is restricted to another application.")
     user_id = payload.get("sub")
     res = await db.execute(select(Store).where(Store.owner_id == user_id))
     store = res.scalars().first()
@@ -836,6 +839,8 @@ async def get_vendor_finances(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    if is_reviewer_payload(payload) and payload.get("role") != "vendor":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewer token is restricted to another application.")
     user_id = payload.get("sub")
     res = await db.execute(select(Store).where(Store.owner_id == user_id))
     store = res.scalars().first()
@@ -1037,6 +1042,8 @@ async def get_runner_finances(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    if is_reviewer_payload(payload) and payload.get("role") != "runner":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewer token is restricted to another application.")
     user_id = payload.get("sub")
     r_res = await db.execute(select(Runner).where(Runner.user_id == user_id))
     runner = r_res.scalars().first()
@@ -1272,6 +1279,11 @@ async def onboard_runner(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
+    if is_reviewer_payload(payload) or is_reviewer_user_id(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Play review sandbox runner onboarding is already configured with demo data.",
+        )
     runner_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
     if runner_user is not None and not runner_user.is_active:
         raise HTTPException(status_code=403, detail="Account has been suspended by administration.")
@@ -1530,6 +1542,8 @@ async def get_runner_profile(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    if is_reviewer_payload(payload) and payload.get("role") != "runner":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewer token is restricted to another application.")
     user_id = payload.get("sub")
     runner_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
     r_res = await db.execute(select(Runner).where(Runner.user_id == user_id))
@@ -2223,6 +2237,11 @@ async def update_runner_bank(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
+    if is_reviewer_payload(payload) or is_reviewer_user_id(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Play review sandbox runner payout details are fixed for safe demonstration.",
+        )
     res = await db.execute(select(Runner).where(Runner.user_id == user_id))
     runner = res.scalars().first()
     if not runner:

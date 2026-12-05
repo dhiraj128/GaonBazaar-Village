@@ -236,7 +236,7 @@ async def verify_pan(
     if is_reviewer_payload(auth_payload) or is_reviewer_user_id(user_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Sandbox review account identity is already pre-verified for app inspection; live Cashfree KYC is disabled in review mode.",
+            detail="Play review sandbox onboarding uses demo records only; live Cashfree KYC verification is disabled.",
         )
 
     registered_name = ""
@@ -380,7 +380,7 @@ async def verify_aadhaar_otp(
     if is_reviewer_payload(auth_payload) or is_reviewer_user_id(user_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Sandbox review account identity is already pre-verified for app inspection; live Cashfree KYC is disabled in review mode.",
+            detail="Play review sandbox onboarding uses demo records only; live Cashfree KYC verification is disabled.",
         )
 
     aadhaar_raw = re.sub(r"\D", "", payload.aadhaar_number or "")
@@ -514,7 +514,7 @@ async def verify_aadhaar_qr(
             if is_reviewer_payload(token_payload) or is_reviewer_user_id(caller_id):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Play review partner account is already pre-verified for review inspection.",
+                    detail="Play review sandbox partner onboarding is pre-configured with demo status; real identity upload is disabled.",
                 )
 
     is_deployed_runtime = bool(
@@ -811,7 +811,7 @@ async def submit_manual_aadhaar_documents(
     if is_reviewer_payload(auth_payload) or is_reviewer_user_id(user_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Play review partner account is already pre-verified for review inspection.",
+            detail="Play review sandbox partner onboarding is pre-configured with demo status; real identity upload is disabled.",
         )
 
     user_res = await db.execute(select(User).where(User.id == user_id))
