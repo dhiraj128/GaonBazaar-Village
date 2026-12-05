@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:shared_models/shared_models.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../state/runner_state.dart';
 import 'splash_screen.dart';
 import 'runner_language_selection_screen.dart';
@@ -319,6 +320,16 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
                   ),
                 ),
               ],
+              const SizedBox(height: 24),
+              GBLegalAuthFooter(
+                isHindi: isHi,
+                onOpenUrl: (url) async {
+                  final uri = Uri.parse(url);
+                  if (await canLaunchUrl(uri)) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                },
+              ),
               const SizedBox(height: 12),
             ],
           ),

@@ -112,6 +112,18 @@
       "destination": "/delete-account.html"
     },
     {
+      "source": "/contact",
+      "destination": "/contact.html"
+    },
+    {
+      "source": "/contact-us",
+      "destination": "/contact.html"
+    },
+    {
+      "source": "/support",
+      "destination": "/contact.html"
+    },
+    {
       "has": [{ "type": "host", "value": "dukaan.apnagaonbazaar.in" }],
       "source": "/vendor.css",
       "destination": "/vendor/vendor.css"

@@ -1,28 +1,61 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
-  <defs>
-    <linearGradient id="gb-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0E9352" />
-      <stop offset="100%" stop-color="#075E34" />
-    </linearGradient>
-  </defs>
-  <!-- Rounded Square Container in GaonBazaar Signature Emerald Green -->
-  <rect width="64" height="64" rx="14" fill="url(#gb-grad)" />
-  
-  <!-- Village Storefront Roof in Crisp White -->
-  <path d="M32 9L10 25H54L32 9Z" fill="#FFFFFF" />
-  <!-- Rooftop Flagpole & Flag -->
-  <path d="M32 5V13M32 5L40 8.5L32 12" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
-  
-  <!-- Storefront Body in Soft Mint Tint (#E8F5E9) -->
-  <rect x="15" y="25" width="34" height="22" rx="2" fill="#E8F5E9" />
-  
-  <!-- Left Pillar, Central Entrance, Right Pillar in GaonBazaar Green -->
-  <rect x="19" y="28" width="5" height="16" rx="1" fill="#0C8346" />
-  <rect x="29" y="31" width="6" height="13" rx="1" fill="#0C8346" />
-  <rect x="40" y="28" width="5" height="16" rx="1" fill="#0C8346" />
-  
-  <!-- Delivery Cart Undercarriage Axle & Wheels in Crisp White -->
-  <path d="M13 52H51" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
-  <circle cx="21" cy="52" r="3.5" fill="#FFFFFF" />
-  <circle cx="43" cy="52" r="3.5" fill="#FFFFFF" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512"><clipPath id="rc"><rect width="1024" height="1024" rx="224" ry="224"/></clipPath><g clip-path="url(#rc)">
+    <defs>
+      <linearGradient id="bgGradV" x1="10%" y1="5%" x2="90%" y2="95%">
+        <stop offset="0%" stop-color="#FB923C"/>
+        <stop offset="48%" stop-color="#EA580C"/>
+        <stop offset="100%" stop-color="#9A3412"/>
+      </linearGradient>
+      <radialGradient id="topGlowV" cx="28%" cy="22%" r="65%">
+        <stop offset="0%" stop-color="#FED7AA" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#EA580C" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="sunWarmthV" cx="78%" cy="82%" r="55%">
+        <stop offset="0%" stop-color="#FDE047" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="#9A3412" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="1024" height="1024" fill="url(#bgGradV)"/>
+    <rect width="1024" height="1024" fill="url(#topGlowV)"/>
+    <rect width="1024" height="1024" fill="url(#sunWarmthV)"/>
+    <path d="M -40 808 Q 512 688 1064 808 L 1064 1064 L -40 1064 Z" fill="#431407" fill-opacity="0.22"/>
+    
+    <defs>
+      <filter id="dropV" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#431407" flood-opacity="0.34"/>
+      </filter>
+      <clipPath id="awningClipV">
+        <path d="M 278 300 L 746 300 L 784 426 L 240 426 Z"/>
+      </clipPath>
+    </defs>
+    <g transform="translate(512,512) scale(0.98) translate(-512,-496)" filter="url(#dropV)">
+      <!-- Sunlit Signet Roof Crest -->
+      <path d="M 380 278 L 512 222 L 644 278" fill="none" stroke="#FDE047" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="512" cy="222" r="24" fill="#FDE047"/>
+
+      <!-- Awning Canopy Base -->
+      <path d="M 278 308 L 746 308 L 784 424 L 240 424 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="18" stroke-linejoin="round"/>
+      <!-- Clean Clipped Canopy Stripes (no overlap on scallops!) -->
+      <g clip-path="url(#awningClipV)">
+        <polygon points="366,300 434,300 416,426 334,426" fill="#F97316" fill-opacity="0.25"/>
+        <polygon points="590,300 658,300 690,426 608,426" fill="#F97316" fill-opacity="0.25"/>
+      </g>
+
+      <!-- Clean Scalloped Awning Flaps -->
+      <circle cx="295" cy="436" r="54" fill="#FFFFFF"/>
+      <circle cx="403" cy="436" r="54" fill="#FDE047"/>
+      <circle cx="512" cy="436" r="54" fill="#FFFFFF"/>
+      <circle cx="621" cy="436" r="54" fill="#FDE047"/>
+      <circle cx="729" cy="436" r="54" fill="#FFFFFF"/>
+
+      <!-- Shop Body -->
+      <rect x="282" y="476" width="460" height="248" rx="22" fill="#FFF7ED"/>
+
+      <!-- Arched Dukaan Entrance & Warm Display Window -->
+      <path d="M 336 724 L 336 566 C 336 534 362 508 394 508 L 434 508 C 466 508 492 534 492 566 L 492 724 Z" fill="#C2410C" fill-opacity="0.92"/>
+      <rect x="536" y="516" width="154" height="126" rx="22" fill="#C2410C" fill-opacity="0.9"/>
+      <circle cx="613" cy="579" r="24" fill="#FDE047"/>
+
+      <!-- Solid Counter Base Plinth -->
+      <rect x="242" y="720" width="540" height="44" rx="22" fill="#FFFFFF"/>
+    </g>
+    </g></svg>

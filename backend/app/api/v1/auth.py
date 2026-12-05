@@ -31,7 +31,19 @@ from app.core.security import (
     HTTPAuthorizationCredentials,
 )
 from app.db.session import get_db
-from app.models.base import User, Store, Runner, OtpChallenge, Address, Order
+from app.models.base import (
+    Address,
+    AuditLog,
+    MonthlyRationList,
+    Notification,
+    Order,
+    OtpChallenge,
+    PayoutAccount,
+    PrivacyGrievance,
+    Runner,
+    Store,
+    User,
+)
 from app.schemas.auth import (
     SendOTPRequest,
     SendOTPResponse,
@@ -1005,10 +1017,16 @@ async def delete_user_account(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="सक्रिय ऑर्डर्स लंबित होने के कारण विक्रेता खाता नहीं हटाया जा सकता। कृपया पहले सभी ऑर्डर पूरे करें। (Cannot delete vendor account while you have active orders in progress. Please complete all pending orders first.)"
                 )
-            # Mark store permanently closed and offline
+            # Mark store permanently closed, offline, and strip owner/payout PII
             store.is_online = False
             store.is_approved = False
-            store.shop_name = f"[Closed] {store.shop_name}"
+            store.shop_name = "[Closed Account Store]"
+            store.owner_name = "Deleted Vendor"
+            store.upi_id = None
+            store.bank_account_info = None
+            store.fssai_license = None
+            store.gst_number = None
+            store.banner_url = None
 
     # 3. Guard Runner with active deliveries
     if user.role == "runner":
@@ -1028,6 +1046,14 @@ async def delete_user_account(
                 )
             runner.is_online = False
             runner.is_approved = False
+            runner.full_name = "Deleted Partner"
+            runner.vehicle_number = None
+            runner.driving_licence_no = None
+            runner.upi_id = None
+            runner.bank_account_info = None
+            runner.current_latitude = None
+            runner.current_longitude = None
+            runner.last_location_updated_at = None
 
     # 4. Guard Customer with active confirmed orders in transit
     active_cust_res = await db.execute(
@@ -1043,29 +1069,72 @@ async def delete_user_account(
             detail="सक्रिय ऑर्डर ट्रांज़िट में होने के कारण खाता नहीं हटाया जा सकता। (Cannot delete account while you have an active order in delivery.)"
         )
 
-    # 5. Anonymize PII in database
+    # 5. Anonymize PII & KYC/Payout records in database
     masked_suffix = secrets.token_hex(4)
     old_phone = user.phone
     user.phone = f"del_{old_phone[:3]}_{masked_suffix}"
     user.name = "Deleted User"
     user.email = None
     user.avatar_url = None
+    user.primary_village = None
+    user.primary_panchayat = None
+    user.kyc_status = "deleted"
     user.aadhaar_number = None
     user.aadhaar_data = None
     user.pan_number = None
     user.pan_name = None
     user.kyc_photo_url = None
+    user.payout_account_verified = False
     user.preferred_payment_method = None
     user.saved_upi_id = None
     user.saved_upi_ids = None
     user.saved_bank_accounts = None
     user.consent_preferences = None
     user.deactivated_at = None
+    user.data_export_requested_at = None
     user.razorpay_customer_id = None
     user.is_active = False
 
-    # 6. Delete saved delivery addresses
+    # 5b. Clear partner payout account PII rows
+    await db.execute(
+        update(PayoutAccount)
+        .where(PayoutAccount.user_id == user_id)
+        .values(
+            shop_name=None,
+            account_holder_name="Deleted User",
+            account_number=None,
+            ifsc_code=None,
+            bank_name=None,
+            branch_name=None,
+            upi_id=None,
+            verified_beneficiary_name=None,
+            verification_status="DELETED",
+            is_active=False,
+        )
+    )
+
+    # 6. Delete saved delivery addresses, notifications, and ration lists
     await db.execute(delete(Address).where(Address.user_id == user_id))
+    await db.execute(delete(Notification).where(Notification.user_id == user_id))
+    ration_rows = (
+        await db.execute(select(MonthlyRationList).where(MonthlyRationList.user_id == user_id))
+    ).scalars().all()
+    for rlist in ration_rows:
+        await db.delete(rlist)
+
+    # Record anonymized audit trail of deletion completion
+    now_utc = datetime.now(timezone.utc)
+    db.add(
+        AuditLog(
+            actor_id=user_id,
+            actor_role=user.role,
+            action="ACCOUNT_DELETED_SELF",
+            target_type="user",
+            target_id=user_id,
+            details="Authenticated self-deletion completed; personal PII, KYC & payout details purged",
+            created_at=now_utc,
+        )
+    )
 
     # 7. Invalidate and revoke all active JWT tokens
     revoke_user_sessions(user_id)
@@ -1083,8 +1152,16 @@ async def delete_user_account(
             "email": None,
             "avatar_url": None,
             "is_active": False,
+            "kyc_status": "deleted",
             "aadhaar_number": None,
-            "pan_number": None
+            "aadhaar_data": None,
+            "pan_number": None,
+            "pan_name": None,
+            "kyc_photo_url": None,
+            "payout_account_verified": False,
+            "saved_upi_id": None,
+            "saved_upi_ids": None,
+            "saved_bank_accounts": None,
         })
     except Exception as exc:
         logger.warning(f"[Account Deletion] Supabase user sync non-fatal error: {exc}")
@@ -1121,6 +1198,16 @@ async def public_deletion_request(
     res = await db.execute(select(User).where(User.phone == clean_phone))
     user = res.scalars().first()
 
+    if not payload.confirm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit confirmation is required to submit a deletion request."
+        )
+
+    clean_role = (payload.role or "customer").strip().lower()
+    if clean_role not in {"customer", "vendor", "runner", "admin"}:
+        clean_role = "customer"
+
     # Guard Admin
     if user and (user.role == "admin" or getattr(user, "is_superuser", False) or clean_phone == "9800000099"):
         raise HTTPException(
@@ -1129,14 +1216,45 @@ async def public_deletion_request(
         )
 
     ticket_ref = f"DEL-{clean_phone[:3]}-{secrets.token_hex(3).upper()}"
-    logger.info(f"[Public Deletion Request] Recorded deletion ticket {ticket_ref} for phone +91{clean_phone} (role: {payload.role})")
+    masked_phone = f"+91 {clean_phone[:2]}******{clean_phone[-2:]}"
+    now_utc = datetime.now(timezone.utc)
+    reason_text = (payload.reason or "Web portal account deletion request").strip()[:400]
+
+    db.add(
+        AuditLog(
+            actor_id=user.id if user else None,
+            actor_role=clean_role,
+            action="PUBLIC_DELETION_REQUEST",
+            target_type="user" if user else "phone_deletion_ticket",
+            target_id=user.id if user else ticket_ref,
+            details=f"Ticket {ticket_ref} | Phone {masked_phone} | Role {clean_role} | FoundAccount={bool(user)} | Reason: {reason_text}",
+            created_at=now_utc,
+        )
+    )
+    if user:
+        db.add(
+            PrivacyGrievance(
+                reference_number=ticket_ref,
+                user_id=user.id,
+                category="ACCOUNT_DEACTIVATION",
+                subject=f"Public Web Account Deletion Request ({clean_role})",
+                description=f"Verified web portal deletion submission for {masked_phone}. Reason: {reason_text}",
+                contact_email=user.email,
+                status="SUBMITTED",
+                created_at=now_utc,
+                updated_at=now_utc,
+            )
+        )
+    await db.commit()
+    logger.info(f"[Public Deletion Request] Recorded durable deletion ticket {ticket_ref} for phone +91{clean_phone} (role: {clean_role}, matched_user: {bool(user)})")
 
     return {
         "status": "SUCCESS",
         "ticket_id": ticket_ref,
-        "phone_masked": f"+91 {clean_phone[:2]}******{clean_phone[-2:]}",
+        "phone_masked": masked_phone,
+        "account_matched": bool(user),
         "processing_time": "24 to 48 hours",
-        "message": f"Your account deletion request (Ref: {ticket_ref}) has been submitted. Our compliance team will verify phone ownership via SMS notification and purge personal data within 24 to 48 hours."
+        "message": f"Your account deletion request (Ref: {ticket_ref}) has been logged for verification. Personal data will be anonymized and purged within 24 to 48 hours upon ownership verification."
     }
 
 

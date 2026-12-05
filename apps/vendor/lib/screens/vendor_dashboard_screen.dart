@@ -1295,7 +1295,18 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
             },
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 8),
+
+        GBLegalLinksCard(
+          isHindi: isHi,
+          onOpenUrl: (url) async {
+            final uri = Uri.parse(url);
+            if (await canLaunchUrl(uri)) {
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
+            }
+          },
+        ),
+        const SizedBox(height: 16),
 
         ElevatedButton.icon(
           style: ElevatedButton.styleFrom(
@@ -1354,8 +1365,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                 title: Text(isHi ? 'विक्रेता खाता हटाने की पुष्टि' : 'Delete Vendor Account'),
                 content: Text(
                   isHi
-                      ? 'क्या आप वाकई अपना विक्रेता खाता और दुकान प्रोफ़ाइल डेटा हमेशा के लिए हटाना चाहते हैं? यह क्रिया वापस नहीं की जा सकती।'
-                      : 'Are you sure you want to permanently delete your vendor account and store profile data? This action cannot be undone.',
+                      ? 'क्या आप वाकई अपना विक्रेता खाता, KYC दस्तावेज़ व भुगतान विवरण स्थायी रूप से हटाना चाहते हैं? सक्रिय ऑर्डर होने पर विलोपन तब तक रुकेगा जब तक ऑर्डर पूरे न हो जाएं; पूर्ण ऑर्डर व कर रिकॉर्ड कानून के अनुसार सुरक्षित रहेंगे।'
+                      : 'Your store profile, KYC metadata/documents, and payout account details will be permanently erased and your shop closed. Deletion is blocked while active orders are in progress; completed order/tax records are retained strictly under Indian law.',
                 ),
                 actions: [
                   TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),

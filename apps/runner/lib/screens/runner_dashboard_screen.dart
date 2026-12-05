@@ -1924,12 +1924,23 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
           child: ListTile(
             leading: const Icon(Icons.emergency, color: Colors.red),
             title: Text(isHi ? 'आपातकालीन सहायता टिकट' : 'Raise Emergency Tickets', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: const Text('+91 98000 00000'),
-            trailing: const Icon(Icons.phone, color: Colors.red),
+            subtitle: Text(isHi ? 'त्वरित सहायता • support@apnagaonbazaar.in' : 'Instant Desk • support@apnagaonbazaar.in'),
+            trailing: const Icon(Icons.headset_mic_outlined, color: Colors.red),
             onTap: () => _showEmergencySupportDialog(isHi),
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 8),
+
+        GBLegalLinksCard(
+          isHindi: isHi,
+          onOpenUrl: (url) async {
+            final uri = Uri.parse(url);
+            if (await canLaunchUrl(uri)) {
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
+            }
+          },
+        ),
+        const SizedBox(height: 16),
 
         ElevatedButton.icon(
           style: ElevatedButton.styleFrom(
@@ -1988,8 +1999,8 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                 title: Text(isHi ? 'खाता हटाने की पुष्टि' : 'Delete Rider Account'),
                 content: Text(
                   isHi
-                      ? 'क्या आप वाकई अपना डिलीवरी पार्टनर खाता और प्रोफ़ाइल डेटा हमेशा के लिए हटाना चाहते हैं? यह क्रिया वापस नहीं की जा सकती।'
-                      : 'Are you sure you want to permanently delete your delivery partner account and profile data? This action cannot be undone.',
+                      ? 'क्या आप वाकई अपना डिलीवरी पार्टनर खाता, KYC दस्तावेज़, वाहन व भुगतान विवरण स्थायी रूप से हटाना चाहते हैं? सक्रिय डिलीवरी चलने पर खाता नहीं हटाया जा सकता; पूर्ण डिलीवरी व कर रिकॉर्ड कानून के अनुसार सुरक्षित रहेंगे।'
+                      : 'Your partner profile, KYC metadata/documents, vehicle details, live location, and payout details will be permanently erased. Deletion is blocked while an active delivery is in progress; completed payout/tax records are retained strictly under Indian law.',
                 ),
                 actions: [
                   TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),

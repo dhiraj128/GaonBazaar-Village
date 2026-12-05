@@ -46,6 +46,8 @@ artifacts/
 .packages
 *.apk
 *.aab
+google_play_publishing/*/release/*.aab
+google_play_publishing/*/release/
 apps/*/build/
 packages/*/build/
 .idea/

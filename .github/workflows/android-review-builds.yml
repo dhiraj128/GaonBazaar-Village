@@ -21,6 +21,7 @@ on:
         options:
           - split-per-abi
           - universal
+          - appbundle
 
 jobs:
   build-apks:
@@ -56,29 +57,48 @@ jobs:
             echo "::notice::ANDROID_KEYSTORE_BASE64 and ANDROID_KEY_PROPERTIES secrets are not configured in GitHub Secrets."
           fi
 
-      # Build Customer APK (with Customer Android-restricted Google Maps API key)
-      - name: Build Customer Release APK
+      # Build Customer APK or AAB (with Customer Android-restricted Google Maps API key)
+      - name: Build Customer Release Package
         if: ${{ inputs.target_app == 'all' || inputs.target_app == 'customer' }}
         env:
           GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         run: |
+          if [ -z "${GOOGLE_MAPS_ANDROID_API_KEY:-}" ]; then
+            echo "::warning::GOOGLE_MAPS_ANDROID_API_KEY secret is empty."
+          else
+            echo "GOOGLE_MAPS_ANDROID_API_KEY secret present (len=${#GOOGLE_MAPS_ANDROID_API_KEY})."
+          fi
           cd apps/customer
           flutter pub get
-          if [ "${{ inputs.build_mode }}" == "universal" ]; then
+          if [ "${{ inputs.build_mode }}" == "appbundle" ]; then
+            flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 --dart-define=GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+            echo "=== Customer AAB Size ==="
+            ls -lh build/app/outputs/bundle/release/*.aab
+          elif [ "${{ inputs.build_mode }}" == "universal" ]; then
             flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 --dart-define=GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+            echo "=== Customer APK Sizes ==="
+            ls -lh build/app/outputs/flutter-apk/*.apk
           else
             flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 --dart-define=GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+            echo "=== Customer APK Sizes ==="
+            ls -lh build/app/outputs/flutter-apk/*.apk
           fi
-          echo "=== Customer APK Sizes ==="
-          ls -lh build/app/outputs/flutter-apk/*.apk
 
       - name: Upload Customer APK Artifact
-        if: ${{ inputs.target_app == 'all' || inputs.target_app == 'customer' }}
+        if: ${{ (inputs.target_app == 'all' || inputs.target_app == 'customer') && inputs.build_mode != 'appbundle' }}
         uses: actions/upload-artifact@v4
         with:
           name: gaonbazaar-customer-review-apk
           path: apps/customer/build/app/outputs/flutter-apk/*.apk
           retention-days: 30
+
+      - name: Upload Customer AAB Artifact
+        if: ${{ (inputs.target_app == 'all' || inputs.target_app == 'customer') && inputs.build_mode == 'appbundle' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaonbazaar-customer-release-aab
+          path: apps/customer/build/app/outputs/bundle/release/*.aab
+          retention-days: 7
 
       # Build Vendor APK
       - name: Build Vendor Release APK

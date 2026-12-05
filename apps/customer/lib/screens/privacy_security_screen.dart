@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../state/app_state.dart';
 import 'faq_terms_documents.dart';
 import 'language_selection_screen.dart';
@@ -242,6 +243,16 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 16),
+          GBLegalLinksCard(
+            isHindi: isHi,
+            onOpenUrl: (url) async {
+              final uri = Uri.parse(url);
+              if (await canLaunchUrl(uri)) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            },
           ),
         ],
       ),

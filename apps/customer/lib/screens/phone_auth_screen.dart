@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../state/app_state.dart';
 import 'otp_verification_screen.dart';
 
@@ -151,15 +152,15 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                   isLoading: _isLoading,
                   onPressed: _handleGetOtp,
                 ),
-                const SizedBox(height: 48),
-                Center(
-                  child: Text(
-                    loc.isHindi
-                        ? 'आगे बढ़ने पर आप गाँव बाज़ार की सेवा शर्तों से सहमत होते हैं।'
-                        : 'By continuing, you agree to GaonBazaar Terms of Service.',
-                    textAlign: TextAlign.center,
-                    style: GBTypography.bodySmall(context),
-                  ),
+                const SizedBox(height: 36),
+                GBLegalAuthFooter(
+                  isHindi: loc.isHindi,
+                  onOpenUrl: (url) async {
+                    final uri = Uri.parse(url);
+                    if (await canLaunchUrl(uri)) {
+                      await launchUrl(uri, mode: LaunchMode.externalApplication);
+                    }
+                  },
                 ),
                 const SizedBox(height: 12),
               ],

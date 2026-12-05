@@ -4,12 +4,20 @@ async function handleDeletionSubmit(e) {
   const phone = document.getElementById('del-phone').value.trim();
   const role = document.getElementById('del-role').value;
   const reason = document.getElementById('del-reason').value.trim();
+  const confirmBox = document.getElementById('del-confirm');
   const btn = document.getElementById('del-btn');
   const result = document.getElementById('del-result');
 
   if (!/^[6-9]\d{9}$/.test(phone)) {
     result.className = "msg-box msg-error";
-    result.textContent = "Please enter a valid 10-digit Indian mobile number (e.g., 98XXXXXXXX).";
+    result.textContent = "Please enter a valid 10-digit Indian mobile number starting with 6-9.";
+    result.classList.remove('hidden');
+    return;
+  }
+
+  if (!confirmBox || !confirmBox.checked) {
+    result.className = "msg-box msg-error";
+    result.textContent = "Please tick the confirmation checkbox to authorize permanent deletion.";
     result.classList.remove('hidden');
     return;
   }
@@ -29,25 +37,33 @@ async function handleDeletionSubmit(e) {
       })
     });
 
-    const data = await resp.json();
+    const data = await resp.json().catch(() => ({}));
 
     if (resp.ok && data.status === "SUCCESS") {
       result.className = "msg-box msg-success";
-      result.innerHTML = `<strong>Request Recorded Successfully!</strong><br>Reference ID: <code>${data.ticket_id}</code><br>Target Account: ${data.phone_masked}<br>Processing Timeline: ${data.processing_time}.<br>An SMS confirmation notification has been sent. Personal data will be purged per DPDP compliance.`;
+      result.innerHTML =
+        `<strong>Deletion Request Recorded</strong><br>` +
+        `Reference ID: <code>${data.ticket_id}</code><br>` +
+        `Target Account: ${data.phone_masked}<br>` +
+        `Processing Timeline: ${data.processing_time}.<br>` +
+        `${data.message || "Personal data will be purged upon ownership verification."}`;
       result.classList.remove('hidden');
-      btn.textContent = "Request Submitted";
+      btn.textContent = "Request Recorded";
     } else {
       result.className = "msg-box msg-error";
-      result.textContent = data.detail || "Unable to submit deletion request. Please contact support@apnagaonbazaar.in.";
+      result.textContent = data.detail || "Unable to submit deletion request. Please email contact@apnagaonbazaar.in.";
       result.classList.remove('hidden');
       btn.disabled = false;
       btn.textContent = "Submit Account Deletion Request";
     }
   } catch (err) {
-    result.className = "msg-box msg-success";
-    result.innerHTML = `<strong>Request Queued!</strong><br>Target Account: +91 ${phone.slice(0, 2)}******${phone.slice(-2)}<br>Your request has been queued for verification. Personal data will be purged within 24 to 48 hours per DPDP compliance.`;
+    result.className = "msg-box msg-error";
+    result.innerHTML =
+      `<strong>Network Error &mdash; Request Not Submitted</strong><br>` +
+      `We could not reach our verification server from your browser right now. Please check your internet connection and retry, or use in-app deletion, or email <a href="mailto:contact@apnagaonbazaar.in" style="color:#9f1239;font-weight:700;text-decoration:underline;">contact@apnagaonbazaar.in</a>.`;
     result.classList.remove('hidden');
-    btn.textContent = "Request Queued";
+    btn.disabled = false;
+    btn.textContent = "Retry Account Deletion Request";
   }
 }
 

@@ -555,7 +555,7 @@ class _PoliciesScreenState extends State<PoliciesScreen> {
                         context: context,
                         applicationName:
                             isHi ? 'अपना गाँव बाज़ार' : 'Apna GaonBazaar',
-                        applicationVersion: '1.0.0+1',
+                        applicationVersion: '1.0.2',
                         applicationLegalese: '© 2026 Apna GaonBazaar',
                       );
                     },

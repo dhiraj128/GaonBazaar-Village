@@ -15,6 +15,9 @@ Allow: /privacy
 Allow: /terms
 Allow: /terms-and-conditions
 Allow: /delete-account
+Allow: /contact
+Allow: /contact-us
+Allow: /support
 Allow: /favicon.ico
 Allow: /favicon.png
 Allow: /favicon.svg
@@ -27,4 +30,3 @@ Disallow: /admin
 Disallow: /api/
 
 Sitemap: https://www.apnagaonbazaar.in/sitemap.xml
-
