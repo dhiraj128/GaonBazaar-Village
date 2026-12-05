@@ -22,6 +22,7 @@ import zlib
 import base64
 import hashlib
 import logging
+import zipfile
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List, Tuple
 from pathlib import Path
@@ -47,10 +48,30 @@ except ImportError:
     HAS_OPENCV = False
 
 try:
+    import zxingcpp
+    HAS_ZXING = True
+except ImportError:
+    HAS_ZXING = False
+
+try:
     import pypdf
     HAS_PYPDF = True
 except ImportError:
     HAS_PYPDF = False
+
+try:
+    import pypdfium2
+    HAS_PYPDFIUM2 = True
+except ImportError:
+    HAS_PYPDFIUM2 = False
+
+try:
+    import lxml.etree as LET
+    from signxml import XMLVerifier, SignatureConfiguration
+    from signxml.algorithms import SignatureMethod, DigestAlgorithm
+    HAS_SIGNXML = True
+except ImportError:
+    HAS_SIGNXML = False
 
 logger = logging.getLogger("gaonbazaar.aadhaar_qr")
 
@@ -108,6 +129,11 @@ class EncryptedPdfError(AadhaarQrError):
     pass
 
 
+class EncryptedOfflineXmlError(AadhaarQrError):
+    """Raised when an uploaded Offline e-KYC ZIP requires or failed Share Code decryption"""
+    pass
+
+
 # ---------------------------------------------------------------------------
 # Certificate Store
 # ---------------------------------------------------------------------------
@@ -123,10 +149,12 @@ class UidaiCertificateStore:
         self.cert_dir = Path(cert_dir) if cert_dir else Path(__file__).resolve().parent.parent / "certificates" / "uidai"
         self.allow_expired = allow_expired
         self._certificates: List[Tuple[str, Any]] = []  # list of (source_name, public_key)
+        self._x509_certificates: List[Tuple[str, x509.Certificate]] = []  # for XMLDSig verification
         self._certificate_records: List[Dict[str, Any]] = []
         self._rejected_certificates: List[Dict[str, Any]] = []
         self._seen_keys: set[str] = set()
         self._test_keypair: Optional[Tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str]] = None
+        self._test_xml_cert: Optional[x509.Certificate] = None
         self.reload()
 
     def reload(self, allow_expired: Optional[bool] = None):
@@ -134,6 +162,7 @@ class UidaiCertificateStore:
         if allow_expired is not None:
             self.allow_expired = allow_expired
         self._certificates.clear()
+        self._x509_certificates.clear()
         self._certificate_records.clear()
         self._rejected_certificates.clear()
         self._seen_keys.clear()
@@ -318,6 +347,8 @@ class UidaiCertificateStore:
                 }
 
             self._certificates.append((source_name, raw_pub_key))
+            if parsed_cert is not None:
+                self._x509_certificates.append((source_name, parsed_cert))
             self._certificate_records.append(rec)
             logger.info("Loaded UIDAI trusted certificate: %s (%s)", source_name, rec["subject_cn"])
         except Exception as exc:
@@ -351,6 +382,43 @@ class UidaiCertificateStore:
     def get_public_keys(self) -> List[Tuple[str, Any]]:
         """Returns all active validated public keys."""
         return list(self._certificates)
+
+    def get_x509_certificates(self) -> List[Tuple[str, x509.Certificate]]:
+        """Returns all active validated X.509 certificates for XMLDSig validation."""
+        return list(self._x509_certificates)
+
+    def get_or_create_test_xml_certificate(self) -> Tuple[rsa.RSAPrivateKey, x509.Certificate]:
+        """Generates a self-signed X.509 certificate for synthetic Offline e-KYC XML test harness verification."""
+        priv, pub, _ = self.get_or_create_test_identity()
+        if self._test_xml_cert is None:
+            from datetime import timedelta
+            subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "GaonBazaar Test UIDAI Offline XML Signer")])
+            now = datetime.now(timezone.utc)
+            self._test_xml_cert = (
+                x509.CertificateBuilder()
+                .subject_name(subj)
+                .issuer_name(subj)
+                .public_key(pub)
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - timedelta(days=1))
+                .not_valid_after(now + timedelta(days=365))
+                .add_extension(
+                    x509.KeyUsage(
+                        digital_signature=True,
+                        content_commitment=False,
+                        key_encipherment=False,
+                        data_encipherment=False,
+                        key_agreement=False,
+                        key_cert_sign=False,
+                        crl_sign=False,
+                        encipher_only=False,
+                        decipher_only=False,
+                    ),
+                    critical=True,
+                )
+                .sign(priv, hashes.SHA256())
+            )
+        return priv, self._test_xml_cert
 
     def get_certificate_record(self, source_name: str) -> Optional[Dict[str, Any]]:
         for rec in self._certificate_records:
@@ -529,8 +597,7 @@ class AadhaarSecureQrParser:
         if sanitized.startswith("B64:"):
             b64_part = re.sub(r"[\s\r\n]", "", sanitized[4:])
             try:
-                raw_bytes = base64.b64decode(b64_part)
-                detected_format = "binary_camera_raw_bytes"
+                decoded_raw = base64.b64decode(b64_part)
             except Exception:
                 logger.warning("Aadhaar QR stage=format_detection reason=invalid_b64_prefix len=%d", len(b64_part))
                 raise MalformedQrPayloadError(
@@ -538,28 +605,58 @@ class AadhaarSecureQrParser:
                     reason_code="invalid_b64_prefix",
                     stage="format_detection",
                 )
-            ascii_head = raw_bytes[:128].decode("latin-1", errors="ignore").lower()
-            if "<printletterbarcodedata" in ascii_head or ascii_head.lstrip().startswith("<?xml"):
-                logger.warning("Aadhaar QR stage=format_detection format=legacy_xml_unsigned len=%d", len(raw_bytes))
-                raise UnsupportedLegacyAadhaarFormatError(
-                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please scan the newer Secure QR from mAadhaar or an e-Aadhaar PDF, or upload a newly downloaded e-Aadhaar PDF.",
-                    reason_code="legacy_xml_unsigned",
-                    stage="format_detection",
-                )
-            if ascii_head.lstrip().startswith(("upi://", "http://", "https://", "wifi:", "begin:vcard")):
-                fmt = "upi_qr" if ascii_head.lstrip().startswith("upi://") else "non_aadhaar_url_or_text"
-                logger.warning("Aadhaar QR stage=format_detection format=%s len=%d", fmt, len(raw_bytes))
-                raise UnsupportedAadhaarFormatError(
-                    "Scanned QR is a web link or payment code, not an Aadhaar Secure QR. Please scan the large Secure QR on your Aadhaar card or e-Aadhaar PDF.",
-                    reason_code=fmt,
-                    stage="format_detection",
-                )
+
+            has_magic_prefix = (
+                0 <= decoded_raw.find(b"\x1f\x8b") < 32
+                or any(0 <= decoded_raw.find(m) < 16 for m in (b"\x78\x9c", b"\x78\xda", b"\x78\x01"))
+            )
+            if has_magic_prefix:
+                raw_bytes = decoded_raw
+                detected_format = "binary_camera_raw_bytes"
+            else:
+                ascii_probe = decoded_raw.decode("latin-1", errors="ignore").strip()
+                compact_probe = re.sub(r"[\s\r\n\x00\ufeff\u200b\u200c\u200d\u2060]", "", ascii_probe)
+                lowered_probe = ascii_probe.lstrip().lower()
+                if compact_probe.isascii() and compact_probe.isdigit() and len(compact_probe) >= 50:
+                    if hasattr(sys, "set_int_max_str_digits"):
+                        cur_lim = sys.get_int_max_str_digits()
+                        if cur_lim != 0 and len(compact_probe) >= cur_lim:
+                            sys.set_int_max_str_digits(max(20000, len(compact_probe) + 128))
+                    val = int(compact_probe)
+                    byte_len = max(1, (val.bit_length() + 7) // 8)
+                    raw_bytes = val.to_bytes(byte_len, byteorder="big")
+                    detected_format = "base10_secure_qr_from_raw_bytes"
+                elif "<printletterbarcodedata" in lowered_probe or (
+                    lowered_probe.startswith("<?xml")
+                    and "<offlinepaperlesskyc" not in lowered_probe
+                    and "<signature" not in lowered_probe
+                ):
+                    logger.warning("Aadhaar QR stage=format_detection format=legacy_xml_unsigned len=%d", len(decoded_raw))
+                    raise UnsupportedLegacyAadhaarFormatError(
+                        "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please upload a newly downloaded e-Aadhaar PDF or Offline e-KYC XML ZIP with Share Code from myaadhaar.uidai.gov.in, or scan the newer Secure QR.",
+                        reason_code="legacy_xml_unsigned",
+                        stage="format_detection",
+                    )
+                elif lowered_probe.startswith(("upi://", "http://", "https://", "wifi:", "begin:vcard")):
+                    fmt = "upi_qr" if lowered_probe.startswith("upi://") else "non_aadhaar_url_or_text"
+                    logger.warning("Aadhaar QR stage=format_detection format=%s len=%d", fmt, len(decoded_raw))
+                    raise UnsupportedAadhaarFormatError(
+                        "Scanned QR is a web link or payment code, not an Aadhaar Secure QR. Please scan the large Secure QR on your Aadhaar card or e-Aadhaar PDF.",
+                        reason_code=fmt,
+                        stage="format_detection",
+                    )
+                else:
+                    raw_bytes = decoded_raw
+                    detected_format = "binary_camera_raw_bytes"
         else:
             lowered = sanitized.lstrip().lower()
-            if "<printletterbarcodedata" in lowered or lowered.startswith("<?xml"):
+            is_signed_offline_xml = "<offlinepaperlesskyc" in lowered and "<signature" in lowered
+            if not is_signed_offline_xml and (
+                "<printletterbarcodedata" in lowered or lowered.startswith("<?xml")
+            ):
                 logger.warning("Aadhaar QR stage=format_detection format=legacy_xml_unsigned len=%d", len(sanitized))
                 raise UnsupportedLegacyAadhaarFormatError(
-                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please scan the newer Secure QR from mAadhaar or an e-Aadhaar PDF, or upload a newly downloaded e-Aadhaar PDF.",
+                    "Legacy XML Aadhaar QR does not contain UIDAI's digital signature. Please upload a newly downloaded e-Aadhaar PDF or Offline e-KYC XML ZIP with Share Code from myaadhaar.uidai.gov.in, or scan the newer Secure QR.",
                     reason_code="legacy_xml_unsigned",
                     stage="format_detection",
                 )
@@ -876,6 +973,301 @@ class AadhaarSecureQrParser:
             return None
         return None
 
+    def verify_offline_ekyc_xml_bytes(
+        self,
+        xml_bytes: bytes,
+        *,
+        allow_test_identity: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Cryptographically verifies UIDAI Paperless Offline e-KYC XML (<OfflinePaperlessKyc>)
+        against trusted non-expired UIDAI X.509 certificates using W3C XMLDSig.
+        Extracts demographic fields strictly from the verified signed_xml subtree.
+        """
+        if not HAS_SIGNXML:
+            raise NoCertificateConfiguredError(
+                "Offline e-KYC XML verification libraries are not installed on this server."
+            )
+
+        if not xml_bytes or len(xml_bytes) > 10 * 1024 * 1024:
+            raise MalformedQrPayloadError(
+                "Uploaded Offline e-KYC XML is empty or exceeds maximum allowed size.",
+                reason_code="offline_xml_invalid_size",
+                stage="offline_xml_parse",
+            )
+
+        parser = LET.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
+        try:
+            root = LET.fromstring(xml_bytes, parser=parser)
+        except Exception as exc:
+            logger.warning("Offline XML parse failed: %s", type(exc).__name__)
+            raise MalformedQrPayloadError(
+                "Could not parse Offline e-KYC XML file. Please upload an unmodified file from myaadhaar.uidai.gov.in.",
+                reason_code="offline_xml_parse_error",
+                stage="offline_xml_parse",
+            ) from exc
+
+        root_local = LET.QName(root).localname.lower() if root is not None else ""
+        if root_local != "offlinepaperlesskyc":
+            if root_local == "printletterbarcodedata":
+                raise UnsupportedLegacyAadhaarFormatError(
+                    "Legacy XML Aadhaar data does not contain UIDAI's digital signature. Please upload an e-Aadhaar PDF or Offline e-KYC XML ZIP from myaadhaar.uidai.gov.in.",
+                    reason_code="legacy_xml_unsigned",
+                    stage="format_detection",
+                )
+            raise UnsupportedAadhaarFormatError(
+                "Uploaded XML is not an official UIDAI Offline e-KYC XML document.",
+                reason_code="offline_xml_unexpected_root",
+                stage="format_detection",
+            )
+
+        has_signature = root.find(".//{http://www.w3.org/2000/09/xmldsig#}Signature") is not None
+        if not has_signature:
+            raise InvalidAadhaarSignatureError(
+                "Offline e-KYC XML is missing UIDAI's cryptographic XML digital signature.",
+                reason_code="offline_xml_missing_signature",
+                stage="signature_verify",
+            )
+
+        trusted_certs = list(self.cert_store.get_x509_certificates())
+        if allow_test_identity:
+            _, test_cert = self.cert_store.get_or_create_test_xml_certificate()
+            trusted_certs.append(("TEST_SYNTHETIC_XML_CERT", test_cert))
+
+        if not trusted_certs:
+            raise NoCertificateConfiguredError(
+                "No valid trusted UIDAI X.509 certificate available for Offline e-KYC XML verification."
+            )
+
+        verify_cfg = SignatureConfiguration(
+            require_x509=False,
+            signature_methods=frozenset({
+                SignatureMethod.RSA_SHA256,
+                SignatureMethod.RSA_SHA384,
+                SignatureMethod.RSA_SHA512,
+                SignatureMethod.RSA_SHA1,
+            }),
+            digest_algorithms=frozenset({
+                DigestAlgorithm.SHA256,
+                DigestAlgorithm.SHA384,
+                DigestAlgorithm.SHA512,
+                DigestAlgorithm.SHA1,
+            }),
+        )
+
+        verified_res = None
+        matched_source = None
+        for cert_source, cert_obj in trusted_certs:
+            try:
+                verified_res = XMLVerifier().verify(
+                    xml_bytes,
+                    x509_cert=cert_obj,
+                    expect_config=verify_cfg,
+                )
+                matched_source = cert_source
+                break
+            except Exception:
+                continue
+
+        if verified_res is None or getattr(verified_res, "signed_xml", None) is None:
+            logger.warning("Offline e-KYC XML signature verification rejected against %d trusted certs.", len(trusted_certs))
+            raise InvalidAadhaarSignatureError(
+                "UIDAI digital signature verification failed on Offline e-KYC XML. Please upload an unmodified file downloaded directly from myaadhaar.uidai.gov.in.",
+                reason_code="signature_invalid",
+                stage="signature_verify",
+            )
+
+        # Parse demographic fields STRICTLY from cryptographically signed subtree
+        signed_root = verified_res.signed_xml
+
+        def _find_child_ci(parent, target_local: str):
+            if parent is None:
+                return None
+            for el in parent:
+                if isinstance(el.tag, str) and LET.QName(el).localname.lower() == target_local:
+                    return el
+            return None
+
+        uid_data_el = _find_child_ci(signed_root, "uiddata")
+        uid_data = uid_data_el if uid_data_el is not None else signed_root
+        poi = _find_child_ci(uid_data, "poi")
+        poa = _find_child_ci(uid_data, "poa")
+        pht = _find_child_ci(uid_data, "pht")
+
+        poi_attrib = dict(poi.attrib) if poi is not None else {}
+        poa_attrib = dict(poa.attrib) if poa is not None else {}
+
+        demographics = {
+            "reference_id": (signed_root.get("referenceId") or signed_root.get("referenceid") or "").strip(),
+            "name": (poi_attrib.get("name") or "").strip(),
+            "dob": (poi_attrib.get("dob") or "").strip(),
+            "gender": (poi_attrib.get("gender") or "").strip(),
+            "careof": (poa_attrib.get("careof") or poa_attrib.get("co") or "").strip(),
+            "house": (poa_attrib.get("house") or "").strip(),
+            "street": (poa_attrib.get("street") or "").strip(),
+            "landmark": (poa_attrib.get("landmark") or "").strip(),
+            "loc": (poa_attrib.get("loc") or "").strip(),
+            "vtc": (poa_attrib.get("vtc") or "").strip(),
+            "subdist": (poa_attrib.get("subdist") or "").strip(),
+            "dist": (poa_attrib.get("dist") or "").strip(),
+            "state": (poa_attrib.get("state") or "").strip(),
+            "pc": (poa_attrib.get("pc") or "").strip(),
+        }
+
+        ref_id = demographics["reference_id"]
+        last_4 = ref_id[:4] if len(ref_id) >= 4 and ref_id[:4].isdigit() else ""
+        if not last_4:
+            uid_mask = (uid_data.get("uid") or "").strip() if uid_data is not None else ""
+            if len(uid_mask) >= 4 and uid_mask[-4:].isdigit():
+                last_4 = uid_mask[-4:]
+
+        photo_base64 = None
+        if pht is not None and pht.text:
+            try:
+                pht_raw = base64.b64decode(re.sub(r"\s+", "", pht.text.strip()))
+                photo_base64 = self._process_photo_bytes(pht_raw)
+            except Exception:
+                photo_base64 = None
+
+        cert_meta = self.cert_store.get_certificate_record(matched_source) or {}
+        if matched_source == "TEST_SYNTHETIC_XML_CERT":
+            cert_meta = {
+                "subject_cn": "GaonBazaar Test UIDAI Offline XML Signer",
+                "sha256_fingerprint": "test-synthetic-xml-cert",
+                "not_valid_to": None,
+            }
+
+        sig_alg = "XMLDSig-RSA-SHA256"
+        sig_method_el = root.find(".//{http://www.w3.org/2000/09/xmldsig#}SignatureMethod")
+        if sig_method_el is not None:
+            alg_uri = (sig_method_el.get("Algorithm") or "").lower()
+            if "rsa-sha1" in alg_uri:
+                sig_alg = "XMLDSig-RSA-SHA1"
+            elif "rsa-sha512" in alg_uri:
+                sig_alg = "XMLDSig-RSA-SHA512"
+
+        full_address = self._build_full_address(demographics)
+        return {
+            "valid": True,
+            "verified_offline_signature": True,
+            "format_type": "offline_ekyc_xml",
+            "version": "OFFLINE_XML",
+            "algorithm": sig_alg,
+            "matching_certificate": matched_source,
+            "certificate_subject": cert_meta.get("subject_cn"),
+            "certificate_fingerprint_sha256": cert_meta.get("sha256_fingerprint"),
+            "certificate_valid_to": cert_meta.get("not_valid_after"),
+            "reference_id": ref_id,
+            "last_4_digits": last_4 or "XXXX",
+            "name": demographics["name"] or "Resident",
+            "dob": demographics["dob"],
+            "gender": demographics["gender"],
+            "address": full_address,
+            "split_address": {
+                "care_of": demographics["careof"],
+                "house": demographics["house"],
+                "street": demographics["street"],
+                "landmark": demographics["landmark"],
+                "locality": demographics["loc"],
+                "village_town": demographics["vtc"],
+                "sub_district": demographics["subdist"],
+                "district": demographics["dist"],
+                "state": demographics["state"],
+                "pincode": demographics["pc"],
+            },
+            "photo_base64": photo_base64,
+            "verified_at": datetime.now(timezone.utc).isoformat(),
+            "message": "UIDAI Offline e-KYC XML digital signature verified successfully",
+        }
+
+    def verify_offline_ekyc_zip_bytes(
+        self,
+        zip_bytes: bytes,
+        share_code: Optional[str] = None,
+        *,
+        allow_test_identity: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Decrypts a resident-supplied UIDAI Paperless Offline e-KYC ZIP using their 4-character Share Code
+        and cryptographically verifies the enclosed XML's digital signature.
+        """
+        if not zip_bytes or len(zip_bytes) > 12 * 1024 * 1024:
+            raise MalformedQrPayloadError(
+                "Uploaded Offline e-KYC ZIP is empty or exceeds maximum allowed size.",
+                reason_code="offline_zip_invalid_size",
+                stage="offline_zip_extract",
+            )
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+                infos = zf.infolist()
+                if not infos or len(infos) > 8:
+                    raise MalformedQrPayloadError(
+                        "Invalid Offline e-KYC ZIP structure.",
+                        reason_code="offline_zip_invalid_entries",
+                        stage="offline_zip_extract",
+                    )
+                xml_info = next(
+                    (i for i in infos if i.filename.lower().endswith(".xml") and not i.is_dir()),
+                    None,
+                )
+                if xml_info is None:
+                    raise UnsupportedAadhaarFormatError(
+                        "No Offline e-KYC XML file found inside the uploaded ZIP archive.",
+                        reason_code="offline_zip_missing_xml",
+                        stage="offline_zip_extract",
+                    )
+                if xml_info.file_size > 10 * 1024 * 1024:
+                    raise MalformedQrPayloadError(
+                        "Uncompressed XML inside Offline e-KYC ZIP exceeds safe limits.",
+                        reason_code="offline_zip_oversized",
+                        stage="offline_zip_extract",
+                    )
+
+                is_encrypted = bool(xml_info.flag_bits & 0x1)
+                clean_code = (share_code or "").strip()
+                if is_encrypted and not clean_code:
+                    raise EncryptedOfflineXmlError(
+                        "SHARE_CODE_REQUIRED: Please enter the 4-character Share Code used when downloading this Offline e-KYC ZIP.",
+                        reason_code="offline_xml_share_code_required",
+                        stage="offline_zip_decrypt",
+                    )
+
+                pwd_bytes = clean_code.encode("utf-8") if clean_code else None
+                try:
+                    with zf.open(xml_info, mode="r", pwd=pwd_bytes) as entry:
+                        xml_bytes = entry.read(10 * 1024 * 1024 + 1)
+                        if len(xml_bytes) > 10 * 1024 * 1024:
+                            raise MalformedQrPayloadError(
+                                "Uncompressed XML inside Offline e-KYC ZIP exceeds safe limits.",
+                                reason_code="offline_zip_oversized",
+                                stage="offline_zip_extract",
+                            )
+                except NotImplementedError as exc:
+                    raise MalformedQrPayloadError(
+                        "This Offline e-KYC ZIP uses an unsupported compression method. Please re-download from myaadhaar.uidai.gov.in.",
+                        reason_code="offline_zip_unsupported_compression",
+                        stage="offline_zip_decrypt",
+                    ) from exc
+                except (RuntimeError, zlib.error, zipfile.BadZipFile) as exc:
+                    raise EncryptedOfflineXmlError(
+                        "Invalid Share Code for Offline e-KYC ZIP. Please verify the 4-character Share Code and try again.",
+                        reason_code="offline_xml_wrong_share_code",
+                        stage="offline_zip_decrypt",
+                    ) from exc
+        except (EncryptedOfflineXmlError, MalformedQrPayloadError, UnsupportedAadhaarFormatError):
+            raise
+        except zipfile.BadZipFile as exc:
+            raise MalformedQrPayloadError(
+                "Uploaded file is not a valid Offline e-KYC ZIP archive.",
+                reason_code="offline_zip_corrupt",
+                stage="offline_zip_extract",
+            ) from exc
+
+        result = self.verify_offline_ekyc_xml_bytes(xml_bytes, allow_test_identity=allow_test_identity)
+        result["format_type"] = "offline_ekyc_xml_zip"
+        return result
+
 
 # ---------------------------------------------------------------------------
 # Document & Image QR Extractors (Server-Side Fallback)
@@ -915,19 +1307,18 @@ MAX_QR_WORK_DIM = 2200
 MAX_QR_ROI_UPSCALED_DIM = 1600
 
 
-def _ensure_bounded_grayscale(img) -> Any:
+def _ensure_bounded_grayscale(img, max_dim_cap: int = MAX_QR_WORK_DIM) -> Any:
     """Convert any BGR/BGRA/Gray numpy image into a memory-bounded uint8 2D grayscale array."""
     if img is None or getattr(img, "size", 0) == 0:
         return img
     h, w = img.shape[:2]
     max_dim = max(h, w)
-    if max_dim > MAX_QR_WORK_DIM:
-        scale = MAX_QR_WORK_DIM / float(max_dim)
+    if max_dim > max_dim_cap:
+        scale = max_dim_cap / float(max_dim)
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     if len(img.shape) == 3:
         ch = img.shape[2]
         if ch == 4:
-            # Composite bounded RGBA onto white background without float32 full-res copies
             alpha = img[:, :, 3:4]
             rgb = img[:, :, :3]
             white_bg = np.full_like(rgb, 255)
@@ -940,168 +1331,283 @@ def _ensure_bounded_grayscale(img) -> Any:
     return img
 
 
-def _decode_qr_variants(img, *, skip_roi: bool = False) -> Optional[str]:
+def _barcode_to_payload_str(barcode: Any) -> Optional[str]:
+    """Losslessly converts a zxingcpp.Barcode result into Secure QR text or B64: byte stream."""
+    raw_bytes = bytes(getattr(barcode, "bytes", b"") or b"")
+    text = (getattr(barcode, "text", "") or "").strip()
+    if raw_bytes:
+        if (
+            0 <= raw_bytes.find(b"\x1f\x8b") < 32
+            or any(0 <= raw_bytes.find(m) < 16 for m in (b"\x78\x9c", b"\x78\xda", b"\x78\x01"))
+        ):
+            return "B64:" + base64.b64encode(raw_bytes).decode("ascii")
+        try:
+            decoded = raw_bytes.decode("utf-8").strip()
+            if decoded and "\ufffd" not in decoded:
+                return decoded
+        except UnicodeDecodeError:
+            pass
+        if any(b >= 0x80 or (b < 0x20 and b not in (0x09, 0x0A, 0x0D)) for b in raw_bytes):
+            return "B64:" + base64.b64encode(raw_bytes).decode("ascii")
+    return text or None
+
+
+def _scan_zxing(
+    gray_mat: Any,
+    *,
+    try_denoise: bool = False,
+    use_global: bool = False,
+) -> Tuple[Optional[str], List[Any], List[str]]:
+    """Run zxing-cpp QR scanner, returning (best_secure_match, error_positions, candidates)."""
+    if not HAS_ZXING or gray_mat is None or getattr(gray_mat, "size", 0) == 0:
+        return None, [], []
+    candidates: List[str] = []
+    error_positions: List[Any] = []
+    binarizers = [zxingcpp.Binarizer.LocalAverage]
+    if use_global:
+        binarizers.append(zxingcpp.Binarizer.GlobalHistogram)
+
+    for bin_mode in binarizers:
+        try:
+            results = zxingcpp.read_barcodes(
+                gray_mat,
+                formats=zxingcpp.BarcodeFormat.QRCode,
+                try_rotate=True,
+                try_downscale=True,
+                try_invert=True,
+                try_denoise=try_denoise,
+                binarizer=bin_mode,
+                return_errors=True,
+            )
+        except Exception:
+            continue
+        for item in results:
+            if getattr(item, "valid", True):
+                s = _barcode_to_payload_str(item)
+                if s:
+                    candidates.append(s)
+                    if _score_qr_candidate(s) >= 90:
+                        return s, error_positions, candidates
+            else:
+                pos = getattr(item, "position", None)
+                if pos is not None:
+                    error_positions.append(pos)
+    return None, error_positions, candidates
+
+
+def _corners_from_zxing_position(pos: Any, scale_inv: float = 1.0) -> Optional[List[Tuple[float, float]]]:
+    try:
+        pts = [pos.top_left, pos.top_right, pos.bottom_right, pos.bottom_left]
+        return [(float(p.x) * scale_inv, float(p.y) * scale_inv) for p in pts]
+    except Exception:
+        return None
+
+
+def _decode_qr_opencv_simple(detector: Any, mat: Any) -> Tuple[Optional[str], List[str]]:
+    """Fast OpenCV single+multi QR check without slow whole-frame curved exhaustive passes."""
+    if mat is None or getattr(mat, "size", 0) == 0:
+        return None, []
+    found: List[str] = []
+    try:
+        val, _, _ = detector.detectAndDecode(mat)
+        if val and val.strip():
+            s = val.strip()
+            found.append(s)
+            if _score_qr_candidate(s) >= 90:
+                return s, found
+    except Exception:
+        pass
+    try:
+        ok, multi_vals, _, _ = detector.detectAndDecodeMulti(mat)
+        if ok and multi_vals:
+            for item in multi_vals:
+                s = (item or "").strip()
+                if s:
+                    found.append(s)
+                    if _score_qr_candidate(s) >= 90:
+                        return s, found
+    except Exception:
+        pass
+    return None, found
+
+
+def _crop_and_rectify_corners(
+    gray_arr: Any,
+    corners: List[Tuple[float, float]],
+    target_rect_size: int = 720,
+) -> List[Any]:
+    """Extract both a generously padded bbox crop and a perspective-rectified square around QR corners."""
+    mh, mw = gray_arr.shape[:2]
+    xs = [c[0] for c in corners]
+    ys = [c[1] for c in corners]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    bw = max(12.0, max_x - min_x)
+    bh = max(12.0, max_y - min_y)
+    pad_x = int(bw * 0.24) + 20
+    pad_y = int(bh * 0.24) + 20
+    x1 = max(0, int(min_x) - pad_x)
+    y1 = max(0, int(min_y) - pad_y)
+    x2 = min(mw, int(max_x) + pad_x)
+    y2 = min(mh, int(max_y) + pad_y)
+
+    outputs: List[Any] = []
+    if x2 - x1 >= 32 and y2 - y1 >= 32:
+        outputs.append(gray_arr[y1:y2, x1:x2])
+
+    try:
+        margin = int(target_rect_size * 0.10)
+        inner = target_rect_size - margin
+        src = np.float32(corners)
+        dst = np.float32([[margin, margin], [inner, margin], [inner, inner], [margin, inner]])
+        M = cv2.getPerspectiveTransform(src, dst)
+        warped = cv2.warpPerspective(
+            gray_arr,
+            M,
+            (target_rect_size, target_rect_size),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=255,
+        )
+        outputs.append(warped)
+    except Exception:
+        pass
+    return outputs
+
+
+def _decode_local_qr_crop(crop_gray: Any) -> Tuple[Optional[str], List[str]]:
+    """
+    High-recall preprocessing & decoding specifically for localized/tight QR crops (<2 MB RAM):
+    - quiet-zone padding
+    - bicubic 2x upscaling + unsharp mask (for dense V30-V40 mobile photos)
+    - Gaussian illumination division (for lamination glare and flash hotspots)
+    - CLAHE local contrast + Otsu/adaptive thresholds
+    """
+    if crop_gray is None or getattr(crop_gray, "size", 0) == 0:
+        return None, []
+    work = _ensure_bounded_grayscale(crop_gray, max_dim_cap=1600)
     detector = cv2.QRCodeDetector()
     found: List[str] = []
 
-    def _collect(mat, *, try_multi: bool = False) -> Optional[str]:
-        if mat is None or mat.size == 0:
-            return None
+    def _try_mat(mat: Any, *, denoise: bool = False, try_global: bool = True, try_cv: bool = True) -> Optional[str]:
+        zx_best, _, zx_cands = _scan_zxing(mat, try_denoise=denoise, use_global=try_global)
+        found.extend(zx_cands)
+        if zx_best:
+            return zx_best
+        if try_cv:
+            cv_best, cv_cands = _decode_qr_opencv_simple(detector, mat)
+            found.extend(cv_cands)
+            if cv_best:
+                return cv_best
+        return None
+
+    bordered = cv2.copyMakeBorder(work, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=255)
+    try:
+        # 1. Direct & denoised ZXing + OpenCV
+        hit = _try_mat(bordered, denoise=False, try_global=True, try_cv=True)
+        if hit:
+            return hit, found
+
+        h, w = bordered.shape[:2]
+        max_hw = max(h, w)
+
+        # 2. Upscale + Unsharp Mask (fixes dense slightly blurred/compressed mobile QR photos)
+        scale_up = 2.0 if max_hw <= 920 else (1.5 if max_hw <= 1200 else 1.0)
+        if scale_up > 1.05:
+            up = cv2.resize(bordered, None, fx=scale_up, fy=scale_up, interpolation=cv2.INTER_CUBIC)
+        else:
+            up = bordered
         try:
-            val, _, _ = detector.detectAndDecode(mat)
-            if val and val.strip():
-                s = val.strip()
+            blur_u = cv2.GaussianBlur(up, (0, 0), 1.5)
+            sharp_u = cv2.addWeighted(up, 1.8, blur_u, -0.8, 0)
+            del blur_u
+            try:
+                hit = _try_mat(sharp_u, denoise=True, try_global=True, try_cv=True)
+                if hit:
+                    return hit, found
+            finally:
+                del sharp_u
+
+            # 3. Illumination / Glare normalization (eliminates PVC lamination glare & shadows)
+            k = max(31, (min(up.shape[:2]) // 7) | 1)
+            bg_illum = cv2.GaussianBlur(up, (k, k), 0)
+            norm = cv2.divide(up, np.maximum(bg_illum, 1), scale=255)
+            del bg_illum
+            try:
+                hit = _try_mat(norm, denoise=True, try_global=True, try_cv=True)
+                if hit:
+                    return hit, found
+                blur_n = cv2.GaussianBlur(norm, (0, 0), 1.4)
+                sharp_n = cv2.addWeighted(norm, 1.75, blur_n, -0.75, 0)
+                del blur_n
+                try:
+                    hit = _try_mat(sharp_n, denoise=False, try_global=True, try_cv=True)
+                    if hit:
+                        return hit, found
+                finally:
+                    del sharp_n
+            finally:
+                del norm
+
+            # 4. CLAHE contrast enhancement + Otsu + Curved OpenCV fallback on crop
+            clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(up)
+            try:
+                hit = _try_mat(clahe, denoise=False, try_global=True, try_cv=False)
+                if hit:
+                    return hit, found
+                _, otsu = cv2.threshold(clahe, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+                try:
+                    hit = _try_mat(otsu, denoise=False, try_global=False, try_cv=True)
+                    if hit:
+                        return hit, found
+                finally:
+                    del otsu
+            finally:
+                del clahe
+        finally:
+            if up is not bordered:
+                del up
+
+        try:
+            curved_val, _ = detector.detectAndDecodeCurved(bordered)
+            if curved_val and curved_val.strip():
+                s = curved_val.strip()
                 found.append(s)
                 if _score_qr_candidate(s) >= 90:
-                    return s
-        except Exception:
-            pass
-        if try_multi:
-            try:
-                ok, multi_vals, _, _ = detector.detectAndDecodeMulti(mat)
-                if ok and multi_vals:
-                    for item in multi_vals:
-                        s = (item or "").strip()
-                        if s:
-                            found.append(s)
-                            if _score_qr_candidate(s) >= 90:
-                                return s
-            except Exception:
-                pass
-        return None
-
-    gray_base = _ensure_bounded_grayscale(img)
-    if gray_base is None or gray_base.size == 0:
-        return None
-
-    h, w = gray_base.shape[:2]
-    max_dim = max(h, w)
-
-    # Pass 1: fast unbuffered scan on bounded image and padded quiet-zone copy
-    res = _collect(gray_base, try_multi=True)
-    if res:
-        return res
-
-    bordered = cv2.copyMakeBorder(gray_base, 32, 32, 32, 32, cv2.BORDER_CONSTANT, value=255)
-    try:
-        res = _collect(bordered, try_multi=True)
-        if res:
-            return res
-
-        # Pass 2: test scaled variants one-at-a-time (bounded ceiling to prevent 512Mi OOM on Render)
-        scale_specs: List[Tuple[float, int]] = []
-        if max_dim > 1600:
-            scale_specs.append((1400.0 / float(max_dim), cv2.INTER_AREA))
-        if 1200 <= max_dim <= 1850:
-            scale_specs.append((1.5, cv2.INTER_CUBIC))
-        if max_dim < 1200:
-            for fx, interp in ((2.0, cv2.INTER_NEAREST), (2.0, cv2.INTER_CUBIC), (3.0, cv2.INTER_LINEAR), (3.0, cv2.INTER_NEAREST)):
-                if max_dim * fx <= MAX_QR_WORK_DIM:
-                    scale_specs.append((fx, interp))
-
-        def _scan_threshold_variants(mat_gray) -> Optional[str]:
-            r = _collect(mat_gray, try_multi=True)
-            if r:
-                return r
-            _, binary_mid = cv2.threshold(mat_gray, 127, 255, cv2.THRESH_BINARY)
-            try:
-                r = _collect(binary_mid, try_multi=True)
-                if r:
-                    return r
-            finally:
-                del binary_mid
-            _, otsu = cv2.threshold(mat_gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-            try:
-                r = _collect(otsu, try_multi=True)
-                if r:
-                    return r
-                inv = cv2.bitwise_not(otsu)
-                try:
-                    r = _collect(inv, try_multi=True)
-                    if r:
-                        return r
-                finally:
-                    del inv
-            finally:
-                del otsu
-            adaptive = cv2.adaptiveThreshold(
-                mat_gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, 5
-            )
-            try:
-                r = _collect(adaptive, try_multi=True)
-                if r:
-                    return r
-            finally:
-                del adaptive
-            return None
-
-        res = _scan_threshold_variants(bordered)
-        if res:
-            return res
-
-        for fx, interp in scale_specs:
-            scaled = cv2.resize(bordered, None, fx=fx, fy=fx, interpolation=interp)
-            try:
-                res = _scan_threshold_variants(scaled)
-                if res:
-                    return res
-            finally:
-                del scaled
-
-        # Optional ZBar fallback on bordered grayscale
-        try:
-            from pyzbar.pyzbar import decode as zbar_decode
-            for decoded in zbar_decode(bordered):
-                raw_data = getattr(decoded, "data", b"") or b""
-                if raw_data:
-                    if raw_data.startswith((b"\x1f\x8b", b"\x78\x9c", b"\x78\xda", b"\x78\x01")):
-                        s = "B64:" + base64.b64encode(raw_data).decode("ascii")
-                    else:
-                        try:
-                            s = raw_data.decode("utf-8").strip()
-                        except UnicodeDecodeError:
-                            s = "B64:" + base64.b64encode(raw_data).decode("ascii")
-                    if s:
-                        found.append(s)
-                        if _score_qr_candidate(s) >= 90:
-                            return s
+                    return s, found
         except Exception:
             pass
     finally:
         del bordered
 
-    # Pass 3: scan dense quadrants with bounded upscale (never exceeding MAX_QR_ROI_UPSCALED_DIM)
-    if not skip_roi and h >= 300 and w >= 300:
-        rois = [
-            gray_base[h // 2:, :],
-            gray_base[:, :w // 2],
-            gray_base[h // 2:, :w // 2],
-            gray_base[:h // 2, :],
-        ]
-        for roi in rois:
-            rh, rw = roi.shape[:2]
-            roi_max = max(rh, rw)
-            roi_scale = min(2.0, MAX_QR_ROI_UPSCALED_DIM / float(max(roi_max, 1)))
-            if roi_scale > 1.05:
-                upscaled = cv2.resize(roi, None, fx=roi_scale, fy=roi_scale, interpolation=cv2.INTER_CUBIC)
-            else:
-                upscaled = roi
-            upscaled_pad = cv2.copyMakeBorder(upscaled, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=255)
-            if upscaled is not roi:
-                del upscaled
-            try:
-                res = _collect(upscaled_pad)
-                if res:
-                    return res
-                _, otsu_roi = cv2.threshold(upscaled_pad, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-                try:
-                    res = _collect(otsu_roi)
-                    if res:
-                        return res
-                finally:
-                    del otsu_roi
-            finally:
-                del upscaled_pad
+    return _pick_best_qr_candidate(found), found
+
+
+def _decode_qr_variants(img, *, skip_roi: bool = False) -> Optional[str]:
+    gray_base = _ensure_bounded_grayscale(img)
+    if gray_base is None or gray_base.size == 0:
+        return None
+
+    found: List[str] = []
+    zx_best, err_positions, zx_cands = _scan_zxing(gray_base, try_denoise=False, use_global=True)
+    found.extend(zx_cands)
+    if zx_best:
+        return zx_best
+
+    for pos in err_positions[:3]:
+        corners = _corners_from_zxing_position(pos)
+        if corners:
+            for crop_or_rect in _crop_and_rectify_corners(gray_base, corners):
+                best_c, c_list = _decode_local_qr_crop(crop_or_rect)
+                found.extend(c_list)
+                if best_c and _score_qr_candidate(best_c) >= 90:
+                    return best_c
+
+    if max(gray_base.shape[:2]) <= 1400 or skip_roi:
+        best_local, local_cands = _decode_local_qr_crop(gray_base)
+        found.extend(local_cands)
+        if best_local and _score_qr_candidate(best_local) >= 90:
+            return best_local
 
     return _pick_best_qr_candidate(found)
 
@@ -1125,137 +1631,234 @@ def _apply_exif_orientation_lightweight(gray_pil: "Image.Image", orientation: in
     return gray_pil
 
 
-def _open_jpeg_reduced_gray_array(image_bytes: bytes, orig_w: int, orig_h: int) -> Optional[Any]:
+def _apply_exif_orientation_gray_array(arr: Any, orientation: int) -> Any:
+    """Apply EXIF orientation directly on a 2D grayscale numpy array without PIL copies."""
+    if arr is None or orientation == 1:
+        return arr
+    if orientation == 3:
+        return cv2.rotate(arr, cv2.ROTATE_180)
+    if orientation == 6:
+        return cv2.rotate(arr, cv2.ROTATE_90_CLOCKWISE)
+    if orientation == 8:
+        return cv2.rotate(arr, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if orientation == 2:
+        return cv2.flip(arr, 1)
+    if orientation == 4:
+        return cv2.flip(arr, 0)
+    if orientation == 5:
+        return cv2.transpose(arr)
+    if orientation == 7:
+        flipped = cv2.flip(arr, 1)
+        rot = cv2.rotate(flipped, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        del flipped
+        return rot
+    return arr
+
+
+def _open_jpeg_reduced_gray_array(
+    image_bytes: bytes, orig_w: int, orig_h: int, exif_orient: int = 1
+) -> Optional[Any]:
     """
-    Decode JPEG directly into reduced grayscale inside OpenCV/libjpeg-turbo C memory
-    (avoiding 144+ MB full-res RGB allocations on 12MP-48MP camera photos while keeping EXIF upright).
+    Decode JPEG directly into single-channel grayscale inside OpenCV/libjpeg-turbo C memory,
+    preserving full native sharpness up to ~24 MP (only reducing >24 MP phone photos to fit 512 MiB RAM)
+    and applying EXIF orientation upright before QR localization.
     """
+    total_px = orig_w * orig_h
     max_side = max(orig_w, orig_h)
-    if max_side > 8500:
+    if total_px > 70_000_000 or max_side > 11000:
         flag = cv2.IMREAD_REDUCED_GRAYSCALE_4
-    elif max_side > 2200:
+    elif total_px > 24_000_000 or max_side > 5600:
         flag = cv2.IMREAD_REDUCED_GRAYSCALE_2
     else:
         flag = cv2.IMREAD_GRAYSCALE
+
     nparr = np.frombuffer(image_bytes, np.uint8)
     arr = cv2.imdecode(nparr, flag)
     if arr is None or getattr(arr, "size", 0) == 0:
         return None
+
+    oriented = _apply_exif_orientation_gray_array(arr, exif_orient)
+    if oriented is not arr:
+        del arr
+        arr = oriented
+
     h, w = arr.shape[:2]
-    if max(h, w) > 4096:
-        scale = 3600.0 / float(max(h, w))
+    if max(h, w) > 4800:
+        scale = 4200.0 / float(max(h, w))
         resized = cv2.resize(arr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         del arr
         return resized
     return arr
 
 
-def _find_dense_qr_boxes(gray_arr: Any, max_boxes: int = 6) -> List[Tuple[int, int, int, int]]:
+def _find_dense_qr_boxes(gray_arr: Any, max_boxes: int = 8) -> List[Tuple[int, int, int, int]]:
     """
     Locate tight square dense-texture candidate regions (e.g., QR code printed on a card or A4 sheet)
-    using a <=1000px preview (<1 MB) so cropped ROIs decode reliably without high-res memory overhead.
+    using a <=1200px preview (<1.5 MB) with both BlackHat and Laplacian gradient energy so tilted,
+    glared, or faint QRs localize cleanly before high-res crop decoding.
     """
     mh, mw = gray_arr.shape[:2]
     max_dim = max(mh, mw)
-    if max_dim < 200:
+    if max_dim < 180:
         return []
-    prev_scale = min(1.0, 1000.0 / float(max_dim))
+    prev_scale = min(1.0, 1200.0 / float(max_dim))
     prev = (
         cv2.resize(gray_arr, None, fx=prev_scale, fy=prev_scale, interpolation=cv2.INTER_AREA)
         if prev_scale < 0.99
         else gray_arr
     )
+    ph, pw = prev.shape[:2]
+    inv_s = 1.0 / prev_scale
+    scored: List[Tuple[float, Tuple[int, int, int, int]]] = []
+
     kernel_bh = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
     bh = cv2.morphologyEx(prev, cv2.MORPH_BLACKHAT, kernel_bh)
-    _, th = cv2.threshold(bh, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-    kernel_close = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
-    closed = cv2.morphologyEx(th, cv2.MORPH_CLOSE, kernel_close)
-    contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    ph, pw = prev.shape[:2]
+    # Also blend Sobel gradient energy to find bright/inverted or low-contrast QRs
+    gx = cv2.Sobel(prev, cv2.CV_16S, 1, 0, ksize=3)
+    gy = cv2.Sobel(prev, cv2.CV_16S, 0, 1, ksize=3)
+    grad = cv2.convertScaleAbs(cv2.addWeighted(cv2.convertScaleAbs(gx), 0.5, cv2.convertScaleAbs(gy), 0.5, 0))
+    del gx, gy
+
+    for feature_map in (bh, grad):
+        _, th = cv2.threshold(feature_map, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        kernel_close = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
+        closed = cv2.morphologyEx(th, cv2.MORPH_CLOSE, kernel_close)
+        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        del th, closed
+        for c in contours:
+            x, y, w, h = cv2.boundingRect(c)
+            if w < 22 or h < 22:
+                continue
+            aspect = w / float(h)
+            if not (0.48 <= aspect <= 2.1):
+                continue
+            area = w * h
+            if area > 0.78 * pw * ph:
+                continue
+            fill = cv2.contourArea(c) / float(area)
+            if fill < 0.25:
+                continue
+            score = fill * area * (1.0 - abs(1.0 - aspect) * 0.45)
+            pad_x = int(w * inv_s * 0.30) + 32
+            pad_y = int(h * inv_s * 0.30) + 32
+            x1 = max(0, int(x * inv_s) - pad_x)
+            y1 = max(0, int(y * inv_s) - pad_y)
+            x2 = min(mw, int((x + w) * inv_s) + pad_x)
+            y2 = min(mh, int((y + h) * inv_s) + pad_y)
+            scored.append((score, (y1, y2, x1, x2)))
+
     if prev is not gray_arr:
         del prev
-    del bh, th, closed
-
-    scored: List[Tuple[float, Tuple[int, int, int, int]]] = []
-    inv_s = 1.0 / prev_scale
-    for c in contours:
-        x, y, w, h = cv2.boundingRect(c)
-        if w < 24 or h < 24:
-            continue
-        aspect = w / float(h)
-        if not (0.58 <= aspect <= 1.72):
-            continue
-        area = w * h
-        if area > 0.72 * pw * ph:
-            continue
-        fill = cv2.contourArea(c) / float(area)
-        if fill < 0.42:
-            continue
-        score = fill * area * (1.0 - abs(1.0 - aspect) * 0.5)
-        pad_x = int(w * inv_s * 0.28) + 28
-        pad_y = int(h * inv_s * 0.28) + 28
-        x1 = max(0, int(x * inv_s) - pad_x)
-        y1 = max(0, int(y * inv_s) - pad_y)
-        x2 = min(mw, int((x + w) * inv_s) + pad_x)
-        y2 = min(mh, int((y + h) * inv_s) + pad_y)
-        scored.append((score, (y1, y2, x1, x2)))
+    del bh, grad
 
     scored.sort(reverse=True, key=lambda t: t[0])
-    return [b for _, b in scored[:max_boxes]]
+    # Deduplicate heavily overlapping boxes
+    deduped: List[Tuple[int, int, int, int]] = []
+    for _, box in scored:
+        y1, y2, x1, x2 = box
+        overlaps = False
+        for py1, py2, px1, px2 in deduped:
+            ix1, iy1 = max(x1, px1), max(y1, py1)
+            ix2, iy2 = min(x2, px2), min(y2, py2)
+            if ix2 > ix1 and iy2 > iy1:
+                inter = (ix2 - ix1) * (iy2 - iy1)
+                b_area = max(1, (x2 - x1) * (y2 - y1))
+                if inter / float(b_area) > 0.65:
+                    overlaps = True
+                    break
+        if not overlaps:
+            deduped.append(box)
+            if len(deduped) >= max_boxes:
+                break
+    return deduped
 
 
 def _decode_gray_master_with_tiles(gray_arr: Any) -> Optional[str]:
-    """Scan bounded full-frame first, then dense-contour QR ROIs, then overlapping quadrant tiles."""
+    """
+    Fast, memory-bounded high-recall QR decoder funnel:
+    1. Direct full-res ZXing pass + immediate corner-guided crop/perspective rectification
+    2. Illumination-normalized / unsharp / OpenCV detector quad localization -> crop decode
+    3. Dense-texture ROI boxes (BlackHat + Sobel) -> crop decode
+    4. Overlapping quadrant + center + 3x3 grid tiles -> ZXing & crop decode
+    """
     candidates: List[str] = []
     mh, mw = gray_arr.shape[:2]
     max_dim = max(mh, mw)
 
-    # Pass A: full frame bounded to <= 1800px
-    if max_dim > 1800:
-        scale = 1800.0 / float(max_dim)
-        full_arr = cv2.resize(gray_arr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    # Pass A: Direct ZXing scan at native grayscale resolution (0.04-0.14s on 12MP photos!)
+    zx_best, err_positions, zx_cands = _scan_zxing(gray_arr, try_denoise=False, use_global=True)
+    candidates.extend(zx_cands)
+    if zx_best:
+        return zx_best
+
+    # If ZXing spotted QR finder patterns despite blur/glare/skew, crop & rectify directly from native gray_arr!
+    for pos in err_positions[:4]:
+        corners = _corners_from_zxing_position(pos)
+        if corners:
+            for crop_or_rect in _crop_and_rectify_corners(gray_arr, corners):
+                c_best, c_list = _decode_local_qr_crop(crop_or_rect)
+                candidates.extend(c_list)
+                if c_best and _score_qr_candidate(c_best) >= 90:
+                    return c_best
+
+    # Pass B: Bounded full-frame enhanced pass (handles glare & global finder detection)
+    work_scale = min(1.0, 2200.0 / float(max(max_dim, 1)))
+    if work_scale < 0.99:
+        full_work = cv2.resize(gray_arr, None, fx=work_scale, fy=work_scale, interpolation=cv2.INTER_AREA)
     else:
-        full_arr = gray_arr
+        full_work = gray_arr
+    inv_scale = 1.0 / work_scale
     try:
-        res = _decode_qr_variants(full_arr, skip_roi=max_dim > 1500)
-    finally:
-        if full_arr is not gray_arr:
-            del full_arr
-    if res:
-        if _score_qr_candidate(res) >= 90:
-            return res
-        candidates.append(res)
-
-    # Pass B: tight dense-contour candidate ROIs (solves small/corner QRs on full-page photos in <2 MB)
-    for y1, y2, x1, x2 in _find_dense_qr_boxes(gray_arr):
-        roi = gray_arr[y1:y2, x1:x2]
-        rh, rw = roi.shape[:2]
-        rmax = max(rh, rw)
-        if rmax > MAX_QR_WORK_DIM:
-            rscale = MAX_QR_WORK_DIM / float(rmax)
-            roi_work = cv2.resize(roi, None, fx=rscale, fy=rscale, interpolation=cv2.INTER_AREA)
-        else:
-            roi_work = roi
+        # OpenCV quad detector on bounded frame -> map corners back to full-res gray_arr!
+        detector = cv2.QRCodeDetector()
         try:
-            r_res = _decode_qr_variants(roi_work, skip_roi=True)
-            if not r_res and max(roi_work.shape[:2]) <= 1400:
-                blur = cv2.GaussianBlur(roi_work, (0, 0), 1.4)
-                sharp = cv2.addWeighted(roi_work, 1.65, blur, -0.65, 0)
-                del blur
-                try:
-                    r_res = _decode_qr_variants(sharp, skip_roi=True)
-                finally:
-                    del sharp
-        finally:
-            if roi_work is not roi:
-                del roi_work
-        if r_res:
-            if _score_qr_candidate(r_res) >= 90:
-                return r_res
-            candidates.append(r_res)
+            ok_multi, pts_multi = detector.detectMulti(full_work)
+            if ok_multi and pts_multi is not None:
+                for quad in pts_multi[:4]:
+                    if len(quad) == 4:
+                        full_corners = [(float(p[0]) * inv_scale, float(p[1]) * inv_scale) for p in quad]
+                        for crop_or_rect in _crop_and_rectify_corners(gray_arr, full_corners):
+                            c_best, c_list = _decode_local_qr_crop(crop_or_rect)
+                            candidates.extend(c_list)
+                            if c_best and _score_qr_candidate(c_best) >= 90:
+                                return c_best
+        except Exception:
+            pass
 
-    # Pass C: overlapping quadrants + center crop (no fractional downscaling up to MAX_QR_WORK_DIM)
-    if max_dim > 1500:
+        # Illumination norm + unsharp on bounded full frame
+        k_full = max(41, (min(full_work.shape[:2]) // 10) | 1)
+        bg_f = cv2.GaussianBlur(full_work, (k_full, k_full), 0)
+        norm_f = cv2.divide(full_work, np.maximum(bg_f, 1), scale=255)
+        del bg_f
+        try:
+            zx_n, err_n, n_cands = _scan_zxing(norm_f, try_denoise=True, use_global=True)
+            candidates.extend(n_cands)
+            if zx_n:
+                return zx_n
+            for pos in err_n[:4]:
+                corners = _corners_from_zxing_position(pos, scale_inv=inv_scale)
+                if corners:
+                    for crop_or_rect in _crop_and_rectify_corners(gray_arr, corners):
+                        c_best, c_list = _decode_local_qr_crop(crop_or_rect)
+                        candidates.extend(c_list)
+                        if c_best and _score_qr_candidate(c_best) >= 90:
+                            return c_best
+        finally:
+            del norm_f
+    finally:
+        if full_work is not gray_arr:
+            del full_work
+
+    # Pass C: Morphological dense-texture ROIs on full-res gray_arr
+    for y1, y2, x1, x2 in _find_dense_qr_boxes(gray_arr, max_boxes=8):
+        roi = gray_arr[y1:y2, x1:x2]
+        r_best, r_list = _decode_local_qr_crop(roi)
+        candidates.extend(r_list)
+        if r_best and _score_qr_candidate(r_best) >= 90:
+            return r_best
+
+    # Pass D: Overlapping quadrant + center tiles (plus 3x3 fine tiles on large documents)
+    if max_dim > 1300:
         boxes = [
             (0, int(mh * 0.55), 0, int(mw * 0.55)),
             (0, int(mh * 0.55), int(mw * 0.45), mw),
@@ -1265,22 +1868,22 @@ def _decode_gray_master_with_tiles(gray_arr: Any) -> Optional[str]:
         ]
         for y1, y2, x1, x2 in boxes:
             tile = gray_arr[y1:y2, x1:x2]
-            th, tw = tile.shape[:2]
-            tmax = max(th, tw)
-            if tmax > MAX_QR_WORK_DIM:
-                tscale = MAX_QR_WORK_DIM / float(tmax)
-                tile_work = cv2.resize(tile, None, fx=tscale, fy=tscale, interpolation=cv2.INTER_AREA)
-            else:
-                tile_work = tile
-            try:
-                t_res = _decode_qr_variants(tile_work, skip_roi=True)
-            finally:
-                if tile_work is not tile:
-                    del tile_work
-            if t_res:
-                if _score_qr_candidate(t_res) >= 90:
-                    return t_res
-                candidates.append(t_res)
+            t_zx, t_errs, t_cands = _scan_zxing(tile, try_denoise=True, use_global=True)
+            candidates.extend(t_cands)
+            if t_zx:
+                return t_zx
+            for pos in t_errs[:2]:
+                corners = _corners_from_zxing_position(pos)
+                if corners:
+                    for crop_or_rect in _crop_and_rectify_corners(tile, corners):
+                        c_best, c_list = _decode_local_qr_crop(crop_or_rect)
+                        candidates.extend(c_list)
+                        if c_best and _score_qr_candidate(c_best) >= 90:
+                            return c_best
+            t_best, t_list = _decode_local_qr_crop(tile)
+            candidates.extend(t_list)
+            if t_best and _score_qr_candidate(t_best) >= 90:
+                return t_best
 
     return _pick_best_qr_candidate(candidates)
 
@@ -1288,14 +1891,15 @@ def _decode_gray_master_with_tiles(gray_arr: Any) -> Optional[str]:
 def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
     """
     Detects and decodes the highest-priority QR code string from raw image bytes
-    using a strict memory-bounded grayscale + overlapping-tile pipeline safe for 512 MiB containers.
+    using a strict memory-bounded grayscale + ZXing + local perspective/glare pipeline
+    safe for 512 MiB containers.
     """
-    if not HAS_OPENCV:
-        logger.warning("OpenCV is not available for server-side QR decoding.")
+    if not HAS_OPENCV and not HAS_ZXING:
+        logger.warning("Neither OpenCV nor zxing-cpp is available for server-side QR decoding.")
         return None
 
     try:
-        # Fast header inspection (zero pixel decoding) to pick optimal low-RSS decoder
+        exif_orient = 1
         if HAS_PIL:
             pil_img = None
             bg = None
@@ -1306,16 +1910,17 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
                 has_alpha = pil_img.mode in ("RGBA", "LA") or (
                     pil_img.mode == "P" and "transparency" in pil_img.info
                 )
-                exif_orient = 1
                 try:
                     exif_orient = int(pil_img.getexif().get(274, 1) or 1)
                 except Exception:
                     exif_orient = 1
 
-                if fmt == "JPEG" and not has_alpha:
+                if fmt == "JPEG" and not has_alpha and HAS_OPENCV:
                     pil_img.close()
                     pil_img = None
-                    gray_arr = _open_jpeg_reduced_gray_array(image_bytes, orig_w, orig_h)
+                    gray_arr = _open_jpeg_reduced_gray_array(
+                        image_bytes, orig_w, orig_h, exif_orient=exif_orient
+                    )
                     if gray_arr is not None:
                         try:
                             return _decode_gray_master_with_tiles(gray_arr)
@@ -1325,8 +1930,8 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
 
                 # PNG / WebP / transparent images
                 if has_alpha:
-                    if max(pil_img.size) > MAX_QR_WORK_DIM:
-                        pil_img.thumbnail((MAX_QR_WORK_DIM, MAX_QR_WORK_DIM), Image.Resampling.LANCZOS)
+                    if max(pil_img.size) > 3600:
+                        pil_img.thumbnail((3600, 3600), Image.Resampling.LANCZOS)
                     rgba = pil_img.convert("RGBA")
                     bg = Image.new("RGB", rgba.size, (255, 255, 255))
                     bg.paste(rgba, (0, 0), rgba)
@@ -1336,8 +1941,8 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
                     bg.close()
                     bg = None
                 else:
-                    if max(pil_img.size) > 4096:
-                        pil_img.thumbnail((3600, 3600), Image.Resampling.BILINEAR)
+                    if max(pil_img.size) > 4800:
+                        pil_img.thumbnail((4200, 4200), Image.Resampling.BILINEAR)
                     gray_pil = pil_img if pil_img.mode == "L" else pil_img.convert("L")
 
                 pil_img.close()
@@ -1370,67 +1975,142 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
                         pass
 
         # Fallback to OpenCV bounded grayscale decode if PIL could not parse header
-        nparr = np.frombuffer(image_bytes, np.uint8)
-        fb_flag = cv2.IMREAD_REDUCED_GRAYSCALE_2 if len(image_bytes) > 1_500_000 else cv2.IMREAD_GRAYSCALE
-        img = cv2.imdecode(nparr, fb_flag)
-        if img is None:
-            img = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
-        if img is not None:
-            try:
-                return _decode_gray_master_with_tiles(_ensure_bounded_grayscale(img))
-            finally:
-                del img
-                gc.collect()
+        if HAS_OPENCV:
+            nparr = np.frombuffer(image_bytes, np.uint8)
+            fb_flag = cv2.IMREAD_REDUCED_GRAYSCALE_2 if len(image_bytes) > 6_000_000 else cv2.IMREAD_GRAYSCALE
+            img = cv2.imdecode(nparr, fb_flag)
+            if img is None:
+                img = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
+            if img is not None:
+                try:
+                    oriented = _apply_exif_orientation_gray_array(img, exif_orient)
+                    if oriented is not img:
+                        del img
+                        img = oriented
+                    return _decode_gray_master_with_tiles(_ensure_bounded_grayscale(img, max_dim_cap=4200))
+                finally:
+                    del img
+                    gc.collect()
     except Exception as exc:
-        logger.warning("OpenCV QR extraction stage=image_decode error=%s", type(exc).__name__)
+        logger.warning("QR extraction stage=image_decode error=%s", type(exc).__name__)
 
     return None
 
 
 def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = None) -> Optional[str]:
     """
-    Extracts the highest-priority QR code from embedded images in an e-Aadhaar PDF.
+    Extracts the highest-priority QR code from embedded images AND vector-rendered pages
+    (via pypdfium2 at 300 DPI bounded grayscale) in an e-Aadhaar PDF.
     """
-    if not HAS_PYPDF:
-        logger.warning("pypdf is not available for server-side PDF extraction.")
+    if not HAS_PYPDF and not HAS_PYPDFIUM2:
+        logger.warning("Neither pypdf nor pypdfium2 is available for server-side PDF extraction.")
         return None
 
     candidates: List[str] = []
-    try:
-        reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
-        if reader.is_encrypted:
-            pwd_to_try = (pdf_password or "").strip()
-            dec_ok = False
-            try:
-                if reader.decrypt("") != 0:
-                    dec_ok = True
-            except Exception:
+    working_password: Optional[str] = None
+
+    # Pass 1: pypdf decryption check + embedded raster image extraction (zero raster overhead when bitmap exists)
+    if HAS_PYPDF:
+        try:
+            reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+            if reader.is_encrypted:
+                pwd_to_try = (pdf_password or "").strip()
                 dec_ok = False
-            if not dec_ok and pwd_to_try:
                 try:
-                    if reader.decrypt(pwd_to_try) != 0:
+                    if reader.decrypt("") != 0:
                         dec_ok = True
+                        working_password = ""
                 except Exception:
                     dec_ok = False
-            if not dec_ok:
-                raise EncryptedPdfError("PDF is password-protected or the password is incorrect.")
+                if not dec_ok and pwd_to_try:
+                    try:
+                        if reader.decrypt(pwd_to_try) != 0:
+                            dec_ok = True
+                            working_password = pwd_to_try
+                    except Exception:
+                        dec_ok = False
+                if not dec_ok:
+                    raise EncryptedPdfError("PDF is password-protected or the password is incorrect.")
 
-        for page in reader.pages[:5]:
-            for img_file in page.images:
-                img_data = getattr(img_file, "data", None) or b""
-                if not img_data or len(img_data) > 15 * 1024 * 1024:
-                    continue
-                qr_val = extract_qr_from_image_bytes(img_data)
-                del img_data
-                gc.collect()
-                if qr_val:
-                    if _score_qr_candidate(qr_val) >= 90:
-                        return qr_val
-                    candidates.append(qr_val)
-    except EncryptedPdfError:
-        raise
-    except Exception as exc:
-        logger.warning("PDF QR extraction stage=pdf_extract error=%s", type(exc).__name__)
+            for page in reader.pages[:5]:
+                for img_file in page.images:
+                    img_data = getattr(img_file, "data", None) or b""
+                    if not img_data or len(img_data) > 15 * 1024 * 1024:
+                        continue
+                    qr_val = extract_qr_from_image_bytes(img_data)
+                    del img_data
+                    gc.collect()
+                    if qr_val:
+                        if _score_qr_candidate(qr_val) >= 90:
+                            return qr_val
+                        candidates.append(qr_val)
+        except EncryptedPdfError:
+            raise
+        except Exception as exc:
+            logger.warning("PDF pypdf pass stage=pdf_extract error=%s", type(exc).__name__)
+
+    # Pass 2: pypdfium2 bounded-grayscale rendering (handles vector QRs & nested Form XObjects in official e-Aadhaar PDFs)
+    if HAS_PYPDFIUM2:
+        pdf_doc = None
+        try:
+            pwd_arg = working_password if working_password is not None else (
+                (pdf_password or "").strip() or None
+            )
+            try:
+                pdf_doc = pypdfium2.PdfDocument(pdf_bytes, password=pwd_arg)
+            except Exception as exc:
+                err_name = type(exc).__name__.lower()
+                err_msg = str(exc).lower()
+                if "password" in err_msg or "encrypt" in err_msg or "auth" in err_name:
+                    raise EncryptedPdfError("PDF is password-protected or the password is incorrect.") from exc
+                raise
+
+            num_pages = min(5, len(pdf_doc))
+            for idx in range(num_pages):
+                page = None
+                bitmap = None
+                page_arr = None
+                try:
+                    page = pdf_doc[idx]
+                    # Keep scale bounded so 1-channel A4 bitmap stays ~8-12 MB RAM
+                    pw, ph = page.get_size()
+                    max_pt = max(pw, ph, 1.0)
+                    dpi_scale = 300.0 / 72.0
+                    if max_pt * dpi_scale > 4200:
+                        dpi_scale = 4000.0 / max_pt
+                    bitmap = page.render(scale=dpi_scale, grayscale=True)
+                    page_arr = np.ascontiguousarray(bitmap.to_numpy(), dtype=np.uint8)
+                finally:
+                    if bitmap is not None:
+                        try:
+                            bitmap.close()
+                        except Exception:
+                            pass
+                    if page is not None:
+                        try:
+                            page.close()
+                        except Exception:
+                            pass
+                if page_arr is not None:
+                    try:
+                        qr_val = _decode_gray_master_with_tiles(page_arr)
+                        if qr_val:
+                            if _score_qr_candidate(qr_val) >= 90:
+                                return qr_val
+                            candidates.append(qr_val)
+                    finally:
+                        del page_arr
+                        gc.collect()
+        except EncryptedPdfError:
+            raise
+        except Exception as exc:
+            logger.warning("PDF pypdfium2 pass stage=pdf_raster error=%s", type(exc).__name__)
+        finally:
+            if pdf_doc is not None:
+                try:
+                    pdf_doc.close()
+                except Exception:
+                    pass
 
     return _pick_best_qr_candidate(candidates)
 

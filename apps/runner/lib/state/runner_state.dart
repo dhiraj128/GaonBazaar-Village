@@ -632,6 +632,7 @@ class RunnerAppState extends ChangeNotifier {
     Uint8List? fileBytes,
     String? fileName,
     String? pdfPassword,
+    String? shareCode,
     bool consentAccepted = true,
   }) async {
     final encodedFile = fileBytes != null ? base64Encode(fileBytes) : null;
@@ -640,6 +641,7 @@ class RunnerAppState extends ChangeNotifier {
       fileBase64: encodedFile,
       fileName: fileName,
       pdfPassword: pdfPassword,
+      shareCode: shareCode,
       role: 'runner',
       consentAccepted: consentAccepted,
     );
@@ -651,6 +653,7 @@ class RunnerAppState extends ChangeNotifier {
           fileBase64: encodedFile,
           fileName: fileName,
           pdfPassword: pdfPassword,
+          shareCode: shareCode,
           role: 'runner',
           consentAccepted: consentAccepted,
         );

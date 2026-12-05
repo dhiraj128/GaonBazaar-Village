@@ -50,6 +50,7 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
   }
 
   Future<void> _handleSendOtp() async {
+    if (_isLoading) return;
     final state = VendorStateProvider.of(context);
     final phone = _phoneController.text.trim();
     final loc = GBLocalizations.of(context);
@@ -80,6 +81,7 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
   }
 
   Future<void> _handleVerifyOtp() async {
+    if (_isLoading) return;
     final state = VendorStateProvider.of(context);
     final phone = _phoneController.text.trim();
     final otp = _otpController.text.trim();

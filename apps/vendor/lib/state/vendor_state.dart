@@ -518,6 +518,7 @@ class VendorAppState extends ChangeNotifier {
     Uint8List? fileBytes,
     String? fileName,
     String? pdfPassword,
+    String? shareCode,
     bool consentAccepted = true,
   }) async {
     final encodedFile = fileBytes != null ? base64Encode(fileBytes) : null;
@@ -526,6 +527,7 @@ class VendorAppState extends ChangeNotifier {
       fileBase64: encodedFile,
       fileName: fileName,
       pdfPassword: pdfPassword,
+      shareCode: shareCode,
       role: 'vendor',
       consentAccepted: consentAccepted,
     );
@@ -537,6 +539,7 @@ class VendorAppState extends ChangeNotifier {
           fileBase64: encodedFile,
           fileName: fileName,
           pdfPassword: pdfPassword,
+          shareCode: shareCode,
           role: 'vendor',
           consentAccepted: consentAccepted,
         );

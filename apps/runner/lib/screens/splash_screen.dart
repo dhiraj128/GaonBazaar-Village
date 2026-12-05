@@ -45,7 +45,7 @@ class _RunnerSplashScreenState extends State<RunnerSplashScreen> {
   }
 
   Future<void> _navigateAfterInit() async {
-    await Future.delayed(const Duration(milliseconds: 2200));
+    await Future.delayed(const Duration(milliseconds: 350));
     if (!mounted || _hasNavigated) return;
     final state = RunnerStateProvider.of(context);
     var waitedMs = 0;

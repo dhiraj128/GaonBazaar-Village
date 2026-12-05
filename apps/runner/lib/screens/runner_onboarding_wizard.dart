@@ -572,7 +572,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       } else {
         final result = await FilePicker.pickFile(
           type: FileType.custom,
-          allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
+          allowedExtensions: const ['pdf', 'zip', 'xml', 'png', 'jpg', 'jpeg', 'webp'],
         );
         if (result != null) {
           final bytes = await result.readAsBytes();
@@ -616,10 +616,12 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     });
 
     try {
+      final isZip = file.fileName.toLowerCase().trim().endsWith('.zip');
       final res = await state.verifyAadhaarQr(
         fileBytes: file.bytes,
         fileName: file.fileName,
-        pdfPassword: pdfPassword,
+        pdfPassword: isZip ? null : pdfPassword,
+        shareCode: isZip ? pdfPassword : null,
         consentAccepted: true,
       );
       if (!mounted) return;
@@ -667,16 +669,22 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     } else {
       final err = (res['error'] ?? '').toString();
       final low = err.toLowerCase();
-      final needsPwd = low.contains('password') || low.contains('protected') || low.contains('पासवर्ड');
-      final noQr = low.contains('no qr') || low.contains('could not detect') || low.contains('नहीं मिला');
+      final needsPwd = low.contains('password') ||
+          low.contains('protected') ||
+          low.contains('share_code_required') ||
+          low.contains('share code') ||
+          low.contains('पासवर्ड');
+      final noQr = low.contains('no readable qr') ||
+          low.contains('no valid qr') ||
+          low.contains('no qr') ||
+          low.contains('could not detect') ||
+          low.contains('नहीं मिला');
       setState(() {
         _needsPdfPassword = needsPwd && (uploadedFile != null || _pendingEncryptedPdfFile != null);
         _qrStatus = noQr
             ? AadhaarQrScanStatus.qrNotDetected
             : AadhaarQrScanStatus.verificationFailed;
-        _qrErrorMessage = err.isNotEmpty
-            ? err
-            : (isHi ? 'आधार QR सत्यापित नहीं हो सका।' : 'Could not verify Aadhaar Secure QR.');
+        _qrErrorMessage = formatFriendlyAadhaarKycError(err, isHindi: isHi);
       });
     }
   }

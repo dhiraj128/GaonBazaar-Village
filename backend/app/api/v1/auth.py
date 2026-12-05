@@ -1,10 +1,11 @@
+import asyncio
 import hashlib
 import json
 import re
 import secrets
 import logging
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -90,6 +91,24 @@ def is_whitelisted_test_phone(phone: str) -> bool:
 
 # In-memory cache used for rate-limit hints and isolated pytest fixture compatibility
 OTP_STORAGE = {}
+_OTP_SEND_LOCKS: Dict[str, asyncio.Lock] = {}
+_IN_FLIGHT_OTP_SENDS: Dict[str, asyncio.Future] = {}
+
+
+def _get_otp_send_lock(clean_phone: str) -> asyncio.Lock:
+    lock = _OTP_SEND_LOCKS.get(clean_phone)
+    if lock is None:
+        lock = asyncio.Lock()
+        _OTP_SEND_LOCKS[clean_phone] = lock
+    return lock
+
+
+def _ignore_unretrieved_future_exception(fut: asyncio.Future) -> None:
+    if fut.done() and not fut.cancelled():
+        try:
+            fut.exception()
+        except Exception:
+            pass
 
 
 def _is_valid_session_id(val: Optional[str]) -> bool:
@@ -305,91 +324,118 @@ async def send_otp(
 ):
     clean_phone = normalize_indian_phone(payload.phone)
     masked_phone = mask_indian_phone(clean_phone)
-    now = datetime.now(timezone.utc)
-    now_ts = now.timestamp()
 
-    await _enforce_send_cooldown(clean_phone, now, now_ts, db)
+    # Coalesce simultaneous double-taps / weak-network bursts onto a single dispatch.
+    # Register inflight_future synchronously BEFORE any `await` so concurrent coroutines
+    # queuing on the DB cooldown check still join this same dispatch instead of hitting 429.
+    existing_inflight = _IN_FLIGHT_OTP_SENDS.get(clean_phone)
+    if existing_inflight is not None and not existing_inflight.done():
+        logger.info("[Send OTP] Coalesced concurrent OTP send request for %s onto active dispatch", masked_phone)
+        return await asyncio.shield(existing_inflight)
 
-    api_key, _, _, _ = resolve_twofactor_credentials()
-    is_non_prod = is_isolated_test_harness()
-    use_provider = (not is_non_prod) or bool(api_key)
+    loop = asyncio.get_running_loop()
+    inflight_future: asyncio.Future = loop.create_future()
+    inflight_future.add_done_callback(_ignore_unretrieved_future_exception)
+    _IN_FLIGHT_OTP_SENDS[clean_phone] = inflight_future
 
-    if use_provider:
-        # Must succeed synchronously with 2Factor.in BEFORE recording challenge or returning 200
-        sms_res = await send_sms_otp(clean_phone, role=payload.role)
-        session_id = str(sms_res.get("session_id") or "").strip()
-        if not session_id:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="SMS gateway did not return a valid OTP session ID. Please try again.",
-            )
-        delivery_status = "provider_accepted"
-        delivery_channel = "sms"
-        otp_hashed = hash_otp(f"__2FACTOR_AUTOGEN__:{session_id}")
-        stored_code = None
-        expires_at = now + timedelta(seconds=300)
-    else:
-        otp_code = "123456" if is_whitelisted_test_phone(clean_phone) else f"{secrets.SystemRandom().randint(100000, 999999)}"
-        session_id = f"sess_test_{clean_phone}_{int(now_ts)}_{secrets.token_hex(4)}"
-        delivery_status = "test_harness"
-        delivery_channel = "staging_sandbox" if is_whitelisted_test_phone(clean_phone) else "sms"
-        otp_hashed = hash_otp(otp_code)
-        stored_code = otp_code
-        expires_at = now + timedelta(seconds=300)
-
-    # Supersede older unused challenges only after the new session is confirmed accepted
-    await db.execute(
-        update(OtpChallenge)
-        .where(OtpChallenge.phone == clean_phone, OtpChallenge.is_used == False)
-        .values(is_used=True, used=True)
-    )
-
-    challenge = OtpChallenge(
-        phone=clean_phone,
-        session_id=session_id,
-        otp_hash=otp_hashed,
-        code=stored_code,
-        role=payload.role,
-        attempts=0,
-        is_used=False,
-        used=False,
-        verified=False,
-        delivery_status=delivery_status,
-        expires_at=expires_at,
-        created_at=now,
-    )
-    db.add(challenge)
+    lock = _get_otp_send_lock(clean_phone)
     try:
-        await db.commit()
-    except Exception as exc:
-        logger.exception("[Send OTP] Failed to persist verification challenge for %s: %s", masked_phone, type(exc).__name__)
-        await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to persist verification challenge in database.",
-        )
+        async with lock:
+            now = datetime.now(timezone.utc)
+            now_ts = now.timestamp()
 
-    cache_entry = {
-        "session_id": session_id,
-        "role": payload.role,
-        "expires_at": now_ts + 300,
-        "attempts": 0,
-        "last_sent_at": now_ts,
-        "delivery_status": delivery_status,
-    }
-    if not use_provider:
-        cache_entry["otp"] = stored_code
-    OTP_STORAGE[clean_phone] = cache_entry
+            await _enforce_send_cooldown(clean_phone, now, now_ts, db)
 
-    return SendOTPResponse(
-        status="sent",
-        message=f"OTP request accepted by SMS provider for {masked_phone}. Handset delivery is handled by carrier.",
-        session_id=session_id,
-        expires_in=300,
-        delivery_status=delivery_status,
-        delivery_channel=delivery_channel,
-        mock_otp=None,
-    )
+            api_key, _, _, _ = resolve_twofactor_credentials()
+            is_non_prod = is_isolated_test_harness()
+            use_provider = (not is_non_prod) or bool(api_key)
+
+            if use_provider:
+                # Must succeed synchronously with 2Factor.in BEFORE recording challenge or returning 200
+                sms_res = await send_sms_otp(clean_phone, role=payload.role)
+                session_id = str(sms_res.get("session_id") or "").strip()
+                if not session_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="SMS gateway did not return a valid OTP session ID. Please try again.",
+                    )
+                delivery_status = "provider_accepted"
+                delivery_channel = "sms"
+                otp_hashed = hash_otp(f"__2FACTOR_AUTOGEN__:{session_id}")
+                stored_code = None
+                expires_at = now + timedelta(seconds=300)
+            else:
+                otp_code = "123456" if is_whitelisted_test_phone(clean_phone) else f"{secrets.SystemRandom().randint(100000, 999999)}"
+                session_id = f"sess_test_{clean_phone}_{int(now_ts)}_{secrets.token_hex(4)}"
+                delivery_status = "test_harness"
+                delivery_channel = "staging_sandbox" if is_whitelisted_test_phone(clean_phone) else "sms"
+                otp_hashed = hash_otp(otp_code)
+                stored_code = otp_code
+                expires_at = now + timedelta(seconds=300)
+
+            # Supersede older unused challenges only after the new session is confirmed accepted
+            await db.execute(
+                update(OtpChallenge)
+                .where(OtpChallenge.phone == clean_phone, OtpChallenge.is_used == False)
+                .values(is_used=True, used=True)
+            )
+
+            challenge = OtpChallenge(
+                phone=clean_phone,
+                session_id=session_id,
+                otp_hash=otp_hashed,
+                code=stored_code,
+                role=payload.role,
+                attempts=0,
+                is_used=False,
+                used=False,
+                verified=False,
+                delivery_status=delivery_status,
+                expires_at=expires_at,
+                created_at=now,
+            )
+            db.add(challenge)
+            try:
+                await db.commit()
+            except Exception as exc:
+                logger.exception("[Send OTP] Failed to persist verification challenge for %s: %s", masked_phone, type(exc).__name__)
+                await db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to persist verification challenge in database.",
+                )
+
+            cache_entry = {
+                "session_id": session_id,
+                "role": payload.role,
+                "expires_at": now_ts + 300,
+                "attempts": 0,
+                "last_sent_at": now_ts,
+                "delivery_status": delivery_status,
+            }
+            if not use_provider:
+                cache_entry["otp"] = stored_code
+            OTP_STORAGE[clean_phone] = cache_entry
+
+            resp = SendOTPResponse(
+                status="sent",
+                message=f"OTP request accepted by SMS provider for {masked_phone}. Handset delivery is handled by carrier.",
+                session_id=session_id,
+                expires_in=300,
+                delivery_status=delivery_status,
+                delivery_channel=delivery_channel,
+                mock_otp=None,
+            )
+            if not inflight_future.done():
+                inflight_future.set_result(resp)
+            return resp
+    except BaseException as exc:
+        if not inflight_future.done():
+            inflight_future.set_exception(exc)
+        raise
+    finally:
+        if _IN_FLIGHT_OTP_SENDS.get(clean_phone) is inflight_future:
+            _IN_FLIGHT_OTP_SENDS.pop(clean_phone, None)
 
 
 @router.post("/otp/verify", response_model=TokenResponse)

@@ -55,6 +55,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   }
 
   Future<void> _handleVerify() async {
+    if (_isLoading) return;
     final loc = GBLocalizations.of(context);
     final otp = _otpController.text.trim();
     if (otp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(otp)) {
@@ -73,8 +74,10 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       otp: otp,
       sessionId: _sessionId,
       role: 'customer',
+      preferredLanguage: state.currentLocale,
     );
 
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
     if (response.isSuccess && mounted) {
@@ -82,8 +85,9 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       final userJson = data['user'] as Map<String, dynamic>;
       final user = GBUser.fromJson(userJson);
       final token = data['access_token'] as String;
+      final refreshToken = data['refresh_token'] as String?;
 
-      state.setAuth(user, token);
+      state.setAuth(user, token, refreshToken: refreshToken);
 
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const MainNavScreen()),

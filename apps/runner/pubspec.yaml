@@ -11,7 +11,6 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  cupertino_icons: ^1.0.8
   shared_preferences: ^2.3.2
   flutter_secure_storage: ^11.2.0
   design_system:
@@ -24,7 +23,6 @@ dependencies:
     path: ../../packages/api_client
   url_launcher: ^6.3.0
   geolocator: ^14.1.2
-  image_picker: ^1.1.2
   mobile_scanner: ^7.5.0
   file_picker: ^13.4.1
   flutter_map: ^8.4.0

@@ -115,6 +115,7 @@ class _RegressionVendorApi extends GBApiClient {
     String? fileBase64,
     String? fileName,
     String? pdfPassword,
+    String? shareCode,
     String role = 'vendor',
     bool consentAccepted = true,
   }) async {

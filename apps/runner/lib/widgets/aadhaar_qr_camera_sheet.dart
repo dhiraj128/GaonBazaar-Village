@@ -16,6 +16,8 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
   final MobileScannerController _controller = MobileScannerController(
     formats: const [BarcodeFormat.qrCode],
     detectionSpeed: DetectionSpeed.normal,
+    cameraResolution: const Size(1920, 1080),
+    autoZoom: true,
   );
   bool _handled = false;
   bool _torchOn = false;
@@ -44,7 +46,7 @@ class _RunnerAadhaarQrCameraScreenState extends State<RunnerAadhaarQrCameraScree
     }
 
     _pendingFallbackPayload = best.payload;
-    _fallbackPopTimer ??= Timer(const Duration(milliseconds: 650), () {
+    _fallbackPopTimer ??= Timer(const Duration(milliseconds: 1600), () {
       if (!mounted || _handled) return;
       final fallback = _pendingFallbackPayload;
       if (fallback != null && fallback.isNotEmpty) {

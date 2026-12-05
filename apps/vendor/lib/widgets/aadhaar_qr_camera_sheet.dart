@@ -16,6 +16,8 @@ class _VendorAadhaarQrCameraScreenState extends State<VendorAadhaarQrCameraScree
   final MobileScannerController _controller = MobileScannerController(
     formats: const [BarcodeFormat.qrCode],
     detectionSpeed: DetectionSpeed.normal,
+    cameraResolution: const Size(1920, 1080),
+    autoZoom: true,
   );
   bool _handled = false;
   bool _torchOn = false;
@@ -43,9 +45,9 @@ class _VendorAadhaarQrCameraScreenState extends State<VendorAadhaarQrCameraScree
       return;
     }
 
-    // Hold briefly when an auxiliary URL/small QR is seen first so adjacent Secure QR can lock in.
+    // Hold 1.6s when an auxiliary URL/old small QR is seen first so camera autofocus + zoom can lock dense Secure QR.
     _pendingFallbackPayload = best.payload;
-    _fallbackPopTimer ??= Timer(const Duration(milliseconds: 650), () {
+    _fallbackPopTimer ??= Timer(const Duration(milliseconds: 1600), () {
       if (!mounted || _handled) return;
       final fallback = _pendingFallbackPayload;
       if (fallback != null && fallback.isNotEmpty) {

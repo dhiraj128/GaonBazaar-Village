@@ -17,6 +17,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   String? _errorMessage;
 
   Future<void> _handleGetOtp() async {
+    if (_isLoading) return;
     final loc = GBLocalizations.of(context);
     final phone = _phoneController.text.trim();
     if (phone.length != 10 || !RegExp(r'^[6-9]\d{9}$').hasMatch(phone)) {
@@ -32,10 +33,9 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     });
 
     final state = AppStateProvider.of(context);
-    // Ensure active backend candidate host is selected
-    await state.apiClient.probeAndSelectHost();
     final response = await state.apiClient.sendOtp(phone: phone, role: 'customer');
 
+    if (!mounted) return;
     setState(() {
       _isLoading = false;
     });

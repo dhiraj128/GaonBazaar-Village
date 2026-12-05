@@ -11,7 +11,6 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  cupertino_icons: ^1.0.8
   shared_preferences: ^2.3.2
   design_system:
     path: ../../packages/design_system
@@ -28,8 +27,6 @@ dependencies:
   image_picker: ^1.1.2
   razorpay_flutter: ^1.4.7
   razorpay_flutter_customui: ^1.5.1
-  flutter_map: ^8.4.0
-  latlong2: ^0.10.1
 
 dev_dependencies:
   flutter_test:

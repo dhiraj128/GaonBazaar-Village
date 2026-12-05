@@ -174,6 +174,7 @@ class _RegressionRunnerApi extends GBApiClient {
     String? fileBase64,
     String? fileName,
     String? pdfPassword,
+    String? shareCode,
     String role = 'runner',
     bool consentAccepted = true,
   }) async {

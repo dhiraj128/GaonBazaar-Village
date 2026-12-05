@@ -10,6 +10,7 @@ class CustomerAppState extends ChangeNotifier {
 
   GBUser? currentUser;
   String? authToken;
+  String? refreshToken;
   String currentLocale = 'hi'; // Default Hindi
   ThemeMode themeMode = ThemeMode.light; // Explicit Light / Dark (No system)
   bool isInitialized = false;
@@ -171,6 +172,7 @@ class CustomerAppState extends ChangeNotifier {
 
       // 3. Load Auth Token & Cached User immediately
       final token = prefs.getString('gb_auth_token');
+      refreshToken = prefs.getString('gb_refresh_token');
       final userJson = prefs.getString('gb_user_data');
       if (token != null && userJson != null) {
         authToken = token;
@@ -206,13 +208,19 @@ class CustomerAppState extends ChangeNotifier {
       notifyListeners();
     }
 
-    // 5. Non-blocking network warm-up and remote sync
+    // 5. Non-blocking host warm-up and parallel remote sync (never blocks Splash or OTP on weak 4G)
+    apiClient.probeAndSelectHost().then((_) {
+      GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
+    }).catchError((_) {});
     try {
-      await apiClient.probeAndSelectHost();
       GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
       fetchCategories();
       if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
         resolveCartStoreCoordinates();
+      }
+      if (authToken == null && refreshToken != null && refreshToken!.isNotEmpty) {
+        final refreshed = await _tryRefreshTokens();
+        if (!refreshed) return;
       }
       if (authToken != null) {
         fetchProfile();
@@ -222,6 +230,33 @@ class CustomerAppState extends ChangeNotifier {
         fetchNotifications();
       }
     } catch (_) {}
+  }
+
+  Future<bool> _tryRefreshTokens() async {
+    final currentRefresh = refreshToken?.trim();
+    if (currentRefresh == null || currentRefresh.isEmpty) return false;
+    final res = await apiClient.refreshSessionToken(currentRefresh);
+    if (res.isSuccess && res.data != null) {
+      final newAccess = (res.data!['access_token'] ?? '').toString().trim();
+      final newRefresh = (res.data!['refresh_token'] ?? '').toString().trim();
+      if (newAccess.isNotEmpty) {
+        authToken = newAccess;
+        if (newRefresh.isNotEmpty) {
+          refreshToken = newRefresh;
+        }
+        apiClient.setAuthToken(newAccess);
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_auth_token', newAccess);
+          if (refreshToken != null) {
+            await prefs.setString('gb_refresh_token', refreshToken!);
+          }
+        } catch (_) {}
+        notifyListeners();
+        return true;
+      }
+    }
+    return false;
   }
 
   void setLocale(String lang) async {
@@ -259,9 +294,14 @@ class CustomerAppState extends ChangeNotifier {
     return norm;
   }
 
-  void setAuth(GBUser user, String token) async {
+  void setAuth(GBUser user, String token, {String? refreshToken}) async {
+    final prevUserId = currentUser?.id;
+    final switchedUser = prevUserId != null && prevUserId.isNotEmpty && prevUserId != user.id;
     currentUser = user;
     authToken = token;
+    if (refreshToken != null && refreshToken.trim().isNotEmpty) {
+      this.refreshToken = refreshToken.trim();
+    }
     _savedUpiId = user.savedUpiId;
     _savedUpiIds = List<SavedUpiEntry>.from(user.savedUpiIds);
     _preferredPaymentMethod = _sanitizePreferredMethod(
@@ -269,16 +309,23 @@ class CustomerAppState extends ChangeNotifier {
       upiId: _savedUpiId,
       upiList: _savedUpiIds,
     );
-    selectedAddress = _emptyAddress();
-    savedAddresses.clear();
+    if (switchedUser) {
+      selectedAddress = _emptyAddress();
+      savedAddresses.clear();
+    }
     apiClient.setAuthToken(token);
     notifyListeners();
 
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_auth_token', token);
+      if (this.refreshToken != null && this.refreshToken!.isNotEmpty) {
+        await prefs.setString('gb_refresh_token', this.refreshToken!);
+      }
       await prefs.setString('gb_user_data', jsonEncode(user.toJson()));
-      await prefs.remove('gb_selected_address');
+      if (switchedUser) {
+        await prefs.remove('gb_selected_address');
+      }
       _savedUpiId ??= prefs.getString('gb_saved_upi_${user.id}');
       _preferredPaymentMethod ??= _sanitizePreferredMethod(
         prefs.getString('gb_pref_pay_${user.id}'),
@@ -295,12 +342,15 @@ class CustomerAppState extends ChangeNotifier {
   }
 
   void logout() async {
+    final oldRefresh = refreshToken;
     currentUser = null;
     authToken = null;
+    refreshToken = null;
     _preferredPaymentMethod = null;
     _savedUpiId = null;
     _savedUpiIds = [];
     selectedAddress = _emptyAddress();
+    apiClient.logoutSession(refreshToken: oldRefresh);
     apiClient.clearAuthToken();
     _cartItems.clear();
     currentCartStoreId = null;
@@ -315,6 +365,7 @@ class CustomerAppState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('gb_auth_token');
+      await prefs.remove('gb_refresh_token');
       await prefs.remove('gb_user_data');
       await prefs.remove('gb_selected_address');
       await prefs.remove('gb_saved_addresses');

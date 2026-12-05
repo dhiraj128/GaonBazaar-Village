@@ -29,6 +29,7 @@ from app.services.aadhaar_secure_qr import (
     extract_qr_from_image_bytes,
     extract_qr_from_pdf_bytes,
     EncryptedPdfError,
+    EncryptedOfflineXmlError,
     InvalidAadhaarSignatureError,
     MalformedQrPayloadError,
     UnsupportedAadhaarFormatError,
@@ -88,9 +89,10 @@ class AadhaarVerifyResponse(BaseModel):
 
 class AadhaarQrVerifyRequest(BaseModel):
     qr_data: Optional[str] = Field(None, description="Scanned Aadhaar Secure QR code string (decimal or base64)")
-    file_base64: Optional[str] = Field(None, description="Uploaded image or PDF document in base64")
-    file_name: Optional[str] = Field(None, description="Uploaded document file name (e.g. e-aadhaar.pdf)")
+    file_base64: Optional[str] = Field(None, description="Uploaded image, PDF, or Offline e-KYC XML ZIP in base64")
+    file_name: Optional[str] = Field(None, description="Uploaded document file name (e.g. e-aadhaar.pdf or offlineaadhaar.zip)")
     pdf_password: Optional[str] = Field(None, description="Optional password for password-protected e-Aadhaar PDFs")
+    share_code: Optional[str] = Field(None, description="Optional 4-character Share Code for Offline e-KYC XML ZIP")
     user_id: Optional[str] = Field(None, description="Authenticated User ID")
     role: Optional[str] = Field("vendor", description="User role: vendor or runner")
     consent_accepted: bool = Field(False, description="Resident voluntary Aadhaar verification consent")
@@ -490,8 +492,10 @@ async def verify_aadhaar_qr(
 
     qr_string = (payload.qr_data or "").strip()
     input_source = "camera" if qr_string else ("file_upload" if payload.file_base64 else "empty")
+    parser = AadhaarSecureQrParser()
+    result: Optional[Dict[str, Any]] = None
 
-    # If file upload (image or PDF) is provided instead of direct QR string
+    # If file upload (image, e-Aadhaar PDF, or Offline e-KYC XML ZIP) is provided instead of direct QR string
     if not qr_string and payload.file_base64:
         try:
             raw_b64 = payload.file_base64
@@ -501,19 +505,38 @@ async def verify_aadhaar_qr(
             if len(raw_b64) > 21 * 1024 * 1024:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Uploaded Aadhaar image/PDF is too large (max 15 MB). Please upload a clearer cropped QR photo or e-Aadhaar PDF.",
+                    detail="Uploaded Aadhaar document is too large (max 15 MB). Please upload a clearer cropped QR photo, e-Aadhaar PDF, or Offline e-KYC ZIP.",
                 )
             file_bytes = base64.b64decode(raw_b64)
             del raw_b64
             if len(file_bytes) > 15 * 1024 * 1024:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Uploaded Aadhaar image/PDF is too large (max 15 MB). Please upload a clearer cropped QR photo or e-Aadhaar PDF.",
+                    detail="Uploaded Aadhaar document is too large (max 15 MB). Please upload a clearer cropped QR photo, e-Aadhaar PDF, or Offline e-KYC ZIP.",
                 )
 
             fname = (payload.file_name or "").lower()
+            is_zip = fname.endswith(".zip") or file_bytes.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+            is_xml = fname.endswith(".xml") or file_bytes.lstrip().startswith((b"<?xml", b"<OfflinePaperlessKyc"))
             is_pdf = fname.endswith(".pdf") or file_bytes.startswith(b"%PDF")
-            if is_pdf:
+
+            if is_zip:
+                input_source = "offline_ekyc_zip"
+                share_code = (payload.share_code or payload.pdf_password or "").strip() or None
+                result = await asyncio.to_thread(
+                    parser.verify_offline_ekyc_zip_bytes,
+                    file_bytes,
+                    share_code,
+                    allow_test_identity=allow_test,
+                )
+            elif is_xml:
+                input_source = "offline_ekyc_xml"
+                result = await asyncio.to_thread(
+                    parser.verify_offline_ekyc_xml_bytes,
+                    file_bytes,
+                    allow_test_identity=allow_test,
+                )
+            elif is_pdf:
                 qr_string = (
                     await asyncio.to_thread(
                         extract_qr_from_pdf_bytes, file_bytes, payload.pdf_password
@@ -525,7 +548,8 @@ async def verify_aadhaar_qr(
                     await asyncio.to_thread(extract_qr_from_image_bytes, file_bytes)
                     or ""
                 )
-            if not qr_string:
+
+            if result is None and not qr_string:
                 logger.warning(
                     "Aadhaar QR stage=extract source=file_upload file_type=%s size_bytes=%d reason=no_qr_detected",
                     "pdf" if is_pdf else "image",
@@ -540,19 +564,40 @@ async def verify_aadhaar_qr(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="PDF_PASSWORD_REQUIRED: This e-Aadhaar PDF is password protected. Please enter your 8-character password."
             )
+        except EncryptedOfflineXmlError as exc:
+            logger.info("Aadhaar QR stage=extract source=file_upload file_type=offline_zip reason=%s", exc.reason_code)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc) or "SHARE_CODE_REQUIRED: Please enter the 4-character Share Code for your Offline e-KYC ZIP."
+            )
+        except (
+            UnsupportedAadhaarFormatError,
+            UnsupportedLegacyAadhaarFormatError,
+            InvalidAadhaarSignatureError,
+            MalformedQrPayloadError,
+            NoCertificateConfiguredError,
+        ):
+            raise
         except Exception as exc:
             logger.warning("Aadhaar QR stage=extract source=file_upload error=%s", type(exc).__name__)
 
-    if not qr_string:
+    if result is None and not qr_string:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No valid QR code detected in the uploaded file or camera stream. Please upload a clear photo or e-Aadhaar PDF."
+            detail="No readable QR code detected in the uploaded image or PDF. Please take a crisp close-up photo of the full square QR without flash glare, or upload your e-Aadhaar PDF / Offline e-KYC XML ZIP."
         )
 
-    parser = AadhaarSecureQrParser()
-
     try:
-        result = parser.parse_and_verify(qr_string, allow_test_identity=allow_test)
+        if result is None:
+            lowered_qr = qr_string.lstrip().lower()
+            if "<offlinepaperlesskyc" in lowered_qr and "<signature" in lowered_qr:
+                result = await asyncio.to_thread(
+                    parser.verify_offline_ekyc_xml_bytes,
+                    qr_string.encode("utf-8"),
+                    allow_test_identity=allow_test,
+                )
+            else:
+                result = parser.parse_and_verify(qr_string, allow_test_identity=allow_test)
     except (UnsupportedAadhaarFormatError, UnsupportedLegacyAadhaarFormatError) as exc:
         logger.warning(
             "Aadhaar QR verification rejected [source=%s stage=%s reason=%s qr_len=%d]",
@@ -598,8 +643,13 @@ async def verify_aadhaar_qr(
 
     last_4 = result.get("last_4_digits") or "XXXX"
     masked_aadhaar = f"XXXX-XXXX-{last_4}"
-    # Privacy safeguard: never expose Aadhaar portraits via public storage URLs or retain raw QR/PDF bytes.
+    # Privacy safeguard: never expose Aadhaar portraits via public storage URLs or retain raw QR/PDF/ZIP bytes.
     kyc_photo_url = None
+    verification_method = (
+        "UIDAI_OFFLINE_EKYC_XML"
+        if str(result.get("format_type") or "").startswith("offline_ekyc_xml")
+        else "UIDAI_SECURE_QR"
+    )
 
     verification_metadata = {
         "name": result.get("name"),
@@ -609,7 +659,7 @@ async def verify_aadhaar_qr(
         "split_address": result.get("split_address"),
         "reference_id": result.get("reference_id"),
         "last_4_digits": last_4,
-        "verification_method": "UIDAI_SECURE_QR",
+        "verification_method": verification_method,
         "digital_signature_verified": True,
         "algorithm": result.get("algorithm", "SHA256withRSA-2048"),
         "matching_certificate": result.get("matching_certificate", "UIDAI_CERT"),
@@ -652,7 +702,7 @@ async def verify_aadhaar_qr(
         valid=True,
         status="VALID",
         kyc_status="aadhaar_qr_verified",
-        verification_method="UIDAI_SECURE_QR",
+        verification_method=verification_method,
         name=result.get("name") or "Resident",
         gender=result.get("gender") or "",
         dob=result.get("dob") or "",
@@ -665,7 +715,11 @@ async def verify_aadhaar_qr(
         digital_signature_verified=True,
         holder_review_required=True,
         algorithm=result.get("algorithm", "SHA256withRSA-2048"),
-        message="Aadhaar Secure QR authenticity verified. Final holder identity review and account approval remain with Super Admin."
+        message=(
+            "Aadhaar Offline e-KYC XML authenticity verified. Final holder identity review and account approval remain with Super Admin."
+            if verification_method == "UIDAI_OFFLINE_EKYC_XML"
+            else "Aadhaar Secure QR authenticity verified. Final holder identity review and account approval remain with Super Admin."
+        )
     )
 
 

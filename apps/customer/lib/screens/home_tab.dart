@@ -193,9 +193,12 @@ class _HomeTabState extends State<HomeTab> {
     if (storesRes.isSuccess && storesRes.data != null && storesRes.data!.isNotEmpty) {
       final onlineStores = storesRes.data!.where((s) => s.isApproved && s.isOnline).toList();
       state.cacheStores(onlineStores);
+      final targetStores = onlineStores.take(10).toList();
+      final productResults = await Future.wait(
+        targetStores.map((st) => state.apiClient.getStoreProducts(st.id)),
+      );
       final List<GBProduct> merged = [];
-      for (final st in onlineStores.take(10)) {
-        final prodsRes = await state.apiClient.getStoreProducts(st.id);
+      for (final prodsRes in productResults) {
         if (prodsRes.isSuccess && prodsRes.data != null && prodsRes.data!.isNotEmpty) {
           merged.addAll(prodsRes.data!);
         }
@@ -206,10 +209,15 @@ class _HomeTabState extends State<HomeTab> {
         _products = merged;
         _isLoading = false;
       });
-    } else {
+    } else if (storesRes.isSuccess) {
       setState(() {
         _stores = [];
         _products = [];
+        _isLoading = false;
+      });
+    } else {
+      // Weak network failure: retain previously loaded stores/products instead of wiping UI blank
+      setState(() {
         _isLoading = false;
       });
     }

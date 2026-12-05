@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
@@ -22,10 +23,35 @@ class GBApiClient {
   String baseUrl;
   String? _authToken;
   String currentLanguage = "en";
+  final http.Client? _customHttpClient;
+  http.Client? _cachedHttpClient;
+  Zone? _cachedHttpClientZone;
+  DateTime? _lastHealthProbeOk;
+  final Map<String, Future<ApiResponse<Map<String, dynamic>>>> _inFlightOtpSends = {};
 
-  GBApiClient({String? customBaseUrl, String initialLanguage = "en"})
-      : baseUrl = customBaseUrl ?? Endpoints.baseUrl,
-        currentLanguage = initialLanguage;
+  GBApiClient({
+    String? customBaseUrl,
+    String initialLanguage = "en",
+    http.Client? httpClient,
+  })  : baseUrl = customBaseUrl ?? Endpoints.baseUrl,
+        currentLanguage = initialLanguage,
+        _customHttpClient = httpClient;
+
+  http.Client get _httpClient {
+    final custom = _customHttpClient;
+    if (custom != null) return custom;
+    final currentZone = Zone.current;
+    if (_cachedHttpClient != null && identical(_cachedHttpClientZone, currentZone)) {
+      return _cachedHttpClient!;
+    }
+    if (_cachedHttpClient != null) {
+      // Child Zone (e.g. test HttpOverrides.runZoned) creates client inside that zone's overrides.
+      return http.Client();
+    }
+    _cachedHttpClientZone = currentZone;
+    _cachedHttpClient = http.Client();
+    return _cachedHttpClient!;
+  }
 
   void setAuthToken(String token) {
     _authToken = token;
@@ -151,28 +177,33 @@ class GBApiClient {
     return _sanitizeErrorMessage(response.statusCode, null);
   }
 
-  /// Automatically verifies backend host connectivity.
-  /// If the configured baseUrl is HTTPS (e.g. Render Staging), it validates that endpoint
-  /// with cold-start allowance. Otherwise, it probes local candidates.
+  /// Automatically verifies backend host connectivity using persistent HTTP keep-alive.
+  /// If the configured baseUrl is HTTPS, it warms only that endpoint without falling back to LAN probes.
   Future<void> probeAndSelectHost() async {
     if (baseUrl.startsWith('https://')) {
+      final lastOk = _lastHealthProbeOk;
+      if (lastOk != null && DateTime.now().difference(lastOk) < const Duration(seconds: 60)) {
+        return;
+      }
       try {
         final healthUri = Uri.parse(baseUrl.replaceAll('/api/v1', '/health'));
-        final response = await http.get(healthUri).timeout(const Duration(seconds: 25));
+        final response = await _httpClient.get(healthUri).timeout(const Duration(seconds: 8));
         if (response.statusCode == 200) {
-          return;
+          _lastHealthProbeOk = DateTime.now();
         }
       } catch (_) {
         // Cold-start or transient network glitch; baseUrl remains unchanged
       }
+      return;
     }
 
     for (final candidate in Endpoints.candidateBaseUrls) {
       try {
         final healthUri = Uri.parse(candidate.replaceAll('/api/v1', '/health'));
-        final response = await http.get(healthUri).timeout(const Duration(milliseconds: 1500));
+        final response = await _httpClient.get(healthUri).timeout(const Duration(milliseconds: 1200));
         if (response.statusCode == 200) {
           baseUrl = candidate;
+          _lastHealthProbeOk = DateTime.now();
           return;
         }
       } catch (_) {
@@ -181,17 +212,62 @@ class GBApiClient {
     }
   }
 
+  /// Executes an idempotent GET with bounded retry for transient weak-network glitches.
+  Future<http.Response> _getWithRetry(
+    Uri uri, {
+    Map<String, String>? headers,
+    Duration timeout = const Duration(seconds: 20),
+    int maxAttempts = 2,
+  }) async {
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await _httpClient.get(uri, headers: headers ?? _headers()).timeout(timeout);
+      } catch (e) {
+        final msg = e.toString().toLowerCase();
+        final isTransient = e is TimeoutException ||
+            msg.contains('timed out') ||
+            msg.contains('socketexception') ||
+            msg.contains('connection closed') ||
+            msg.contains('clientexception');
+        if (!isTransient || attempt >= maxAttempts) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 350 * attempt));
+      }
+    }
+    throw StateError('Unreachable');
+  }
+
   // --- Auth APIs ---
   Future<ApiResponse<Map<String, dynamic>>> sendOtp({
     required String phone,
     String role = 'customer',
+  }) {
+    final cleanPhone = phone.trim();
+    final key = '$role:$cleanPhone';
+    final inflight = _inFlightOtpSends[key];
+    if (inflight != null) {
+      return inflight;
+    }
+    final fut = _performSendOtp(phone: cleanPhone, role: role).whenComplete(() {
+      _inFlightOtpSends.remove(key);
+    });
+    _inFlightOtpSends[key] = fut;
+    return fut;
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> _performSendOtp({
+    required String phone,
+    required String role,
   }) async {
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl${Endpoints.sendOtp}'),
-        headers: _headers(),
-        body: jsonEncode({'phone': phone, 'role': role}),
-      ).timeout(const Duration(seconds: 25));
+      final response = await _httpClient
+          .post(
+            Uri.parse('$baseUrl${Endpoints.sendOtp}'),
+            headers: _headers(),
+            body: jsonEncode({'phone': phone, 'role': role}),
+          )
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -215,17 +291,19 @@ class GBApiClient {
     String? preferredLanguage,
   }) async {
     try {
-      final response = await http.post(
-        Uri.parse('$baseUrl${Endpoints.verifyOtp}'),
-        headers: _headers(),
-        body: jsonEncode({
-          'phone': phone,
-          'otp': otp,
-          'session_id': sessionId,
-          'role': role,
-          if (preferredLanguage != null) 'preferred_language': preferredLanguage,
-        }),
-      ).timeout(const Duration(seconds: 25));
+      final response = await _httpClient
+          .post(
+            Uri.parse('$baseUrl${Endpoints.verifyOtp}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'phone': phone,
+              'otp': otp,
+              'session_id': sessionId,
+              'role': role,
+              if (preferredLanguage != null) 'preferred_language': preferredLanguage,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -246,13 +324,13 @@ class GBApiClient {
 
   Future<ApiResponse<Map<String, dynamic>>> refreshSessionToken(String refreshToken) async {
     try {
-      final response = await http
+      final response = await _httpClient
           .post(
             Uri.parse('$baseUrl${Endpoints.refreshToken}'),
             headers: _headers(),
             body: jsonEncode({'refresh_token': refreshToken}),
           )
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -274,7 +352,7 @@ class GBApiClient {
   Future<ApiResponse<bool>> logoutSession({String? refreshToken}) async {
     try {
       final hasRefresh = refreshToken != null && refreshToken.trim().isNotEmpty;
-      final response = await http
+      final response = await _httpClient
           .post(
             Uri.parse('$baseUrl${Endpoints.logout}'),
             headers: _headers(),
@@ -289,9 +367,10 @@ class GBApiClient {
 
   Future<ApiResponse<GBUser>> getCurrentUser() async {
     try {
-      final response = await http
-          .get(Uri.parse('$baseUrl${Endpoints.currentUser}'), headers: _headers())
-          .timeout(const Duration(seconds: 25));
+      final response = await _getWithRetry(
+        Uri.parse('$baseUrl${Endpoints.currentUser}'),
+        timeout: const Duration(seconds: 20),
+      );
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -393,7 +472,10 @@ class GBApiClient {
       if (featuredOnly) {
         urlStr += '&featured_only=true';
       }
-      final response = await http.get(Uri.parse(urlStr), headers: _headers()).timeout(const Duration(seconds: 25));
+      final response = await _getWithRetry(
+        Uri.parse(urlStr),
+        timeout: const Duration(seconds: 20),
+      );
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -424,9 +506,10 @@ class GBApiClient {
 
   Future<ApiResponse<List<GBProduct>>> getStoreProducts(String storeId) async {
     try {
-      final response = await http
-          .get(Uri.parse('$baseUrl${Endpoints.storeProducts(storeId)}'), headers: _headers())
-          .timeout(const Duration(seconds: 25));
+      final response = await _getWithRetry(
+        Uri.parse('$baseUrl${Endpoints.storeProducts(storeId)}'),
+        timeout: const Duration(seconds: 20),
+      );
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -442,9 +525,10 @@ class GBApiClient {
 
   Future<ApiResponse<List<GBCategory>>> getCategories() async {
     try {
-      final response = await http
-          .get(Uri.parse('$baseUrl${Endpoints.categories}'), headers: _headers())
-          .timeout(const Duration(seconds: 25));
+      final response = await _getWithRetry(
+        Uri.parse('$baseUrl${Endpoints.categories}'),
+        timeout: const Duration(seconds: 20),
+      );
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -672,9 +756,10 @@ class GBApiClient {
   // --- Addresses APIs ---
   Future<ApiResponse<List<GBAddress>>> getSavedAddresses() async {
     try {
-      final response = await http
-          .get(Uri.parse('$baseUrl${Endpoints.addresses}'), headers: _headers())
-          .timeout(const Duration(seconds: 25));
+      final response = await _getWithRetry(
+        Uri.parse('$baseUrl${Endpoints.addresses}'),
+        timeout: const Duration(seconds: 20),
+      );
 
       if (response.statusCode == 200) {
         final list = (jsonDecode(response.body) as List)
@@ -2446,17 +2531,18 @@ class GBApiClient {
     }
   }
 
-  /// Verifies a UIDAI Aadhaar Secure QR string or uploaded Aadhaar image/e-Aadhaar PDF.
+  /// Verifies a UIDAI Aadhaar Secure QR string, Aadhaar image, e-Aadhaar PDF, or Offline e-KYC XML ZIP.
   Future<ApiResponse<Map<String, dynamic>>> verifyAadhaarQr({
     String? qrData,
     String? fileBase64,
     String? fileName,
     String? pdfPassword,
+    String? shareCode,
     String role = 'vendor',
     bool consentAccepted = true,
   }) async {
     try {
-      final response = await http
+      final response = await _httpClient
           .post(
             Uri.parse('$baseUrl${Endpoints.aadhaarVerifyQr}'),
             headers: _headers(),
@@ -2465,6 +2551,7 @@ class GBApiClient {
               if (fileBase64 != null && fileBase64.isNotEmpty) 'file_base64': fileBase64,
               if (fileName != null && fileName.isNotEmpty) 'file_name': fileName,
               if (pdfPassword != null && pdfPassword.isNotEmpty) 'pdf_password': pdfPassword,
+              if (shareCode != null && shareCode.isNotEmpty) 'share_code': shareCode,
               'role': role,
               'consent_accepted': consentAccepted,
             }),

@@ -51,6 +51,7 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
   }
 
   Future<void> _handleSendOtp(RunnerAppState state) async {
+    if (_isLoading) return;
     final phone = _phoneController.text.trim();
     final isHi = state.isHindi;
 
@@ -81,6 +82,7 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
   }
 
   Future<void> _handleVerifyOtp(RunnerAppState state) async {
+    if (_isLoading) return;
     final phone = _phoneController.text.trim();
     final otp = _otpController.text.trim();
     final isHi = state.isHindi;

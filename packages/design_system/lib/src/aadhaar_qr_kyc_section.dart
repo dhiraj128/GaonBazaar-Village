@@ -37,6 +37,39 @@ class ScannedCameraQrCandidate {
   });
 }
 
+/// Maps technical Aadhaar QR / PDF / Offline XML rejection reasons into clear user guidance.
+String formatFriendlyAadhaarKycError(String rawError, {required bool isHindi}) {
+  final trimmed = rawError.trim();
+  final low = trimmed.toLowerCase();
+  if (low.contains('share_code_required') || low.contains('share code')) {
+    return isHindi
+        ? 'कृपया myaadhaar.uidai.gov.in पर बनाया गया 4-अंकीय शेयर कोड (Share Code) दर्ज करके अपनी Offline e-KYC ZIP अनलॉक करें।'
+        : 'Enter the 4-character Share Code set during myaadhaar.uidai.gov.in download to unlock your Offline e-KYC ZIP.';
+  }
+  if (low.contains('pdf_password_required') || low.contains('password')) {
+    return isHindi
+        ? 'ई-आधार PDF पासवर्ड से सुरक्षित है। कृपया अपने नाम के पहले 4 बड़े अक्षर और जन्म वर्ष (जैसे RAMK1994) दर्ज करें।'
+        : 'e-Aadhaar PDF is password protected. Enter first 4 UPPERCASE letters of your name + birth year (e.g. RAMK1994).';
+  }
+  if (low.contains('legacy xml') || low.contains('legacy_xml_unsigned')) {
+    return isHindi
+        ? 'यह पुराना आधार QR है जिसमें UIDAI का डिजिटल हस्ताक्षर नहीं है। कृपया नीचे "अपलोड करें" पर दबाकर myaadhaar.uidai.gov.in से डाउनलोड की गई ई-आधार PDF या Offline e-KYC ZIP (शेयर कोड सहित) अपलोड करें।'
+        : 'This is an older Aadhaar QR without UIDAI\'s digital signature. Please tap Upload below to upload your e-Aadhaar PDF or Offline e-KYC XML ZIP (with Share Code) from myaadhaar.uidai.gov.in.';
+  }
+  if (low.contains('no readable qr') || low.contains('no valid qr') || low.contains('no qr') || low.contains('not detected')) {
+    return isHindi
+        ? 'QR कोड स्पष्ट नहीं पढ़ा जा सका। बिना चमक (glare) के तेज़ रोशनी में पूरे चौकोर QR की स्पष्ट फ़ोटो लें, या सीधे e-Aadhaar PDF / Offline e-KYC ZIP अपलोड करें।'
+        : 'QR code could not be read clearly. Take a sharp close-up photo without flash glare showing the entire square QR, or upload your e-Aadhaar PDF / Offline e-KYC XML ZIP.';
+  }
+  if (low.contains('signature') || low.contains('tamper') || low.contains('corrupted')) {
+    return isHindi
+        ? 'UIDAI डिजिटल हस्ताक्षर सत्यापित नहीं हो सका। कृपया केवल आधिकारिक mAadhaar या myaadhaar.uidai.gov.in से प्राप्त मूल (बिना एडिट की गई) PDF, Secure QR या Offline XML ZIP का उपयोग करें।'
+        : 'UIDAI digital signature verification failed. Please use an unmodified official e-Aadhaar PDF, Secure QR, or Offline e-KYC ZIP downloaded from UIDAI.';
+  }
+  if (trimmed.isNotEmpty) return trimmed;
+  return isHindi ? 'आधार सत्यापन विफल रहा। कृपया पुनः प्रयास करें।' : 'Aadhaar verification failed. Please retry.';
+}
+
 /// Selects the strongest UIDAI Secure QR candidate from detected camera barcodes.
 /// Preserves binary GZIP/ZLIB byte payloads via lossless `B64:` framing when UTF-8 decoding lost bytes.
 ScannedCameraQrCandidate? selectBestCameraAadhaarQr(
@@ -178,6 +211,9 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
       widget.status == AadhaarQrScanStatus.qrNotDetected ||
       widget.status == AadhaarQrScanStatus.verificationFailed;
 
+  bool get _isOfflineZip =>
+      (widget.selectedFileName ?? '').toLowerCase().trim().endsWith('.zip');
+
   @override
   Widget build(BuildContext context) {
     final isHi = widget.isHindi;
@@ -200,6 +236,16 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
             fontSize: 13,
             color: isDark ? Colors.white70 : Colors.black54,
             height: 1.35,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          isHi
+              ? 'पुराने कार्ड के लिए e-Aadhaar PDF या Offline e-KYC XML ZIP (शेयर कोड सहित) भी मान्य है।'
+              : 'Older Aadhaar cards can upload e-Aadhaar PDF or Offline e-KYC XML ZIP with Share Code.',
+          style: TextStyle(
+            fontSize: 11.5,
+            color: isDark ? Colors.white54 : Colors.black45,
           ),
         ),
         const SizedBox(height: 14),
@@ -238,7 +284,7 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
           const SizedBox(height: 12),
         ],
 
-        // Password-protected e-Aadhaar PDF prompt right below error when needed
+        // Password-protected e-Aadhaar PDF or Offline e-KYC ZIP Share Code prompt
         if (widget.needsPdfPassword && widget.pdfPasswordController != null) ...[
           Container(
             padding: const EdgeInsets.all(14),
@@ -251,7 +297,9 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isHi ? 'ई-आधार PDF पासवर्ड दर्ज करें' : 'e-Aadhaar PDF Password Required',
+                  _isOfflineZip
+                      ? (isHi ? 'Offline e-KYC शेयर कोड दर्ज करें' : 'Offline e-KYC Share Code Required')
+                      : (isHi ? 'ई-आधार PDF पासवर्ड दर्ज करें' : 'e-Aadhaar PDF Password Required'),
                   style: TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 13.5,
@@ -260,9 +308,13 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  isHi
-                      ? 'नाम के पहले 4 बड़े अक्षर और जन्म वर्ष (8 अक्षर)।'
-                      : 'First 4 UPPERCASE letters of your name + birth year (8 characters).',
+                  _isOfflineZip
+                      ? (isHi
+                          ? 'myaadhaar.uidai.gov.in पर बनाया गया 4-अंकीय शेयर कोड दर्ज करें।'
+                          : 'Enter the 4-character Share Code you set when downloading the ZIP.')
+                      : (isHi
+                          ? 'नाम के पहले 4 बड़े अक्षर और जन्म वर्ष (8 अक्षर)।'
+                          : 'First 4 UPPERCASE letters of your name + birth year (8 characters).'),
                   style: const TextStyle(fontSize: 11.5, color: Colors.black87),
                 ),
                 const SizedBox(height: 10),
@@ -275,7 +327,9 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
                         obscureText: true,
                         decoration: InputDecoration(
                           isDense: true,
-                          hintText: isHi ? 'पासवर्ड दर्ज करें' : 'Enter PDF password',
+                          hintText: _isOfflineZip
+                              ? (isHi ? '4-अंकीय शेयर कोड' : 'Enter 4-char Share Code')
+                              : (isHi ? 'पासवर्ड दर्ज करें' : 'Enter PDF password'),
                           border: const OutlineInputBorder(),
                           filled: true,
                           fillColor: isDark ? const Color(0xFF0F172A) : Colors.white,
@@ -360,8 +414,8 @@ class _AadhaarQrKycSectionState extends State<AadhaarQrKycSection> {
               icon: const Icon(Icons.upload_file_rounded, size: 20),
               label: Text(
                 (_hasFailed && widget.selectedFileName != null && !widget.needsPdfPassword)
-                    ? (isHi ? 'नया QR फोटो / PDF अपलोड करें' : 'Upload Another Image / PDF')
-                    : (isHi ? 'QR फोटो / PDF अपलोड करें' : 'Upload QR Image / PDF'),
+                    ? (isHi ? 'नया QR फोटो / PDF / Offline ZIP अपलोड करें' : 'Upload Another Photo / PDF / ZIP')
+                    : (isHi ? 'QR फोटो / PDF / Offline ZIP अपलोड करें' : 'Upload Photo / e-Aadhaar PDF / ZIP'),
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
             ),
