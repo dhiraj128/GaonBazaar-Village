@@ -63,10 +63,27 @@ class RunnerAppState extends ChangeNotifier {
   bool get isAadhaarVerified =>
       (currentUser?.aadhaarVerified ?? false) || (runnerProfile?['aadhaar_verified'] == true);
 
+  bool get isManualKycSubmitted =>
+      !isAadhaarVerified &&
+      ((currentUser?.manualKycSubmitted ?? false) ||
+          currentUser?.kycStatus == 'manual_review_pending' ||
+          runnerProfile?['manual_kyc_submitted'] == true ||
+          runnerProfile?['kyc_status'] == 'manual_review_pending');
+
   String? get verifiedIdentityName {
     final pName = runnerProfile?['verified_identity_name']?.toString().trim();
     if (pName != null && pName.isNotEmpty) return pName;
     return currentUser?.verifiedIdentityName;
+  }
+
+  String? get submittedIdentityName {
+    final v = verifiedIdentityName?.trim();
+    if (v != null && v.isNotEmpty) return v;
+    final n = currentUser?.name?.trim();
+    if (n != null && n.isNotEmpty) return n;
+    final p = runnerProfile?['name']?.toString().trim();
+    if (p != null && p.isNotEmpty) return p;
+    return null;
   }
 
   double? get serviceAreaLatitude {
@@ -483,7 +500,8 @@ class RunnerAppState extends ChangeNotifier {
     } else {
       return {
         'success': false,
-        'message': res.errorMessage ?? 'राइडर खाता हटाने में त्रुटि हुई (Failed to delete rider account)',
+        'message': res.errorMessage ??
+            (isHindi ? 'डिलीवरी पार्टनर खाता हटाने में त्रुटि हुई' : 'Failed to delete delivery partner account'),
       };
     }
   }
@@ -614,7 +632,19 @@ class RunnerAppState extends ChangeNotifier {
 
   Future<bool> onboardRunner(Map<String, dynamic> runnerData) async {
     lastOnboardingError = null;
-    final res = await apiClient.onboardRunner(runnerData);
+    var res = await apiClient.onboardRunner(runnerData);
+    if (res.statusCode == 401) {
+      final (refreshed, terminal) = await _tryRefreshTokens();
+      if (refreshed) {
+        res = await apiClient.onboardRunner(runnerData);
+      } else if (terminal) {
+        await logout(notifyBackend: false);
+        lastOnboardingError = isHindi
+            ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
+            : 'Session expired. Please sign in again to continue onboarding.';
+        return false;
+      }
+    }
     if (res.isSuccess && res.data != null) {
       runnerProfile = res.data!;
       isApproved = (res.data!['is_approved'] as bool?) ?? false;
@@ -684,11 +714,14 @@ class RunnerAppState extends ChangeNotifier {
       final verifiedName = (data['verified_identity_name'] ?? data['name'] ?? extracted['name'] ?? '')
           .toString()
           .trim();
+      final dobStr = (data['dob'] ?? extracted['dob'] ?? '').toString().trim();
       if (currentUser != null) {
         currentUser = currentUser!.copyWith(
           name: verifiedName.isNotEmpty ? verifiedName : currentUser!.name,
           kycStatus: 'aadhaar_qr_verified',
           aadhaarVerified: true,
+          manualKycSubmitted: false,
+          aadhaarDob: dobStr.isNotEmpty ? dobStr : currentUser!.aadhaarDob,
           verifiedIdentityName: verifiedName.isNotEmpty ? verifiedName : currentUser!.verifiedIdentityName,
         );
         try {
@@ -700,6 +733,7 @@ class RunnerAppState extends ChangeNotifier {
         runnerProfile = {
           ...runnerProfile!,
           'aadhaar_verified': true,
+          'manual_kyc_submitted': false,
           'verified_identity_name': verifiedName,
           'kyc_status': 'aadhaar_qr_verified',
         };
@@ -710,7 +744,108 @@ class RunnerAppState extends ChangeNotifier {
     return {
       'success': false,
       'error': res.errorMessage ??
-          (isHindi ? 'आधार QR सत्यापन विफल रहा' : 'Aadhaar Secure QR verification failed'),
+          (isHindi ? 'आधार क्यूआर सत्यापन विफल रहा' : 'Aadhaar Secure QR verification failed'),
+      'statusCode': res.statusCode,
+    };
+  }
+
+  Future<Map<String, dynamic>> submitManualAadhaarKyc({
+    required String fullName,
+    required String dob,
+    String? last4Digits,
+    required Uint8List frontBytes,
+    String? frontFileName,
+    required Uint8List backBytes,
+    String? backFileName,
+    Uint8List? selfieBytes,
+    String? selfieFileName,
+    bool consentAccepted = true,
+  }) async {
+    final frontB64 = base64Encode(frontBytes);
+    final backB64 = base64Encode(backBytes);
+    final selfieB64 = selfieBytes != null ? base64Encode(selfieBytes) : null;
+    var res = await apiClient.submitManualAadhaarKyc(
+      fullName: fullName,
+      dob: dob,
+      last4Digits: last4Digits,
+      aadhaarFrontBase64: frontB64,
+      aadhaarFrontFileName: frontFileName,
+      aadhaarBackBase64: backB64,
+      aadhaarBackFileName: backFileName,
+      selfieBase64: selfieB64,
+      selfieFileName: selfieFileName,
+      role: 'runner',
+      consentAccepted: consentAccepted,
+    );
+    if (res.statusCode == 401) {
+      final (refreshed, terminal) = await _tryRefreshTokens();
+      if (refreshed) {
+        res = await apiClient.submitManualAadhaarKyc(
+          fullName: fullName,
+          dob: dob,
+          last4Digits: last4Digits,
+          aadhaarFrontBase64: frontB64,
+          aadhaarFrontFileName: frontFileName,
+          aadhaarBackBase64: backB64,
+          aadhaarBackFileName: backFileName,
+          selfieBase64: selfieB64,
+          selfieFileName: selfieFileName,
+          role: 'runner',
+          consentAccepted: consentAccepted,
+        );
+      } else if (terminal) {
+        await logout(notifyBackend: false);
+        return {
+          'success': false,
+          'error': isHindi
+              ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
+              : 'Session expired. Please sign in again to continue Aadhaar submission.',
+          'statusCode': 401,
+        };
+      }
+      if (res.statusCode == 401) {
+        await logout(notifyBackend: false);
+        return {
+          'success': false,
+          'error': isHindi
+              ? 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।'
+              : 'Session expired. Please sign in again to continue Aadhaar submission.',
+          'statusCode': 401,
+        };
+      }
+    }
+    if (res.isSuccess && res.data != null) {
+      final data = res.data!;
+      final submittedName = (data['name'] ?? fullName).toString().trim();
+      final dobStr = (data['dob'] ?? dob).toString().trim();
+      if (currentUser != null) {
+        currentUser = currentUser!.copyWith(
+          name: submittedName.isNotEmpty ? submittedName : currentUser!.name,
+          kycStatus: 'manual_review_pending',
+          aadhaarVerified: false,
+          manualKycSubmitted: true,
+          aadhaarDob: dobStr.isNotEmpty ? dobStr : currentUser!.aadhaarDob,
+        );
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_runner_user', jsonEncode(currentUser!.toJson()));
+        } catch (_) {}
+      }
+      if (runnerProfile != null) {
+        runnerProfile = {
+          ...runnerProfile!,
+          'aadhaar_verified': false,
+          'manual_kyc_submitted': true,
+          'kyc_status': 'manual_review_pending',
+        };
+      }
+      notifyListeners();
+      return {'success': true, 'data': data};
+    }
+    return {
+      'success': false,
+      'error': res.errorMessage ??
+          (isHindi ? 'मैनुअल आधार दस्तावेज़ जमा करने में समस्या हुई' : 'Manual Aadhaar document submission failed'),
       'statusCode': res.statusCode,
     };
   }

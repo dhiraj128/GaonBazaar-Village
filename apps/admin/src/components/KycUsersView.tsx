@@ -233,6 +233,25 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                             ? (app.shop_name || 'Rural Kirana Store')
                             : (app.vehicle_type || 'Motorcycle')}
                         </div>
+                        {app.kyc_mode && (
+                          <div className="mt-1">
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                app.kyc_mode === 'UIDAI_SIGNATURE_VERIFIED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : app.kyc_mode === 'MANUAL_DOCUMENT_REVIEW'
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {app.kyc_mode === 'UIDAI_SIGNATURE_VERIFIED'
+                                ? (lang === 'hi' ? 'UIDAI हस्ताक्षर सत्यापित' : 'UIDAI Signature Verified')
+                                : app.kyc_mode === 'MANUAL_DOCUMENT_REVIEW'
+                                ? (lang === 'hi' ? 'मैनुअल दस्तावेज़ समीक्षा' : 'Manual Document Review')
+                                : (lang === 'hi' ? 'असत्यापित' : 'Not Verified')}
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="px-6 py-4">
                         <span
@@ -564,6 +583,30 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                       {lang === 'hi' ? 'आवेदक तस्वीरें एवं दस्तावेज' : 'Applicant Photos & Documents'}
                     </span>
                     <div className="grid grid-cols-2 gap-2">
+                      {selectedDetail.user_submitted.aadhaar_front_url && (
+                        <div>
+                          <img
+                            src={selectedDetail.user_submitted.aadhaar_front_url}
+                            alt="Aadhaar Front"
+                            className="w-full h-28 object-cover rounded-lg border border-slate-200"
+                          />
+                          <span className="text-[9px] text-slate-500 font-semibold block text-center mt-1">
+                            {lang === 'hi' ? 'आधार कार्ड (आगे)' : 'Aadhaar Card (Front)'}
+                          </span>
+                        </div>
+                      )}
+                      {selectedDetail.user_submitted.aadhaar_back_url && (
+                        <div>
+                          <img
+                            src={selectedDetail.user_submitted.aadhaar_back_url}
+                            alt="Aadhaar Back"
+                            className="w-full h-28 object-cover rounded-lg border border-slate-200"
+                          />
+                          <span className="text-[9px] text-slate-500 font-semibold block text-center mt-1">
+                            {lang === 'hi' ? 'आधार कार्ड (पीछे)' : 'Aadhaar Card (Back)'}
+                          </span>
+                        </div>
+                      )}
                       {selectedDetail.user_submitted.selfie_url && (
                         <div>
                           <img
@@ -572,7 +615,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                             className="w-full h-24 object-cover rounded-lg border border-slate-200"
                           />
                           <span className="text-[9px] text-slate-500 font-semibold block text-center mt-1">
-                            {lang === 'hi' ? 'लाइव सेल्फी' : 'Live Selfie Photo'}
+                            {lang === 'hi' ? 'आवेदक फोटो' : 'Applicant Photo'}
                           </span>
                         </div>
                       )}
@@ -644,27 +687,63 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                   </div>
                 </div>
 
-                {/* Aadhaar Liveness */}
-                <div className="bg-blue-50/60 p-3.5 rounded-xl border border-blue-200 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-blue-950">
-                      {lang === 'hi' ? 'आधार एवं बायोमेट्रिक स्कोर' : 'Aadhaar & Biometric Liveness'}
-                    </span>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-blue-600 text-white">
-                      PASSED
-                    </span>
-                  </div>
-                  <div className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-600">{lang === 'hi' ? 'लाइवनेस स्कोर:' : 'Liveness Match Score:'}</span>
-                      <strong className="text-blue-950 text-sm">98.6%</strong>
+                {/* Truthful Aadhaar & Age Eligibility Verification */}
+                {(() => {
+                  const aadhaarInfo = selectedDetail.api_verified.aadhaar_liveness;
+                  const isUidaiVerified = Boolean(aadhaarInfo?.digital_signature_verified);
+                  const isManualDoc = !isUidaiVerified && aadhaarInfo?.aadhaar_uidai_status === 'MANUAL_DOCUMENT_SUBMITTED';
+                  return (
+                    <div
+                      className={`p-3.5 rounded-xl border space-y-2 ${
+                        isUidaiVerified
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : isManualDoc
+                          ? 'bg-amber-50/70 border-amber-200'
+                          : 'bg-rose-50/70 border-rose-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">
+                          {lang === 'hi' ? 'आधार एवं आयु सत्यापन' : 'Aadhaar & Age Verification'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-black uppercase text-white ${
+                            isUidaiVerified ? 'bg-emerald-600' : isManualDoc ? 'bg-amber-600' : 'bg-rose-600'
+                          }`}
+                        >
+                          {isUidaiVerified
+                            ? (lang === 'hi' ? 'सत्यापित' : 'UIDAI VERIFIED')
+                            : isManualDoc
+                            ? (lang === 'hi' ? 'मैनुअल समीक्षा' : 'MANUAL REVIEW')
+                            : (lang === 'hi' ? 'असत्यापित' : 'NOT VERIFIED')}
+                        </span>
+                      </div>
+                      <div className="space-y-1 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-600">{lang === 'hi' ? 'सत्यापन विधि:' : 'Method:'}</span>
+                          <span className="font-bold text-slate-900">
+                            {aadhaarInfo?.verification_method || 'NONE'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-600">{lang === 'hi' ? 'यूआईडीएआई डिजिटल हस्ताक्षर:' : 'UIDAI Signature:'}</span>
+                          <span className={`font-bold ${isUidaiVerified ? 'text-emerald-700' : 'text-amber-800'}`}>
+                            {aadhaarInfo?.aadhaar_uidai_status || 'NOT_VERIFIED'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-600">{lang === 'hi' ? 'जन्म तिथि / 18+:' : 'DOB / 18+ Check:'}</span>
+                          <span className="font-bold text-slate-900">
+                            {aadhaarInfo?.dob || selectedDetail.user_submitted.dob || '—'}
+                            {aadhaarInfo?.age_18_plus
+                              ? (lang === 'hi' ? ' (18+ योग्य)' : ' (18+ Eligible)')
+                              : (lang === 'hi' ? ' (जांच आवश्यक)' : ' (Review Required)')}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-600">{lang === 'hi' ? 'यूआईडीएआई स्थिति:' : 'UIDAI Status:'}</span>
-                      <span className="text-emerald-700 font-bold">VERIFIED</span>
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Gatekeeper Decision Protocol */}
                 <div className="p-3 bg-slate-100 rounded-xl text-xs text-slate-600">

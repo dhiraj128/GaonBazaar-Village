@@ -219,7 +219,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const maskedAcc = cleanAcc ? `****${cleanAcc.slice(-4)}` : null;
     const nowIso = new Date().toISOString();
-    const payoutAccountId = `pa_${targetUserId}`;
+
+    const dbHeaders = {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates'
+    };
+
+    // Preserve any existing payout_accounts row ID (including legacy pa_ rows); otherwise use standard 36-char UUID
+    let payoutAccountId = crypto.randomUUID();
+    try {
+      const existingRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/payout_accounts?select=id&user_id=eq.${encodeURIComponent(targetUserId)}&order=is_active.desc,updated_at.desc&limit=1`,
+        { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+      );
+      if (existingRes.ok) {
+        const existingRows = await existingRes.json();
+        if (Array.isArray(existingRows) && existingRows.length > 0 && existingRows[0]?.id) {
+          payoutAccountId = String(existingRows[0].id);
+        }
+      }
+    } catch {
+      // Fallback cleanly to generated UUID
+    }
 
     const payoutRecord = {
       id: payoutAccountId,
@@ -241,13 +264,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     };
 
     // 1. Persist to Supabase public.payout_accounts
-    const dbHeaders = {
-      apikey: SUPABASE_KEY,
-      Authorization: `Bearer ${SUPABASE_KEY}`,
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates'
-    };
-
     const payoutSaveRes = await fetch(`${SUPABASE_URL}/rest/v1/payout_accounts`, {
       method: 'POST',
       headers: dbHeaders,

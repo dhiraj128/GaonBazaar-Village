@@ -30,6 +30,7 @@ from app.schemas.order import (
     OrderItemDetail, OrderTimelineDetail, OrderActionRequest, SendOrderMessageRequest, OrderMessageResponse
 )
 from app.core.security import get_current_user_payload
+from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 from app.services.geo_service import (
     calculate_haversine_distance,
     estimate_delivery_minutes,
@@ -1181,16 +1182,9 @@ def _serialize_runner_profile(
         getattr(runner, "bank_account_info", None),
         payout_account_verified=payout_verified,
     )
-    aadhaar_data = runner_user.aadhaar_data if (runner_user and isinstance(runner_user.aadhaar_data, dict)) else {}
-    aadhaar_verified = bool(
-        aadhaar_data.get("digital_signature_verified")
-        or (getattr(runner_user, "kyc_status", "") or "") == "aadhaar_qr_verified"
-    )
-    verified_identity_name = (
-        (str(aadhaar_data.get("name") or "").strip() or None)
-        if aadhaar_verified
-        else None
-    )
+    kyc_info = evaluate_user_onboarding_kyc(runner_user)
+    aadhaar_verified = kyc_info["aadhaar_verified"]
+    verified_identity_name = kyc_info["verified_identity_name"]
     is_active = bool(runner_user.is_active) if runner_user is not None else True
     return {
         "id": runner.id,
@@ -1210,8 +1204,10 @@ def _serialize_runner_profile(
         "payout_account_summary": p_sum["payout_account_summary"],
         "bank_account_configured": p_sum["bank_account_configured"],
         "has_payout_account": p_sum["has_payout_account"],
-        "kyc_status": getattr(runner_user, "kyc_status", None) or "unverified",
+        "kyc_status": kyc_info["kyc_status"],
         "aadhaar_verified": aadhaar_verified,
+        "manual_kyc_submitted": kyc_info["manual_kyc_submitted"],
+        "aadhaar_dob": kyc_info["dob"],
         "verified_identity_name": verified_identity_name,
         "payout_account_verified": payout_verified,
         "today_earnings": today_earnings,
@@ -1248,22 +1244,27 @@ async def onboard_runner(
     r_res = await db.execute(select(Runner).where(Runner.user_id == user_id))
     runner = r_res.scalars().first()
 
-    aadhaar_data = runner_user.aadhaar_data if (runner_user and isinstance(runner_user.aadhaar_data, dict)) else {}
-    is_aadhaar_qr_verified = bool(
-        runner_user
-        and (getattr(runner_user, "kyc_status", "") or "") in ("aadhaar_qr_verified", "verified")
-        and aadhaar_data.get("digital_signature_verified") is True
-    )
-    if not is_aadhaar_qr_verified:
+    kyc_info = evaluate_user_onboarding_kyc(runner_user)
+    if not kyc_info["eligible_for_onboarding"]:
+        if kyc_info["age_reason"] in ("age_under_18", "age_unconfirmed_minor"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="AGE_UNDER_18: You must be at least 18 years old to register as a Delivery Partner.",
+            )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Aadhaar Secure QR verification is mandatory before submitting runner registration.",
+            detail="Aadhaar Secure QR verification or manual Aadhaar document submission is mandatory before submitting runner registration.",
         )
 
-    verified_name = (aadhaar_data.get("name") or "").strip()
-    if verified_name.lower() == "resident":
-        verified_name = ""
-    resolved_full_name = verified_name or (data.full_name or "").strip() or (runner_user.name if runner_user else "") or "Delivery Partner"
+    verified_name = kyc_info["verified_identity_name"] or ""
+    submitted_name = kyc_info["submitted_identity_name"] or ""
+    resolved_full_name = (
+        verified_name
+        or (data.full_name or "").strip()
+        or submitted_name
+        or (runner_user.name if runner_user else "")
+        or "Delivery Partner"
+    )
 
     method_pref = (data.payout_method or "").strip().lower()
     clean_upi = None
@@ -1312,93 +1313,104 @@ async def onboard_runner(
     if (sa_lat is not None and sa_lng is not None) and not has_valid_coordinates(sa_lat, sa_lng):
         raise HTTPException(status_code=400, detail="Invalid service area coordinates.")
 
-    if runner:
-        runner.full_name = resolved_full_name
-        runner.vehicle_type = (data.vehicle_type or "Motorcycle").strip()
-        if data.vehicle_number is not None:
-            runner.vehicle_number = data.vehicle_number.strip() or None
-        if has_bank_input:
-            runner.bank_account_info = bank_info_str
-            runner.upi_id = None
+    try:
+        if runner:
+            runner.full_name = resolved_full_name
+            runner.vehicle_type = (data.vehicle_type or "Motorcycle").strip()
+            if data.vehicle_number is not None:
+                runner.vehicle_number = data.vehicle_number.strip() or None
+            if has_bank_input:
+                runner.bank_account_info = bank_info_str
+                runner.upi_id = None
+            elif clean_upi:
+                runner.upi_id = clean_upi
+                runner.bank_account_info = None
+            if sa_lat is not None and sa_lng is not None:
+                runner.service_area_latitude = sa_lat
+                runner.service_area_longitude = sa_lng
+            if data.service_area_village is not None:
+                runner.service_area_village = data.service_area_village.strip() or None
+            if data.service_area_panchayat is not None:
+                runner.service_area_panchayat = data.service_area_panchayat.strip() or None
+            if data.service_area_block is not None:
+                runner.service_area_block = data.service_area_block.strip() or None
+            if data.service_area_district is not None:
+                runner.service_area_district = data.service_area_district.strip() or None
+            if data.service_area_state is not None:
+                runner.service_area_state = data.service_area_state.strip() or None
+            if data.service_area_pin_code is not None:
+                runner.service_area_pin_code = data.service_area_pin_code.strip() or None
+            runner.service_radius_km = settings.MAX_DELIVERY_RADIUS_KM
+            runner.onboarding_submitted = True
+            runner.rejection_reason = None
+            runner.is_approved = False # Under Admin review
+            runner.is_online = False
+        else:
+            runner = Runner(
+                user_id=user_id,
+                full_name=resolved_full_name,
+                vehicle_type=(data.vehicle_type or "Motorcycle").strip(),
+                vehicle_number=(data.vehicle_number or "").strip() or None,
+                upi_id=clean_upi,
+                bank_account_info=bank_info_str,
+                is_approved=False,
+                onboarding_submitted=True,
+                is_online=False,
+                service_area_latitude=sa_lat,
+                service_area_longitude=sa_lng,
+                service_area_village=(data.service_area_village or "").strip() or None,
+                service_area_panchayat=(data.service_area_panchayat or "").strip() or None,
+                service_area_block=(data.service_area_block or "").strip() or None,
+                service_area_district=(data.service_area_district or "").strip() or None,
+                service_area_state=(data.service_area_state or "").strip() or None,
+                service_area_pin_code=(data.service_area_pin_code or "").strip() or None,
+                service_radius_km=settings.MAX_DELIVERY_RADIUS_KM,
+            )
+            db.add(runner)
+
+        await db.flush()
+
+        pa = None
+        if has_bank_input and acct_digits and ifsc_upper:
+            pa = await upsert_partner_payout_account(
+                db,
+                user_id=user_id,
+                role="runner",
+                method="bank",
+                account_holder_name=bank_holder or resolved_full_name,
+                account_number=acct_digits,
+                ifsc_code=ifsc_upper,
+                bank_name=resolved_bank_name,
+                branch_name=resolved_branch_name,
+            )
+            if runner_user:
+                runner_user.payout_account_verified = False
         elif clean_upi:
-            runner.upi_id = clean_upi
-            runner.bank_account_info = None
-        if sa_lat is not None and sa_lng is not None:
-            runner.service_area_latitude = sa_lat
-            runner.service_area_longitude = sa_lng
-        if data.service_area_village is not None:
-            runner.service_area_village = data.service_area_village.strip() or None
-        if data.service_area_panchayat is not None:
-            runner.service_area_panchayat = data.service_area_panchayat.strip() or None
-        if data.service_area_block is not None:
-            runner.service_area_block = data.service_area_block.strip() or None
-        if data.service_area_district is not None:
-            runner.service_area_district = data.service_area_district.strip() or None
-        if data.service_area_state is not None:
-            runner.service_area_state = data.service_area_state.strip() or None
-        if data.service_area_pin_code is not None:
-            runner.service_area_pin_code = data.service_area_pin_code.strip() or None
-        runner.service_radius_km = settings.MAX_DELIVERY_RADIUS_KM
-        runner.onboarding_submitted = True
-        runner.rejection_reason = None
-        runner.is_approved = False # Under Admin review
-        runner.is_online = False
-    else:
-        runner = Runner(
-            user_id=user_id,
-            full_name=resolved_full_name,
-            vehicle_type=(data.vehicle_type or "Motorcycle").strip(),
-            vehicle_number=(data.vehicle_number or "").strip() or None,
-            upi_id=clean_upi,
-            bank_account_info=bank_info_str,
-            is_approved=False,
-            onboarding_submitted=True,
-            is_online=False,
-            service_area_latitude=sa_lat,
-            service_area_longitude=sa_lng,
-            service_area_village=(data.service_area_village or "").strip() or None,
-            service_area_panchayat=(data.service_area_panchayat or "").strip() or None,
-            service_area_block=(data.service_area_block or "").strip() or None,
-            service_area_district=(data.service_area_district or "").strip() or None,
-            service_area_state=(data.service_area_state or "").strip() or None,
-            service_area_pin_code=(data.service_area_pin_code or "").strip() or None,
-            service_radius_km=settings.MAX_DELIVERY_RADIUS_KM,
-        )
-        db.add(runner)
+            pa = await upsert_partner_payout_account(
+                db,
+                user_id=user_id,
+                role="runner",
+                method="upi",
+                account_holder_name=resolved_full_name,
+                upi_id=clean_upi,
+            )
+            if runner_user:
+                runner_user.payout_account_verified = False
 
-    pa = None
-    if has_bank_input and acct_digits and ifsc_upper:
-        pa = await upsert_partner_payout_account(
-            db,
-            user_id=user_id,
-            role="runner",
-            method="bank",
-            account_holder_name=bank_holder or resolved_full_name,
-            account_number=acct_digits,
-            ifsc_code=ifsc_upper,
-            bank_name=resolved_bank_name,
-            branch_name=resolved_branch_name,
-        )
-        if runner_user:
-            runner_user.payout_account_verified = False
-    elif clean_upi:
-        pa = await upsert_partner_payout_account(
-            db,
-            user_id=user_id,
-            role="runner",
-            method="upi",
-            account_holder_name=resolved_full_name,
-            upi_id=clean_upi,
-        )
-        if runner_user:
-            runner_user.payout_account_verified = False
-
-    await db.commit()
-    await db.refresh(runner)
-    if pa is None:
-        pa = (await db.execute(
-            select(PayoutAccount).where(PayoutAccount.user_id == user_id, PayoutAccount.is_active == True)
-        )).scalars().first()
+        await db.commit()
+        await db.refresh(runner)
+        if pa is not None:
+            await db.refresh(pa)
+        else:
+            pa = (await db.execute(
+                select(PayoutAccount).where(PayoutAccount.user_id == user_id, PayoutAccount.is_active == True)
+            )).scalars().first()
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
 
     return _serialize_runner_profile(runner, runner_user, pa)
 

@@ -28,6 +28,10 @@ from app.services.aadhaar_secure_qr import (
     UidaiCertificateStore,
     extract_qr_from_image_bytes,
     extract_qr_from_pdf_bytes,
+    is_adult_from_dob,
+    parse_aadhaar_dob,
+    sanitize_kyc_document_to_jpeg_data_url,
+    evaluate_user_onboarding_kyc,
     EncryptedPdfError,
     EncryptedOfflineXmlError,
     InvalidAadhaarSignatureError,
@@ -115,6 +119,34 @@ class AadhaarQrVerifyResponse(BaseModel):
     digital_signature_verified: bool
     holder_review_required: bool = True
     algorithm: str
+    message: str
+
+
+class AadhaarManualSubmitRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=150, description="Full legal name as on Aadhaar card")
+    dob: str = Field(..., description="Date of birth in DD-MM-YYYY or YYYY-MM-DD format (minimum 18 years)")
+    last_4_digits: Optional[str] = Field(None, description="Optional last 4 digits of Aadhaar (never full 12 digits)")
+    aadhaar_front_base64: str = Field(..., description="Base64 encoded Aadhaar front photo or PDF")
+    aadhaar_front_file_name: Optional[str] = Field("aadhaar_front.jpg")
+    aadhaar_back_base64: str = Field(..., description="Base64 encoded Aadhaar back photo or PDF")
+    aadhaar_back_file_name: Optional[str] = Field("aadhaar_back.jpg")
+    selfie_base64: Optional[str] = Field(None, description="Optional applicant selfie photo in base64")
+    selfie_file_name: Optional[str] = Field("selfie.jpg")
+    role: Optional[str] = Field("vendor", description="User role: vendor or runner")
+    consent_accepted: bool = Field(False, description="Resident voluntary consent for Super Admin manual KYC review")
+
+
+class AadhaarManualSubmitResponse(BaseModel):
+    submitted: bool
+    status: str
+    kyc_status: str
+    verification_method: str
+    digital_signature_verified: bool
+    manual_review_submitted: bool
+    name: str
+    dob: str
+    age_years: int
+    masked_aadhaar: Optional[str] = None
     message: str
 
 # ---------------------------------------------------------------------------
@@ -643,7 +675,16 @@ async def verify_aadhaar_qr(
 
     last_4 = result.get("last_4_digits") or "XXXX"
     masked_aadhaar = f"XXXX-XXXX-{last_4}"
-    # Privacy safeguard: never expose Aadhaar portraits via public storage URLs or retain raw QR/PDF/ZIP bytes.
+    dob_clean = (result.get("dob") or "").strip()
+    adult_ok, age_years, age_reason = is_adult_from_dob(dob_clean, require_dob=False)
+    if not adult_ok:
+        logger.warning("Aadhaar QR verification rejected [source=%s stage=age_check reason=%s]", input_source, age_reason)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="AGE_UNDER_18: You must be at least 18 years old to register as a Partner with Apna GaonBazaar.",
+        )
+
+    # Privacy safeguard: never expose Aadhaar portraits via public storage URLs or retain raw QR/PDF/ZIP bytes or PDF passwords.
     kyc_photo_url = None
     verification_method = (
         "UIDAI_OFFLINE_EKYC_XML"
@@ -653,7 +694,9 @@ async def verify_aadhaar_qr(
 
     verification_metadata = {
         "name": result.get("name"),
-        "dob": result.get("dob"),
+        "dob": dob_clean,
+        "age_years": age_years,
+        "age_verified_18_plus": bool(age_years is None or age_years >= 18),
         "gender": result.get("gender"),
         "address": result.get("address"),
         "split_address": result.get("split_address"),
@@ -661,6 +704,7 @@ async def verify_aadhaar_qr(
         "last_4_digits": last_4,
         "verification_method": verification_method,
         "digital_signature_verified": True,
+        "manual_review_submitted": False,
         "algorithm": result.get("algorithm", "SHA256withRSA-2048"),
         "matching_certificate": result.get("matching_certificate", "UIDAI_CERT"),
         "certificate_subject": result.get("certificate_subject"),
@@ -723,6 +767,176 @@ async def verify_aadhaar_qr(
     )
 
 
+@router.post("/aadhaar/manual-submit", response_model=AadhaarManualSubmitResponse)
+async def submit_manual_aadhaar_documents(
+    payload: AadhaarManualSubmitRequest,
+    auth_payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Manual fallback when Aadhaar QR/e-Aadhaar PDF cannot be digitally authenticated.
+    Requires voluntary consent, legal name, 18+ Date of Birth, and Aadhaar front & back documents.
+    CRITICAL: Always records digital_signature_verified=False and routes to mandatory Super Admin review.
+    """
+    if not payload.consent_accepted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Voluntary resident consent is mandatory before submitting Aadhaar documents for review.",
+        )
+
+    user_id = auth_payload.get("sub")
+    if not user_id or is_user_suspended(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account has been suspended or unauthorized.",
+        )
+
+    user_res = await db.execute(select(User).where(User.id == user_id))
+    local_user = user_res.scalars().first()
+    if local_user is not None and not local_user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account has been suspended by administration.",
+        )
+
+    clean_name = re.sub(r"\s+", " ", (payload.full_name or "").strip())
+    if len(clean_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter your full legal name as printed on your Aadhaar card.",
+        )
+
+    _, _, canonical_dob = parse_aadhaar_dob(payload.dob)
+    adult_ok, age_years, age_reason = is_adult_from_dob(payload.dob, require_dob=True)
+    if not adult_ok or age_years is None or canonical_dob is None:
+        if age_reason in ("age_under_18", "age_unconfirmed_minor"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="AGE_UNDER_18: You must be at least 18 years old to register as a Partner with Apna GaonBazaar.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="INVALID_DOB: Please enter a valid full Date of Birth (DD-MM-YYYY).",
+        )
+
+    clean_last4: Optional[str] = None
+    if payload.last_4_digits and payload.last_4_digits.strip():
+        digits = re.sub(r"\s+", "", payload.last_4_digits.strip())
+        if not re.fullmatch(r"\d{4}", digits):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please enter only the last 4 numeric digits of your Aadhaar number.",
+            )
+        clean_last4 = digits
+    masked_aadhaar = f"XXXX-XXXX-{clean_last4}" if clean_last4 else None
+
+    def _decode_doc_b64(raw_val: str) -> bytes:
+        text_val = (raw_val or "").strip()
+        if "," in text_val:
+            text_val = text_val.split(",", 1)[1]
+        if len(text_val) > 12 * 1024 * 1024:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded Aadhaar document exceeds maximum size (8 MB).",
+            )
+        try:
+            return base64.b64decode(text_val, validate=True)
+        except Exception:
+            try:
+                return base64.b64decode(text_val)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid uploaded document encoding.",
+                ) from exc
+
+    front_bytes = _decode_doc_b64(payload.aadhaar_front_base64)
+    back_bytes = _decode_doc_b64(payload.aadhaar_back_base64)
+    selfie_bytes = _decode_doc_b64(payload.selfie_base64) if (payload.selfie_base64 and payload.selfie_base64.strip()) else None
+
+    try:
+        front_data_url = await asyncio.to_thread(
+            sanitize_kyc_document_to_jpeg_data_url,
+            front_bytes,
+            file_name=payload.aadhaar_front_file_name,
+        )
+        back_data_url = await asyncio.to_thread(
+            sanitize_kyc_document_to_jpeg_data_url,
+            back_bytes,
+            file_name=payload.aadhaar_back_file_name,
+        )
+        selfie_data_url = (
+            await asyncio.to_thread(
+                sanitize_kyc_document_to_jpeg_data_url,
+                selfie_bytes,
+                file_name=payload.selfie_file_name,
+            )
+            if selfie_bytes
+            else None
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        del front_bytes, back_bytes
+        if selfie_bytes is not None:
+            del selfie_bytes
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    manual_metadata = {
+        "name": clean_name,
+        "dob": canonical_dob,
+        "age_years": age_years,
+        "age_verified_18_plus": True,
+        "last_4_digits": clean_last4,
+        "verification_method": "MANUAL_DOCUMENT_UPLOAD",
+        "digital_signature_verified": False,
+        "manual_review_submitted": True,
+        "submitted_at": now_iso,
+        "consent_timestamp": now_iso,
+        "approval_status": "PENDING_ADMIN_APPROVAL",
+        "manual_documents": {
+            "aadhaar_front_data_url": front_data_url,
+            "aadhaar_back_data_url": back_data_url,
+            "selfie_data_url": selfie_data_url,
+        },
+    }
+
+    supabase_meta = {k: v for k, v in manual_metadata.items() if k != "manual_documents"}
+    supabase_updates: Dict[str, Any] = {
+        "kyc_status": "manual_review_pending",
+        "aadhaar_data": supabase_meta,
+    }
+    if masked_aadhaar:
+        supabase_updates["aadhaar_number"] = masked_aadhaar
+    if local_user and (not local_user.name or local_user.name.strip().lower() in ("vendor", "runner", "partner", "customer", "new partner")):
+        supabase_updates["name"] = clean_name
+    await update_supabase_user(user_id, supabase_updates)
+
+    if local_user:
+        local_user.kyc_status = "manual_review_pending"
+        if masked_aadhaar:
+            local_user.aadhaar_number = masked_aadhaar
+        local_user.aadhaar_data = manual_metadata
+        local_user.kyc_photo_url = None
+        if not local_user.name or local_user.name.strip().lower() in ("vendor", "runner", "partner", "customer", "new partner"):
+            local_user.name = clean_name
+        await db.commit()
+
+    return AadhaarManualSubmitResponse(
+        submitted=True,
+        status="MANUAL_REVIEW_PENDING",
+        kyc_status="manual_review_pending",
+        verification_method="MANUAL_DOCUMENT_UPLOAD",
+        digital_signature_verified=False,
+        manual_review_submitted=True,
+        name=clean_name,
+        dob=canonical_dob,
+        age_years=age_years,
+        masked_aadhaar=masked_aadhaar,
+        message="Aadhaar documents submitted for Super Admin manual review.",
+    )
+
+
 @router.get("/aadhaar/certificates-status")
 async def get_uidai_certificates_status():
     """
@@ -780,17 +994,20 @@ async def get_kyc_status(
     local_res = await db.execute(select(User).where((User.id == user_id) | (User.phone == user_id)))
     local_user = local_res.scalars().first()
     if local_user:
-        aadhaar_data = local_user.aadhaar_data if isinstance(local_user.aadhaar_data, dict) else {}
+        kyc_info = evaluate_user_onboarding_kyc(local_user)
         return {
             "status": "success",
             "user": {
                 "id": local_user.id,
                 "name": local_user.name,
-                "kyc_status": local_user.kyc_status or "unverified",
+                "kyc_status": kyc_info["kyc_status"],
                 "aadhaar_number": local_user.aadhaar_number,
                 "kyc_photo_url": local_user.kyc_photo_url,
-                "digital_signature_verified": bool(aadhaar_data.get("digital_signature_verified")),
-                "verified_identity_name": aadhaar_data.get("name") or local_user.name,
+                "digital_signature_verified": kyc_info["aadhaar_verified"],
+                "manual_kyc_submitted": kyc_info["manual_kyc_submitted"],
+                "aadhaar_dob": kyc_info["dob"],
+                "age_verified_18_plus": kyc_info["age_verified_18_plus"],
+                "verified_identity_name": kyc_info["verified_identity_name"] or kyc_info["submitted_identity_name"] or local_user.name,
                 "payout_account_verified": bool(local_user.payout_account_verified),
             },
         }

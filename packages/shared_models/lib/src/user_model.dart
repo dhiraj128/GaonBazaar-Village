@@ -48,6 +48,8 @@ class GBUser {
   final bool isActive;
   final String kycStatus;
   final bool aadhaarVerified;
+  final bool manualKycSubmitted;
+  final String? aadhaarDob;
   final String? verifiedIdentityName;
   final bool payoutAccountVerified;
 
@@ -67,6 +69,8 @@ class GBUser {
     this.isActive = true,
     this.kycStatus = 'unverified',
     this.aadhaarVerified = false,
+    this.manualKycSubmitted = false,
+    this.aadhaarDob,
     this.verifiedIdentityName,
     this.payoutAccountVerified = false,
   });
@@ -81,6 +85,7 @@ class GBUser {
         : <SavedUpiEntry>[];
     final kycSt = json['kyc_status'] as String? ?? 'unverified';
     final aadhaarVer = (json['aadhaar_verified'] as bool?) ?? (kycSt == 'aadhaar_qr_verified');
+    final manualSub = (json['manual_kyc_submitted'] as bool?) ?? (kycSt == 'manual_review_pending');
     return GBUser(
       id: json['id'] as String,
       phone: json['phone'] as String,
@@ -97,6 +102,8 @@ class GBUser {
       isActive: json['is_active'] as bool? ?? true,
       kycStatus: kycSt,
       aadhaarVerified: aadhaarVer,
+      manualKycSubmitted: manualSub,
+      aadhaarDob: json['aadhaar_dob'] as String?,
       verifiedIdentityName: json['verified_identity_name'] as String?,
       payoutAccountVerified: json['payout_account_verified'] as bool? ?? false,
     );
@@ -119,6 +126,8 @@ class GBUser {
       'is_active': isActive,
       'kyc_status': kycStatus,
       'aadhaar_verified': aadhaarVerified,
+      'manual_kyc_submitted': manualKycSubmitted,
+      'aadhaar_dob': aadhaarDob,
       'verified_identity_name': verifiedIdentityName,
       'payout_account_verified': payoutAccountVerified,
     };
@@ -137,6 +146,8 @@ class GBUser {
     bool? isActive,
     String? kycStatus,
     bool? aadhaarVerified,
+    bool? manualKycSubmitted,
+    String? aadhaarDob,
     String? verifiedIdentityName,
     bool? payoutAccountVerified,
   }) {
@@ -156,6 +167,8 @@ class GBUser {
       isActive: isActive ?? this.isActive,
       kycStatus: kycStatus ?? this.kycStatus,
       aadhaarVerified: aadhaarVerified ?? this.aadhaarVerified,
+      manualKycSubmitted: manualKycSubmitted ?? this.manualKycSubmitted,
+      aadhaarDob: aadhaarDob ?? this.aadhaarDob,
       verifiedIdentityName: verifiedIdentityName ?? this.verifiedIdentityName,
       payoutAccountVerified: payoutAccountVerified ?? this.payoutAccountVerified,
     );

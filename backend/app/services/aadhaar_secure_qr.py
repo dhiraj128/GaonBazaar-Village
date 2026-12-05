@@ -23,7 +23,7 @@ import base64
 import hashlib
 import logging
 import zipfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Dict, Any, List, Tuple
 from pathlib import Path
 
@@ -2113,6 +2113,257 @@ def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = No
                     pass
 
     return _pick_best_qr_candidate(candidates)
+
+
+# ---------------------------------------------------------------------------
+# Age 18+ Validation, Manual KYC Sanitization & Shared KYC State Evaluation
+# ---------------------------------------------------------------------------
+_IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def parse_aadhaar_dob(dob_str: Optional[str]) -> Tuple[Optional[date], Optional[int], Optional[str]]:
+    """
+    Parses Aadhaar / Offline XML / manual DOB strings into (full_date, year_only, canonical_str).
+    Supports DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY, YYYY-MM-DD, YYYY/MM/DD, and 4-digit year YYYY.
+    """
+    raw = (dob_str or "").strip()
+    if not raw:
+        return None, None, None
+
+    for fmt in ("%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%Y-%m-%d", "%Y/%m/%d"):
+        try:
+            dt = datetime.strptime(raw, fmt).date()
+            if 1900 <= dt.year <= 2100:
+                return dt, dt.year, dt.strftime("%d-%m-%Y")
+        except ValueError:
+            continue
+
+    m_year = re.fullmatch(r"(\d{4})", raw)
+    if m_year:
+        y = int(m_year.group(1))
+        if 1900 <= y <= 2100:
+            return None, y, str(y)
+
+    return None, None, None
+
+
+def is_adult_from_dob(
+    dob_str: Optional[str],
+    *,
+    require_dob: bool = False,
+    reference_date: Optional[date] = None,
+) -> Tuple[bool, Optional[int], str]:
+    """
+    Validates mandatory 18+ age eligibility for Vendors and Delivery Partners.
+    Returns (is_adult, computed_age_years, reason_code).
+    """
+    today = reference_date or datetime.now(_IST_TZ).date()
+    raw = (dob_str or "").strip()
+    if not raw:
+        if require_dob:
+            return False, None, "dob_required"
+        return True, None, "dob_missing"
+
+    parsed_date, parsed_year, _ = parse_aadhaar_dob(raw)
+    if parsed_date is not None:
+        if parsed_date > today:
+            return False, None, "dob_future"
+        age = today.year - parsed_date.year - (
+            (today.month, today.day) < (parsed_date.month, parsed_date.day)
+        )
+        if age < 18:
+            return False, age, "age_under_18"
+        return True, age, "ok"
+
+    if parsed_year is not None:
+        if parsed_year > today.year:
+            return False, None, "dob_future"
+        year_diff = today.year - parsed_year
+        if require_dob:
+            return False, year_diff, "full_dob_required"
+        if year_diff < 18:
+            return False, year_diff, "age_under_18"
+        if year_diff == 18:
+            return False, 18, "age_unconfirmed_minor"
+        return True, year_diff, "ok"
+
+    return False, None, "dob_invalid"
+
+
+def sanitize_kyc_document_to_jpeg_data_url(
+    raw_bytes: bytes,
+    *,
+    file_name: Optional[str] = None,
+    max_input_bytes: int = 8 * 1024 * 1024,
+) -> str:
+    """
+    Validates an uploaded Aadhaar image (JPG/PNG/WEBP) or single-page PDF document,
+    strips EXIF metadata, bounds resolution to <= 1024px, and returns a compact JPEG data URL.
+    """
+    if not raw_bytes:
+        raise ValueError("INVALID_KYC_DOCUMENT: Empty document uploaded.")
+    if len(raw_bytes) > max_input_bytes:
+        raise ValueError("INVALID_KYC_DOCUMENT: Uploaded document exceeds 8 MB limit.")
+
+    fname = (file_name or "").strip().lower()
+    is_pdf = fname.endswith(".pdf") or raw_bytes.startswith(b"%PDF")
+
+    pil_img = None
+    pdf_doc = None
+    page = None
+    bitmap = None
+    try:
+        if is_pdf:
+            if not HAS_PYPDFIUM2:
+                raise ValueError("INVALID_KYC_DOCUMENT: PDF preview renderer unavailable. Please upload a JPG or PNG photo.")
+            try:
+                pdf_doc = pypdfium2.PdfDocument(raw_bytes)
+                if len(pdf_doc) == 0:
+                    raise ValueError("INVALID_KYC_DOCUMENT: Uploaded PDF has no pages.")
+                page = pdf_doc[0]
+                pw, ph = page.get_size()
+                scale = min(2.0, 1200.0 / max(pw, ph, 1.0))
+                bitmap = page.render(scale=scale)
+                pil_img = bitmap.to_pil().convert("RGB")
+            except ValueError:
+                raise
+            except Exception as exc:
+                err_txt = str(exc).lower()
+                if "password" in err_txt or "encrypt" in err_txt:
+                    raise ValueError(
+                        "INVALID_KYC_DOCUMENT: Password-protected PDFs can be verified automatically via the e-Aadhaar upload option, or upload an unencrypted photo/JPG for manual review."
+                    ) from exc
+                raise ValueError("INVALID_KYC_DOCUMENT: Could not read uploaded PDF document.") from exc
+        else:
+            if not HAS_PIL:
+                raise ValueError("INVALID_KYC_DOCUMENT: Image processing library unavailable.")
+            try:
+                opened = Image.open(io.BytesIO(raw_bytes))
+                opened = ImageOps.exif_transpose(opened)
+                if opened.mode in ("RGBA", "LA", "P"):
+                    rgba = opened.convert("RGBA")
+                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                    bg.paste(rgba, mask=rgba.split()[3])
+                    rgba.close()
+                    if opened is not None:
+                        opened.close()
+                    pil_img = bg
+                else:
+                    pil_img = opened.convert("RGB")
+                    if opened is not pil_img:
+                        opened.close()
+            except Exception as exc:
+                raise ValueError("INVALID_KYC_DOCUMENT: Unsupported or corrupted image. Upload JPG, PNG, WEBP, or PDF.") from exc
+
+        pil_img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        pil_img.save(out, format="JPEG", quality=72, optimize=True)
+        b64 = base64.b64encode(out.getvalue()).decode("ascii")
+        return f"data:image/jpeg;base64,{b64}"
+    finally:
+        if pil_img is not None:
+            try:
+                pil_img.close()
+            except Exception:
+                pass
+        if bitmap is not None:
+            try:
+                bitmap.close()
+            except Exception:
+                pass
+        if page is not None:
+            try:
+                page.close()
+            except Exception:
+                pass
+        if pdf_doc is not None:
+            try:
+                pdf_doc.close()
+            except Exception:
+                pass
+
+
+def evaluate_user_onboarding_kyc(user: Any) -> Dict[str, Any]:
+    """
+    Canonical KYC state evaluator shared across Auth, KYC, Vendor/Runner Onboarding, and Admin Review.
+    Ensures manual submissions NEVER masquerade as cryptographically UIDAI-verified records
+    and enforces 18+ age eligibility consistently.
+    """
+    if user is None:
+        return {
+            "kyc_status": "unverified",
+            "aadhaar_verified": False,
+            "manual_kyc_submitted": False,
+            "verified_identity_name": None,
+            "submitted_identity_name": None,
+            "dob": None,
+            "age_years": None,
+            "age_verified_18_plus": False,
+            "age_reason": "unverified",
+            "eligible_for_onboarding": False,
+            "verification_method": "NONE",
+            "manual_documents": {},
+        }
+
+    kyc_status = (getattr(user, "kyc_status", None) or "unverified").strip()
+    aadhaar_data = getattr(user, "aadhaar_data", None)
+    data = aadhaar_data if isinstance(aadhaar_data, dict) else {}
+
+    sig_verified = data.get("digital_signature_verified") is True
+    aadhaar_verified = bool(sig_verified and kyc_status in ("aadhaar_qr_verified", "verified"))
+
+    raw_docs = data.get("manual_documents")
+    docs = raw_docs if isinstance(raw_docs, dict) else {}
+    has_manual_docs = bool(docs.get("aadhaar_front_data_url") and docs.get("aadhaar_back_data_url"))
+    manual_kyc_submitted = bool(
+        not aadhaar_verified
+        and kyc_status == "manual_review_pending"
+        and data.get("manual_review_submitted") is True
+        and has_manual_docs
+    )
+
+    dob_str = (data.get("dob") or "").strip() or None
+    adult_ok, age_years, age_reason = is_adult_from_dob(
+        dob_str,
+        require_dob=manual_kyc_submitted,
+    )
+
+    raw_name = (data.get("name") or "").strip()
+    if raw_name.lower() == "resident":
+        raw_name = ""
+
+    verified_identity_name = (
+        (raw_name or (getattr(user, "name", None) or "").strip() or None)
+        if aadhaar_verified
+        else None
+    )
+    submitted_identity_name = (
+        verified_identity_name
+        if aadhaar_verified
+        else ((raw_name or (getattr(user, "name", None) or "").strip() or None) if manual_kyc_submitted else None)
+    )
+
+    eligible_for_onboarding = bool((aadhaar_verified or manual_kyc_submitted) and adult_ok)
+    age_18_plus = bool(adult_ok and (age_years is None or age_years >= 18))
+
+    return {
+        "kyc_status": kyc_status,
+        "aadhaar_verified": aadhaar_verified,
+        "manual_kyc_submitted": manual_kyc_submitted,
+        "verified_identity_name": verified_identity_name,
+        "submitted_identity_name": submitted_identity_name,
+        "dob": dob_str,
+        "age_years": age_years,
+        "age_verified_18_plus": age_18_plus,
+        "age_reason": age_reason,
+        "eligible_for_onboarding": eligible_for_onboarding,
+        "verification_method": (
+            (data.get("verification_method") or ("UIDAI_SECURE_QR" if aadhaar_verified else "MANUAL_DOCUMENT_UPLOAD"))
+            if (aadhaar_verified or manual_kyc_submitted)
+            else "NONE"
+        ),
+        "manual_documents": docs,
+    }
 
 
 # ---------------------------------------------------------------------------

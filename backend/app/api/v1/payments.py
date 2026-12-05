@@ -1778,7 +1778,7 @@ async def setup_payout(
     from app.services.payout_service import upsert_partner_payout_account
 
     now_utc = datetime.now(timezone.utc)
-    await upsert_partner_payout_account(
+    payout_rec = await upsert_partner_payout_account(
         db,
         user_id=user_id,
         role=role,
@@ -1811,9 +1811,13 @@ async def setup_payout(
     if u_row:
         u_row.payout_account_verified = False
 
-    await db.commit()
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
 
-    # 2. Update Supabase public.payout_accounts & users table (deterministic ID prevents duplicates on retries)
+    # 2. Update Supabase public.payout_accounts & users table (preserve existing record ID or 36-char UUID)
     supabase_headers = {
         "apikey": settings.SUPABASE_ANON_KEY,
         "Authorization": f"Bearer {settings.SUPABASE_ANON_KEY}",
@@ -1821,7 +1825,7 @@ async def setup_payout(
         "Prefer": "resolution=merge-duplicates"
     }
 
-    payout_record_id = f"pa_{user_id}"
+    payout_record_id = payout_rec.id
     payout_db_payload = {
         "id": payout_record_id,
         "user_id": user_id,

@@ -24,6 +24,7 @@ from app.schemas.store import (
     StoreStatusUpdate,
     VendorImageUploadJsonRequest,
 )
+from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 from app.services.catalog_service import (
     is_legacy_bad_image_url,
     score_catalog_match,
@@ -68,6 +69,7 @@ def _serialize_store_response(
         payout_account_verified=payout_verified,
     )
     owner_active = bool(owner_user.is_active) if owner_user is not None else True
+    kyc_info = evaluate_user_onboarding_kyc(owner_user)
     return StoreResponse(
         id=st.id,
         owner_id=st.owner_id,
@@ -87,6 +89,9 @@ def _serialize_store_response(
         is_approved=bool(st.is_approved),
         onboarding_submitted=bool(getattr(st, "onboarding_submitted", True)),
         rejection_reason=getattr(st, "rejection_reason", None),
+        kyc_status=kyc_info["kyc_status"],
+        aadhaar_verified=kyc_info["aadhaar_verified"],
+        manual_kyc_submitted=kyc_info["manual_kyc_submitted"],
         is_suspended=not owner_active,
         is_featured=st.is_featured if is_featured_override is None else is_featured_override,
         rating=st.rating,
@@ -122,22 +127,27 @@ async def onboard_store(
     owner_id = payload.get("sub")
     owner_user = await _ensure_active_owner(db, owner_id)
 
-    aadhaar_data = owner_user.aadhaar_data if (owner_user and isinstance(owner_user.aadhaar_data, dict)) else {}
-    is_aadhaar_qr_verified = bool(
-        owner_user
-        and (getattr(owner_user, "kyc_status", "") or "") in ("aadhaar_qr_verified", "verified")
-        and aadhaar_data.get("digital_signature_verified") is True
-    )
-    if not is_aadhaar_qr_verified:
+    kyc_info = evaluate_user_onboarding_kyc(owner_user)
+    if not kyc_info["eligible_for_onboarding"]:
+        if kyc_info["age_reason"] in ("age_under_18", "age_unconfirmed_minor"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="AGE_UNDER_18: You must be at least 18 years old to register as a Vendor partner.",
+            )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Aadhaar Secure QR verification is mandatory before submitting vendor registration.",
+            detail="Aadhaar Secure QR verification or manual Aadhaar document submission is mandatory before submitting vendor registration.",
         )
 
-    verified_name = (aadhaar_data.get("name") or "").strip()
-    if verified_name.lower() == "resident":
-        verified_name = ""
-    resolved_owner_name = verified_name or (req.owner_name or "").strip() or (owner_user.name if owner_user else "") or "Store Owner"
+    verified_name = kyc_info["verified_identity_name"] or ""
+    submitted_name = kyc_info["submitted_identity_name"] or ""
+    resolved_owner_name = (
+        verified_name
+        or (req.owner_name or "").strip()
+        or submitted_name
+        or (owner_user.name if owner_user else "")
+        or "Store Owner"
+    )
 
     method_pref = (req.payout_method or "").strip().lower()
     clean_upi = None
@@ -181,106 +191,121 @@ async def onboard_store(
     elif clean_upi:
         await ensure_no_duplicate_payout(db, owner_id, upi_id=clean_upi)
 
-    # Check if store already exists for user
+    # Check if store already exists for user and persist store + payout atomically in one transaction
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
     existing = res.scalars().first()
     store_obj = existing
 
-    if existing:
-        existing.shop_name = req.shop_name.strip()
-        existing.owner_name = resolved_owner_name
-        existing.category = req.category.strip()
-        existing.latitude = req.latitude
-        existing.longitude = req.longitude
-        existing.village = req.village.strip()
-        existing.panchayat = (req.panchayat or "").strip() or existing.panchayat
-        existing.landmark = (req.landmark or "").strip() or None
-        existing.block = (req.block or "").strip()
-        existing.district = (req.district or "").strip()
-        existing.state = (req.state or "").strip() or existing.state or "Bihar"
-        existing.pin_code = (req.pin_code or "").strip() or existing.pin_code
-        existing.onboarding_submitted = True
-        if req.fssai_license is not None:
-            existing.fssai_license = req.fssai_license.strip() or None
-        if req.gst_number is not None:
-            existing.gst_number = req.gst_number.strip() or None
-        if req.banner_url:
-            existing.banner_url = req.banner_url
-        if existing.rejection_reason:
-            # Resubmission after rejection goes back to Pending Admin Review cleanly
-            existing.rejection_reason = None
-            existing.is_approved = False
-            existing.is_online = False
-        if has_bank_input:
-            existing.bank_account_info = bank_info_str
-            existing.upi_id = None
-        elif clean_upi:
-            existing.upi_id = clean_upi
-            existing.bank_account_info = None
-        await db.commit()
-        await db.refresh(existing)
-    else:
-        new_store = Store(
-            owner_id=owner_id,
-            shop_name=req.shop_name.strip(),
-            owner_name=resolved_owner_name,
-            category=req.category.strip(),
-            latitude=req.latitude,
-            longitude=req.longitude,
-            village=req.village.strip(),
-            panchayat=(req.panchayat or "").strip() or None,
-            landmark=(req.landmark or "").strip() or None,
-            block=(req.block or "").strip(),
-            district=(req.district or "").strip(),
-            state=(req.state or "").strip() or "Bihar",
-            pin_code=(req.pin_code or "").strip() or None,
-            is_online=False,
-            is_approved=False, # Requires Admin approval
-            onboarding_submitted=True,
-            is_featured=False,
-            rating=5.0,
-            banner_url=req.banner_url or "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500",
-            commission_rate=0.0,
-            fssai_license=(req.fssai_license or "").strip() or None,
-            gst_number=(req.gst_number or "").strip() or None,
-            upi_id=clean_upi,
-            bank_account_info=bank_info_str,
-        )
-        db.add(new_store)
-        await db.commit()
-        await db.refresh(new_store)
-        store_obj = new_store
+    try:
+        if existing:
+            existing.shop_name = req.shop_name.strip()
+            existing.owner_name = resolved_owner_name
+            existing.category = req.category.strip()
+            existing.latitude = req.latitude
+            existing.longitude = req.longitude
+            existing.village = req.village.strip()
+            existing.panchayat = (req.panchayat or "").strip() or existing.panchayat
+            existing.landmark = (req.landmark or "").strip() or None
+            existing.block = (req.block or "").strip()
+            existing.district = (req.district or "").strip()
+            existing.state = (req.state or "").strip() or existing.state or "Bihar"
+            existing.pin_code = (req.pin_code or "").strip() or existing.pin_code
+            existing.onboarding_submitted = True
+            if req.fssai_license is not None:
+                existing.fssai_license = req.fssai_license.strip() or None
+            if req.gst_number is not None:
+                existing.gst_number = req.gst_number.strip() or None
+            if req.banner_url:
+                existing.banner_url = req.banner_url
+            if existing.rejection_reason:
+                # Resubmission after rejection goes back to Pending Admin Review cleanly
+                existing.rejection_reason = None
+                existing.is_approved = False
+                existing.is_online = False
+            if has_bank_input:
+                existing.bank_account_info = bank_info_str
+                existing.upi_id = None
+            elif clean_upi:
+                existing.upi_id = clean_upi
+                existing.bank_account_info = None
+            store_obj = existing
+        else:
+            new_store = Store(
+                owner_id=owner_id,
+                shop_name=req.shop_name.strip(),
+                owner_name=resolved_owner_name,
+                category=req.category.strip(),
+                latitude=req.latitude,
+                longitude=req.longitude,
+                village=req.village.strip(),
+                panchayat=(req.panchayat or "").strip() or None,
+                landmark=(req.landmark or "").strip() or None,
+                block=(req.block or "").strip(),
+                district=(req.district or "").strip(),
+                state=(req.state or "").strip() or "Bihar",
+                pin_code=(req.pin_code or "").strip() or None,
+                is_online=False,
+                is_approved=False, # Requires Admin approval
+                onboarding_submitted=True,
+                is_featured=False,
+                rating=5.0,
+                banner_url=req.banner_url or "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500",
+                commission_rate=0.0,
+                fssai_license=(req.fssai_license or "").strip() or None,
+                gst_number=(req.gst_number or "").strip() or None,
+                upi_id=clean_upi,
+                bank_account_info=bank_info_str,
+            )
+            db.add(new_store)
+            store_obj = new_store
 
-    pa = None
-    if has_bank_input and acct_digits and ifsc_upper:
-        pa = await upsert_partner_payout_account(
-            db,
-            user_id=owner_id,
-            role="vendor",
-            method="bank",
-            account_holder_name=bank_holder or resolved_owner_name,
-            shop_name=store_obj.shop_name,
-            account_number=acct_digits,
-            ifsc_code=ifsc_upper,
-            bank_name=resolved_bank_name,
-            branch_name=resolved_branch_name,
-        )
-        if owner_user:
-            owner_user.payout_account_verified = False
+        await db.flush()
+
+        pa = None
+        if has_bank_input and acct_digits and ifsc_upper:
+            pa = await upsert_partner_payout_account(
+                db,
+                user_id=owner_id,
+                role="vendor",
+                method="bank",
+                account_holder_name=bank_holder or resolved_owner_name,
+                shop_name=store_obj.shop_name,
+                account_number=acct_digits,
+                ifsc_code=ifsc_upper,
+                bank_name=resolved_bank_name,
+                branch_name=resolved_branch_name,
+            )
+            if owner_user:
+                owner_user.payout_account_verified = False
+        elif clean_upi:
+            pa = await upsert_partner_payout_account(
+                db,
+                user_id=owner_id,
+                role="vendor",
+                method="upi",
+                account_holder_name=resolved_owner_name,
+                shop_name=store_obj.shop_name,
+                upi_id=clean_upi,
+            )
+            if owner_user:
+                owner_user.payout_account_verified = False
+
         await db.commit()
-    elif clean_upi:
-        pa = await upsert_partner_payout_account(
-            db,
-            user_id=owner_id,
-            role="vendor",
-            method="upi",
-            account_holder_name=resolved_owner_name,
-            shop_name=store_obj.shop_name,
-            upi_id=clean_upi,
-        )
-        if owner_user:
-            owner_user.payout_account_verified = False
-        await db.commit()
+        await db.refresh(store_obj)
+        if pa is not None:
+            await db.refresh(pa)
+        else:
+            pa = (
+                await db.execute(
+                    select(PayoutAccount).where(PayoutAccount.user_id == owner_id, PayoutAccount.is_active == True)
+                )
+            ).scalars().first()
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
 
     return _serialize_store_response(store_obj, payout_rec=pa, owner_user=owner_user)
 

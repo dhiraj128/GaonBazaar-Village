@@ -5,6 +5,7 @@ import 'package:design_system/design_system.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../state/runner_state.dart';
 import '../widgets/aadhaar_qr_camera_sheet.dart';
 import 'runner_auth_screen.dart';
@@ -14,11 +15,17 @@ import 'runner_service_area_picker_screen.dart';
 class RunnerOnboardingWizard extends StatefulWidget {
   final Future<String?> Function()? onCaptureQrWithCamera;
   final Future<PickedKycFile?> Function()? onPickDocumentFile;
+  final Future<PickedKycFile?> Function()? onPickManualFrontFile;
+  final Future<PickedKycFile?> Function()? onPickManualBackFile;
+  final Future<PickedKycFile?> Function()? onPickManualSelfieFile;
 
   const RunnerOnboardingWizard({
     super.key,
     this.onCaptureQrWithCamera,
     this.onPickDocumentFile,
+    this.onPickManualFrontFile,
+    this.onPickManualBackFile,
+    this.onPickManualSelfieFile,
   });
 
   @override
@@ -54,7 +61,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
   double? _serviceAreaLng;
   bool _serviceAreaConfirmed = false;
 
-  // Step 2: Aadhaar Secure QR KYC
+  // Step 2: Aadhaar Secure QR KYC or Manual Review Submission
   AadhaarQrScanStatus _qrStatus = AadhaarQrScanStatus.readyToScan;
   bool _identityConsent = false;
   String? _verifiedFullName;
@@ -67,6 +74,18 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
   PickedKycFile? _pendingEncryptedPdfFile;
   bool _needsPdfPassword = false;
   final _pdfPasswordCtrl = TextEditingController();
+
+  // Manual Aadhaar fallback controllers (Option 2)
+  final _manualNameCtrl = TextEditingController();
+  final _manualDobCtrl = TextEditingController();
+  final _manualLast4Ctrl = TextEditingController();
+  PickedKycFile? _manualFrontFile;
+  PickedKycFile? _manualBackFile;
+  PickedKycFile? _manualSelfieFile;
+  bool _isManualSubmitting = false;
+  String? _manualErrorMessage;
+  String? _manualSubmittedDob;
+  String? _manualSubmittedMaskedAadhaar;
 
   // Step 3: Payout Method (Bank Account OR UPI ID)
   bool _isUpiMode = false;
@@ -124,6 +143,9 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     _panchayatCtrl.dispose();
     _pinCodeCtrl.dispose();
     _pdfPasswordCtrl.dispose();
+    _manualNameCtrl.dispose();
+    _manualDobCtrl.dispose();
+    _manualLast4Ctrl.dispose();
     _accountHolderCtrl.dispose();
     _accountNumberCtrl.dispose();
     _confirmAccountCtrl.dispose();
@@ -212,11 +234,26 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
                 ? draft['verified_full_name'].toString().trim()
                 : prof?['full_name']?.toString());
         _verifiedMaskedAadhaar = draft['verified_masked_aadhaar']?.toString();
-        _verifiedDob = draft['verified_dob']?.toString();
+        _verifiedDob = draft['verified_dob']?.toString() ?? state.currentUser?.aadhaarDob;
         _verifiedGender = draft['verified_gender']?.toString();
         _verifiedAddressSummary = draft['verified_address']?.toString();
+      } else if (state.isManualKycSubmitted || draft['manual_kyc_submitted'] == true) {
+        _qrStatus = AadhaarQrScanStatus.manualSubmitted;
+        _identityConsent = true;
+        _verifiedFullName = state.submittedIdentityName ??
+            (draft['manual_name']?.toString().trim().isNotEmpty == true
+                ? draft['manual_name'].toString().trim()
+                : prof?['full_name']?.toString());
+        _manualSubmittedDob = state.currentUser?.aadhaarDob ?? draft['manual_dob']?.toString();
+        _manualSubmittedMaskedAadhaar = draft['manual_masked_aadhaar']?.toString();
+        _manualNameCtrl.text = pickStr('manual_name', _verifiedFullName);
+        _manualDobCtrl.text = pickStr('manual_dob', _manualSubmittedDob);
+        _manualLast4Ctrl.text = draft['manual_last4']?.toString() ?? '';
       } else {
         _identityConsent = (draft['identity_consent'] as bool?) ?? false;
+        _manualNameCtrl.text = draft['manual_name']?.toString() ?? '';
+        _manualDobCtrl.text = draft['manual_dob']?.toString() ?? '';
+        _manualLast4Ctrl.text = draft['manual_last4']?.toString() ?? '';
       }
 
       final storedUpi = state.linkedUpiId;
@@ -269,6 +306,12 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         'service_area_confirmed': _serviceAreaConfirmed,
         'identity_consent': _identityConsent,
         'qr_verified': _qrStatus == AadhaarQrScanStatus.verified,
+        'manual_kyc_submitted': _qrStatus == AadhaarQrScanStatus.manualSubmitted,
+        'manual_name': _manualNameCtrl.text.trim(),
+        'manual_dob': _manualDobCtrl.text.trim(),
+        'manual_last4': _manualLast4Ctrl.text.trim(),
+        if (_manualSubmittedMaskedAadhaar != null)
+          'manual_masked_aadhaar': _manualSubmittedMaskedAadhaar,
         if (_verifiedFullName != null) 'verified_full_name': _verifiedFullName,
         if (_verifiedMaskedAadhaar != null) 'verified_masked_aadhaar': _verifiedMaskedAadhaar,
         if (_verifiedDob != null) 'verified_dob': _verifiedDob,
@@ -414,7 +457,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       if (!enabled) {
         if (!mounted) return;
         setState(() => _isLocating = false);
-        _showError(isHi ? 'कृपया मोबाइल लोकेशन (GPS) चालू करें' : 'Please turn on GPS location services');
+        _showError(isHi ? 'कृपया मोबाइल लोकेशन सेवा चालू करें' : 'Please turn on GPS location services');
         return;
       }
       var perm = await Geolocator.checkPermission();
@@ -451,7 +494,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       if (!mounted) return;
       setState(() => _isLocating = false);
       _showError(isHi
-          ? 'GPS सिग्नल नहीं मिल सका। कृपया गाँव खोजें या मानचित्र चुनें।'
+          ? 'लोकेशन सिग्नल नहीं मिल सका। कृपया गाँव खोजें या मानचित्र चुनें।'
           : 'GPS unavailable. Please search your village or pick on the map.');
     }
   }
@@ -525,8 +568,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       setState(() {
         _qrStatus = AadhaarQrScanStatus.qrNotDetected;
         _qrErrorMessage = isHi
-            ? 'कोई QR कोड स्कैन नहीं किया गया। पुनः प्रयास करें या ई-आधार PDF अपलोड करें।'
-            : 'No QR code captured. Retry camera scan or upload your Aadhaar image / e-Aadhaar PDF.';
+            ? 'कोई क्यूआर कोड स्कैन नहीं किया गया। पुनः प्रयास करें, ई-आधार पीडीएफ अपलोड करें या नीचे मैनुअल दस्तावेज़ जमा करें।'
+            : 'No QR code captured. Retry camera scan, upload your official e-Aadhaar PDF, or submit documents manually below.';
       });
       return;
     }
@@ -535,6 +578,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       _qrStatus = AadhaarQrScanStatus.qrDetected;
       _qrErrorMessage = null;
       _needsPdfPassword = false;
+      _manualErrorMessage = null;
     });
     try {
       await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -549,7 +593,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       setState(() {
         _qrStatus = AadhaarQrScanStatus.verificationFailed;
         _qrErrorMessage = isHi
-            ? 'आधार QR सत्यापन के दौरान नेटवर्क समस्या आई। कृपया पुनः प्रयास करें।'
+            ? 'आधार क्यूआर सत्यापन के दौरान नेटवर्क समस्या आई। कृपया पुनः प्रयास करें।'
             : 'Unable to verify Aadhaar QR right now. Please check your connection and retry.';
       });
     }
@@ -584,7 +628,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       setState(() {
         _qrStatus = AadhaarQrScanStatus.verificationFailed;
         _qrErrorMessage = isHi
-            ? 'चयनित फ़ाइल पढ़ी नहीं जा सकी। कृपया दूसरी स्पष्ट फोटो या PDF चुनें।'
+            ? 'चयनित फ़ाइल पढ़ी नहीं जा सकी। कृपया दूसरी स्पष्ट फोटो या पीडीएफ चुनें।'
             : 'Could not read the selected file. Please choose another clear photo or e-Aadhaar PDF.';
       });
       return;
@@ -596,7 +640,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         _selectedKycFileName = picked!.fileName;
         _qrStatus = AadhaarQrScanStatus.verificationFailed;
         _qrErrorMessage = isHi
-            ? 'फ़ाइल का आकार 14 MB से अधिक है। कृपया स्पष्ट क्रॉप की गई फोटो या ई-आधार PDF अपलोड करें।'
+            ? 'फ़ाइल का आकार 14 एमबी से अधिक है। कृपया स्पष्ट क्रॉप की गई फोटो या ई-आधार पीडीएफ अपलोड करें।'
             : 'Selected file exceeds 14 MB. Please upload a clearer cropped QR photo or e-Aadhaar PDF.';
       });
       return;
@@ -634,6 +678,203 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
             ? 'आधार फ़ाइल सत्यापन विफल रहा। कृपया इंटरनेट जांचें और पुनः प्रयास करें।'
             : 'Aadhaar file verification failed. Please check your connection and retry.';
       });
+    } finally {
+      // Never retain e-Aadhaar PDF passwords or ZIP share codes in controller memory.
+      _pdfPasswordCtrl.clear();
+    }
+  }
+
+  Future<void> _openUidaiPortal(bool isHi) async {
+    try {
+      final uri = Uri.parse(uidaiEaadhhaarDownloadUrl);
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched && mounted) {
+        _showError(isHi
+            ? 'आधिकारिक वेबसाइट ब्राउज़र में नहीं खुल सकी।'
+            : 'Could not open UIDAI portal in browser.');
+      }
+    } catch (_) {
+      if (mounted) {
+        _showError(isHi
+            ? 'आधिकारिक वेबसाइट खोलने में समस्या आई।'
+            : 'Unable to open official UIDAI website.');
+      }
+    }
+  }
+
+  Future<void> _pickManualDobDialog(bool isHi) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime(now.year - 22, now.month, now.day),
+      firstDate: DateTime(1920),
+      lastDate: DateTime(now.year, now.month, now.day),
+    );
+    if (picked == null || !mounted) return;
+    final dd = picked.day.toString().padLeft(2, '0');
+    final mm = picked.month.toString().padLeft(2, '0');
+    final yyyy = picked.year.toString();
+    setState(() {
+      _manualDobCtrl.text = '$dd-$mm-$yyyy';
+      _manualErrorMessage = null;
+    });
+    _persistDraft();
+  }
+
+  Future<void> _pickManualDoc(String slot, bool isHi) async {
+    PickedKycFile? picked;
+    try {
+      if (slot == 'front' && widget.onPickManualFrontFile != null) {
+        picked = await widget.onPickManualFrontFile!();
+      } else if (slot == 'back' && widget.onPickManualBackFile != null) {
+        picked = await widget.onPickManualBackFile!();
+      } else if (slot == 'selfie' && widget.onPickManualSelfieFile != null) {
+        picked = await widget.onPickManualSelfieFile!();
+      } else {
+        final result = await FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: slot == 'selfie'
+              ? const ['png', 'jpg', 'jpeg', 'webp']
+              : const ['png', 'jpg', 'jpeg', 'webp', 'pdf'],
+        );
+        if (result != null) {
+          final bytes = await result.readAsBytes();
+          picked = PickedKycFile(fileName: result.name, bytes: bytes);
+        }
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _manualErrorMessage = isHi
+            ? 'चयनित फ़ाइल पढ़ी नहीं जा सकी। कृपया स्पष्ट फ़ोटो चुनें।'
+            : 'Could not read the selected file. Please choose another clear image or PDF.';
+      });
+      return;
+    }
+
+    if (!mounted || picked == null) return;
+    if (picked.bytes.length > 8 * 1024 * 1024) {
+      setState(() {
+        _manualErrorMessage = isHi
+            ? 'दस्तावेज़ का आकार 8 एमबी से कम होना चाहिए।'
+            : 'Document file size must be 8 MB or less.';
+      });
+      return;
+    }
+    setState(() {
+      if (slot == 'front') {
+        _manualFrontFile = picked;
+      } else if (slot == 'back') {
+        _manualBackFile = picked;
+      } else if (slot == 'selfie') {
+        _manualSelfieFile = picked;
+      }
+      _manualErrorMessage = null;
+    });
+  }
+
+  Future<void> _handleSubmitManualAadhaar(bool isHi) async {
+    final state = RunnerStateProvider.of(context);
+    if (!_identityConsent) {
+      setState(() {
+        _manualErrorMessage = isHi
+            ? 'कृपया पहले ऊपर दी गई आधार सत्यापन सहमति स्वीकार करें।'
+            : 'Please accept the identity verification consent checkbox first.';
+      });
+      return;
+    }
+    final name = _manualNameCtrl.text.trim();
+    if (name.length < 2) {
+      setState(() {
+        _manualErrorMessage = isHi
+            ? 'कृपया आधार पर दर्ज पूरा नाम लिखें।'
+            : 'Please enter your full name as printed on Aadhaar.';
+      });
+      return;
+    }
+    final dob = _manualDobCtrl.text.trim();
+    final ageCheck = evaluatePartnerDobAge(dob);
+    if (!ageCheck.isValid) {
+      setState(() {
+        _manualErrorMessage = isHi
+            ? 'कृपया सही जन्म तिथि (दिन-माह-वर्ष) दर्ज करें।'
+            : 'Please enter a valid date of birth (DD-MM-YYYY).';
+      });
+      return;
+    }
+    if (!ageCheck.isAdult) {
+      setState(() {
+        _manualErrorMessage = isHi
+            ? 'पंजीकरण के लिए उम्र कम से कम 18 वर्ष होनी चाहिए।'
+            : 'Partner age must be at least 18 years for onboarding.';
+      });
+      return;
+    }
+    final last4 = _manualLast4Ctrl.text.trim();
+    if (last4.isNotEmpty && !RegExp(r'^\d{4}$').hasMatch(last4)) {
+      setState(() {
+        _manualErrorMessage = isHi
+            ? 'कृपया आधार के केवल अंतिम 4 अंक दर्ज करें।'
+            : 'Enter only the last 4 digits of your Aadhaar number.';
+      });
+      return;
+    }
+    if (_manualFrontFile == null || _manualBackFile == null) {
+      setState(() {
+        _manualErrorMessage = isHi
+            ? 'कृपया आधार के आगे और पीछे दोनों तरफ के दस्तावेज़ अपलोड करें।'
+            : 'Please upload both Aadhaar Front and Aadhaar Back documents.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isManualSubmitting = true;
+      _manualErrorMessage = null;
+    });
+
+    final res = await state.submitManualAadhaarKyc(
+      fullName: name,
+      dob: dob,
+      last4Digits: last4.isNotEmpty ? last4 : null,
+      frontBytes: _manualFrontFile!.bytes,
+      frontFileName: _manualFrontFile!.fileName,
+      backBytes: _manualBackFile!.bytes,
+      backFileName: _manualBackFile!.fileName,
+      selfieBytes: _manualSelfieFile?.bytes,
+      selfieFileName: _manualSelfieFile?.fileName,
+      consentAccepted: _identityConsent,
+    );
+
+    if (!mounted) return;
+    if (res['success'] == true) {
+      final data = res['data'] as Map<String, dynamic>? ?? {};
+      final submittedName = (data['name'] ?? name).toString().trim();
+      final submittedDob = (data['dob'] ?? dob).toString().trim();
+      final masked = (data['masked_aadhaar'] ?? '').toString().trim();
+      setState(() {
+        _isManualSubmitting = false;
+        _qrStatus = AadhaarQrScanStatus.manualSubmitted;
+        _verifiedFullName = submittedName;
+        _manualSubmittedDob = submittedDob;
+        _manualSubmittedMaskedAadhaar = masked.isNotEmpty ? masked : null;
+        _qrErrorMessage = null;
+        _manualErrorMessage = null;
+        _needsPdfPassword = false;
+        _pendingEncryptedPdfFile = null;
+        if (submittedName.isNotEmpty &&
+            !_holderEditedManually &&
+            _accountHolderCtrl.text.trim().isEmpty) {
+          _accountHolderCtrl.text = submittedName;
+        }
+      });
+      _persistDraft();
+    } else {
+      final err = (res['error'] ?? '').toString();
+      setState(() {
+        _isManualSubmitting = false;
+        _manualErrorMessage = formatFriendlyAadhaarKycError(err, isHindi: isHi);
+      });
     }
   }
 
@@ -659,6 +900,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         _verifiedGender = gender.isNotEmpty ? gender : null;
         _verifiedAddressSummary = address.isNotEmpty ? address : null;
         _qrErrorMessage = null;
+        _manualErrorMessage = null;
         _needsPdfPassword = false;
         _pendingEncryptedPdfFile = null;
         if (name.isNotEmpty && !_holderEditedManually && _accountHolderCtrl.text.trim().isEmpty) {
@@ -673,11 +915,13 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           low.contains('protected') ||
           low.contains('share_code_required') ||
           low.contains('share code') ||
-          low.contains('पासवर्ड');
+          low.contains('पासवर्ड') ||
+          low.contains('शेयर कोड');
       final noQr = low.contains('no readable qr') ||
           low.contains('no valid qr') ||
           low.contains('no qr') ||
           low.contains('could not detect') ||
+          low.contains('पढ़ा नहीं जा सका') ||
           low.contains('नहीं मिला');
       setState(() {
         _needsPdfPassword = needsPwd && (uploadedFile != null || _pendingEncryptedPdfFile != null);
@@ -718,11 +962,30 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           _resolvedBankName = null;
           _resolvedBranchName = null;
           _ifscLookupNote = state.isHindi
-              ? 'IFSC प्रारूप सही है; बैंक नाम की पुष्टि सत्यापन के समय होगी।'
+              ? 'आईएफएससी प्रारूप सही है; बैंक नाम की पुष्टि सत्यापन के समय होगी।'
               : 'IFSC format valid; branch details checked during review.';
         }
       });
     });
+  }
+
+  bool _hasCompletedKycStep(RunnerAppState state) {
+    return _qrStatus == AadhaarQrScanStatus.verified ||
+        state.isAadhaarVerified ||
+        _qrStatus == AadhaarQrScanStatus.manualSubmitted ||
+        state.isManualKycSubmitted;
+  }
+
+  String? _activeKycDob(RunnerAppState state) {
+    final candidates = [
+      _verifiedDob,
+      _manualSubmittedDob,
+      state.currentUser?.aadhaarDob,
+    ];
+    for (final c in candidates) {
+      if (c != null && c.trim().isNotEmpty) return c.trim();
+    }
+    return null;
   }
 
   Future<void> _onNext() async {
@@ -739,7 +1002,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     } else if (_currentPage == 1) {
       if (_serviceAreaLat == null || _serviceAreaLng == null || !_serviceAreaConfirmed) {
         _showError(isHi
-            ? 'कृपया GPS, खोज या मानचित्र से अपना 8 किमी डिलीवरी क्षेत्र चुनें'
+            ? 'कृपया लोकेशन, खोज या मानचित्र से अपना 8 किमी डिलीवरी क्षेत्र चुनें'
             : 'Please select your 8 km delivery area center using Current Location, Search, or Map');
         return;
       }
@@ -752,12 +1015,21 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         return;
       }
     } else if (_currentPage == 2) {
-      final hasVerifiedQr = _qrStatus == AadhaarQrScanStatus.verified || state.isAadhaarVerified;
-      if (!hasVerifiedQr) {
+      if (!_hasCompletedKycStep(state)) {
         _showError(isHi
-            ? 'कृपया आगे बढ़ने के लिए अपना आधार सुरक्षित QR सत्यापन पूरा करें'
-            : 'Please complete Aadhaar Secure QR verification to continue');
+            ? 'कृपया आगे बढ़ने के लिए आधार क्यूआर/ई-आधार सत्यापन या मैनुअल आधार दस्तावेज़ जमा करें'
+            : 'Please complete Aadhaar QR/e-Aadhaar verification or submit manual Aadhaar documents to continue');
         return;
+      }
+      final dob = _activeKycDob(state);
+      if (dob != null) {
+        final ageCheck = evaluatePartnerDobAge(dob);
+        if (ageCheck.isValid && !ageCheck.isAdult) {
+          _showError(isHi
+              ? 'पंजीकरण के लिए उम्र कम से कम 18 वर्ष होनी चाहिए।'
+              : 'Partner age must be at least 18 years for onboarding.');
+          return;
+        }
       }
     } else if (_currentPage == 3) {
       if (_isUpiMode) {
@@ -790,7 +1062,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         final ifsc = _ifscCtrl.text.trim().toUpperCase();
         if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) {
           _showError(isHi
-              ? 'कृपया मान्य 11-अंकीय IFSC कोड दर्ज करें (जैसे SBIN0001234)'
+              ? 'कृपया मान्य 11 अंकों का आईएफएससी कोड दर्ज करें'
               : 'Please enter a valid 11-character IFSC code (e.g. SBIN0001234)');
           return;
         }
@@ -811,16 +1083,30 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
   }
 
   Future<void> _submitApplication(RunnerAppState state, bool isHi) async {
-    final hasVerifiedQr = _qrStatus == AadhaarQrScanStatus.verified || state.isAadhaarVerified;
-    if (!hasVerifiedQr) {
+    if (!_hasCompletedKycStep(state)) {
       _showError(isHi
-          ? 'पंजीकरण पूरा करने के लिए आधार सुरक्षित QR सत्यापन अनिवार्य है'
-          : 'Aadhaar Secure QR verification is mandatory before submitting registration');
+          ? 'पंजीकरण पूरा करने के लिए आधार सत्यापन या मैनुअल आधार दस्तावेज़ अपलोड अनिवार्य है'
+          : 'Aadhaar verification or manual Aadhaar document upload is mandatory before submitting');
       setState(() => _currentPage = 2);
       if (_pageController.hasClients) {
         _pageController.jumpToPage(2);
       }
       return;
+    }
+
+    final dob = _activeKycDob(state);
+    if (dob != null) {
+      final ageCheck = evaluatePartnerDobAge(dob);
+      if (ageCheck.isValid && !ageCheck.isAdult) {
+        _showError(isHi
+            ? 'पंजीकरण के लिए उम्र कम से कम 18 वर्ष होनी चाहिए।'
+            : 'Partner age must be at least 18 years for onboarding.');
+        setState(() => _currentPage = 2);
+        if (_pageController.hasClients) {
+          _pageController.jumpToPage(2);
+        }
+        return;
+      }
     }
 
     if (!_authenticityConsent) {
@@ -837,7 +1123,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     final ifsc = _ifscCtrl.text.trim().toUpperCase();
     final upi = _upiCtrl.text.trim().toLowerCase();
     final resolvedName = _verifiedFullName ??
-        state.verifiedIdentityName ??
+        state.submittedIdentityName ??
         state.currentUser?.name ??
         'Delivery Partner';
 
@@ -888,7 +1174,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     final isHi = state.isHindi;
 
     final stepTitles = isHi
-        ? ['वाहन', 'क्षेत्र', 'आधार QR', 'पेआउट', 'सबमिट']
+        ? ['वाहन', 'क्षेत्र', 'आधार क्यूआर', 'पेआउट', 'सबमिट']
         : ['Vehicle', 'Area', 'Aadhaar QR', 'Payout', 'Review'];
 
     String nextCtaLabel() {
@@ -1427,13 +1713,34 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     await _handleScanWithCamera();
   }
 
+  String _localizeVehicleType(String raw, bool isHi) {
+    if (!isHi) return raw;
+    switch (raw.trim()) {
+      case 'Motorcycle':
+        return 'मोटरसाइकिल';
+      case 'Scooter':
+        return 'स्कूटर';
+      case 'Bicycle':
+        return 'साइकिल';
+      case 'Electric Cycle':
+        return 'इलेक्ट्रिक साइकिल';
+      default:
+        return raw;
+    }
+  }
+
   Widget _buildStep2IdentityQr(RunnerAppState state, bool isHi) {
+    final effectiveStatus = (_qrStatus == AadhaarQrScanStatus.readyToScan && state.isManualKycSubmitted)
+        ? AadhaarQrScanStatus.manualSubmitted
+        : (_qrStatus == AadhaarQrScanStatus.readyToScan && state.isAadhaarVerified)
+            ? AadhaarQrScanStatus.verified
+            : _qrStatus;
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
         AadhaarQrKycSection(
           isHindi: isHi,
-          status: _qrStatus,
+          status: effectiveStatus,
           consentAccepted: _identityConsent,
           onConsentChanged: (val) {
             setState(() => _identityConsent = val);
@@ -1442,6 +1749,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           onScanWithCamera: _handleScanWithCamera,
           onUploadDocument: _handleUploadAadhaarFile,
           onRetry: _handleRetryScan,
+          onOpenUidaiPortal: () => _openUidaiPortal(isHi),
           verifiedName: _verifiedFullName ?? state.verifiedIdentityName,
           maskedAadhaar: _verifiedMaskedAadhaar,
           dob: _verifiedDob,
@@ -1457,6 +1765,22 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
                     _pendingEncryptedPdfFile!,
                     pdfPassword: _pdfPasswordCtrl.text.trim(),
                   ),
+          isManualSubmitting: _isManualSubmitting,
+          manualNameController: _manualNameCtrl,
+          manualDobController: _manualDobCtrl,
+          manualLast4Controller: _manualLast4Ctrl,
+          onPickManualDob: () => _pickManualDobDialog(isHi),
+          manualFrontFileName: _manualFrontFile?.fileName,
+          manualBackFileName: _manualBackFile?.fileName,
+          manualSelfieFileName: _manualSelfieFile?.fileName,
+          onPickManualFront: () => _pickManualDoc('front', isHi),
+          onPickManualBack: () => _pickManualDoc('back', isHi),
+          onPickManualSelfie: () => _pickManualDoc('selfie', isHi),
+          onSubmitManualAadhaar: () => _handleSubmitManualAadhaar(isHi),
+          manualErrorMessage: _manualErrorMessage,
+          manualSubmittedName: _verifiedFullName ?? state.submittedIdentityName,
+          manualSubmittedDob: _manualSubmittedDob ?? state.currentUser?.aadhaarDob,
+          manualSubmittedMaskedAadhaar: _manualSubmittedMaskedAadhaar,
         ),
       ],
     );
@@ -1470,7 +1794,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           isHindi: isHi,
           isUpiMode: _isUpiMode,
           isBusinessPartner: false,
-          isHolderPrefilledFromAadhaar: (_verifiedFullName ?? state.verifiedIdentityName ?? '').isNotEmpty,
+          isHolderPrefilledFromAadhaar: (_verifiedFullName ?? state.submittedIdentityName ?? '').isNotEmpty,
           onModeChanged: (isUpi) {
             setState(() => _isUpiMode = isUpi);
             _persistDraft();
@@ -1503,9 +1827,12 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
 
   Widget _buildStep4ReviewAndSubmit(RunnerAppState state, bool isHi) {
     final fullName = _verifiedFullName ??
-        state.verifiedIdentityName ??
+        state.submittedIdentityName ??
         state.currentUser?.name ??
         '';
+    final isVerifiedQr = _qrStatus == AadhaarQrScanStatus.verified || state.isAadhaarVerified;
+    final isManualKyc = !isVerifiedQr &&
+        (_qrStatus == AadhaarQrScanStatus.manualSubmitted || state.isManualKycSubmitted);
     final acctDigits = _accountNumberCtrl.text.replaceAll(RegExp(r'\D'), '');
     final maskedAcct = acctDigits.length >= 4
         ? 'XXXX${acctDigits.substring(acctDigits.length - 4)} (${_ifscCtrl.text.trim().toUpperCase()})'
@@ -1521,8 +1848,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         const SizedBox(height: 4),
         Text(
           isHi
-              ? 'सबमिट करने से पहले वाहन, 8 किमी क्षेत्र, आधार QR और भुगतान विवरण जांचें।'
-              : 'Review your vehicle, 8 km delivery area, verified Aadhaar QR identity, and payout method.',
+              ? 'सबमिट करने से पहले वाहन, 8 किमी क्षेत्र, आधार पहचान और भुगतान विवरण जांचें।'
+              : 'Review your vehicle, 8 km delivery area, Aadhaar identity, and payout method.',
           style: const TextStyle(fontSize: 13, color: Colors.grey),
         ),
         const SizedBox(height: 16),
@@ -1530,7 +1857,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         _reviewCard(
           isHi ? 'वाहन विवरण' : 'Vehicle Details',
           [
-            _reviewLine(isHi ? 'प्रकार' : 'Vehicle Type', _vehicleType),
+            _reviewLine(isHi ? 'प्रकार' : 'Vehicle Type', _localizeVehicleType(_vehicleType, isHi)),
             if (_isMotorized) _reviewLine(isHi ? 'वाहन नंबर' : 'Number', _vehicleNumberCtrl.text.trim().toUpperCase()),
           ],
         ),
@@ -1541,7 +1868,9 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           [
             _reviewLine(
               isHi ? 'मुख्य केंद्र' : 'Center Area',
-              'Deliver within 8 km of ${_villageCtrl.text.trim()}',
+              isHi
+                  ? '${_villageCtrl.text.trim()} के 8 किमी दायरे में डिलीवरी'
+                  : 'Deliver within 8 km of ${_villageCtrl.text.trim()}',
             ),
             if (_panchayatCtrl.text.trim().isNotEmpty)
               _reviewLine(isHi ? 'ग्राम पंचायत' : 'Gram Panchayat', _panchayatCtrl.text.trim()),
@@ -1554,16 +1883,35 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
         const SizedBox(height: 12),
 
         _reviewCard(
-          isHi ? 'आधार सुरक्षित QR पहचान' : 'Verified Identity (Aadhaar QR)',
+          isManualKyc
+              ? (isHi ? 'आधार दस्तावेज़ समीक्षा' : 'Aadhaar Manual Review')
+              : (isHi ? 'आधार सुरक्षित क्यूआर पहचान' : 'Verified Identity (Aadhaar QR)'),
           [
-            _reviewLine(isHi ? 'सत्यापित कानूनी नाम' : 'Verified Name', fullName),
-            if (_verifiedMaskedAadhaar != null)
-              _reviewLine(isHi ? 'आधार' : 'Masked Aadhaar', _verifiedMaskedAadhaar!),
+            _reviewLine(
+              isManualKyc
+                  ? (isHi ? 'दर्ज कानूनी नाम' : 'Submitted Name')
+                  : (isHi ? 'सत्यापित कानूनी नाम' : 'Verified Name'),
+              fullName,
+            ),
+            if ((_verifiedDob ?? _manualSubmittedDob) != null)
+              _reviewLine(
+                isHi ? 'जन्म तिथि' : 'Date of Birth',
+                (_verifiedDob ?? _manualSubmittedDob)!,
+              ),
+            if ((_verifiedMaskedAadhaar ?? _manualSubmittedMaskedAadhaar) != null)
+              _reviewLine(
+                isHi ? 'आधार' : 'Masked Aadhaar',
+                (_verifiedMaskedAadhaar ?? _manualSubmittedMaskedAadhaar)!,
+              ),
             _reviewLine(
               isHi ? 'सत्यापन स्थिति' : 'KYC Status',
-              isHi
-                  ? 'UIDAI डिजिटल हस्ताक्षर सत्यापित • सुपर एडमिन अनुमोदन लंबित'
-                  : 'UIDAI Signature Verified • Pending Admin Approval',
+              isManualKyc
+                  ? (isHi
+                      ? 'मैनुअल दस्तावेज़ जमा (डिजिटल हस्ताक्षर सत्यापित नहीं) • सुपर एडमिन समीक्षा लंबित'
+                      : 'Manual Documents Submitted (Signature Not Verified) • Pending Admin Review')
+                  : (isHi
+                      ? 'यूआईडीएआई डिजिटल हस्ताक्षर सत्यापित • सुपर एडमिन अनुमोदन लंबित'
+                      : 'UIDAI Signature Verified • Pending Admin Approval'),
             ),
           ],
         ),

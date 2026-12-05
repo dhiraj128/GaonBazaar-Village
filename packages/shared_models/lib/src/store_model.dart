@@ -46,6 +46,9 @@ class GBStore {
   final String? fssaiLicense;
   final String? gstNumber;
   final double commissionRate;
+  final String kycStatus;
+  final bool aadhaarVerified;
+  final bool manualKycSubmitted;
 
   bool get isRejected =>
       !isApproved &&
@@ -87,9 +90,15 @@ class GBStore {
     this.fssaiLicense,
     this.gstNumber,
     this.commissionRate = 0.0,
+    this.kycStatus = 'unverified',
+    this.aadhaarVerified = false,
+    this.manualKycSubmitted = false,
   });
 
   factory GBStore.fromJson(Map<String, dynamic> json) {
+    final kycSt = json['kyc_status'] as String? ?? 'unverified';
+    final aadhaarVer = (json['aadhaar_verified'] as bool?) ?? (kycSt == 'aadhaar_qr_verified');
+    final manualSub = (json['manual_kyc_submitted'] as bool?) ?? (kycSt == 'manual_review_pending');
     return GBStore(
       id: json['id'] as String,
       ownerId: json['owner_id'] as String? ?? '',
@@ -121,6 +130,9 @@ class GBStore {
       fssaiLicense: json['fssai_license'] as String?,
       gstNumber: json['gst_number'] as String?,
       commissionRate: (json['commission_rate'] as num?)?.toDouble() ?? 0.0,
+      kycStatus: kycSt,
+      aadhaarVerified: aadhaarVer,
+      manualKycSubmitted: manualSub,
     );
   }
 
@@ -156,6 +168,9 @@ class GBStore {
       'fssai_license': fssaiLicense,
       'gst_number': gstNumber,
       'commission_rate': commissionRate,
+      'kyc_status': kycStatus,
+      'aadhaar_verified': aadhaarVerified,
+      'manual_kyc_submitted': manualKycSubmitted,
     };
   }
 
@@ -190,6 +205,9 @@ class GBStore {
     String? fssaiLicense,
     String? gstNumber,
     double? commissionRate,
+    String? kycStatus,
+    bool? aadhaarVerified,
+    bool? manualKycSubmitted,
   }) {
     return GBStore(
       id: id ?? this.id,
@@ -222,6 +240,9 @@ class GBStore {
       fssaiLicense: fssaiLicense ?? this.fssaiLicense,
       gstNumber: gstNumber ?? this.gstNumber,
       commissionRate: commissionRate ?? this.commissionRate,
+      kycStatus: kycStatus ?? this.kycStatus,
+      aadhaarVerified: aadhaarVerified ?? this.aadhaarVerified,
+      manualKycSubmitted: manualKycSubmitted ?? this.manualKycSubmitted,
     );
   }
 }

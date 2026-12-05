@@ -75,6 +75,8 @@ class UserInfo(BaseModel):
     is_active: bool
     kyc_status: str = "unverified"
     aadhaar_verified: bool = False
+    manual_kyc_submitted: bool = False
+    aadhaar_dob: Optional[str] = None
     verified_identity_name: Optional[str] = None
     payout_account_verified: bool = False
 

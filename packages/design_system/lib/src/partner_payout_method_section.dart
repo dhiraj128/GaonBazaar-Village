@@ -90,8 +90,8 @@ class PartnerPayoutMethodSection extends StatelessWidget {
         // Card 1: Bank Account Accordion
         _AccordionMethodCard(
           key: const Key('payout_option_bank'),
-          title: isHi ? 'बैंक खाता (NEFT / IMPS)' : 'Bank Account',
-          subtitle: isHi ? 'बैंक खाता संख्या और IFSC कोड से भुगतान पाएं' : 'Receive direct bank transfers via IFSC',
+          title: isHi ? 'बैंक खाता' : 'Bank Account',
+          subtitle: isHi ? 'बैंक खाता संख्या और आईएफएससी कोड से भुगतान पाएं' : 'Receive direct bank transfers via IFSC',
           icon: Icons.account_balance_outlined,
           isSelected: !isUpiMode,
           isDark: isDark,
@@ -148,7 +148,7 @@ class PartnerPayoutMethodSection extends StatelessWidget {
                 maxLength: 11,
                 onChanged: (_) => onChanged?.call(),
                 decoration: InputDecoration(
-                  labelText: isHi ? 'IFSC कोड *' : 'IFSC Code *',
+                  labelText: isHi ? 'आईएफएससी कोड *' : 'IFSC Code *',
                   hintText: 'SBIN0001234',
                   counterText: '',
                   prefixIcon: const Icon(Icons.domain_outlined),
@@ -202,9 +202,9 @@ class PartnerPayoutMethodSection extends StatelessWidget {
         _AccordionMethodCard(
           key: const Key('payout_option_upi'),
           title: isBusinessPartner
-              ? (isHi ? 'बिजनेस यूपीआई आईडी (UPI ID)' : 'Business UPI ID')
-              : (isHi ? 'यूपीआई आईडी (UPI ID)' : 'UPI ID'),
-          subtitle: isHi ? 'जैसे: shopkeeper@oksbi या partner@paytm' : 'e.g. name@oksbi or partner@ybl',
+              ? (isHi ? 'व्यावसायिक यूपीआई आईडी' : 'Business UPI ID')
+              : (isHi ? 'यूपीआई आईडी' : 'UPI ID'),
+          subtitle: isHi ? 'सीधे यूपीआई पर तुरंत भुगतान पाएं' : 'e.g. name@oksbi or partner@ybl',
           icon: Icons.currency_rupee_rounded,
           isSelected: isUpiMode,
           isDark: isDark,

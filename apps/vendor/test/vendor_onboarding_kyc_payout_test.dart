@@ -496,10 +496,13 @@ void main() {
     expect(find.text('Other identity verification options'), findsNothing);
     expect(find.text('Request Manual Admin Review'), findsNothing);
 
-    // Attempting to advance without Aadhaar Secure QR verification is strictly blocked
+    // Attempting to advance without Aadhaar QR/PDF or manual document submission is strictly blocked
     await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
     await tester.pumpAndSettle();
-    expect(find.text('Please complete Aadhaar Secure QR verification to continue'), findsOneWidget);
+    expect(
+      find.text('Please complete Aadhaar QR/e-Aadhaar verification or submit manual Aadhaar documents to continue'),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('payout_option_upi')), findsNothing);
   });
 }

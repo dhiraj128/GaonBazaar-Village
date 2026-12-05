@@ -68,6 +68,10 @@ export interface PendingKycApplicant {
   phone: string;
   village: string;
   pincode?: string;
+  kyc_status?: string;
+  kyc_mode?: 'UIDAI_SIGNATURE_VERIFIED' | 'MANUAL_DOCUMENT_REVIEW' | 'NOT_VERIFIED' | string;
+  dob?: string | null;
+  age_18_plus?: boolean;
   status: 'Pending' | 'Approved' | 'Rejected' | 'PENDING' | 'ACTIVE';
   created_at?: string;
 }
@@ -81,6 +85,7 @@ export interface KycSideBySideDetail {
     shop_name?: string;
     category?: string;
     village: string;
+    pincode?: string | null;
     phone: string;
     bank_account_number: string;
     bank_account_number_masked?: string;
@@ -91,13 +96,20 @@ export interface KycSideBySideDetail {
     payment_method?: string;
     upi_id?: string;
     submission_date?: string | null;
-    selfie_url?: string;
-    shop_photo_url?: string;
-    aadhaar_document_url?: string;
+    selfie_url?: string | null;
+    shop_photo_url?: string | null;
+    aadhaar_document_url?: string | null;
+    aadhaar_front_url?: string | null;
+    aadhaar_back_url?: string | null;
+    dob?: string | null;
+    age_years?: number | null;
+    age_verified_18_plus?: boolean;
+    masked_aadhaar?: string | null;
+    kyc_status?: string;
     vehicle_type?: string;
     vehicle_number?: string;
     driving_license_no?: string;
-    driving_license_url?: string;
+    driving_license_url?: string | null;
   };
   api_verified: {
     payout_verification?: {
@@ -127,6 +139,12 @@ export interface KycSideBySideDetail {
       liveness_check: string;
       face_match_confidence: string;
       aadhaar_uidai_status: string;
+      digital_signature_verified?: boolean;
+      manual_review_submitted?: boolean;
+      verification_method?: string;
+      dob?: string | null;
+      age_years?: number | null;
+      age_18_plus?: boolean;
       address_state_match?: string;
       dl_vahan_status?: string;
       review_mode?: string;

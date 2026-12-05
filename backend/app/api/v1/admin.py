@@ -51,6 +51,7 @@ from app.services.catalog_service import (
     validate_and_store_product_image,
 )
 from app.core.config import settings
+from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 from app.services.pricing_service import calculate_vendor_order_earnings
 from app.core.security import (
     get_current_admin,
@@ -595,6 +596,7 @@ async def get_all_pending_kyc(
     for v in pending_vendors:
         if v.owner is not None and not v.owner.is_active:
             continue
+        kyc_info = evaluate_user_onboarding_kyc(v.owner)
         results.append({
             "id": v.id,
             "type": "VENDOR",
@@ -602,23 +604,102 @@ async def get_all_pending_kyc(
             "shop_name": v.shop_name,
             "phone": v.owner.phone if v.owner else "",
             "village": v.village,
+            "pincode": v.pin_code,
+            "kyc_status": kyc_info["kyc_status"],
+            "kyc_mode": (
+                "UIDAI_SIGNATURE_VERIFIED"
+                if kyc_info["aadhaar_verified"]
+                else ("MANUAL_DOCUMENT_REVIEW" if kyc_info["manual_kyc_submitted"] else "NOT_VERIFIED")
+            ),
+            "dob": kyc_info["dob"],
+            "age_18_plus": kyc_info["age_verified_18_plus"],
             "status": "Pending",
             "created_at": v.created_at.isoformat() if v.created_at else None,
         })
     for r in pending_runners:
         if r.user is not None and not r.user.is_active:
             continue
+        kyc_info = evaluate_user_onboarding_kyc(r.user)
         results.append({
             "id": r.id,
             "type": "RUNNER",
             "name": r.full_name,
             "vehicle_type": r.vehicle_type,
             "phone": r.user.phone if r.user else "",
-            "village": "Muzaffarpur Operations Hub",
+            "village": r.service_area_village or "Muzaffarpur Operations Hub",
+            "pincode": r.service_area_pin_code,
+            "kyc_status": kyc_info["kyc_status"],
+            "kyc_mode": (
+                "UIDAI_SIGNATURE_VERIFIED"
+                if kyc_info["aadhaar_verified"]
+                else ("MANUAL_DOCUMENT_REVIEW" if kyc_info["manual_kyc_submitted"] else "NOT_VERIFIED")
+            ),
+            "dob": kyc_info["dob"],
+            "age_18_plus": kyc_info["age_verified_18_plus"],
             "status": "Pending",
             "created_at": r.created_at.isoformat() if r.created_at else None,
         })
     return results
+
+
+def _build_admin_aadhaar_review_sections(user_obj: Optional[User], *, context_note: Optional[str] = None) -> Dict[str, Any]:
+    """Builds truthful KYC document URLs & UIDAI/manual review verification flags for Super Admin."""
+    kyc_info = evaluate_user_onboarding_kyc(user_obj)
+    is_qr_verified = kyc_info["aadhaar_verified"]
+    is_manual_submitted = kyc_info["manual_kyc_submitted"]
+    manual_docs = kyc_info["manual_documents"] if isinstance(kyc_info.get("manual_documents"), dict) else {}
+    legacy_photo = user_obj.kyc_photo_url if user_obj else None
+
+    front_url = manual_docs.get("aadhaar_front_data_url")
+    back_url = manual_docs.get("aadhaar_back_data_url")
+    selfie_url = manual_docs.get("selfie_data_url") or legacy_photo
+    doc_url = front_url or legacy_photo
+
+    if is_qr_verified:
+        uidai_status = "VERIFIED_UIDAI_SECURE_QR"
+        liveness_check = "UIDAI_SECURE_QR_CRYPTOGRAPHIC_MATCH"
+        face_confidence = "HIGH"
+    elif is_manual_submitted:
+        uidai_status = "MANUAL_DOCUMENT_SUBMITTED"
+        liveness_check = "MANUAL_DOCUMENT_REVIEW_REQUIRED"
+        face_confidence = "MANUAL_CHECK_REQUIRED"
+    else:
+        uidai_status = "NOT_VERIFIED"
+        liveness_check = "NOT_VERIFIED"
+        face_confidence = "NOT_VERIFIED"
+
+    raw_data = user_obj.aadhaar_data if (user_obj and isinstance(user_obj.aadhaar_data, dict)) else {}
+    sanitized_qr_meta = {k: v for k, v in raw_data.items() if k != "manual_documents"} if is_qr_verified else None
+
+    liveness_block: Dict[str, Any] = {
+        "liveness_score": 0.99 if is_qr_verified else None,
+        "liveness_check": liveness_check,
+        "face_match_confidence": face_confidence,
+        "aadhaar_uidai_status": uidai_status,
+        "digital_signature_verified": is_qr_verified,
+        "manual_review_submitted": is_manual_submitted,
+        "verification_method": kyc_info["verification_method"],
+        "dob": kyc_info["dob"],
+        "age_years": kyc_info["age_years"],
+        "age_18_plus": kyc_info["age_verified_18_plus"],
+        "review_mode": "MANUAL_ADMIN_REVIEW_REQUIRED",
+    }
+    if context_note:
+        liveness_block["address_state_match"] = context_note
+
+    return {
+        "selfie_url": selfie_url,
+        "aadhaar_document_url": doc_url,
+        "aadhaar_front_url": front_url,
+        "aadhaar_back_url": back_url,
+        "dob": kyc_info["dob"],
+        "age_years": kyc_info["age_years"],
+        "age_verified_18_plus": kyc_info["age_verified_18_plus"],
+        "masked_aadhaar": user_obj.aadhaar_number if user_obj else None,
+        "kyc_status": kyc_info["kyc_status"],
+        "aadhaar_liveness": liveness_block,
+        "aadhaar_secure_qr": sanitized_qr_meta,
+    }
 
 
 def mask_bank_account_number(acc_num: Optional[str]) -> str:
@@ -727,10 +808,14 @@ async def get_kyc_side_by_side_detail(
             upi_id = store.upi_id.strip()
             has_payout = True
 
-        user_name_upper = store.owner_name.strip().upper()
-        is_qr_verified = bool(owner_user and owner_user.aadhaar_data and isinstance(owner_user.aadhaar_data, dict) and owner_user.aadhaar_data.get("digital_signature_verified"))
-        uidai_status = "VERIFIED_UIDAI_SECURE_QR" if is_qr_verified else "NOT_VERIFIED"
-        aadhaar_photo = owner_user.kyc_photo_url if owner_user else None
+        kyc_review = _build_admin_aadhaar_review_sections(
+            owner_user,
+            context_note=(
+                f"Bihar, Muzaffarpur, {store.village} (UIDAI Verified)"
+                if (owner_user and isinstance(owner_user.aadhaar_data, dict) and owner_user.aadhaar_data.get("digital_signature_verified"))
+                else f"Bihar, Muzaffarpur, {store.village} (Pending Manual Verification)"
+            ),
+        )
 
         return {
             "applicant_type": "VENDOR",
@@ -743,6 +828,7 @@ async def get_kyc_side_by_side_detail(
                 "payment_method": payment_method,
                 "category": store.category,
                 "village": store.village,
+                "pincode": store.pin_code,
                 "phone": store.owner.phone if store.owner else "",
                 "bank_account_number": bank_ac,
                 "bank_account_number_masked": mask_bank_account_number(bank_ac),
@@ -751,9 +837,16 @@ async def get_kyc_side_by_side_detail(
                 "branch_name": branch_name,
                 "upi_id": upi_id,
                 "submission_date": submission_date,
-                "selfie_url": aadhaar_photo,
+                "selfie_url": kyc_review["selfie_url"],
                 "shop_photo_url": store.banner_url,
-                "aadhaar_document_url": aadhaar_photo
+                "aadhaar_document_url": kyc_review["aadhaar_document_url"],
+                "aadhaar_front_url": kyc_review["aadhaar_front_url"],
+                "aadhaar_back_url": kyc_review["aadhaar_back_url"],
+                "dob": kyc_review["dob"],
+                "age_years": kyc_review["age_years"],
+                "age_verified_18_plus": kyc_review["age_verified_18_plus"],
+                "masked_aadhaar": kyc_review["masked_aadhaar"],
+                "kyc_status": kyc_review["kyc_status"],
             },
             "api_verified": {
                 "payout_verification": {
@@ -778,17 +871,8 @@ async def get_kyc_side_by_side_detail(
                     "match_status": "MANUAL_REVIEW_REQUIRED" if has_payout else "NOT_CONFIGURED",
                     "penny_drop_reference": None,
                 },
-                "aadhaar_liveness": {
-                    "liveness_score": 0.99 if is_qr_verified else None,
-                    "liveness_check": "UIDAI_SECURE_QR_CRYPTOGRAPHIC_MATCH" if is_qr_verified else "NOT_VERIFIED",
-                    "face_match_confidence": "HIGH" if is_qr_verified else "NOT_VERIFIED",
-                    "aadhaar_uidai_status": uidai_status,
-                    "digital_signature_verified": is_qr_verified,
-                    "verification_method": "UIDAI_SECURE_QR",
-                    "address_state_match": f"Bihar, Muzaffarpur, {store.village} (UIDAI Verified)" if is_qr_verified else f"Bihar, Muzaffarpur, {store.village} (Pending Manual Verification)",
-                    "review_mode": "MANUAL_ADMIN_REVIEW_REQUIRED"
-                },
-                "aadhaar_secure_qr": owner_user.aadhaar_data if is_qr_verified else None
+                "aadhaar_liveness": kyc_review["aadhaar_liveness"],
+                "aadhaar_secure_qr": kyc_review["aadhaar_secure_qr"],
             }
         }
     elif app_type == "runner":
@@ -877,10 +961,10 @@ async def get_kyc_side_by_side_detail(
             upi_id = runner.upi_id.strip()
             has_payout = True
 
-        runner_name_upper = runner.full_name.strip().upper()
-        is_qr_verified = bool(runner_user and runner_user.aadhaar_data and isinstance(runner_user.aadhaar_data, dict) and runner_user.aadhaar_data.get("digital_signature_verified"))
-        uidai_status = "VERIFIED_UIDAI_SECURE_QR" if is_qr_verified else "NOT_VERIFIED"
-        runner_photo = runner_user.kyc_photo_url if runner_user else None
+        kyc_review = _build_admin_aadhaar_review_sections(runner_user)
+        kyc_review["aadhaar_liveness"]["dl_vahan_status"] = (
+            "PENDING_VAHAN_VERIFICATION" if runner.driving_licence_no else "NOT_CONFIGURED"
+        )
 
         return {
             "applicant_type": "RUNNER",
@@ -895,6 +979,7 @@ async def get_kyc_side_by_side_detail(
                 "driving_license_no": runner.driving_licence_no or "NOT_CONFIGURED",
                 "phone": runner.user.phone if runner.user else "",
                 "village": runner.service_area_village or "Not Selected",
+                "pincode": runner.service_area_pin_code,
                 "service_area_village": runner.service_area_village,
                 "service_area_panchayat": runner.service_area_panchayat,
                 "service_radius_km": getattr(runner, "service_radius_km", None) or 8.0,
@@ -905,7 +990,15 @@ async def get_kyc_side_by_side_detail(
                 "branch_name": branch_name,
                 "upi_id": upi_id,
                 "submission_date": submission_date,
-                "selfie_url": runner_photo,
+                "selfie_url": kyc_review["selfie_url"],
+                "aadhaar_document_url": kyc_review["aadhaar_document_url"],
+                "aadhaar_front_url": kyc_review["aadhaar_front_url"],
+                "aadhaar_back_url": kyc_review["aadhaar_back_url"],
+                "dob": kyc_review["dob"],
+                "age_years": kyc_review["age_years"],
+                "age_verified_18_plus": kyc_review["age_verified_18_plus"],
+                "masked_aadhaar": kyc_review["masked_aadhaar"],
+                "kyc_status": kyc_review["kyc_status"],
                 "driving_license_url": None
             },
             "api_verified": {
@@ -930,17 +1023,8 @@ async def get_kyc_side_by_side_detail(
                     "match_status": "MANUAL_REVIEW_REQUIRED" if has_payout else "NOT_CONFIGURED",
                     "penny_drop_reference": None,
                 },
-                "aadhaar_liveness": {
-                    "liveness_score": 0.99 if is_qr_verified else None,
-                    "liveness_check": "UIDAI_SECURE_QR_CRYPTOGRAPHIC_MATCH" if is_qr_verified else "NOT_VERIFIED",
-                    "face_match_confidence": "HIGH" if is_qr_verified else "NOT_VERIFIED",
-                    "aadhaar_uidai_status": uidai_status,
-                    "digital_signature_verified": is_qr_verified,
-                    "verification_method": "UIDAI_SECURE_QR",
-                    "dl_vahan_status": "PENDING_VAHAN_VERIFICATION" if runner.driving_licence_no else "NOT_CONFIGURED",
-                    "review_mode": "MANUAL_ADMIN_REVIEW_REQUIRED"
-                },
-                "aadhaar_secure_qr": runner_user.aadhaar_data if is_qr_verified else None
+                "aadhaar_liveness": kyc_review["aadhaar_liveness"],
+                "aadhaar_secure_qr": kyc_review["aadhaar_secure_qr"],
             }
         }
     else:

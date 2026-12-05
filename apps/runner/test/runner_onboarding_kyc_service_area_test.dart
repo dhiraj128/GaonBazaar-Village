@@ -497,7 +497,10 @@ void main() {
 
       await tester.tap(find.widgetWithText(GBPrimaryButton, 'Next Step'));
       await tester.pumpAndSettle();
-      expect(find.text('Please complete Aadhaar Secure QR verification to continue'), findsOneWidget);
+      expect(
+        find.text('Please complete Aadhaar QR/e-Aadhaar verification or submit manual Aadhaar documents to continue'),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('payout_option_upi')), findsNothing);
     }, createHttpClient: (_) => _SilentTileHttpClient());
   });

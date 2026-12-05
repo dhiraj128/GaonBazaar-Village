@@ -31,6 +31,7 @@ class Endpoints {
 
   // KYC
   static const String aadhaarVerifyQr = '/kyc/aadhaar/verify-qr';
+  static const String aadhaarManualSubmit = '/kyc/aadhaar/manual-submit';
   static String kycStatus(String userId) => '/kyc/status/$userId';
 
   // Stores & Products

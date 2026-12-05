@@ -66,7 +66,7 @@ class _VendorAadhaarQrCameraScreenState extends State<VendorAadhaarQrCameraScree
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         title: Text(
-          isHi ? 'आधार QR स्कैन करें' : 'Scan Aadhaar QR',
+          isHi ? 'आधार क्यूआर स्कैन करें' : 'Scan Aadhaar QR',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
         ),
         actions: [
@@ -96,7 +96,7 @@ class _VendorAadhaarQrCameraScreenState extends State<VendorAadhaarQrCameraScree
                       const SizedBox(height: 12),
                       Text(
                         isHi
-                            ? 'कैमरा उपलब्ध नहीं है या अनुमति अस्वीकृत है। आप QR फोटो या PDF अपलोड कर सकते हैं।'
+                            ? 'कैमरा उपलब्ध नहीं है या अनुमति अस्वीकृत है। आप क्यूआर फोटो या ई-आधार पीडीएफ अपलोड कर सकते हैं।'
                             : 'Camera is unavailable or permission was denied. You can upload a QR image or e-Aadhaar PDF instead.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white, fontSize: 14),
@@ -134,7 +134,7 @@ class _VendorAadhaarQrCameraScreenState extends State<VendorAadhaarQrCameraScree
               ),
               child: Text(
                 isHi
-                    ? 'आधार कार्ड के बड़े QR कोड को फ्रेम के अंदर रखें।'
+                    ? 'आधार कार्ड के बड़े क्यूआर कोड को फ्रेम के अंदर रखें।'
                     : 'Align the large Aadhaar QR inside the square frame in bright light.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white, fontSize: 13),

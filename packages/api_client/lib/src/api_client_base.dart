@@ -131,6 +131,56 @@ class GBApiClient {
           return hiPart;
         }
       }
+      if (low.contains("age_under_18") || low.contains("at least 18 years")) {
+        return isEn
+            ? "Partner age must be at least 18 years for onboarding."
+            : "पंजीकरण के लिए उम्र कम से कम 18 वर्ष होनी चाहिए।";
+      }
+      if (low.contains("invalid_dob") || low.contains("parse date of birth")) {
+        return isEn
+            ? "Please enter a valid date of birth (DD-MM-YYYY). Age must be 18 years or above."
+            : "कृपया सही जन्म तिथि (दिन-माह-वर्ष) दर्ज करें। उम्र 18 वर्ष या उससे अधिक होनी चाहिए।";
+      }
+      if (low.contains("invalid_kyc_document")) {
+        return isEn
+            ? "Please upload clear Aadhaar Front and Back photos or PDF (up to 8 MB)."
+            : "कृपया आधार के आगे और पीछे की स्पष्ट फोटो या पीडीएफ (अधिकतम 8 एमबी) अपलोड करें।";
+      }
+      if (low.contains("aadhaar secure qr verification") && low.contains("mandatory")) {
+        return isEn
+            ? "Complete Aadhaar QR/PDF verification or manual Aadhaar document upload before submitting."
+            : "आगे बढ़ने के लिए आधार क्यूआर/पीडीएफ सत्यापन या मैनुअल आधार दस्तावेज़ अपलोड पूरा करें।";
+      }
+      if (low.contains("consent must be accepted")) {
+        return isEn
+            ? "Please accept the Aadhaar verification consent before continuing."
+            : "आगे बढ़ने से पहले कृपया आधार सत्यापन की सहमति स्वीकार करें।";
+      }
+      if (low.contains("invalid upi id")) {
+        return isEn
+            ? "Please enter a valid UPI ID (for example: name@okaxis)."
+            : "कृपया सही यूपीआई आईडी दर्ज करें।";
+      }
+      if (low.contains("invalid ifsc")) {
+        return isEn
+            ? "Please enter a valid 11-character IFSC code."
+            : "कृपया सही 11 अक्षरों का आईएफएससी कोड दर्ज करें।";
+      }
+      if (low.contains("invalid bank account")) {
+        return isEn
+            ? "Please enter a valid 9 to 18 digit bank account number."
+            : "कृपया 9 से 18 अंकों का सही बैंक खाता नंबर दर्ज करें।";
+      }
+      if (low.contains("either a bank account or upi id")) {
+        return isEn
+            ? "Please provide either a bank account or UPI ID for payouts."
+            : "पेआउट के लिए कृपया बैंक खाता या यूपीआई आईडी में से कम से कम एक विवरण दर्ज करें।";
+      }
+      if (low.contains("bank account and upi payout details do not match")) {
+        return isEn
+            ? "Please select either bank transfer or UPI so payout details are consistent."
+            : "कृपया बैंक खाता या यूपीआई में से एक ही भुगतान माध्यम चुनें।";
+      }
       return text;
     }
     if (detail is List && detail.isNotEmpty) {
@@ -2557,6 +2607,67 @@ class GBApiClient {
             }),
           )
           .timeout(const Duration(seconds: 50));
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _cleanErrorMessage(e),
+        statusCode: 500,
+      );
+    }
+  }
+
+  /// Submits manual Aadhaar Front/Back/Selfie documents with 18+ DOB for Super Admin review.
+  /// Never marks the partner as UIDAI cryptographically verified.
+  Future<ApiResponse<Map<String, dynamic>>> submitManualAadhaarKyc({
+    required String fullName,
+    required String dob,
+    String? last4Digits,
+    required String aadhaarFrontBase64,
+    String? aadhaarFrontFileName,
+    required String aadhaarBackBase64,
+    String? aadhaarBackFileName,
+    String? selfieBase64,
+    String? selfieFileName,
+    String role = 'vendor',
+    bool consentAccepted = true,
+  }) async {
+    try {
+      final response = await _httpClient
+          .post(
+            Uri.parse('$baseUrl${Endpoints.aadhaarManualSubmit}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'full_name': fullName.trim(),
+              'dob': dob.trim(),
+              if (last4Digits != null && last4Digits.trim().isNotEmpty)
+                'last_4_digits': last4Digits.trim(),
+              'aadhaar_front_base64': aadhaarFrontBase64,
+              if (aadhaarFrontFileName != null && aadhaarFrontFileName.trim().isNotEmpty)
+                'aadhaar_front_file_name': aadhaarFrontFileName.trim(),
+              'aadhaar_back_base64': aadhaarBackBase64,
+              if (aadhaarBackFileName != null && aadhaarBackFileName.trim().isNotEmpty)
+                'aadhaar_back_file_name': aadhaarBackFileName.trim(),
+              if (selfieBase64 != null && selfieBase64.trim().isNotEmpty)
+                'selfie_base64': selfieBase64,
+              if (selfieFileName != null && selfieFileName.trim().isNotEmpty)
+                'selfie_file_name': selfieFileName.trim(),
+              'role': role,
+              'consent_accepted': consentAccepted,
+            }),
+          )
+          .timeout(const Duration(seconds: 60));
       if (response.statusCode == 200) {
         return ApiResponse(
           isSuccess: true,

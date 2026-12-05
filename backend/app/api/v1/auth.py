@@ -769,16 +769,9 @@ def normalize_saved_upi_entries(raw_entries: list[dict], existing_entries: list[
 
 
 def _build_user_info(user: User) -> UserInfo:
-    aadhaar_data = user.aadhaar_data if isinstance(getattr(user, "aadhaar_data", None), dict) else {}
-    aadhaar_verified = bool(
-        aadhaar_data.get("digital_signature_verified")
-        or (getattr(user, "kyc_status", "") or "") == "aadhaar_qr_verified"
-    )
-    verified_identity_name = None
-    if aadhaar_verified and aadhaar_data.get("name"):
-        verified_identity_name = str(aadhaar_data.get("name")).strip() or None
-    elif aadhaar_verified and user.name:
-        verified_identity_name = user.name.strip() or None
+    from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
+
+    kyc_info = evaluate_user_onboarding_kyc(user)
     return UserInfo(
         id=user.id,
         phone=user.phone,
@@ -793,9 +786,11 @@ def _build_user_info(user: User) -> UserInfo:
         saved_upi_id=getattr(user, "saved_upi_id", None),
         saved_upi_ids=parse_saved_upi_ids(user),
         is_active=user.is_active,
-        kyc_status=getattr(user, "kyc_status", None) or "unverified",
-        aadhaar_verified=aadhaar_verified,
-        verified_identity_name=verified_identity_name,
+        kyc_status=kyc_info["kyc_status"],
+        aadhaar_verified=kyc_info["aadhaar_verified"],
+        manual_kyc_submitted=kyc_info["manual_kyc_submitted"],
+        aadhaar_dob=kyc_info["dob"],
+        verified_identity_name=kyc_info["verified_identity_name"],
         payout_account_verified=bool(getattr(user, "payout_account_verified", False)),
     )
 

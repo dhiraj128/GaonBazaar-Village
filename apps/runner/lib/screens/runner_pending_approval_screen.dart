@@ -114,8 +114,8 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                     ? 'सुपर एडमिन द्वारा आवेदन में सुधार आवश्यक बताया गया है।'
                     : 'Super Admin requested corrections in your application.'))
             : (isHi
-                ? 'आपका डिलीवरी साथी पंजीकरण और आधार QR सत्यापन सफलतापूर्वक सबमिट हो चुका है। सुपर एडमिन समीक्षा में आमतौर पर 1–2 कार्य दिवस लगते हैं।'
-                : 'Your partner registration and Aadhaar QR identity details have been submitted for Pending Admin Review. Verification typically takes 1–2 working days.'));
+                ? 'आपका डिलीवरी साथी पंजीकरण और आधार पहचान जानकारी सफलतापूर्वक सबमिट हो चुकी है। सुपर एडमिन समीक्षा में आमतौर पर 1–2 कार्य दिवस लगते हैं।'
+                : 'Your partner registration and Aadhaar identity details have been submitted for Pending Admin Review. Verification typically takes 1–2 working days.'));
 
     return Scaffold(
       appBar: AppBar(
@@ -202,14 +202,24 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                       ),
                       const Divider(height: 20),
                       _infoRow(
-                        isHi ? 'सत्यापित नाम' : 'Verified Name',
-                        state.verifiedIdentityName ?? profile['full_name']?.toString() ?? '-',
+                        state.isManualKycSubmitted && !state.isAadhaarVerified
+                            ? (isHi ? 'पंजीकृत नाम' : 'Submitted Name')
+                            : (isHi ? 'सत्यापित नाम' : 'Verified Name'),
+                        state.submittedIdentityName ?? profile['full_name']?.toString() ?? '-',
+                      ),
+                      _infoRow(
+                        isHi ? 'पहचान स्थिति' : 'Identity Status',
+                        state.isAadhaarVerified
+                            ? (isHi ? 'यूआईडीएआई क्यूआर सत्यापित' : 'UIDAI QR Verified')
+                            : (state.isManualKycSubmitted
+                                ? (isHi ? 'मैनुअल दस्तावेज़ • एडमिन समीक्षा लंबित' : 'Manual Docs • Pending Review')
+                                : (isHi ? 'समीक्षा लंबित' : 'Pending Review')),
                       ),
                       _infoRow(isHi ? 'वाहन प्रकार' : 'Vehicle Type', profile['vehicle_type']?.toString() ?? '-'),
                       if (state.serviceAreaVillage.isNotEmpty)
                         _infoRow(
                           isHi ? 'डिलीवरी क्षेत्र' : 'Delivery Area',
-                          '${state.serviceAreaVillage} (8 km)',
+                          isHi ? '${state.serviceAreaVillage} (8 किमी)' : '${state.serviceAreaVillage} (8 km)',
                         ),
                       _infoRow(
                         isHi ? 'भुगतान विवरण' : 'Payout Method',

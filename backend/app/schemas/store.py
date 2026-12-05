@@ -79,6 +79,9 @@ class StoreResponse(BaseModel):
     is_approved: bool
     onboarding_submitted: bool = True
     rejection_reason: Optional[str] = None
+    kyc_status: str = "unverified"
+    aadhaar_verified: bool = False
+    manual_kyc_submitted: bool = False
     is_suspended: bool = False
     is_featured: bool
     rating: float

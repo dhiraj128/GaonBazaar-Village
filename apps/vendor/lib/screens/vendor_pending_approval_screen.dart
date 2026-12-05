@@ -116,7 +116,7 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
                     ? 'सुपर एडमिन द्वारा आपके आवेदन में सुधार की आवश्यकता पाई गई है। कृपया विवरण ठीक कर पुनः जमा करें।'
                     : 'Super Admin requested corrections in your application. Please edit and resubmit.'))
             : (isHi
-                ? 'आपकी दुकान का विवरण और आधार QR सत्यापन सफलतापूर्वक सबमिट हो चुका है। सुपर एडमिन समीक्षा में आमतौर पर 1–2 कार्य दिवस लगते हैं।'
+                ? 'आपकी दुकान का विवरण और आधार पहचान जानकारी सफलतापूर्वक सबमिट हो चुकी है। सुपर एडमिन समीक्षा में आमतौर पर 1–2 कार्य दिवस लगते हैं।'
                 : 'Your store registration and KYC details have been submitted for Pending Admin Review. Verification typically takes 1–2 working days.'));
 
     return Scaffold(
@@ -205,8 +205,18 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
                       const Divider(height: 20),
                       _infoRow(isHi ? 'दुकान का नाम' : 'Shop Name', store.shopName),
                       _infoRow(
-                        isHi ? 'सत्यापित नाम' : 'Verified Owner',
-                        state.verifiedIdentityName ?? store.ownerName,
+                        state.isManualKycSubmitted && !state.isAadhaarVerified
+                            ? (isHi ? 'पंजीकृत नाम' : 'Submitted Owner')
+                            : (isHi ? 'सत्यापित नाम' : 'Verified Owner'),
+                        state.submittedIdentityName ?? store.ownerName,
+                      ),
+                      _infoRow(
+                        isHi ? 'पहचान स्थिति' : 'Identity Status',
+                        state.isAadhaarVerified
+                            ? (isHi ? 'यूआईडीएआई क्यूआर सत्यापित' : 'UIDAI QR Verified')
+                            : (state.isManualKycSubmitted
+                                ? (isHi ? 'मैनुअल दस्तावेज़ • एडमिन समीक्षा लंबित' : 'Manual Docs • Pending Review')
+                                : (isHi ? 'समीक्षा लंबित' : 'Pending Review')),
                       ),
                       _infoRow(isHi ? 'श्रेणी' : 'Category', store.category),
                       _infoRow(isHi ? 'गाँव / क्षेत्र' : 'Village / Area', store.village),

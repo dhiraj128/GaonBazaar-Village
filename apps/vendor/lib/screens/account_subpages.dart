@@ -509,18 +509,35 @@ class VendorBusinessVerificationScreen extends StatelessWidget {
           const SizedBox(height: 10),
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
-            leading: const Icon(Icons.qr_code_2_rounded, color: GBColors.primary),
-            title: Text(isHi ? 'आधार सुरक्षित QR पहचान' : 'Aadhaar Secure QR Identity'),
+            leading: Icon(
+              aadhaarVerified
+                  ? Icons.qr_code_2_rounded
+                  : (state.isManualKycSubmitted ? Icons.fact_check_outlined : Icons.qr_code_2_rounded),
+              color: GBColors.primary,
+            ),
+            title: Text(
+              state.isManualKycSubmitted && !aadhaarVerified
+                  ? (isHi ? 'आधार दस्तावेज़ समीक्षा' : 'Aadhaar Document Review')
+                  : (isHi ? 'आधार सुरक्षित क्यूआर पहचान' : 'Aadhaar Secure QR Identity'),
+            ),
             subtitle: Text(
               aadhaarVerified
                   ? (state.verifiedIdentityName?.isNotEmpty == true
                       ? state.verifiedIdentityName!
-                      : (isHi ? 'आधार QR हस्ताक्षर सत्यापित' : 'UIDAI Secure QR Signature Verified'))
-                  : (isHi ? 'QR सत्यापन लंबित' : 'Aadhaar QR Pending'),
+                      : (isHi ? 'यूआईडीएआई क्यूआर हस्ताक्षर सत्यापित' : 'UIDAI Secure QR Signature Verified'))
+                  : (state.isManualKycSubmitted
+                      ? (isHi
+                          ? 'मैनुअल दस्तावेज़ जमा • एडमिन समीक्षा लंबित'
+                          : 'Manual Documents Submitted • Admin Review Pending')
+                      : (isHi ? 'क्यूआर सत्यापन लंबित' : 'Aadhaar QR Pending')),
             ),
             trailing: Chip(
               label: Text(
-                aadhaarVerified ? (isHi ? 'सत्यापित' : 'Verified') : (isHi ? 'लंबित' : 'Pending'),
+                aadhaarVerified
+                    ? (isHi ? 'सत्यापित' : 'Verified')
+                    : (state.isManualKycSubmitted
+                        ? (isHi ? 'समीक्षा लंबित' : 'In Review')
+                        : (isHi ? 'लंबित' : 'Pending')),
                 style: TextStyle(fontSize: 11, color: aadhaarVerified ? Colors.green : Colors.orange.shade800),
               ),
               backgroundColor: aadhaarVerified ? const Color(0xFFE8F5E9) : Colors.orange.shade50,
@@ -603,7 +620,7 @@ class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
         _resolvedBank = null;
         _resolvedBranch = null;
         _ifscMessage = state.isHindi
-            ? 'IFSC प्रारूप मान्य है; सत्यापन के बाद बैंक विवरण अपडेट होंगे।'
+            ? 'आईएफएससी प्रारूप मान्य है; सत्यापन के बाद बैंक विवरण अपडेट होंगे।'
             : 'IFSC format valid; saved for Pending Verification.';
       }
     });

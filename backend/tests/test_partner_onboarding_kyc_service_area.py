@@ -302,7 +302,8 @@ async def test_aadhaar_secure_qr_image_encrypted_pdf_and_vendor_name_reuse():
                 )
             ).scalars().all()
             assert len(pa_rows) == 1
-            assert pa_rows[0].id == f"pa_{me_json['id']}"
+            assert len(pa_rows[0].id) <= 36
+            assert pa_rows[0].id != f"pa_{me_json['id']}"
             assert pa_rows[0].payout_method == "upi"
 
 

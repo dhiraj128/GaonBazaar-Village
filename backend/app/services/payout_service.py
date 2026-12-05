@@ -13,7 +13,7 @@ from sqlalchemy import and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from app.models.base import PayoutAccount
+from app.models.base import PayoutAccount, generate_uuid
 
 logger = logging.getLogger("gaonbazaar.payout")
 
@@ -166,7 +166,11 @@ async def upsert_partner_payout_account(
     res = await db.execute(
         select(PayoutAccount)
         .where(PayoutAccount.user_id == user_id)
-        .order_by(PayoutAccount.updated_at.desc(), PayoutAccount.created_at.desc())
+        .order_by(
+            PayoutAccount.is_active.desc(),
+            PayoutAccount.updated_at.desc(),
+            PayoutAccount.created_at.desc(),
+        )
     )
     rows = res.scalars().all()
     primary = rows[0] if rows else None
@@ -175,7 +179,7 @@ async def upsert_partner_payout_account(
 
     if primary is None:
         primary = PayoutAccount(
-            id=f"pa_{user_id}",
+            id=generate_uuid(),
             user_id=user_id,
             role=role,
             created_at=now_utc,

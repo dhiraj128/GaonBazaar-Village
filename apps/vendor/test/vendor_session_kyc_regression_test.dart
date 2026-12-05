@@ -267,8 +267,8 @@ void main() {
 
     // Simplified copy & clean pre-failure layout
     expect(find.text('Verify Your Identity'), findsOneWidget);
-    expect(find.text('Scan or upload the QR printed on your Aadhaar card or e-Aadhaar.'), findsOneWidget);
-    expect(find.text('I consent to Aadhaar QR verification.'), findsOneWidget);
+    expect(find.text('First, scan the QR code printed on your Aadhaar card or e-Aadhaar.'), findsOneWidget);
+    expect(find.text('I consent to Aadhaar identity verification.'), findsOneWidget);
     expect(find.textContaining('Ready to Scan'), findsNothing);
     expect(find.byKey(const Key('btn_retry_aadhaar_qr')), findsNothing);
     expect(find.byKey(const Key('btn_request_manual_kyc_review')), findsNothing);
