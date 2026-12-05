@@ -23,6 +23,7 @@ from app.core.security import (
     is_user_suspended,
     get_current_user_payload,
 )
+from app.services.play_reviewer import is_reviewer_payload, is_reviewer_user_id
 from app.services.aadhaar_secure_qr import (
     AadhaarSecureQrParser,
     UidaiCertificateStore,
@@ -232,6 +233,12 @@ async def verify_pan(
     if payload.user_id and auth_payload.get("role") in ("admin", "super_admin"):
         user_id = payload.user_id
 
+    if is_reviewer_payload(auth_payload) or is_reviewer_user_id(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Sandbox review account identity is already pre-verified for app inspection; live Cashfree KYC is disabled in review mode.",
+        )
+
     registered_name = ""
     is_valid = False
 
@@ -370,6 +377,12 @@ async def verify_aadhaar_otp(
     if payload.user_id and auth_payload.get("role") in ("admin", "super_admin"):
         user_id = payload.user_id
 
+    if is_reviewer_payload(auth_payload) or is_reviewer_user_id(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Sandbox review account identity is already pre-verified for app inspection; live Cashfree KYC is disabled in review mode.",
+        )
+
     aadhaar_raw = re.sub(r"\D", "", payload.aadhaar_number or "")
     masked_aadhaar = f"XXXX-XXXX-{aadhaar_raw[-4:]}" if len(aadhaar_raw) >= 4 else "XXXX-XXXX-XXXX"
 
@@ -498,6 +511,11 @@ async def verify_aadhaar_qr(
                     )
             caller_id = sub_id
             caller_role = token_payload.get("role")
+            if is_reviewer_payload(token_payload) or is_reviewer_user_id(caller_id):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Play review partner account is already pre-verified for review inspection.",
+                )
 
     is_deployed_runtime = bool(
         os.getenv("RENDER")
@@ -789,6 +807,11 @@ async def submit_manual_aadhaar_documents(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account has been suspended or unauthorized.",
+        )
+    if is_reviewer_payload(auth_payload) or is_reviewer_user_id(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Play review partner account is already pre-verified for review inspection.",
         )
 
     user_res = await db.execute(select(User).where(User.id == user_id))

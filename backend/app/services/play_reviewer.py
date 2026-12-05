@@ -1,0 +1,759 @@
+import hashlib
+import logging
+import os
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
+
+from fastapi import HTTPException, status
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
+from app.core.config import settings
+from app.models.base import (
+    Address,
+    GlobalCatalogItem,
+    Order,
+    OrderItem,
+    OrderTimeline,
+    PayoutAccount,
+    Runner,
+    Store,
+    StoreProduct,
+    User,
+)
+from app.services.catalog_service import ensure_categories_and_catalog_seeded
+
+logger = logging.getLogger("gaonbazaar.play_reviewer")
+
+REVIEWER_ROLES = ("customer", "vendor", "runner")
+REVIEWER_CUSTOMER_USER_ID = "rev_play_customer_user"
+REVIEWER_VENDOR_USER_ID = "rev_play_vendor_user"
+REVIEWER_RUNNER_USER_ID = "rev_play_runner_user"
+REVIEWER_SANDBOX_CUSTOMER_HELPER_ID = "rev_play_sandbox_cust_01"
+
+REVIEWER_USER_IDS = {
+    REVIEWER_CUSTOMER_USER_ID,
+    REVIEWER_VENDOR_USER_ID,
+    REVIEWER_RUNNER_USER_ID,
+    REVIEWER_SANDBOX_CUSTOMER_HELPER_ID,
+}
+REVIEWER_USER_PREFIX = "rev_play_"
+REVIEWER_STORE_ID = "rev_play_demo_store_01"
+REVIEWER_STORE_IDS = {REVIEWER_STORE_ID}
+REVIEWER_RUNNER_ID = "rev_play_demo_runner_01"
+REVIEWER_RUNNER_IDS = {REVIEWER_RUNNER_ID}
+REVIEWER_ORDER_PREFIX = "rev_ord_"
+REVIEWER_PAYOUT_IDS = {"rev_play_payout_vnd", "rev_play_payout_run"}
+
+
+def _clean_flag(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def is_play_review_enabled() -> bool:
+    raw = os.getenv("PLAY_STORE_REVIEW_ENABLED")
+    if raw is not None:
+        return _clean_flag(raw)
+    return bool(getattr(settings, "PLAY_STORE_REVIEW_ENABLED", False))
+
+
+def _normalize_reviewer_phone(raw: Optional[str]) -> str:
+    digits = re.sub(r"\D", "", (raw or "").strip())
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if re.fullmatch(r"[6-9]\d{9}", digits):
+        return digits
+    return ""
+
+
+def _read_setting_or_env(key: str) -> str:
+    env_val = os.getenv(key)
+    if env_val is not None:
+        return env_val.strip()
+    return str(getattr(settings, key, "") or "").strip()
+
+
+def get_play_reviewer_role_config(role: str) -> Optional[Dict[str, str]]:
+    """
+    Returns configured reviewer phone and verification secret (plain 6-digit code
+    or sha256 digest) for a role when PLAY_STORE_REVIEW_ENABLED is active.
+    Returns None if disabled or incomplete. Never uses hardcoded credentials.
+    """
+    if not is_play_review_enabled():
+        return None
+    norm_role = (role or "").strip().lower()
+    if norm_role not in REVIEWER_ROLES:
+        return None
+
+    upper = norm_role.upper()
+    phone = _normalize_reviewer_phone(_read_setting_or_env(f"PLAY_REVIEW_{upper}_PHONE"))
+    code = _read_setting_or_env(f"PLAY_REVIEW_{upper}_CODE")
+    code_hash = _read_setting_or_env(f"PLAY_REVIEW_{upper}_CODE_HASH")
+
+    if not phone:
+        return None
+    if code and re.fullmatch(r"\d{6}", code):
+        return {"role": norm_role, "phone": phone, "code": code, "code_hash": ""}
+    if code_hash:
+        clean_hash = code_hash.lower().removeprefix("sha256:").strip()
+        if re.fullmatch(r"[0-9a-f]{64}", clean_hash):
+            return {"role": norm_role, "phone": phone, "code": "", "code_hash": clean_hash}
+    return None
+
+
+def find_play_reviewer_role_by_phone(clean_phone: str) -> Optional[str]:
+    if not is_play_review_enabled() or not clean_phone:
+        return None
+    for role in REVIEWER_ROLES:
+        cfg = get_play_reviewer_role_config(role)
+        if cfg and secrets.compare_digest(clean_phone, cfg["phone"]):
+            return role
+    return None
+
+
+def is_active_play_reviewer_login(clean_phone: str, role: str) -> bool:
+    cfg = get_play_reviewer_role_config(role)
+    if not cfg:
+        return False
+    return secrets.compare_digest(clean_phone, cfg["phone"])
+
+
+def verify_play_reviewer_code(role: str, submitted_otp: str) -> bool:
+    cfg = get_play_reviewer_role_config(role)
+    if not cfg:
+        return False
+    clean_otp = (submitted_otp or "").strip()
+    if not re.fullmatch(r"\d{6}", clean_otp):
+        return False
+    if cfg.get("code"):
+        return secrets.compare_digest(clean_otp, cfg["code"])
+    if cfg.get("code_hash"):
+        submitted_sha = hashlib.sha256(clean_otp.encode("utf-8")).hexdigest()
+        return secrets.compare_digest(submitted_sha, cfg["code_hash"])
+    return False
+
+
+def reviewer_user_id_for_role(role: str) -> str:
+    norm = (role or "").strip().lower()
+    if norm == "vendor":
+        return REVIEWER_VENDOR_USER_ID
+    if norm == "runner":
+        return REVIEWER_RUNNER_USER_ID
+    return REVIEWER_CUSTOMER_USER_ID
+
+
+def is_reviewer_user_id(user_id: Optional[str]) -> bool:
+    if not user_id:
+        return False
+    uid = str(user_id).strip()
+    return uid in REVIEWER_USER_IDS or uid.startswith(REVIEWER_USER_PREFIX)
+
+
+def is_reviewer_store_id(store_id: Optional[str]) -> bool:
+    if not store_id:
+        return False
+    sid = str(store_id).strip()
+    return sid in REVIEWER_STORE_IDS or sid.startswith(REVIEWER_USER_PREFIX)
+
+
+def is_reviewer_runner_id(runner_id: Optional[str]) -> bool:
+    if not runner_id:
+        return False
+    rid = str(runner_id).strip()
+    return rid in REVIEWER_RUNNER_IDS or rid.startswith(REVIEWER_USER_PREFIX)
+
+
+def is_reviewer_order_id(order_id: Optional[str]) -> bool:
+    if not order_id:
+        return False
+    return str(order_id).strip().startswith(REVIEWER_ORDER_PREFIX)
+
+
+def is_reviewer_payload(payload: Optional[dict]) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    return bool(payload.get("is_reviewer")) or is_reviewer_user_id(payload.get("sub"))
+
+
+def is_reviewer_token_active(payload: Optional[dict]) -> bool:
+    """
+    Validates that a JWT carrying reviewer status (or belonging to a reviewer user ID)
+    remains active and matches currently enabled Play Review environment config.
+    Disabling PLAY_STORE_REVIEW_ENABLED or rotating/clearing env credentials immediately
+    revokes existing reviewer tokens.
+    """
+    if not isinstance(payload, dict):
+        return False
+    sub = payload.get("sub")
+    if not payload.get("is_reviewer") and not is_reviewer_user_id(sub):
+        return True
+    role = (payload.get("reviewer_role") or payload.get("role") or "").strip().lower()
+    phone = _normalize_reviewer_phone(payload.get("phone"))
+    cfg = get_play_reviewer_role_config(role)
+    if not cfg or not phone:
+        return False
+    return secrets.compare_digest(phone, cfg["phone"])
+
+
+def _safe_non_dialable_phone(tag: str) -> str:
+    return tag[:15]
+
+
+async def _upsert_sandbox_user(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    phone: str,
+    name: str,
+    role: str,
+    lang: str,
+    kyc_verified: bool = False,
+    payout_verified: bool = False,
+) -> User:
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if user is None:
+        # Ensure phone is not claimed by any other non-reviewer account
+        conflict = (await db.execute(select(User).where(User.phone == phone))).scalars().first()
+        if conflict is not None and conflict.id != user_id:
+            if is_reviewer_user_id(conflict.id):
+                # Reclaim stale helper placeholder if configured phone moved
+                conflict.phone = _safe_non_dialable_phone(f"rev_old_{secrets.token_hex(3)}")
+                await db.flush()
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Configured reviewer phone collides with an existing non-reviewer user account.",
+                )
+        user = User(
+            id=user_id,
+            phone=phone,
+            name=name,
+            role=role,
+            preferred_language=lang,
+            primary_village="Chaturshi" if role == "customer" else "Minapur",
+            primary_panchayat="Minapur",
+            kyc_status="aadhaar_qr_verified" if kyc_verified else "unverified",
+            aadhaar_number="XXXX-XXXX-0001" if kyc_verified else None,
+            aadhaar_data=(
+                {
+                    "name": name,
+                    "dob": "1991-01-15",
+                    "age_years": 35,
+                    "age_verified_18_plus": True,
+                    "verification_method": "SANDBOX_REVIEW_VERIFIED",
+                }
+                if kyc_verified
+                else None
+            ),
+            payout_account_verified=payout_verified,
+            is_active=True,
+        )
+        db.add(user)
+    else:
+        if user.phone != phone:
+            conflict = (await db.execute(select(User).where(User.phone == phone))).scalars().first()
+            if conflict is not None and conflict.id != user_id:
+                if is_reviewer_user_id(conflict.id):
+                    conflict.phone = _safe_non_dialable_phone(f"rev_old_{secrets.token_hex(3)}")
+                    await db.flush()
+                else:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Configured reviewer phone collides with an existing non-reviewer user account.",
+                    )
+            user.phone = phone
+        user.role = role
+        user.is_active = True
+        user.deactivated_at = None
+        if lang in ("hi", "en"):
+            user.preferred_language = lang
+        if kyc_verified:
+            user.kyc_status = "aadhaar_qr_verified"
+            user.payout_account_verified = payout_verified
+    await db.flush()
+    return user
+
+
+async def _ensure_sandbox_store_and_products(
+    db: AsyncSession,
+    *,
+    vendor_phone: Optional[str],
+    lang: str,
+) -> tuple[User, Store, list[StoreProduct]]:
+    v_phone = vendor_phone or _safe_non_dialable_phone("rev_vnd_00")
+    v_user = await _upsert_sandbox_user(
+        db,
+        user_id=REVIEWER_VENDOR_USER_ID,
+        phone=v_phone,
+        name="Sharda Gramin Demo Store",
+        role="vendor",
+        lang=lang,
+        kyc_verified=True,
+        payout_verified=True,
+    )
+
+    store = (await db.execute(select(Store).where(Store.id == REVIEWER_STORE_ID))).scalars().first()
+    if store is None:
+        # Also guard against owner_id unique index
+        store = (await db.execute(select(Store).where(Store.owner_id == REVIEWER_VENDOR_USER_ID))).scalars().first()
+    if store is None:
+        store = Store(
+            id=REVIEWER_STORE_ID,
+            owner_id=REVIEWER_VENDOR_USER_ID,
+            shop_name="Sharda Demo Gramin Kirana",
+            owner_name="Rakesh Demo Partner",
+            category="Grocery",
+            latitude=26.2665,
+            longitude=85.3218,
+            village="Minapur",
+            panchayat="Minapur",
+            landmark="Main Bazaar Demo Chowk",
+            block="Minapur",
+            district="Muzaffarpur",
+            state="Bihar",
+            pin_code="843128",
+            is_online=True,
+            is_approved=True,
+            onboarding_submitted=True,
+            is_featured=True,
+            rating=4.8,
+            commission_rate=0.0,
+            upi_id="demo.store@okaxis",
+        )
+        db.add(store)
+    else:
+        store.is_approved = True
+        store.onboarding_submitted = True
+        store.is_online = True
+        store.commission_rate = 0.0
+    await db.flush()
+
+    vnd_pa = (await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == REVIEWER_VENDOR_USER_ID))).scalars().first()
+    if vnd_pa is None:
+        db.add(
+            PayoutAccount(
+                id="rev_play_payout_vnd",
+                user_id=REVIEWER_VENDOR_USER_ID,
+                role="vendor",
+                shop_name="Sharda Demo Gramin Kirana",
+                account_holder_name="Rakesh Demo Partner",
+                payout_method="upi",
+                upi_id="demo.store@okaxis",
+                verification_status="VERIFIED",
+                is_active=True,
+            )
+        )
+    else:
+        vnd_pa.is_active = True
+        vnd_pa.verification_status = "VERIFIED"
+
+    existing_products = (
+        await db.execute(select(StoreProduct).where(StoreProduct.store_id == store.id))
+    ).scalars().all()
+    if not existing_products:
+        items = (await db.execute(select(GlobalCatalogItem))).scalars().all()
+        by_cat: Dict[str, list[GlobalCatalogItem]] = {}
+        for it in items:
+            by_cat.setdefault(it.category, []).append(it)
+        picks = (
+            by_cat.get("Grocery", [])[:4]
+            + by_cat.get("Vegetables", [])[:2]
+            + by_cat.get("Dairy", [])[:1]
+            + by_cat.get("Snacks", [])[:1]
+        )
+        for idx, gi in enumerate(picks):
+            sp = StoreProduct(
+                id=f"rev_play_sp_{idx+1:02d}",
+                store_id=store.id,
+                global_product_id=gi.id,
+                custom_name_en=gi.name_en,
+                custom_name_hi=gi.name_hi,
+                category=gi.category,
+                subcategory=gi.subcategory,
+                brand=gi.brand,
+                variant=gi.variant,
+                unit=gi.default_unit,
+                price=gi.suggested_mrp,
+                customer_price=gi.suggested_mrp,
+                vendor_price=gi.suggested_mrp,
+                mrp=gi.suggested_mrp,
+                stock_quantity=250,
+                in_stock=True,
+                image_url=gi.image_url,
+                approval_status="APPROVED",
+                image_status="VERIFIED",
+                image_source="master_catalog",
+                is_master_linked=True,
+            )
+            db.add(sp)
+            existing_products.append(sp)
+        await db.flush()
+    else:
+        # Keep sandbox demo products well stocked across repeated reviewer sessions
+        await db.execute(
+            update(StoreProduct)
+            .where(StoreProduct.store_id == store.id, StoreProduct.stock_quantity < 50)
+            .values(stock_quantity=250, in_stock=True)
+        )
+    return v_user, store, existing_products
+
+
+async def _ensure_sandbox_runner(
+    db: AsyncSession,
+    *,
+    runner_phone: Optional[str],
+    lang: str,
+) -> tuple[User, Runner]:
+    r_phone = runner_phone or _safe_non_dialable_phone("rev_run_00")
+    r_user = await _upsert_sandbox_user(
+        db,
+        user_id=REVIEWER_RUNNER_USER_ID,
+        phone=r_phone,
+        name="Manoj Demo Delivery Partner",
+        role="runner",
+        lang=lang,
+        kyc_verified=True,
+        payout_verified=True,
+    )
+
+    runner = (await db.execute(select(Runner).where(Runner.id == REVIEWER_RUNNER_ID))).scalars().first()
+    if runner is None:
+        runner = (await db.execute(select(Runner).where(Runner.user_id == REVIEWER_RUNNER_USER_ID))).scalars().first()
+    if runner is None:
+        runner = Runner(
+            id=REVIEWER_RUNNER_ID,
+            user_id=REVIEWER_RUNNER_USER_ID,
+            full_name="Manoj Demo Delivery Partner",
+            vehicle_type="Motorcycle",
+            vehicle_number="BR06DEMO01",
+            is_online=True,
+            is_approved=True,
+            onboarding_submitted=True,
+            current_latitude=26.2655,
+            current_longitude=85.3208,
+            service_area_latitude=26.2650,
+            service_area_longitude=85.3200,
+            service_area_village="Minapur",
+            service_area_panchayat="Minapur",
+            service_area_block="Minapur",
+            service_area_district="Muzaffarpur",
+            service_area_state="Bihar",
+            service_area_pin_code="843128",
+            service_radius_km=8.0,
+            upi_id="demo.runner@okaxis",
+        )
+        db.add(runner)
+    else:
+        runner.is_approved = True
+        runner.onboarding_submitted = True
+        runner.is_online = True
+        runner.service_radius_km = 8.0
+    await db.flush()
+
+    run_pa = (await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == REVIEWER_RUNNER_USER_ID))).scalars().first()
+    if run_pa is None:
+        db.add(
+            PayoutAccount(
+                id="rev_play_payout_run",
+                user_id=REVIEWER_RUNNER_USER_ID,
+                role="runner",
+                account_holder_name="Manoj Demo Delivery Partner",
+                payout_method="upi",
+                upi_id="demo.runner@okaxis",
+                verification_status="VERIFIED",
+                is_active=True,
+            )
+        )
+    else:
+        run_pa.is_active = True
+        run_pa.verification_status = "VERIFIED"
+
+    return r_user, runner
+
+
+async def _ensure_sandbox_order(
+    db: AsyncSession,
+    *,
+    order_pk: str,
+    display_order_id: str,
+    customer_id: str,
+    store: Store,
+    vendor_id: str,
+    runner_id: Optional[str],
+    address_id: str,
+    status_val: str,
+    product: Optional[StoreProduct],
+    placed_offset_minutes: int,
+    delivered: bool = False,
+) -> None:
+    existing = (await db.execute(select(Order).where(Order.id == order_pk))).scalars().first()
+    if existing is not None:
+        return
+    now = datetime.now(timezone.utc)
+    placed = now - timedelta(minutes=placed_offset_minutes)
+    unit_price = float(product.price if product else 45.0)
+    subtotal = round(unit_price * 2, 2)
+    delivery_fee = 15.0
+    platform_fee = 3.0
+    cod_fee = 10.0
+    total_amount = round(subtotal + delivery_fee + platform_fee + cod_fee, 2)
+    ord_obj = Order(
+        id=order_pk,
+        order_id=display_order_id,
+        customer_id=customer_id,
+        store_id=store.id,
+        vendor_id=vendor_id,
+        runner_id=runner_id,
+        delivery_village="Chaturshi",
+        delivery_address_id=address_id,
+        status=status_val,
+        subtotal=subtotal,
+        delivery_fee=delivery_fee,
+        platform_fee=platform_fee,
+        cod_fee=cod_fee,
+        total_amount=total_amount,
+        distance_km=0.3,
+        runner_payout=12.0,
+        payment_method="COD",
+        payment_status="PAID" if delivered else "PENDING",
+        collection_mode="CASH",
+        delivery_otp="4829",
+        placed_at=placed,
+        cancel_until=placed + timedelta(seconds=180),
+        delivered_at=(placed + timedelta(minutes=18)) if delivered else None,
+        customer_notes="Sandbox demonstration order for app review",
+    )
+    db.add(ord_obj)
+    await db.flush()
+
+    if product is not None:
+        db.add(
+            OrderItem(
+                id=f"{order_pk}_i1",
+                order_id=order_pk,
+                product_id=product.id,
+                product_name_en=product.custom_name_en or "Chakki Fresh Wheat Atta",
+                product_name_hi=product.custom_name_hi or "चक्की आटा",
+                unit=product.unit,
+                unit_price=unit_price,
+                quantity=2,
+                total_price=subtotal,
+                mrp=product.mrp,
+                vendor_price=unit_price,
+                customer_price=unit_price,
+                item_margin=0.0,
+                image_url=product.image_url,
+            )
+        )
+    db.add(
+        OrderTimeline(
+            id=f"{order_pk}_tl1",
+            order_id=order_pk,
+            status=status_val,
+            title=f"Order {status_val.replace('_', ' ').title()}",
+            description="Safe demonstration order status inside review sandbox",
+            timestamp=placed,
+        )
+    )
+
+
+async def ensure_play_reviewer_sandbox_seeded(
+    db: AsyncSession,
+    *,
+    role: str,
+    clean_phone: str,
+    preferred_language: Optional[str] = None,
+) -> User:
+    """
+    Idempotently provisions isolated Play Reviewer user, saved village address,
+    verified demo store/products, demo runner, and safe COD sample orders.
+    Never modifies real user, store, runner, order, or Razorpay records.
+    """
+    lang = preferred_language if preferred_language in ("hi", "en") else "en"
+    await ensure_categories_and_catalog_seeded(db)
+
+    cust_cfg = get_play_reviewer_role_config("customer")
+    vnd_cfg = get_play_reviewer_role_config("vendor")
+    run_cfg = get_play_reviewer_role_config("runner")
+
+    v_user, store, products = await _ensure_sandbox_store_and_products(
+        db,
+        vendor_phone=clean_phone if role == "vendor" else (vnd_cfg["phone"] if vnd_cfg else None),
+        lang=lang,
+    )
+    r_user, runner = await _ensure_sandbox_runner(
+        db,
+        runner_phone=clean_phone if role == "runner" else (run_cfg["phone"] if run_cfg else None),
+        lang=lang,
+    )
+
+    c_phone = clean_phone if role == "customer" else (cust_cfg["phone"] if cust_cfg else _safe_non_dialable_phone("rev_cust_00"))
+    c_user = await _upsert_sandbox_user(
+        db,
+        user_id=REVIEWER_CUSTOMER_USER_ID,
+        phone=c_phone,
+        name="Asha Demo Customer",
+        role="customer",
+        lang=lang,
+    )
+
+    c_addr_id = "rev_play_cust_addr_01"
+    c_addr = (await db.execute(select(Address).where(Address.id == c_addr_id))).scalars().first()
+    if c_addr is None:
+        db.add(
+            Address(
+                id=c_addr_id,
+                user_id=REVIEWER_CUSTOMER_USER_ID,
+                title="Home",
+                recipient_name="Asha Demo Customer",
+                phone=c_phone,
+                latitude=26.2650,
+                longitude=85.3200,
+                village="Chaturshi",
+                panchayat="Minapur",
+                landmark="Panchayat Bhavan Chowk",
+                block="Minapur",
+                district="Muzaffarpur",
+                state="Bihar",
+                pin_code="843128",
+                is_default=True,
+            )
+        )
+
+    helper_cust = await _upsert_sandbox_user(
+        db,
+        user_id=REVIEWER_SANDBOX_CUSTOMER_HELPER_ID,
+        phone=_safe_non_dialable_phone("rev_scust_00"),
+        name="Demo Village Buyer",
+        role="customer",
+        lang="en",
+    )
+    helper_addr_id = "rev_play_scust_addr_01"
+    h_addr = (await db.execute(select(Address).where(Address.id == helper_addr_id))).scalars().first()
+    if h_addr is None:
+        db.add(
+            Address(
+                id=helper_addr_id,
+                user_id=helper_cust.id,
+                title="Home",
+                recipient_name="Demo Village Buyer",
+                phone=helper_cust.phone,
+                latitude=26.2642,
+                longitude=85.3195,
+                village="Chaturshi",
+                panchayat="Minapur",
+                landmark="High School Road",
+                block="Minapur",
+                district="Muzaffarpur",
+                state="Bihar",
+                pin_code="843128",
+                is_default=True,
+            )
+        )
+    await db.flush()
+
+    p0 = products[0] if products else None
+    p1 = products[1] if len(products) > 1 else p0
+
+    # Safe sample orders anchored inside rev_ord_* namespace
+    await _ensure_sandbox_order(
+        db,
+        order_pk="rev_ord_cust_active_01",
+        display_order_id="REV-CUST-101",
+        customer_id=REVIEWER_CUSTOMER_USER_ID,
+        store=store,
+        vendor_id=v_user.id,
+        runner_id=runner.id,
+        address_id=c_addr_id,
+        status_val="OUT_FOR_DELIVERY",
+        product=p0,
+        placed_offset_minutes=12,
+        delivered=False,
+    )
+    await _ensure_sandbox_order(
+        db,
+        order_pk="rev_ord_cust_done_01",
+        display_order_id="REV-CUST-100",
+        customer_id=REVIEWER_CUSTOMER_USER_ID,
+        store=store,
+        vendor_id=v_user.id,
+        runner_id=runner.id,
+        address_id=c_addr_id,
+        status_val="DELIVERED",
+        product=p1,
+        placed_offset_minutes=180,
+        delivered=True,
+    )
+    await _ensure_sandbox_order(
+        db,
+        order_pk="rev_ord_vnd_new_01",
+        display_order_id="REV-VND-201",
+        customer_id=helper_cust.id,
+        store=store,
+        vendor_id=v_user.id,
+        runner_id=None,
+        address_id=helper_addr_id,
+        status_val="PLACED",
+        product=p0,
+        placed_offset_minutes=4,
+        delivered=False,
+    )
+    await _ensure_sandbox_order(
+        db,
+        order_pk="rev_ord_run_avail_01",
+        display_order_id="REV-RUN-301",
+        customer_id=helper_cust.id,
+        store=store,
+        vendor_id=v_user.id,
+        runner_id=None,
+        address_id=helper_addr_id,
+        status_val="PACKED",
+        product=p1,
+        placed_offset_minutes=6,
+        delivered=False,
+    )
+    await _ensure_sandbox_order(
+        db,
+        order_pk="rev_ord_run_active_01",
+        display_order_id="REV-RUN-302",
+        customer_id=helper_cust.id,
+        store=store,
+        vendor_id=v_user.id,
+        runner_id=runner.id,
+        address_id=helper_addr_id,
+        status_val="OUT_FOR_DELIVERY",
+        product=p0,
+        placed_offset_minutes=14,
+        delivered=False,
+    )
+    await _ensure_sandbox_order(
+        db,
+        order_pk="rev_ord_run_done_01",
+        display_order_id="REV-RUN-300",
+        customer_id=helper_cust.id,
+        store=store,
+        vendor_id=v_user.id,
+        runner_id=runner.id,
+        address_id=helper_addr_id,
+        status_val="DELIVERED",
+        product=p0,
+        placed_offset_minutes=240,
+        delivered=True,
+    )
+
+    await db.commit()
+    if role == "vendor":
+        await db.refresh(v_user)
+        return v_user
+    if role == "runner":
+        await db.refresh(r_user)
+        return r_user
+    await db.refresh(c_user)
+    return c_user

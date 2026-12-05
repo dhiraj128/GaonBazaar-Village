@@ -54,6 +54,13 @@ from app.services.pricing_service import (
 )
 from app.core.config import settings
 from app.core.ws import ws_manager
+from app.services.play_reviewer import (
+    REVIEWER_ORDER_PREFIX,
+    is_reviewer_order_id,
+    is_reviewer_payload,
+    is_reviewer_runner_id,
+    is_reviewer_store_id,
+)
 
 router = APIRouter(tags=["Orders & Checkout"])
 
@@ -207,10 +214,11 @@ async def create_order(
             detail="Cart cannot be empty. Please add items to your cart."
         )
     
-    # Verify Store
+    # Verify Store and enforce sandbox boundary
     s_res = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == data.store_id))
     store = s_res.scalars().first()
-    if not store:
+    is_rev = is_reviewer_payload(payload)
+    if not store or is_rev != is_reviewer_store_id(store.id):
         raise HTTPException(status_code=404, detail="Store not found")
     if not store.is_approved:
         raise HTTPException(
@@ -355,6 +363,11 @@ async def create_order(
         if (raw_method in ["ONLINE", "UPI"] or raw_method.startswith("UPI_"))
         else "COD"
     )
+    if is_rev and payment_method == "ONLINE":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Live online payment transactions are disabled for the review demo account; please select Cash on Delivery (COD)."
+        )
     totals = calculate_order_totals(subtotal, dist_km, payment_method=payment_method)
     
     now = datetime.now(timezone.utc)
@@ -363,7 +376,11 @@ async def create_order(
     # Legacy 3% column remains 0.0; Razorpay vendor deduction applies only upon confirmed payment capture
     online_gw_fee = 0.0
 
-    new_order_uuid = generate_uuid()
+    new_order_uuid = (
+        f"{REVIEWER_ORDER_PREFIX}{generate_uuid()[:28]}"
+        if is_rev
+        else generate_uuid()
+    )
     order = Order(
         id=new_order_uuid,
         order_id=new_order_uuid,
@@ -502,6 +519,8 @@ async def get_order_details(
     )
     is_admin = role == "admin"
 
+    if not is_admin and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+        raise HTTPException(status_code=403, detail="Not authorized to access this order")
     if not (is_cust or is_owner or is_runner or is_admin):
         raise HTTPException(status_code=403, detail="Not authorized to access this order")
 
@@ -524,6 +543,12 @@ async def get_order_delivery_otp(
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+
+    if role != "admin" and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Order belongs to a separate sandbox/production scope.",
+        )
     if order.customer_id != user_id and role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -947,20 +972,30 @@ async def list_runner_jobs(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Runner account is pending administrative approval")
 
     # Available jobs (PACKED and unassigned ONLY if runner is online, OR assigned to this runner)
+    # Strictly isolate Play Review Runner from real orders and real Runners from review orders.
+    is_rev_runner = bool((runner and is_reviewer_runner_id(runner.id)) or is_reviewer_payload(payload))
+    sandbox_order_filter = (
+        Order.id.like(f"{REVIEWER_ORDER_PREFIX}%")
+        if is_rev_runner
+        else (~Order.id.like(f"{REVIEWER_ORDER_PREFIX}%"))
+    )
     if runner:
         if runner.is_online:
             query = select(Order.id).where(
                 _confirmed_order_filter(),
+                sandbox_order_filter,
                 ((Order.status.in_(["PACKED", "READY_FOR_PICKUP"])) & (Order.runner_id.is_(None))) | (Order.runner_id == runner.id)
             ).order_by(Order.placed_at.desc())
         else:
             query = select(Order.id).where(
                 _confirmed_order_filter(),
+                sandbox_order_filter,
                 Order.runner_id == runner.id
             ).order_by(Order.placed_at.desc())
     else:
         query = select(Order.id).where(
             _confirmed_order_filter(),
+            sandbox_order_filter,
             (Order.status.in_(["PACKED", "READY_FOR_PICKUP"])) & (Order.runner_id.is_(None))
         ).order_by(Order.placed_at.desc())
         
@@ -1589,9 +1624,16 @@ async def vendor_order_action(
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-        
+
     vendor_user_id = payload.get("sub")
     is_admin = payload.get("role") == "admin"
+
+    if not is_admin and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Order belongs to a separate sandbox/production scope.",
+        )
+
     if not is_admin:
         s_res = await db.execute(select(Store).where(Store.owner_id == vendor_user_id))
         store = s_res.scalars().first()
@@ -1694,6 +1736,12 @@ async def runner_job_action(
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+
+    if not is_admin and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Order belongs to a separate sandbox/production scope.",
+        )
 
     if not _is_confirmed_order(order):
         raise HTTPException(
@@ -2002,6 +2050,8 @@ async def _authorize_order_messaging(order_id: str, payload: dict, db: AsyncSess
         is_runner = approved_runner is not None
     is_admin = role in ("admin", "super_admin", "hub_manager")
 
+    if not is_admin and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+        raise HTTPException(status_code=403, detail=denied_detail)
     if not (is_cust or is_owner or is_runner or is_admin):
         raise HTTPException(status_code=403, detail=denied_detail)
     if not _is_confirmed_order(order):
@@ -2108,6 +2158,12 @@ async def request_order_replacement(
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+
+    if payload.get("role") != "admin" and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Order belongs to a separate sandbox/production scope.",
+        )
 
     if order.customer_id != user_id and payload.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Not authorized to request replacement for this order")

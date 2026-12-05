@@ -140,6 +140,12 @@ async def get_current_user_payload(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token"
         )
+    from app.services.play_reviewer import is_reviewer_token_active
+    if not is_reviewer_token_active(payload):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Play review credentials have been revoked or rotated."
+        )
     user_id = payload.get("sub")
     if user_id and is_user_suspended(user_id):
         raise HTTPException(
@@ -155,6 +161,24 @@ async def get_current_user_payload(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="खाता निलंबित है (Account has been suspended by administration)"
             )
+    return payload
+
+
+async def get_optional_user_payload(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+    db: AsyncSession = Depends(get_db),
+) -> Optional[dict]:
+    """Best-effort token parser for public catalog/store browsing without failing unauthenticated callers."""
+    if not credentials:
+        return None
+    if await is_token_revoked_persistent(db, credentials.credentials):
+        return None
+    payload = decode_access_token(credentials.credentials)
+    if not payload:
+        return None
+    from app.services.play_reviewer import is_reviewer_token_active
+    if not is_reviewer_token_active(payload):
+        return None
     return payload
 
 async def get_current_admin(

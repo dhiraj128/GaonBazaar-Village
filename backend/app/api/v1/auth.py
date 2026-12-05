@@ -64,6 +64,14 @@ from app.services.sms import (
     send_sms_otp,
     verify_sms_otp,
 )
+from app.services.play_reviewer import (
+    ensure_play_reviewer_sandbox_seeded,
+    find_play_reviewer_role_by_phone,
+    is_active_play_reviewer_login,
+    is_reviewer_token_active,
+    is_reviewer_user_id,
+    verify_play_reviewer_code,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -178,10 +186,13 @@ async def verify_active_phone_otp_challenge(
     clean_phone: str,
     otp: str,
     session_id: Optional[str] = None,
+    expected_role: Optional[str] = None,
 ) -> Tuple[str, str]:
     """
     Verifies a 6-digit OTP against the persisted active OtpChallenge session.
     Real provider sessions ('provider_accepted') MUST pass 2Factor.in SMS/VERIFY API.
+    Play Reviewer sessions ('reviewer_challenge') verify against active env-configured
+    revocable reviewer credentials without touching SMS.
     Enforces 5-minute expiry, max 3 attempts, and atomic single-use consumption.
     """
     clean_otp = (otp or "").strip()
@@ -232,7 +243,30 @@ async def verify_active_phone_otp_challenge(
                 detail="अधिकतम प्रयास सीमा समाप्त। कृपया नया ओटीपी अनुरोध करें (Maximum OTP verification attempts exceeded)",
             )
 
-        if challenge.delivery_status == "provider_accepted" or not is_non_prod:
+        matched_role = challenge.role if challenge.role in {"customer", "vendor", "runner"} else "customer"
+
+        if challenge.delivery_status == "reviewer_challenge":
+            if expected_role and expected_role != matched_role:
+                await db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Reviewer credentials are restricted to the {matched_role} application.",
+                )
+            if not is_active_play_reviewer_login(clean_phone, matched_role):
+                challenge.is_used = True
+                challenge.used = True
+                await db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Play review access is disabled or credentials were rotated.",
+                )
+            if not verify_play_reviewer_code(matched_role, clean_otp):
+                await db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="गलत ओटीपी दर्ज किया गया है (Invalid reviewer access code)",
+                )
+        elif challenge.delivery_status == "provider_accepted" or not is_non_prod:
             try:
                 await verify_sms_otp(challenge.session_id, clean_otp)
             except HTTPException as exc:
@@ -259,7 +293,6 @@ async def verify_active_phone_otp_challenge(
                 detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP challenge state)",
             )
 
-        matched_role = challenge.role if challenge.role in {"customer", "vendor", "runner"} else "customer"
         await _consume_challenge_atomically(db, challenge, clean_phone)
         return matched_role, challenge.session_id
 
@@ -356,13 +389,29 @@ async def send_otp(
             now = datetime.now(timezone.utc)
             now_ts = now.timestamp()
 
-            await _enforce_send_cooldown(clean_phone, now, now_ts, db)
+            reviewer_role_owner = find_play_reviewer_role_by_phone(clean_phone)
+            if reviewer_role_owner and reviewer_role_owner != payload.role:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Configured Play review number is restricted to the {reviewer_role_owner} application.",
+                )
+            is_reviewer_session = is_active_play_reviewer_login(clean_phone, payload.role)
+
+            if not is_reviewer_session:
+                await _enforce_send_cooldown(clean_phone, now, now_ts, db)
 
             api_key, _, _, _ = resolve_twofactor_credentials()
             is_non_prod = is_isolated_test_harness()
-            use_provider = (not is_non_prod) or bool(api_key)
+            use_provider = (not is_reviewer_session) and ((not is_non_prod) or bool(api_key))
 
-            if use_provider:
+            if is_reviewer_session:
+                session_id = f"sess_rev_{payload.role}_{int(now_ts)}_{secrets.token_hex(4)}"
+                delivery_status = "reviewer_challenge"
+                delivery_channel = "review_sandbox"
+                otp_hashed = hash_otp(f"__REVIEWER_SESSION__:{session_id}")
+                stored_code = None
+                expires_at = now + timedelta(seconds=300)
+            elif use_provider:
                 # Must succeed synchronously with 2Factor.in BEFORE recording challenge or returning 200
                 sms_res = await send_sms_otp(clean_phone, role=payload.role)
                 session_id = str(sms_res.get("session_id") or "").strip()
@@ -425,16 +474,21 @@ async def send_otp(
                 "last_sent_at": now_ts,
                 "delivery_status": delivery_status,
             }
-            if not use_provider:
+            if not use_provider and not is_reviewer_session:
                 cache_entry["otp"] = stored_code
             OTP_STORAGE[clean_phone] = cache_entry
 
+            msg_text = (
+                "Reviewer verification session created for app review."
+                if is_reviewer_session
+                else f"OTP request accepted by SMS provider for {masked_phone}. Handset delivery is handled by carrier."
+            )
             resp = SendOTPResponse(
                 status="sent",
-                message=f"OTP request accepted by SMS provider for {masked_phone}. Handset delivery is handled by carrier.",
+                message=msg_text,
                 session_id=session_id,
                 expires_in=300,
-                delivery_status=delivery_status,
+                delivery_status="dispatched" if is_reviewer_session else delivery_status,
                 delivery_channel=delivery_channel,
                 mock_otp=None,
             )
@@ -458,19 +512,30 @@ async def verify_otp(
 ):
     clean_phone = normalize_indian_phone(payload.phone)
     is_non_prod = is_isolated_test_harness()
+    requested_role = (payload.role or "customer").strip().lower()
 
     matched_role, _ = await verify_active_phone_otp_challenge(
         db=db,
         clean_phone=clean_phone,
         otp=payload.otp,
         session_id=payload.session_id,
+        expected_role=requested_role,
     )
 
     if matched_role not in {"customer", "vendor", "runner"}:
         raise HTTPException(status_code=403, detail="Privileged roles require administrator provisioning")
 
-    user_query = await db.execute(select(User).where(User.phone == clean_phone))
-    user = user_query.scalars().first()
+    is_reviewer_login = is_active_play_reviewer_login(clean_phone, matched_role)
+    if is_reviewer_login:
+        user = await ensure_play_reviewer_sandbox_seeded(
+            db,
+            role=matched_role,
+            clean_phone=clean_phone,
+            preferred_language=payload.preferred_language,
+        )
+    else:
+        user_query = await db.execute(select(User).where(User.phone == clean_phone))
+        user = user_query.scalars().first()
 
     if not user:
         init_lang = payload.preferred_language if payload.preferred_language in ("hi", "en") else "hi"
@@ -572,6 +637,9 @@ async def verify_otp(
         "phone": user.phone,
         "role": user.role,
     }
+    if is_reviewer_login or is_reviewer_user_id(user.id):
+        token_data["is_reviewer"] = True
+        token_data["reviewer_role"] = user.role
     access_token = create_access_token(token_data)
     refresh_token = create_refresh_token(token_data)
 
@@ -603,6 +671,12 @@ async def refresh_auth_session(
             detail="Invalid or expired refresh token. Please sign in again.",
         )
 
+    if not is_reviewer_token_active(payload):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Play review access has been disabled or rotated.",
+        )
+
     user_id = payload["sub"]
     if is_user_suspended(user_id):
         raise HTTPException(
@@ -626,6 +700,9 @@ async def refresh_auth_session(
         "phone": user.phone,
         "role": user.role,
     }
+    if payload.get("is_reviewer") or is_reviewer_user_id(user.id):
+        token_data["is_reviewer"] = True
+        token_data["reviewer_role"] = user.role
     new_access_token = create_access_token(token_data)
     new_refresh_token = create_refresh_token(token_data)
     return TokenResponse(
@@ -991,6 +1068,11 @@ async def delete_user_account(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="एडमिनिस्ट्रेटर खाते को इस एंडपॉइंट से नहीं हटाया जा सकता (Administrator and platform operational accounts cannot be deleted)"
         )
+    if is_reviewer_user_id(user.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Play review sandbox accounts cannot be permanently deleted via self-service deletion.",
+        )
 
     ACTIVE_ORDER_STATUSES = [
         "PLACED", "CONFIRMED", "ACCEPTED", "PACKED", "READY_FOR_PICKUP",
@@ -1208,11 +1290,16 @@ async def public_deletion_request(
     if clean_role not in {"customer", "vendor", "runner", "admin"}:
         clean_role = "customer"
 
-    # Guard Admin
+    # Guard Admin and Play Review Sandbox accounts
     if user and (user.role == "admin" or getattr(user, "is_superuser", False) or clean_phone == "9800000099"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator accounts cannot be deleted via the public web form."
+        )
+    if (user and is_reviewer_user_id(user.id)) or find_play_reviewer_role_by_phone(clean_phone):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dedicated Google Play review test accounts are managed and revoked cleanly via deployment configuration.",
         )
 
     ticket_ref = f"DEL-{clean_phone[:3]}-{secrets.token_hex(3).upper()}"

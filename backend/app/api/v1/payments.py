@@ -25,6 +25,7 @@ from app.core.config import settings
 from app.core.ws import ws_manager
 from app.services.geo_service import calculate_haversine_distance
 from app.services.sms import is_isolated_test_harness
+from app.services.play_reviewer import is_reviewer_order_id, is_reviewer_payload, is_reviewer_user_id
 from app.services.pricing_service import (
     calculate_delivery_fee,
     calculate_runner_payout,
@@ -438,6 +439,12 @@ async def create_razorpay_order(
     if order.customer_id != user_id and payload.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Not authorized to pay for this order")
 
+    if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Live Razorpay transactions are disabled for the Play review sandbox account. Please use Cash on Delivery (COD)."
+        )
+
     if order.payment_status == "PAID":
         raise HTTPException(status_code=400, detail="Order is already paid")
 
@@ -720,6 +727,11 @@ async def verify_razorpay_payment(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to verify payment for this order"
+        )
+    if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Live Razorpay payment verification is disabled for the Play review sandbox account."
         )
 
     # 2. State validation: Cannot verify payment for CANCELLED order
@@ -1463,6 +1475,11 @@ async def process_refund(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to request refund for this order"
         )
+    if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Live payment refunds are disabled for the Play review sandbox account."
+        )
 
     # Calculate existing valid refunds for this order
     res_ref = await db.execute(
@@ -2055,13 +2072,14 @@ async def verify_payout_destination(
     ref_id = ""
     gateway_confirmed = False
 
+    is_rev_partner = is_reviewer_payload(payload) or is_reviewer_user_id(user_id)
     if method == "upi":
         upi = (req.upi_id or "").strip().lower()
         import re
         if not re.match(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$", upi) or "example" in upi or upi in ("vendor@upi", "runner@upi"):
             raise HTTPException(status_code=400, detail="Invalid UPI ID format (e.g. name@bank, 9876543210@paytm)")
 
-        if is_razorpay_configured():
+        if is_razorpay_configured() and not is_rev_partner:
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
                     resp = await client.post(
@@ -2089,7 +2107,7 @@ async def verify_payout_destination(
             raise HTTPException(status_code=400, detail="Invalid IFSC code (must be 11 characters with 5th character '0')")
 
         razorpayx_account = (os.getenv("RAZORPAYX_ACCOUNT_NUMBER") or "").strip()
-        if is_razorpay_configured() and (razorpayx_account or settings.TESTING or getattr(settings, "ENVIRONMENT", "").lower() != "production"):
+        if is_razorpay_configured() and not is_rev_partner and (razorpayx_account or settings.TESTING or getattr(settings, "ENVIRONMENT", "").lower() != "production"):
             try:
                 async with httpx.AsyncClient(timeout=12.0) as client:
                     resp = await client.post(

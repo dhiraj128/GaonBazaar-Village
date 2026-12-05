@@ -237,6 +237,15 @@ class Settings(BaseSettings):
         return (os.getenv("CASHFREE_CLIENT_SECRET") or self.CASHFREE_CLIENT_SECRET or "").strip()
 
     PLAY_STORE_REVIEW_ENABLED: bool = False
+    PLAY_REVIEW_CUSTOMER_PHONE: str = ""
+    PLAY_REVIEW_CUSTOMER_CODE: str = ""
+    PLAY_REVIEW_CUSTOMER_CODE_HASH: str = ""
+    PLAY_REVIEW_VENDOR_PHONE: str = ""
+    PLAY_REVIEW_VENDOR_CODE: str = ""
+    PLAY_REVIEW_VENDOR_CODE_HASH: str = ""
+    PLAY_REVIEW_RUNNER_PHONE: str = ""
+    PLAY_REVIEW_RUNNER_CODE: str = ""
+    PLAY_REVIEW_RUNNER_CODE_HASH: str = ""
     CASHFREE_BASE_URL: str = "https://api.cashfree.com/verification"
     SUPABASE_URL: str = "https://vxewgvrjhjpntfvsmuez.supabase.co"
     SUPABASE_ANON_KEY: str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ4ZXdndnJqaGpwbnRmdnNtdWV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM1NDkwMzcsImV4cCI6MjEwOTEyNTAzN30.3jUR0U9RGcgc2q-zeWX7OeWaFqugSHOFdDieYoGFIwQ"

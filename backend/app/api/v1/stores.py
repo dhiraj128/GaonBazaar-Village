@@ -10,7 +10,8 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
-from app.core.security import get_current_user_payload
+from app.core.security import get_current_user_payload, get_optional_user_payload
+from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
 from app.db.session import get_db
 from app.models.base import Category, GlobalCatalogItem, PayoutAccount, Store, StoreProduct, User
 from app.schemas.store import (
@@ -363,8 +364,10 @@ async def get_nearby_stores(
     latitude: float = Query(...),
     longitude: float = Query(...),
     radius_km: Optional[float] = Query(None),
+    payload: Optional[dict] = Depends(get_optional_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    is_rev = is_reviewer_payload(payload)
     effective_radius_km = min(
         float(radius_km) if radius_km is not None else settings.MAX_DELIVERY_RADIUS_KM,
         settings.MAX_DELIVERY_RADIUS_KM,
@@ -377,6 +380,8 @@ async def get_nearby_stores(
     nearby = []
     if has_valid_coordinates(latitude, longitude):
         for store in all_stores:
+            if is_rev != is_reviewer_store_id(store.id):
+                continue
             if store.owner is not None and not store.owner.is_active:
                 continue
             if not store.is_online or not has_valid_coordinates(store.latitude, store.longitude):
@@ -434,10 +439,14 @@ async def update_store_status(
     return {"message": f"Store is now {'online' if st.is_online else 'offline'}", "is_online": st.is_online}
 
 @router.get("/stores/{store_id}", response_model=StoreResponse)
-async def get_store_details(store_id: str, db: AsyncSession = Depends(get_db)):
+async def get_store_details(
+    store_id: str,
+    payload: Optional[dict] = Depends(get_optional_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
     result = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == store_id))
     st = result.scalars().first()
-    if not st:
+    if not st or is_reviewer_payload(payload) != is_reviewer_store_id(st.id):
         raise HTTPException(status_code=404, detail="Store not found")
     return _serialize_store_response(st, owner_user=st.owner)
 
@@ -459,8 +468,11 @@ async def get_store_products(
     store_id: str,
     category: Optional[str] = None,
     subcategory: Optional[str] = None,
+    payload: Optional[dict] = Depends(get_optional_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    if is_reviewer_payload(payload) != is_reviewer_store_id(store_id):
+        raise HTTPException(status_code=404, detail="Store not found")
     query = (
         select(StoreProduct)
         .options(selectinload(StoreProduct.global_item))

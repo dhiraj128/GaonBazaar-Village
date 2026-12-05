@@ -53,6 +53,12 @@ from app.services.catalog_service import (
 from app.core.config import settings
 from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 from app.services.pricing_service import calculate_vendor_order_earnings
+from app.services.play_reviewer import (
+    is_reviewer_order_id,
+    is_reviewer_runner_id,
+    is_reviewer_store_id,
+    is_reviewer_user_id,
+)
 from app.core.security import (
     get_current_admin,
     require_super_admin,
@@ -326,16 +332,16 @@ async def get_admin_overview(
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
     stores_res = await db.execute(select(Store))
-    stores = stores_res.scalars().all()
+    stores = [s for s in stores_res.scalars().all() if not is_reviewer_store_id(s.id)]
 
     runners_res = await db.execute(select(Runner))
-    runners = runners_res.scalars().all()
+    runners = [r for r in runners_res.scalars().all() if not is_reviewer_runner_id(r.id)]
 
     confirmed_filter = (Order.payment_method == "COD") | (
         Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))
     )
     orders_res = await db.execute(select(Order).where(confirmed_filter))
-    orders = orders_res.scalars().all()
+    orders = [o for o in orders_res.scalars().all() if not is_reviewer_order_id(o.id)]
 
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -594,6 +600,8 @@ async def get_all_pending_kyc(
 
     results = []
     for v in pending_vendors:
+        if is_reviewer_store_id(v.id) or is_reviewer_user_id(v.owner_id):
+            continue
         if v.owner is not None and not v.owner.is_active:
             continue
         kyc_info = evaluate_user_onboarding_kyc(v.owner)
@@ -617,6 +625,8 @@ async def get_all_pending_kyc(
             "created_at": v.created_at.isoformat() if v.created_at else None,
         })
     for r in pending_runners:
+        if is_reviewer_runner_id(r.id) or is_reviewer_user_id(r.user_id):
+            continue
         if r.user is not None and not r.user.is_active:
             continue
         kyc_info = evaluate_user_onboarding_kyc(r.user)
@@ -1192,6 +1202,8 @@ async def get_active_directory(
     users = res.scalars().all()
     results = []
     for u in users:
+        if is_reviewer_user_id(u.id):
+            continue
         results.append({
             "id": u.id,
             "name": u.name or "User",
@@ -1256,12 +1268,12 @@ async def toggle_user_suspension(
 @router.get("/vendors")
 async def get_all_vendors(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
     res = await db.execute(select(Store).options(selectinload(Store.owner)))
-    return res.scalars().all()
+    return [s for s in res.scalars().all() if not is_reviewer_store_id(s.id)]
 
 @router.get("/vendors/pending")
 async def get_pending_vendors(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
     res = await db.execute(select(Store).where(Store.is_approved == False))
-    return res.scalars().all()
+    return [s for s in res.scalars().all() if not is_reviewer_store_id(s.id)]
 
 @router.post("/vendors/{store_id}/approve")
 async def approve_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
@@ -1274,12 +1286,12 @@ async def reject_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db)
 @router.get("/runners")
 async def get_all_runners(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
     res = await db.execute(select(Runner).options(selectinload(Runner.user)))
-    return res.scalars().all()
+    return [r for r in res.scalars().all() if not is_reviewer_runner_id(r.id)]
 
 @router.get("/runners/pending")
 async def get_pending_runners(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
     res = await db.execute(select(Runner).where(Runner.is_approved == False))
-    return res.scalars().all()
+    return [r for r in res.scalars().all() if not is_reviewer_runner_id(r.id)]
 
 @router.post("/runners/{runner_id}/approve")
 async def approve_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
@@ -1323,6 +1335,8 @@ async def get_all_orders(
     now = datetime.now(timezone.utc)
 
     for o in orders:
+        if is_reviewer_order_id(o.id):
+            continue
         p_at = o.placed_at
         if p_at and p_at.tzinfo is None:
             p_at = p_at.replace(tzinfo=timezone.utc)
@@ -2060,7 +2074,7 @@ async def get_settlements_ledger(
     razorpay_actual_gateway_tax_total = 0.0
 
     for o in delivered_orders:
-        if o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
+        if is_reviewer_order_id(o.id) or o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
             continue
 
         total_customer_collected += (o.total_amount or 0.0)
@@ -2347,6 +2361,13 @@ async def record_manual_payout(
             detail=f"Duplicate payment reference: '{ref_clean}' has already been processed and recorded."
         )
 
+    # Guard against manual financial payouts to Play Review Sandbox accounts
+    if is_reviewer_store_id(req.partner_id) or is_reviewer_runner_id(req.partner_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Play review sandbox partners are excluded from live payout disbursement."
+        )
+
     # Verify recipient and compute eligible earnings
     recipient_name = "Partner"
     user_id = None
@@ -2558,7 +2579,7 @@ async def process_weekly_batch_payout(
     runner_raw: Dict[str, Dict[str, Any]] = {}
 
     for o in orders:
-        if o.payment_status in ["REFUNDED", "CANCELLED"] or o.refund_status == "PROCESSED":
+        if is_reviewer_order_id(o.id) or o.payment_status in ["REFUNDED", "CANCELLED"] or o.refund_status == "PROCESSED":
             continue
 
         if o.store_id and o.store:
@@ -2700,7 +2721,7 @@ async def get_cod_reconciliation_list(
 
     runners_cash: Dict[str, Dict[str, Any]] = {}
     for o in cod_orders:
-        if not o.runner_id:
+        if is_reviewer_order_id(o.id) or not o.runner_id:
             continue
         r_id = o.runner_id
         r_name = o.runner.full_name if o.runner else f"Runner #{r_id[:6]}"
@@ -2865,7 +2886,7 @@ async def export_vendor_payouts_csv(
 
     vendor_totals: Dict[str, Dict[str, Any]] = {}
     for o in delivered:
-        if o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
+        if is_reviewer_order_id(o.id) or o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
             continue
         if o.store_id:
             s_name = o.store.shop_name if o.store else "Store"
@@ -2944,7 +2965,7 @@ async def export_runner_payouts_csv(
 
     runner_totals: Dict[str, Dict[str, Any]] = {}
     for o in delivered:
-        if o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
+        if is_reviewer_order_id(o.id) or o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
             continue
         if o.runner_id:
             r_name = o.runner.full_name if o.runner else "Runner"
@@ -3649,6 +3670,8 @@ async def get_all_customers(db: AsyncSession = Depends(get_db), _admin: dict = D
     users = res.scalars().all()
     results = []
     for u in users:
+        if is_reviewer_user_id(u.id):
+            continue
         results.append({
             "id": u.id,
             "phone": u.phone,
