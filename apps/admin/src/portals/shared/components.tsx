@@ -754,10 +754,10 @@ export const PhoneOtpAuthView: React.FC<{
                   error ? 'border-[#DC2626]' : 'border-[#E5E7EB] focus-within:border-[#0C8346]'
                 }`}
               >
-                <span className="text-[16px] font-bold text-[#111827] pr-3">
+                <span className="text-[16px] font-bold text-[#111827] pr-3 shrink-0 whitespace-nowrap">
                   {role === 'customer' ? '+91' : '🇮🇳 +91'}
                 </span>
-                {role === 'customer' && <span className="w-px h-6 bg-[#E5E7EB] mr-3" />}
+                <span className="w-px h-6 bg-[#E5E7EB] mr-3 shrink-0" />
                 <input
                   type="tel"
                   inputMode="numeric"
