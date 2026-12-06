@@ -43,16 +43,18 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Restore optional Customer Android release signing secrets
+      - name: Restore optional Android release signing secrets
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_PROPERTIES" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/customer/android/gaonbazaar-upload-keystore.jks
-            printf '%s\n' "$ANDROID_KEY_PROPERTIES" > apps/customer/android/key.properties
-            echo "Restored Customer release signing keystore and key.properties."
+            for app in customer vendor runner; do
+              echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "apps/${app}/android/gaonbazaar-upload-keystore.jks"
+              printf '%s\n' "$ANDROID_KEY_PROPERTIES" > "apps/${app}/android/key.properties"
+            done
+            echo "Restored release signing keystore and key.properties for customer, vendor, and runner."
           else
             echo "::notice::ANDROID_KEYSTORE_BASE64 and ANDROID_KEY_PROPERTIES secrets are not configured in GitHub Secrets."
           fi
@@ -100,46 +102,72 @@ jobs:
           path: apps/customer/build/app/outputs/bundle/release/*.aab
           retention-days: 7
 
-      # Build Vendor APK
-      - name: Build Vendor Release APK
-        if: ${{ inputs.target_app == 'all' || inputs.target_app == 'vendor' }}
+      # Build Vendor / Runner APK or AAB
+      - name: Build Vendor & Runner Release Packages
+        if: ${{ inputs.target_app == 'all' || inputs.target_app == 'vendor' || inputs.target_app == 'runner' }}
+        shell: bash
         run: |
-          cd apps/vendor
-          flutter pub get
-          if [ "${{ inputs.build_mode }}" == "universal" ]; then
-            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
-          else
-            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
+          build_partner_app() {
+            local app="$1"
+            local pkg_id="com.gaonbazaar.${app}"
+            cd "${GITHUB_WORKSPACE}/apps/${app}"
+            local app_ver
+            app_ver="$(grep -E '^version:' pubspec.yaml | head -n1 | awk '{print $2}' | tr -d '\r')"
+            flutter pub get
+            if [ "${{ inputs.build_mode }}" == "appbundle" ]; then
+              flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
+              local out_aab="build/app/outputs/bundle/release/${pkg_id}-${app_ver}.aab"
+              mv build/app/outputs/bundle/release/app-release.aab "${out_aab}"
+              echo "=== ${app} AAB Size ==="
+              ls -lh "${out_aab}"
+              jarsigner -verify "${out_aab}"
+              keytool -printcert -jarfile "${out_aab}" | grep -E "Owner:|Issuer:|SHA1:|SHA256:"
+            elif [ "${{ inputs.build_mode }}" == "universal" ]; then
+              flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
+              echo "=== ${app} APK Sizes ==="
+              ls -lh build/app/outputs/flutter-apk/*.apk
+            else
+              flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
+              echo "=== ${app} APK Sizes ==="
+              ls -lh build/app/outputs/flutter-apk/*.apk
+            fi
+          }
+
+          if [ "${{ inputs.target_app }}" == "all" ] || [ "${{ inputs.target_app }}" == "vendor" ]; then
+            build_partner_app vendor
           fi
-          echo "=== Vendor APK Sizes ==="
-          ls -lh build/app/outputs/flutter-apk/*.apk
+          if [ "${{ inputs.target_app }}" == "all" ] || [ "${{ inputs.target_app }}" == "runner" ]; then
+            build_partner_app runner
+          fi
 
       - name: Upload Vendor APK Artifact
-        if: ${{ inputs.target_app == 'all' || inputs.target_app == 'vendor' }}
+        if: ${{ (inputs.target_app == 'all' || inputs.target_app == 'vendor') && inputs.build_mode != 'appbundle' }}
         uses: actions/upload-artifact@v4
         with:
           name: gaonbazaar-vendor-review-apk
           path: apps/vendor/build/app/outputs/flutter-apk/*.apk
           retention-days: 30
 
-      # Build Runner APK
-      - name: Build Runner Release APK
-        if: ${{ inputs.target_app == 'all' || inputs.target_app == 'runner' }}
-        run: |
-          cd apps/runner
-          flutter pub get
-          if [ "${{ inputs.build_mode }}" == "universal" ]; then
-            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
-          else
-            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
-          fi
-          echo "=== Runner APK Sizes ==="
-          ls -lh build/app/outputs/flutter-apk/*.apk
+      - name: Upload Vendor AAB Artifact
+        if: ${{ (inputs.target_app == 'all' || inputs.target_app == 'vendor') && inputs.build_mode == 'appbundle' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaonbazaar-vendor-release-aab
+          path: apps/vendor/build/app/outputs/bundle/release/*.aab
+          retention-days: 30
 
       - name: Upload Runner APK Artifact
-        if: ${{ inputs.target_app == 'all' || inputs.target_app == 'runner' }}
+        if: ${{ (inputs.target_app == 'all' || inputs.target_app == 'runner') && inputs.build_mode != 'appbundle' }}
         uses: actions/upload-artifact@v4
         with:
           name: gaonbazaar-runner-review-apk
           path: apps/runner/build/app/outputs/flutter-apk/*.apk
+          retention-days: 30
+
+      - name: Upload Runner AAB Artifact
+        if: ${{ (inputs.target_app == 'all' || inputs.target_app == 'runner') && inputs.build_mode == 'appbundle' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaonbazaar-runner-release-aab
+          path: apps/runner/build/app/outputs/bundle/release/*.aab
           retention-days: 30
