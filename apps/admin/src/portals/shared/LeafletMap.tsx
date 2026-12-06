@@ -1,0 +1,171 @@
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+
+export interface MapMarkerPoint {
+  lat: number;
+  lng: number;
+  label: string;
+  kind: 'store' | 'customer' | 'runner' | 'pin';
+}
+
+interface LeafletMapProps {
+  center: [number, number];
+  zoom?: number;
+  interactive?: boolean;
+  onSelectPosition?: (lat: number, lng: number) => void;
+  radiusKm?: number;
+  points?: MapMarkerPoint[];
+  connectRoute?: boolean;
+  className?: string;
+}
+
+const KIND_STYLES: Record<MapMarkerPoint['kind'], { bg: string; ring: string; glyph: string }> = {
+  store: { bg: '#EA580C', ring: '#FED7AA', glyph: 'S' },
+  customer: { bg: '#16A34A', ring: '#BBF7D0', glyph: 'H' },
+  runner: { bg: '#2563EB', ring: '#BFDBFE', glyph: 'R' },
+  pin: { bg: '#DC2626', ring: '#FECACA', glyph: '•' },
+};
+
+function makeDivIcon(kind: MapMarkerPoint['kind'], label: string): L.DivIcon {
+  const s = KIND_STYLES[kind];
+  const safeLabel = label.replace(/[<>&"']/g, '');
+  return L.divIcon({
+    className: 'gb-leaflet-marker',
+    html: `
+      <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-90%);">
+        <div style="width:28px;height:28px;border-radius:9999px;background:${s.bg};border:3px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:12px;">${s.glyph}</div>
+        ${safeLabel ? `<div style="margin-top:2px;background:rgba(15,23,42,.85);color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:9999px;white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis;">${safeLabel}</div>` : ''}
+      </div>
+    `,
+    iconSize: [28, 28],
+    iconAnchor: [0, 0],
+  });
+}
+
+export const LeafletMap: React.FC<LeafletMapProps> = ({
+  center,
+  zoom = 14,
+  interactive = false,
+  onSelectPosition,
+  radiusKm,
+  points,
+  connectRoute = false,
+  className = 'h-64 w-full rounded-2xl overflow-hidden border border-slate-200',
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const onSelectRef = useRef(onSelectPosition);
+  const [tileError, setTileError] = useState(false);
+
+  onSelectRef.current = onSelectPosition;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || mapRef.current) return;
+
+    const map = L.map(el, {
+      center,
+      zoom,
+      zoomControl: true,
+      attributionControl: true,
+    });
+
+    const tile = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap',
+    });
+    tile.on('tileerror', () => setTileError(true));
+    tile.addTo(map);
+
+    const group = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    layerGroupRef.current = group;
+
+    if (interactive) {
+      map.on('click', (e: L.LeafletMouseEvent) => {
+        onSelectRef.current?.(Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6)));
+      });
+    }
+
+    const resizeTimer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 150);
+
+    return () => {
+      window.clearTimeout(resizeTimer);
+      map.remove();
+      mapRef.current = null;
+      layerGroupRef.current = null;
+    };
+    // Initialize map once; subsequent center/points updates happen cleanly in the effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const group = layerGroupRef.current;
+    if (!map || !group) return;
+
+    group.clearLayers();
+
+    const activePoints: MapMarkerPoint[] =
+      points && points.length > 0
+        ? points
+        : [{ lat: center[0], lng: center[1], label: '', kind: 'pin' }];
+
+    if (radiusKm && radiusKm > 0) {
+      L.circle(center, {
+        radius: radiusKm * 1000,
+        color: '#2563EB',
+        fillColor: '#3B82F6',
+        fillOpacity: 0.12,
+        weight: 2,
+      }).addTo(group);
+    }
+
+    const latLngs: L.LatLngExpression[] = [];
+    for (const pt of activePoints) {
+      if (!Number.isFinite(pt.lat) || !Number.isFinite(pt.lng)) continue;
+      latLngs.push([pt.lat, pt.lng]);
+      const marker = L.marker([pt.lat, pt.lng], {
+        icon: makeDivIcon(pt.kind, pt.label),
+        draggable: interactive && pt.kind === 'pin',
+      });
+      if (interactive && pt.kind === 'pin') {
+        marker.on('dragend', () => {
+          const ll = marker.getLatLng();
+          onSelectRef.current?.(Number(ll.lat.toFixed(6)), Number(ll.lng.toFixed(6)));
+        });
+      }
+      marker.addTo(group);
+    }
+
+    if (connectRoute && latLngs.length >= 2) {
+      L.polyline(latLngs, {
+        color: '#2563EB',
+        weight: 3,
+        dashArray: '6, 6',
+      }).addTo(group);
+    }
+
+    if (latLngs.length > 1 && !radiusKm) {
+      map.fitBounds(L.latLngBounds(latLngs), { padding: [36, 36], maxZoom: 15 });
+    } else {
+      map.setView(center, radiusKm ? 12 : zoom, { animate: true });
+    }
+  }, [center, zoom, radiusKm, points, connectRoute, interactive]);
+
+  return (
+    <div className={`relative bg-slate-100 ${className}`}>
+      <div ref={containerRef} className="w-full h-full z-0" />
+      {tileError && (
+        <div className="pointer-events-none absolute top-2 left-2 z-[400] bg-white/95 border border-slate-200 text-slate-700 text-[11px] font-semibold px-2.5 py-1 rounded-lg shadow-xs">
+          Map tiles offline — GPS pins remain active ({center[0].toFixed(4)}, {center[1].toFixed(4)})
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default LeafletMap;

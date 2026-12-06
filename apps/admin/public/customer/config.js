@@ -1,37 +1,11 @@
-/**
- * GaonBazaar Customer App Runtime Configuration
- * 
- * Production-ready runtime configuration supporting dynamic environment overrides
- * via window.__ENV__ or production fallback constants.
- */
-(function() {
-  const env = (typeof window !== "undefined" && window.__ENV__) || {};
-
-  window.APP_CONFIG = {
-    // Maximum delivery coverage radius from pilot fulfillment hub (in kilometers)
-    MAX_DELIVERY_RADIUS_KM: env.MAX_DELIVERY_RADIUS_KM || 9.0,
-
-    // Central pilot fulfillment hub coordinates (Muzaffarpur, Bihar)
-    HUB_LATITUDE: env.HUB_LATITUDE || 26.2315,
-    HUB_LONGITUDE: env.HUB_LONGITUDE || 85.3610,
-    HUB_NAME: env.HUB_NAME || "Muzaffarpur Central Hub",
-
-    // Pricing rules
-    BASE_DELIVERY_FEE: env.BASE_DELIVERY_FEE || 15.0,
-    COD_SURCHARGE: env.COD_SURCHARGE || 10.0,
-    FREE_DELIVERY_THRESHOLD: env.FREE_DELIVERY_THRESHOLD || 499.0,
-
-    
-
-    // Supabase Configuration (Primary Relational Database)
-    SUPABASE_URL: env.SUPABASE_URL || "https://vxewgvrjhjpntfvsmuez.supabase.co",
-    SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ4ZXdndnJqaGpwbnRmdnNtdWV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM1NDkwMzcsImV4cCI6MjEwOTEyNTAzN30.3jUR0U9RGcgc2q-zeWX7OeWaFqugSHOFdDieYoGFIwQ",
-
-    // Google Maps API key (optional runtime override via window.__ENV__.GOOGLE_MAPS_API_KEY)
-    GOOGLE_MAPS_API_KEY: env.GOOGLE_MAPS_API_KEY || "",
-
-    // Backend API Base Endpoint (Production Render deployment)
-    BACKEND_URL: env.BACKEND_URL || "https://gaonbazaar-village.onrender.com",
-    API_BASE_URL: env.API_BASE_URL || "https://gaonbazaar-village.onrender.com/api/v1"
-  };
-})();
+// Apna GaonBazaar Customer Portal Configuration v2.0
+window.GB_CONFIG = {
+  API_BASE: 'https://gaonbazaar-village.onrender.com/api/v1',
+  WS_BASE: 'wss://gaonbazaar-village.onrender.com',
+  DEFAULT_LAT: 26.2315,
+  DEFAULT_LNG: 85.3610,
+  DEFAULT_LOCATION_LABEL: 'Chaturshi / Minapur, Muzaffarpur',
+  MAX_DELIVERY_RADIUS_KM: 8.0,
+  PLATFORM_FEE: 3,
+  COD_FEE: 10
+};
