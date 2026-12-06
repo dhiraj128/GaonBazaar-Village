@@ -28,7 +28,7 @@ export function App() {
       typeof window !== 'undefined' ? window.location.pathname : ''
     );
     if (isCustomerAuthenticated()) {
-      if (rawTarget === 'splash' || rawTarget === 'language' || rawTarget === 'login') {
+      if (rawTarget === 'language' || rawTarget === 'login') {
         return 'customer';
       }
     }
@@ -47,6 +47,7 @@ export function App() {
 
   const isLocalDev =
     typeof window !== 'undefined' &&
+    !window.location.search.includes('nodev=1') &&
     (window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1' ||
       window.location.hostname.endsWith('.local'));
@@ -66,7 +67,7 @@ export function App() {
       ? 'language'
       : target === 'login'
       ? 'login'
-      : target === 'customer'
+      : target === 'customer' && isCustomerAuthenticated()
       ? 'home'
       : 'auto';
 

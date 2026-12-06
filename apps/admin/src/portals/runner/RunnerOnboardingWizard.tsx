@@ -1,15 +1,14 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Bike,
-  CheckCircle2,
-  ChevronLeft,
+  Check,
   ChevronRight,
   Crosshair,
   Loader2,
-  MapPin,
+  LogOut,
   Search,
-  Truck,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -38,6 +37,7 @@ interface Props {
   user: PortalUser;
   existingProfile?: RunnerProfile | null;
   onCompleted: (profile: RunnerProfile, updatedUser?: PortalUser) => void;
+  onSignOut: () => Promise<void>;
 }
 
 export const RunnerOnboardingWizard: React.FC<Props> = ({
@@ -45,6 +45,7 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
   user,
   existingProfile,
   onCompleted,
+  onSignOut,
 }) => {
   const isHi = lang === 'hi';
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
@@ -93,6 +94,9 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
     confirm_account_number: '',
     ifsc_code: '',
   });
+
+  // Step 5: Mandatory Authenticity Consent
+  const [authenticityConsent, setAuthenticityConsent] = useState(false);
 
   const selectedVehicleMeta =
     VEHICLE_OPTIONS.find((v) => v.id === vehicleType) || VEHICLE_OPTIONS[0];
@@ -199,6 +203,14 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
 
   const handleSubmit = async () => {
     setError(null);
+    if (!authenticityConsent) {
+      setError(
+        isHi
+          ? 'आवेदन जमा करने से पहले कृपया घोषणा बॉक्स पर टिक करें।'
+          : 'Please confirm the declaration checkbox before submitting.'
+      );
+      return;
+    }
     setSubmitting(true);
     try {
       const profile = await apiFetch<RunnerProfile>('runner', '/runner/onboard', {
@@ -240,256 +252,433 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
     }
   };
 
-  const titles = isHi
-    ? ['वाहन चुनें', '8 किमी डिलीवरी क्षेत्र', '18+ आधार KYC', 'पेआउट खाता', 'समीक्षा और सबमिट']
-    : ['Vehicle Selection', '8 km Service Area', '18+ Aadhaar KYC', 'Payout Account', 'Review & Submit'];
+  const stepLabels = isHi
+    ? ['वाहन', 'क्षेत्र', 'आधार क्यूआर', 'पेआउट', 'सबमिट']
+    : ['Vehicle', 'Area', 'Aadhaar QR', 'Payout', 'Review'];
+
+  const nextCtaLabel = () => {
+    if (step === 2) return isHi ? 'डिलीवरी क्षेत्र पक्का करें' : 'Confirm Delivery Area';
+    return isHi ? 'आगे बढ़ें' : 'Next Step';
+  };
+
+  const isManualKyc = !kycVerified && kycManualSubmitted;
 
   return (
-    <div className="max-w-2xl mx-auto p-4 sm:p-6">
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-lg p-5 sm:p-8 space-y-6">
-        <div className="flex items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#F8F9FA] flex flex-col">
+      {/* Header */}
+      <header className="bg-white border-b border-[#E5E7EB] sticky top-0 z-20">
+        <div className="max-w-5xl mx-auto px-4 lg:px-6 py-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center">
-              <Truck className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-lg sm:text-xl font-black text-slate-900">
-                {isHi ? 'गाँव मित्र पार्टनर पंजीकरण' : 'Gaon Mitra Runner Onboarding'}
-              </h1>
-              <p className="text-xs font-bold text-blue-700">
-                Step {step} of 5 — {titles[step - 1]}
-              </p>
-            </div>
-          </div>
-          <span className="px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-extrabold text-blue-800">
-            80% Delivery Share
-          </span>
-        </div>
-
-        <div className="grid grid-cols-5 gap-1.5">
-          {[1, 2, 3, 4, 5].map((s) => (
-            <div key={s} className={`h-2 rounded-full transition ${s <= step ? 'bg-blue-600' : 'bg-slate-200'}`} />
-          ))}
-        </div>
-
-        {error && (
-          <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* Step 1: Vehicle Selection */}
-        {step === 1 && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {VEHICLE_OPTIONS.map((v) => {
-                const selected = vehicleType === v.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setVehicleType(v.id)}
-                    className={`p-3.5 rounded-2xl border-2 text-left flex items-center gap-3 transition ${
-                      selected ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <Bike className={`w-5 h-5 shrink-0 ${selected ? 'text-blue-700' : 'text-slate-500'}`} />
-                    <div>
-                      <div className="text-xs font-extrabold text-slate-900">{isHi ? v.hi : v.en}</div>
-                      <div className="text-[10px] text-slate-500">
-                        {v.needsReg ? (isHi ? 'पंजीकरण नंबर दर्ज करें' : 'Plate number required') : isHi ? 'कोई नंबर ज़रूरी नहीं' : 'No registration needed'}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {selectedVehicleMeta.needsReg && (
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  {isHi ? 'वाहन नंबर प्लेट (उदा. BR06AB1234) *' : 'Vehicle Registration Number *'}
-                </label>
-                <input
-                  type="text"
-                  value={vehicleNumber}
-                  onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
-                  placeholder="BR06AB1234"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-extrabold uppercase tracking-wider outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            )}
-
-            <p className="text-[11px] text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200">
-              {isHi
-                ? 'आपका कानूनी नाम चरण 3 में आपके आधार से स्वतः भरा जाएगा। ड्राइविंग लाइसेंस की आवश्यकता नहीं है।'
-                : 'Your full name is verified via Aadhaar KYC in Step 3. No separate driving licence upload required.'}
-            </p>
-          </div>
-        )}
-
-        {/* Step 2: 8 km Service Area Circle Center */}
-        {step === 2 && (
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-2">
+            {step > 1 && (
               <button
                 type="button"
-                disabled={detecting}
-                onClick={handleDetectGps}
-                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center gap-1.5"
+                onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5)}
+                className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#111827]"
+                aria-label="Back"
               >
-                {detecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crosshair className="w-4 h-4" />}
-                {isHi ? 'वर्तमान GPS केंद्र चुनें' : 'Use My Current GPS'}
+                <ArrowLeft className="w-5 h-5" />
               </button>
-              <div className="flex-1 min-w-[200px] flex gap-1.5">
-                <input
-                  type="text"
-                  value={searchQ}
-                  onChange={(e) => setSearchQ(e.target.value)}
-                  placeholder={isHi ? 'मुख्य गाँव या पिनकोड खोजें...' : 'Search home village or PIN...'}
-                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
-                />
-                <button type="button" onClick={() => void handlePlaceSearch()} className="px-3 py-2 rounded-xl bg-slate-900 text-white">
-                  <Search className="w-4 h-4" />
+            )}
+            <h1 className="text-[16px] md:text-lg font-extrabold text-[#111827]">
+              {isHi ? 'डिलीवरी पार्टनर पंजीकरण' : 'Delivery Partner Onboarding'}
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="p-2 rounded-full hover:bg-slate-100 text-[#4B5563]"
+            title={isHi ? 'लॉग आउट' : 'Sign Out'}
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile 5-Step Progress Strip */}
+      <div className="md:hidden bg-[#1E3A8A]/[0.07] border-b border-[#E5E7EB] px-4 py-3">
+        <div className="max-w-2xl mx-auto space-y-2">
+          <div className="h-1.5 w-full bg-[#E5E7EB] rounded-full overflow-hidden">
+            <div
+              className="h-full bg-[#1E3A8A] transition-all duration-300"
+              style={{ width: `${(step / 5) * 100}%` }}
+            />
+          </div>
+          <div className="grid grid-cols-5 gap-1">
+            {stepLabels.map((lbl, idx) => {
+              const sNum = idx + 1;
+              const isDone = sNum < step;
+              const isCurr = sNum === step;
+              return (
+                <div key={lbl} className="flex flex-col items-center gap-1 min-w-0">
+                  <div className="flex items-center gap-1">
+                    <span
+                      className={`w-[18px] h-[18px] rounded-full flex items-center justify-center text-[10px] font-bold ${
+                        isCurr
+                          ? 'bg-[#1E3A8A] text-white'
+                          : isDone
+                          ? 'bg-[#16A34A] text-white'
+                          : 'bg-[#E5E7EB] text-[#4B5563]'
+                      }`}
+                    >
+                      {isDone ? <Check className="w-3 h-3" /> : sNum}
+                    </span>
+                    <span
+                      className={`text-[10.5px] truncate hidden sm:inline ${
+                        isCurr ? 'font-extrabold text-[#1E3A8A]' : 'font-semibold text-[#4B5563]'
+                      }`}
+                    >
+                      {lbl}
+                    </span>
+                  </div>
+                  <span className="text-[10px] truncate sm:hidden font-bold text-[#111827]">{lbl}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Responsive Step Workspace */}
+      <div className="max-w-5xl w-full mx-auto p-4 sm:p-6 flex-1 md:grid md:grid-cols-12 md:gap-6 items-start">
+        {/* Desktop Stepper Sidebar */}
+        <aside className="hidden md:block md:col-span-4 bg-white rounded-2xl border border-[#E5E7EB] p-5 space-y-4 sticky top-20 shadow-2xs">
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#1E3A8A]">
+              {isHi ? 'गाँव मित्र पार्टनर' : 'Gaon Mitra Partner'}
+            </div>
+            <div className="text-sm font-black text-[#111827] mt-1">
+              {isHi ? '8 किमी डिलीवरी ज़ोन • 80% शुल्क शेयर' : 'Complete 5 Steps to Start Delivering'}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {stepLabels.map((lbl, idx) => {
+              const sNum = idx + 1;
+              const isCurr = sNum === step;
+              const isDone = sNum < step;
+              return (
+                <div
+                  key={lbl}
+                  className={`p-3 rounded-xl border flex items-center gap-3 ${
+                    isCurr
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A]/6'
+                      : isDone
+                      ? 'border-[#E5E7EB] bg-emerald-50/40'
+                      : 'border-[#E5E7EB] bg-white'
+                  }`}
+                >
+                  <span
+                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                      isCurr
+                        ? 'bg-[#1E3A8A] text-white'
+                        : isDone
+                        ? 'bg-[#16A34A] text-white'
+                        : 'bg-[#F3F4F6] text-[#4B5563]'
+                    }`}
+                  >
+                    {isDone ? <Check className="w-3.5 h-3.5" /> : sNum}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-bold text-[#9CA3AF]">
+                      {isHi ? `चरण ${sNum}` : `Step ${sNum}`}
+                    </div>
+                    <div className={`text-xs font-extrabold truncate ${isCurr ? 'text-[#1E3A8A]' : 'text-[#111827]'}`}>
+                      {lbl}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        <div className="md:col-span-8 bg-white rounded-2xl border border-[#E5E7EB] p-5 sm:p-7 space-y-5 shadow-2xs">
+          {error && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-[#DC2626]">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Step 1: Vehicle Selection */}
+          {step === 1 && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-[18px] font-black text-[#111827]">
+                  {isHi ? 'अपना डिलीवरी वाहन चुनें' : 'Select Delivery Vehicle'}
+                </h2>
+                <p className="text-xs text-[#4B5563] mt-0.5">
+                  {isHi
+                    ? 'आपका नाम चरण 3 में आधार से सत्यापित होगा। ड्राइविंग लाइसेंस अपलोड अनिवार्य नहीं है।'
+                    : 'Your identity is verified via Aadhaar in Step 3. No separate driving licence required.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {VEHICLE_OPTIONS.map((v) => {
+                  const selected = vehicleType === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => setVehicleType(v.id)}
+                      className={`p-3.5 rounded-xl border-2 text-left flex items-center gap-3 transition ${
+                        selected ? 'border-[#1E3A8A] bg-[#1E3A8A]/5' : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <Bike className={`w-5 h-5 shrink-0 ${selected ? 'text-[#1E3A8A]' : 'text-[#4B5563]'}`} />
+                      <div>
+                        <div className="text-xs font-extrabold text-[#111827]">{isHi ? v.hi : v.en}</div>
+                        <div className="text-[10.5px] text-[#4B5563]">
+                          {v.needsReg ? (isHi ? 'पंजीकरण नंबर दर्ज करें' : 'Registration plate required') : isHi ? 'कोई नंबर ज़रूरी नहीं' : 'No registration needed'}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedVehicleMeta.needsReg && (
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1.5">
+                    {isHi ? 'वाहन नंबर प्लेट (उदा. BR06AB1234) *' : 'Vehicle Registration Number *'}
+                  </label>
+                  <input
+                    type="text"
+                    value={vehicleNumber}
+                    onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                    placeholder="BR06AB1234"
+                    className="w-full px-3.5 py-2.5 rounded-[10px] border border-[#E5E7EB] text-sm font-extrabold uppercase tracking-wider outline-none focus:border-[#1E3A8A]"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Step 2: 8 km Delivery Area */}
+          {step === 2 && (
+            <div className="space-y-3.5">
+              <div>
+                <h2 className="text-[18px] font-black text-[#111827]">
+                  {isHi ? '8 किमी डिलीवरी क्षेत्र चुनें' : 'Select 8 km Delivery Area'}
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={detecting}
+                  onClick={handleDetectGps}
+                  className="px-3.5 py-2 rounded-[10px] bg-[#1E3A8A] hover:bg-[#172554] text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  {detecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crosshair className="w-4 h-4" />}
+                  {isHi ? 'वर्तमान GPS केंद्र चुनें' : 'Use My Current GPS'}
                 </button>
+                <div className="flex-1 min-w-[200px] flex gap-1.5">
+                  <input
+                    type="text"
+                    value={searchQ}
+                    onChange={(e) => setSearchQ(e.target.value)}
+                    placeholder={isHi ? 'मुख्य गाँव या पिनकोड खोजें...' : 'Search home village or PIN...'}
+                    className="flex-1 px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold outline-none focus:border-[#1E3A8A]"
+                  />
+                  <button type="button" onClick={() => void handlePlaceSearch()} className="px-3 py-2 rounded-[10px] bg-[#111827] text-white">
+                    <Search className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {places.length > 0 && (
+                <div className="max-h-32 overflow-y-auto border border-[#E5E7EB] rounded-xl divide-y divide-[#E5E7EB] bg-[#F8F9FA]">
+                  {places.map((p, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={async () => {
+                        await reverseFill(p.latitude ?? p.lat ?? coords[0], p.longitude ?? p.lng ?? coords[1]);
+                        setPlaces([]);
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs hover:bg-blue-50 font-semibold"
+                    >
+                      {p.display_name || [p.village || p.name, p.block, p.district].filter(Boolean).join(', ')}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <LeafletMap
+                center={coords}
+                radiusKm={MAX_DELIVERY_RADIUS_KM}
+                interactive
+                onSelectPosition={(lat, lng) => void reverseFill(lat, lng)}
+                className="h-56 w-full rounded-xl overflow-hidden border border-[#E5E7EB]"
+              />
+              <p className="text-[11px] font-bold text-[#1E3A8A]">
+                {isHi
+                  ? `नीला घेरा आपके चुने केंद्र से ${MAX_DELIVERY_RADIUS_KM} किमी डिलीवरी क्षेत्र दर्शाता है।`
+                  : `Circle highlights your ${MAX_DELIVERY_RADIUS_KM} km delivery zone centered on this pin.`}
+              </p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#4B5563] mb-1">{isHi ? 'मुख्य गाँव *' : 'Service Village *'}</label>
+                  <input type="text" value={village} onChange={(e) => setVillage(e.target.value)} className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#4B5563] mb-1">{isHi ? 'ग्राम पंचायत' : 'Gram Panchayat'}</label>
+                  <input type="text" value={panchayat} onChange={(e) => setPanchayat(e.target.value)} className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#4B5563] mb-1">{isHi ? 'ब्लॉक' : 'Block'}</label>
+                  <input type="text" value={block} onChange={(e) => setBlock(e.target.value)} className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#4B5563] mb-1">{isHi ? 'जिला' : 'District'}</label>
+                  <input type="text" value={district} onChange={(e) => setDistrict(e.target.value)} className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#4B5563] mb-1">{isHi ? 'पिन कोड' : 'PIN Code'}</label>
+                  <input type="text" maxLength={6} value={pinCode} onChange={(e) => setPinCode(e.target.value.replace(/\D/g, ''))} className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
+                </div>
               </div>
             </div>
+          )}
 
-            {places.length > 0 && (
-              <div className="max-h-32 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50">
-                {places.map((p, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={async () => {
-                      await reverseFill(p.latitude ?? p.lat ?? coords[0], p.longitude ?? p.lng ?? coords[1]);
-                      setPlaces([]);
-                    }}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-blue-50 font-semibold"
-                  >
-                    {p.display_name || [p.village || p.name, p.block, p.district].filter(Boolean).join(', ')}
-                  </button>
-                ))}
+          {/* Step 3: Mandatory 18+ Aadhaar KYC */}
+          {step === 3 && (
+            <AadhaarKycStep
+              role="runner"
+              lang={lang}
+              isVerified={kycVerified}
+              isManualSubmitted={kycManualSubmitted}
+              verifiedName={verifiedName}
+              maskedAadhaar={maskedAadhaar}
+              onSuccess={(info) => {
+                setKycVerified(info.verified);
+                setKycManualSubmitted(info.manualSubmitted);
+                setVerifiedName(info.name);
+                setMaskedAadhaar(info.maskedAadhaar || null);
+              }}
+            />
+          )}
+
+          {/* Step 4: Bank / UPI Payout */}
+          {step === 4 && (
+            <PayoutStep
+              role="runner"
+              lang={lang}
+              draft={payout}
+              onChange={setPayout}
+              defaultHolderName={verifiedName}
+            />
+          )}
+
+          {/* Step 5: Summary Cards & Authenticity Checkbox */}
+          {step === 5 && (
+            <div className="space-y-3">
+              <div>
+                <h2 className="text-[18px] font-black text-[#111827]">
+                  {isHi ? 'समीक्षा करें और सबमिट करें' : 'Review & Submit'}
+                </h2>
+                <p className="text-xs text-[#4B5563] mt-0.5">
+                  {isHi
+                    ? 'सबमिट करने से पहले अपनी पहचान, क्षेत्र, वाहन और भुगतान विवरण की जांच कर लें।'
+                    : 'Review your vehicle, delivery area, Aadhaar identity, and payout details before submitting.'}
+                </p>
               </div>
+
+              <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
+                <div className="font-extrabold text-[13.5px] text-[#1E3A8A] border-b border-[#E5E7EB] pb-1.5">
+                  {isHi ? 'वाहन और क्षेत्र' : 'Vehicle & Delivery Zone'}
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#4B5563]">{isHi ? 'वाहन' : 'Vehicle'}</span>
+                  <span className="font-bold text-[#111827]">{vehicleType} {selectedVehicleMeta.needsReg ? `(${vehicleNumber})` : ''}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#4B5563]">{isHi ? 'डिलीवरी क्षेत्र' : 'Service Zone'}</span>
+                  <span className="font-bold text-[#111827]">{village}, {block} (8 km)</span>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
+                <div className="font-extrabold text-[13.5px] text-[#1E3A8A] border-b border-[#E5E7EB] pb-1.5">
+                  {isManualKyc
+                    ? isHi ? 'आधार दस्तावेज़ समीक्षा' : 'Aadhaar Manual Review'
+                    : isHi ? 'आधार सुरक्षित क्यूआर पहचान' : 'Verified Identity (Aadhaar QR)'}
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#4B5563]">{isManualKyc ? (isHi ? 'दर्ज नाम' : 'Submitted Name') : (isHi ? 'सत्यापित नाम' : 'Verified Name')}</span>
+                  <span className="font-bold text-[#111827]">{verifiedName || user.name || '-'}</span>
+                </div>
+                {maskedAadhaar && (
+                  <div className="flex justify-between"><span className="text-[#4B5563]">{isHi ? 'आधार' : 'Masked Aadhaar'}</span><span className="font-bold text-[#111827]">{maskedAadhaar}</span></div>
+                )}
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
+                <div className="font-extrabold text-[13.5px] text-[#1E3A8A] border-b border-[#E5E7EB] pb-1.5">
+                  {isHi ? 'भुगतान विवरण' : 'Payout Method'}
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#4B5563]">{isHi ? 'खाता / यूपीआई' : 'Destination'}</span>
+                  <span className="font-bold text-[#111827]">
+                    {payout.payout_method === 'upi' ? payout.upi_id : `XXXX${payout.account_number.slice(-4)} (${payout.ifsc_code})`}
+                  </span>
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 pt-2 cursor-pointer text-[12.5px] text-[#111827]">
+                <input
+                  type="checkbox"
+                  checked={authenticityConsent}
+                  onChange={(e) => setAuthenticityConsent(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#1E3A8A]"
+                />
+                <span>
+                  {isHi
+                    ? 'मैं घोषणा करता हूँ कि मेरे द्वारा दी गई सभी पहचान, क्षेत्र और वाहन जानकारी सत्य है।'
+                    : 'I declare that all submitted identity, delivery area, vehicle, and payout details are accurate.'}
+                </span>
+              </label>
+            </div>
+          )}
+
+          {/* Footer Navigation */}
+          <div className="pt-2 border-t border-[#E5E7EB] flex items-center justify-between gap-3">
+            {step > 1 ? (
+              <button
+                type="button"
+                onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5)}
+                className="px-4 py-2.5 rounded-[10px] border border-[#E5E7EB] text-xs font-bold text-[#111827] hover:bg-slate-50"
+              >
+                {isHi ? 'पीछे' : 'Back'}
+              </button>
+            ) : (
+              <div />
             )}
 
-            <LeafletMap
-              center={coords}
-              radiusKm={MAX_DELIVERY_RADIUS_KM}
-              interactive
-              onSelectPosition={(lat, lng) => void reverseFill(lat, lng)}
-              className="h-56 w-full rounded-2xl overflow-hidden border border-slate-200"
-            />
-            <p className="text-[11px] font-bold text-blue-800">
-              {isHi
-                ? `नीला घेरा आपके चुने केंद्र से ${MAX_DELIVERY_RADIUS_KM} किमी डिलीवरी क्षेत्र दर्शाता है।`
-                : `The blue circle highlights your ${MAX_DELIVERY_RADIUS_KM} km delivery radius centered on this pin.`}
-            </p>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">{isHi ? 'मुख्य गाँव / कस्बा *' : 'Service Village *'}</label>
-                <input type="text" value={village} onChange={(e) => setVillage(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">{isHi ? 'प्रखंड' : 'Block'}</label>
-                <input type="text" value={block} onChange={(e) => setBlock(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">{isHi ? 'जिला' : 'District'}</label>
-                <input type="text" value={district} onChange={(e) => setDistrict(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
-              </div>
-            </div>
+            {step < 5 ? (
+              <button
+                type="button"
+                onClick={validateAndNext}
+                className="flex-1 sm:flex-none px-6 py-3 rounded-[10px] bg-[#1E3A8A] hover:bg-[#172554] text-white text-sm font-bold flex items-center justify-center gap-1.5"
+              >
+                {nextCtaLabel()}
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={submitting || !authenticityConsent}
+                onClick={handleSubmit}
+                className="flex-1 sm:flex-none px-6 py-3 rounded-[10px] bg-[#1E3A8A] hover:bg-[#172554] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                {isHi ? 'आवेदन जमा करें' : 'Submit Application'}
+              </button>
+            )}
           </div>
-        )}
-
-        {/* Step 3: Mandatory 18+ Aadhaar KYC */}
-        {step === 3 && (
-          <AadhaarKycStep
-            role="runner"
-            lang={lang}
-            isVerified={kycVerified}
-            isManualSubmitted={kycManualSubmitted}
-            verifiedName={verifiedName}
-            maskedAadhaar={maskedAadhaar}
-            onSuccess={(info) => {
-              setKycVerified(info.verified);
-              setKycManualSubmitted(info.manualSubmitted);
-              setVerifiedName(info.name);
-              setMaskedAadhaar(info.maskedAadhaar || null);
-            }}
-          />
-        )}
-
-        {/* Step 4: Bank / UPI Payout */}
-        {step === 4 && (
-          <PayoutStep
-            role="runner"
-            lang={lang}
-            draft={payout}
-            onChange={setPayout}
-            defaultHolderName={verifiedName}
-          />
-        )}
-
-        {/* Step 5: Summary & Submit */}
-        {step === 5 && (
-          <div className="space-y-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs">
-            <div className="flex items-center gap-2 font-extrabold text-emerald-700">
-              <CheckCircle2 className="w-4 h-4" />
-              {isHi ? 'पंजीकरण विवरण की समीक्षा करें' : 'Confirm Runner Application'}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              <div><span className="text-slate-500">Partner:</span> <strong>{verifiedName || 'Verified Resident'}</strong></div>
-              <div><span className="text-slate-500">Vehicle:</span> <strong>{vehicleType} {selectedVehicleMeta.needsReg ? `(${vehicleNumber})` : ''}</strong></div>
-              <div><span className="text-slate-500">Delivery Area:</span> <strong><MapPin className="inline w-3 h-3" /> {village}, {block} (8 km)</strong></div>
-              <div>
-                <span className="text-slate-500">Payout:</span>{' '}
-                <strong>
-                  {payout.payout_method === 'upi'
-                    ? `UPI (${payout.upi_id})`
-                    : `Bank ••••${payout.account_number.slice(-4)}`}
-                </strong>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-          {step > 1 ? (
-            <button
-              type="button"
-              onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5)}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-extrabold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              {isHi ? 'पीछे' : 'Back'}
-            </button>
-          ) : (
-            <div />
-          )}
-
-          {step < 5 ? (
-            <button
-              type="button"
-              onClick={validateAndNext}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center gap-1"
-            >
-              {isHi ? 'आगे बढ़ें' : 'Next'}
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={handleSubmit}
-              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-2 disabled:opacity-50"
-            >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              {isHi ? 'रनर आवेदन सबमिट करें' : 'Submit Application'}
-            </button>
-          )}
         </div>
       </div>
     </div>

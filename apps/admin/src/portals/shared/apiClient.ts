@@ -222,8 +222,20 @@ export function getRoleToken(role: PortalRole): string | null {
   return safeGetItem(ROLE_KEYS[role].token) || (role === 'customer' ? safeGetItem('gb_customer_jwt') : null);
 }
 
+export function getRoleRefreshToken(role: PortalRole): string | null {
+  return safeGetItem(ROLE_KEYS[role].refresh);
+}
+
+export function hasRoleSession(role: PortalRole): boolean {
+  return Boolean(getRoleToken(role) || getRoleRefreshToken(role));
+}
+
 export function getRoleUser(role: PortalRole): PortalUser | null {
   return safeReadJson<PortalUser | null>(ROLE_KEYS[role].user, null);
+}
+
+export function updateRoleUserCache(role: PortalRole, user: PortalUser | null): void {
+  safeWriteJson(ROLE_KEYS[role].user, user);
 }
 
 export function saveRoleSession(
@@ -294,12 +306,22 @@ export function extractErrorMessage(body: unknown, statusCode: number): string {
 
 const refreshInFlight: Partial<Record<PortalRole, Promise<string | null>>> = {};
 
+function emitSessionRevoked(role: PortalRole): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('gb-session-revoked', { detail: { role } }));
+  }
+}
+
 async function tryRefreshAccessToken(role: PortalRole): Promise<string | null> {
   if (refreshInFlight[role]) {
     return refreshInFlight[role]!;
   }
-  const refresh = safeGetItem(ROLE_KEYS[role].refresh);
-  if (!refresh) return null;
+  const refresh = getRoleRefreshToken(role);
+  if (!refresh) {
+    clearRoleSession(role);
+    emitSessionRevoked(role);
+    return null;
+  }
 
   const task = (async (): Promise<string | null> => {
     try {
@@ -311,6 +333,7 @@ async function tryRefreshAccessToken(role: PortalRole): Promise<string | null> {
       if (!res.ok) {
         if (res.status === 401 || res.status === 403 || res.status === 404) {
           clearRoleSession(role);
+          emitSessionRevoked(role);
         }
         return null;
       }
@@ -363,6 +386,9 @@ export async function apiFetch<T>(
   };
 
   let token = auth ? getRoleToken(role) : null;
+  if (auth && !token && !skipRefresh && getRoleRefreshToken(role)) {
+    token = await tryRefreshAccessToken(role);
+  }
   let res = await fetch(url, { ...rest, headers: buildHeaders(token) });
 
   if (res.status === 401 && auth && !skipRefresh) {

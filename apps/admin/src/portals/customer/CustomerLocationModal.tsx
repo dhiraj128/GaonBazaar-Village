@@ -87,6 +87,9 @@ export const CustomerLocationModal: React.FC<Props> = ({
       setPinCoords([activeLocation.lat, activeLocation.lng]);
       setError(null);
       setView('list');
+      if (activeLocation.lat && activeLocation.lng && !form.village) {
+        void fillFromCoords(activeLocation.lat, activeLocation.lng);
+      }
     }
   }, [open, activeLocation.lat, activeLocation.lng]);
 
@@ -299,7 +302,7 @@ export const CustomerLocationModal: React.FC<Props> = ({
             type="button"
             disabled={detecting}
             onClick={handleUseGps}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold transition disabled:opacity-50"
           >
             {detecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crosshair className="w-4 h-4" />}
             {isHi ? 'वर्तमान GPS लोकेशन उपयोग करें' : 'Use Current GPS Location'}
@@ -432,9 +435,9 @@ export const CustomerLocationModal: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <p className="text-xs font-bold text-slate-600">
-                {isHi ? 'या नक्शे पर कहीं भी टैप करके स्थान चुनें:' : 'Or tap the map directly to browse stores around a pin:'}
+            <div className="space-y-2.5">
+              <p className="text-xs font-bold text-[#4B5563]">
+                {isHi ? 'या नक्शे पर कहीं भी टैप करके स्थान चुनें:' : 'Or tap the map directly to pick a pin within your village:'}
               </p>
               <LeafletMap
                 center={pinCoords}
@@ -442,20 +445,42 @@ export const CustomerLocationModal: React.FC<Props> = ({
                 interactive
                 radiusKm={8}
                 onSelectPosition={async (lat, lng) => {
-                  const geo = await fillFromCoords(lat, lng);
-                  onSelectLocation({
-                    lat,
-                    lng,
-                    label: [geo?.village, geo?.block, geo?.district].filter(Boolean).join(', ') || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
-                    village: geo?.village,
-                    block: geo?.block,
-                    district: geo?.district,
-                    state: geo?.state,
-                    pin_code: geo?.pin_code,
-                  });
+                  await fillFromCoords(lat, lng);
                 }}
-                className="h-56 w-full rounded-2xl overflow-hidden border border-slate-200"
+                className="h-56 w-full rounded-xl overflow-hidden border border-[#E5E7EB]"
               />
+              <div className="p-3 rounded-xl bg-[#0C8346]/5 border border-[#0C8346]/25 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs">
+                  <div className="font-bold text-[#111827]">
+                    {[form.village, form.block, form.district, form.pin_code].filter(Boolean).join(', ') ||
+                      `${pinCoords[0].toFixed(4)}, ${pinCoords[1].toFixed(4)}`}
+                  </div>
+                  <div className="text-[11px] text-[#4B5563]">
+                    {isHi ? '8 किमी डिलीवरी दायरा जांच' : '8.0 km radius store serviceability'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectLocation({
+                      lat: pinCoords[0],
+                      lng: pinCoords[1],
+                      label:
+                        [form.village, form.block, form.district].filter(Boolean).join(', ') ||
+                        `${pinCoords[0].toFixed(4)}, ${pinCoords[1].toFixed(4)}`,
+                      village: form.village || 'Selected Area',
+                      block: form.block,
+                      district: form.district,
+                      state: form.state,
+                      pin_code: form.pin_code,
+                    });
+                    onClose();
+                  }}
+                  className="px-4 py-2 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold"
+                >
+                  {isHi ? 'इस स्थान की पुष्टि करें' : 'Confirm Delivery Location'}
+                </button>
+              </div>
             </div>
           </div>
         ) : (
@@ -565,7 +590,7 @@ export const CustomerLocationModal: React.FC<Props> = ({
             <button
               type="submit"
               disabled={saving}
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               {isHi ? 'पता सहेजें और चुनें' : 'Save & Use Address'}

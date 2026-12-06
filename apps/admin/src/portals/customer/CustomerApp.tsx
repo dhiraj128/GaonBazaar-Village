@@ -1,40 +1,58 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
-  Bell,
-  Bot,
-  ChevronDown,
+  Apple,
+  ArrowLeft,
+  CheckCircle2,
   ClipboardList,
+  Cookie,
   Globe,
+  Grid,
   Home,
+  LampDesk,
+  Lightbulb,
   Loader2,
   MapPin,
+  Menu,
   Mic,
   Minus,
+  Navigation,
   Package,
+  Plug,
   Plus,
+  RefreshCw,
   Search,
   Send,
   ShoppingBag,
   ShoppingCart,
   Sparkles,
+  SquarePen,
   Star,
   Store,
+  Sun,
   Trash2,
+  Truck,
   User,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import {
   apiFetch,
+  calculateDeliveryFeeClient,
   DEFAULT_COORDS,
   formatInr,
   getRoleLang,
-  getRoleToken,
   getRoleUser,
+  hasRoleSession,
   hasSavedRoleLang,
+  haversineDistanceKm,
   MAX_DELIVERY_RADIUS_KM,
+  PLATFORM_FEE_INR,
   safeReadJson,
   safeWriteJson,
   setRoleLang,
+  updateRoleUserCache,
   type AddressItem,
   type AiMatchedProduct,
   type AiQueryResponse,
@@ -48,12 +66,15 @@ import {
   type StoreItem,
 } from '../shared/apiClient';
 import {
+  GB_BG_LIGHT,
   LanguageSelectionView,
-  LegalFooter,
+  NotificationBellButton,
+  NotificationSheetModal,
   PhoneOtpAuthView,
-  PortalBrandIcon,
   ProductThumbnail,
+  SplashScreenView,
   StatusBadge,
+  type NotificationItemData,
 } from '../shared/components';
 import CustomerLocationModal, { type ActiveLocation } from './CustomerLocationModal';
 import CustomerCheckoutModal, { type CartEntry } from './CustomerCheckoutModal';
@@ -61,6 +82,7 @@ import CustomerOrderDetailModal from './CustomerOrderDetailModal';
 import CustomerAccountTab from './CustomerAccountTab';
 
 type CustomerTab = 'home' | 'ai' | 'cart' | 'orders' | 'account';
+type OrdersSubTab = 'current' | 'past' | 'ration';
 
 interface SpeechRecognitionAlternative {
   transcript?: string;
@@ -75,73 +97,164 @@ interface SpeechRecognitionInstance {
   onerror: (() => void) | null;
   onend: (() => void) | null;
   start: () => void;
+  stop?: () => void;
 }
 
 const CART_STORAGE_KEY = 'gb_customer_cart_v2';
-const LOC_STORAGE_KEY = 'gb_customer_active_location_v2';
+const LOC_STORAGE_KEY = 'gb_customer_active_location_v3';
 
-const DEFAULT_ACTIVE_LOC: ActiveLocation = {
-  lat: DEFAULT_COORDS.lat,
-  lng: DEFAULT_COORDS.lng,
-  label: DEFAULT_COORDS.label,
-  village: DEFAULT_COORDS.village,
-  block: DEFAULT_COORDS.block,
-  district: DEFAULT_COORDS.district,
-  state: DEFAULT_COORDS.state,
-  pin_code: DEFAULT_COORDS.pin_code,
+const EMPTY_ACTIVE_LOC: ActiveLocation = {
+  lat: 0,
+  lng: 0,
+  label: '',
+  village: '',
+  block: '',
+  district: '',
+  state: '',
+  pin_code: '',
 };
 
+// Exact Hinglish synonyms from apps/customer/lib/screens/home_tab.dart
+const HINGLISH_SYNONYMS: string[][] = [
+  ['salt', 'namak', 'tata salt', 'नमक', 'टाटा नमक'],
+  ['potato', 'potatoes', 'aloo', 'alu', 'aalu', 'आलू'],
+  ['onion', 'onions', 'pyaz', 'pyaaz', 'kanda', 'प्याज', 'प्याज़'],
+  ['tomato', 'tomatoes', 'tamatar', 'टमाटर'],
+  ['chili', 'chilli', 'hari mirch', 'mirch', 'mirchi', 'dhaniya', 'हरी मिर्च'],
+  ['ginger', 'adrak', 'अदरक'],
+  ['banana', 'kela', 'keela', 'केला'],
+  ['apple', 'apples', 'seb', 'sev', 'सेब'],
+  ['milk', 'doodh', 'dudh', 'amul', 'sudha', 'दूध'],
+  ['paneer', 'panir', 'पनीर'],
+  ['curd', 'dahi', 'yogurt', 'दही'],
+  ['atta', 'aata', 'wheat', 'flour', 'gehu', 'aashirvaad', 'आटा', 'गेहूं'],
+  ['rice', 'chawal', 'sonam', 'basmati', 'चावल', 'सोनम'],
+  ['sugar', 'cheeni', 'chini', 'shakkar', 'चीनी', 'शक्कर'],
+  ['mustard', 'oil', 'tel', 'sarson', 'सरसों', 'तेल'],
+  ['dal', 'arhar', 'toor', 'masoor', 'moong', 'दाल', 'अरहर'],
+  ['tea', 'chai', 'chaipatti', 'चाय', 'चायपत्ती'],
+  ['turmeric', 'haldi', 'हल्दी'],
+  ['cumin', 'jeera', 'jira', 'जीरा'],
+  ['soap', 'sabun', 'dettol', 'साबुन'],
+  ['detergent', 'surf', 'surf excel', 'ghadi', 'सर्फ', 'डिटर्जेंट'],
+  ['dishwash', 'vim', 'bartan', 'बर्तन'],
+  ['broom', 'jhadu', 'jhaadu', 'gala', 'झाड़ू'],
+  ['biscuit', 'biscuits', 'parle', 'बिस्कुट'],
+  ['noodles', 'maggi', 'maggie', 'मैगी'],
+  ['namkeen', 'bhujia', 'haldiram', 'नमकीन'],
+  ['colgate', 'toothpaste', 'paste', 'brush', 'manjan', 'कोलगेट', 'टूथपेस्ट'],
+  ['bulb', 'led', 'philips', '9w', '12w', 'बल्ब'],
+  ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'चार्जर', 'केबल'],
+  ['agarbatti', 'diya', 'deepak', 'pooja', 'puja', 'अगरबत्ती', 'दीपक', 'पूजा'],
+  ['notebook', 'copy', 'kopi', 'classmate', 'कॉपी'],
+];
+
+// Exact 14 default categories from home_tab.dart
+const DEFAULT_CATEGORIES = [
+  { id: 'All', name_hi: 'सभी', name_en: 'All', Icon: Grid },
+  { id: 'Vegetables', name_hi: 'ताज़ी सब्ज़ी', name_en: 'Fresh Vegetables', Icon: Sparkles },
+  { id: 'Fruits', name_hi: 'ताज़े फल', name_en: 'Fresh Fruits', Icon: Apple },
+  { id: 'Grocery', name_hi: 'किराना व राशन', name_en: 'Grocery & Ration', Icon: ShoppingBag },
+  { id: 'Dairy', name_hi: 'दूध व डेयरी', name_en: 'Dairy & Milk', Icon: Package },
+  { id: 'Snacks', name_hi: 'नाश्ता व स्नैक्स', name_en: 'Food & Snacks', Icon: Cookie },
+  { id: 'Pooja', name_hi: 'पूजा सामग्री', name_en: 'Puja Items', Icon: Sun },
+  { id: 'Electrical', name_hi: 'बिजली सामान', name_en: 'Electrical', Icon: Lightbulb },
+  { id: 'MobileAccessories', name_hi: 'मोबाइल एक्सेसरीज़', name_en: 'Mobile Acc.', Icon: Plug },
+  { id: 'PersonalCare', name_hi: 'पर्सनल केयर', name_en: 'Personal Care', Icon: User },
+  { id: 'Cleaning', name_hi: 'सफ़ाई सामग्री', name_en: 'Cleaning', Icon: Sparkles },
+  { id: 'Household', name_hi: 'घरेलू सामान', name_en: 'Household', Icon: Home },
+  { id: 'Kitchen', name_hi: 'घर व रसोई', name_en: 'Home & Kitchen', Icon: LampDesk },
+  { id: 'Stationery', name_hi: 'स्टेशनरी व पढ़ाई', name_en: 'Stationery', Icon: SquarePen },
+];
+
 export interface CustomerAppProps {
-  initialStage?: 'auto' | 'language' | 'login' | 'home';
+  initialStage?: 'auto' | 'splash' | 'language' | 'login' | 'home';
+}
+
+interface PendingVerificationOrder {
+  order_id?: string;
+  amount?: number;
+}
+
+function matchesSearchWithHinglish(p: ProductItem, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const hay = `${p.name_en} ${p.name_hi} ${p.category} ${p.brand || ''} ${p.unit}`.toLowerCase();
+  if (hay.includes(q)) return true;
+
+  const noise = new Set(['add', 'search', 'buy', 'show', 'kg', 'kilo', 'g', 'gm', 'gram', 'l', 'litre', 'liter', 'pack', 'packet', 'pcs', 'piece', 'karo', 'chahiye', 'do', 'ek', '1', '2', '3', '4', '5']);
+  const tokens = q.split(/\s+/).filter((t) => t && !noise.has(t));
+  if (tokens.length === 0) return hay.includes(q);
+
+  for (const tok of tokens) {
+    if (hay.includes(tok)) return true;
+    for (const group of HINGLISH_SYNONYMS) {
+      const inGroup = group.some((alias) => alias === tok || tok.includes(alias) || alias.includes(tok));
+      if (inGroup && group.some((alias) => hay.includes(alias))) return true;
+    }
+  }
+  return false;
 }
 
 export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' }) => {
   const [lang, setLang] = useState<PortalLang>(() => getRoleLang('customer'));
-  const [user, setUser] = useState<PortalUser | null>(() => {
-    const tok = getRoleToken('customer');
-    return tok ? getRoleUser('customer') : null;
-  });
+  const [user, setUser] = useState<PortalUser | null>(() =>
+    hasRoleSession('customer') ? getRoleUser('customer') : null
+  );
 
-  const [stage, setStage] = useState<'language' | 'login' | 'home'>(() => {
+  const [stage, setStage] = useState<'splash' | 'language' | 'login' | 'home'>(() => {
+    if (initialStage === 'splash') return 'splash';
     if (initialStage === 'language') return 'language';
     if (initialStage === 'login') return 'login';
     if (initialStage === 'home') return 'home';
-    const hasTok = Boolean(getRoleToken('customer'));
-    if (hasTok) return 'home';
-    if (!hasSavedRoleLang('customer')) return 'language';
-    return 'login';
+    return 'splash';
   });
 
   const [tab, setTab] = useState<CustomerTab>('home');
-  const [activeLoc, setActiveLoc] = useState<ActiveLocation>(() =>
-    safeReadJson<ActiveLocation>(LOC_STORAGE_KEY, DEFAULT_ACTIVE_LOC)
-  );
+  const [ordersSubTab, setOrdersSubTab] = useState<OrdersSubTab>('current');
+
+  const [activeLoc, setActiveLoc] = useState<ActiveLocation>(() => {
+    const saved = safeReadJson<ActiveLocation>(LOC_STORAGE_KEY, EMPTY_ACTIVE_LOC);
+    return saved && saved.lat && saved.lng ? saved : EMPTY_ACTIVE_LOC;
+  });
   const [addresses, setAddresses] = useState<AddressItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [stores, setStores] = useState<StoreItem[]>([]);
-  const [selectedStoreId, setSelectedStoreId] = useState<string>('');
   const [productsByStore, setProductsByStore] = useState<Record<string, ProductItem[]>>({});
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [listening, setListening] = useState(false);
 
   const [cart, setCart] = useState<CartEntry[]>(() => safeReadJson<CartEntry[]>(CART_STORAGE_KEY, []));
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [pendingVerifications, setPendingVerifications] = useState<PendingVerificationOrder[]>([]);
   const [gatewayStatus, setGatewayStatus] = useState<PaymentGatewayStatus | null>(null);
-  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [notifications, setNotifications] = useState<NotificationItemData[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
 
-  // AI & Ration
-  const [aiSubTab, setAiSubTab] = useState<'assistant' | 'ration'>('assistant');
+  // Store & Product detail modals (exact StoreDetailsScreen & ProductDetailsScreen)
+  const [detailStore, setDetailStore] = useState<StoreItem | null>(null);
+  const [detailStoreCat, setDetailStoreCat] = useState<string>('All');
+  const [detailProduct, setDetailProduct] = useState<{ product: ProductItem; storeName: string } | null>(null);
+
+  // AI Assistant state (strictly AI Shopping Assistant — Monthly Ration moved to Orders)
   const [aiMessages, setAiMessages] = useState<
-    Array<{ from: 'user' | 'bot'; text: string; items?: Array<{ product: AiMatchedProduct; quantity: number }>; redirectSupport?: boolean }>
+    Array<{ from: 'user' | 'bot'; text: string; items?: Array<{ product: AiMatchedProduct; quantity: number }>; candidates?: AiMatchedProduct[]; redirectSupport?: boolean }>
   >([]);
   const [aiInput, setAiInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const [voiceLocale, setVoiceLocale] = useState<'hi-IN' | 'en-IN'>(() => (lang === 'hi' ? 'hi-IN' : 'en-IN'));
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+
+  // Monthly Ration state inside Orders tab
   const [rationLists, setRationLists] = useState<RationListRecord[]>([]);
   const [rationBusy, setRationBusy] = useState(false);
 
   // Loading & Modals
-  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [loadingProducts, setLoadingProducts] = useState(false);
+  const [brokenBanners, setBrokenBanners] = useState<Record<string, boolean>>({});
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -149,6 +262,12 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const [toast, setToast] = useState<string | null>(null);
 
   const isHi = lang === 'hi';
+
+  const hasConfirmedLocation = Boolean(
+    activeLoc.lat &&
+      activeLoc.lng &&
+      (activeLoc.village || activeLoc.block || activeLoc.district || activeLoc.label)
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -159,6 +278,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     setLang((prev) => {
       const next: PortalLang = prev === 'hi' ? 'en' : 'hi';
       setRoleLang('customer', next);
+      setVoiceLocale(next === 'hi' ? 'hi-IN' : 'en-IN');
       return next;
     });
   }, []);
@@ -168,53 +288,88 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   }, [cart]);
 
   useEffect(() => {
-    safeWriteJson(LOC_STORAGE_KEY, activeLoc);
+    if (activeLoc.lat && activeLoc.lng) {
+      safeWriteJson(LOC_STORAGE_KEY, activeLoc);
+    }
   }, [activeLoc]);
 
-  // Verify token cleanly on mount
+  // Verify and refresh token cleanly on mount; react only to genuine revocation (never offline/5xx)
   useEffect(() => {
-    const tok = getRoleToken('customer');
-    if (!tok) return;
-    apiFetch<PortalUser>('customer', '/auth/me')
-      .then((me) => setUser(me))
-      .catch(() => {
-        // Token might have expired cleanly
-        if (!getRoleToken('customer')) setUser(null);
-      });
+    const handleRevoked = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ role?: string }>).detail;
+      if (detail?.role === 'customer') {
+        setUser(null);
+        setStage((curr) => (curr === 'splash' ? curr : 'login'));
+      }
+    };
+    window.addEventListener('gb-session-revoked', handleRevoked);
+
+    if (hasRoleSession('customer')) {
+      apiFetch<PortalUser>('customer', '/auth/me')
+        .then((me) => {
+          setUser(me);
+          updateRoleUserCache('customer', me);
+        })
+        .catch(() => {
+          if (!hasRoleSession('customer')) {
+            setUser(null);
+            setStage((curr) => (curr === 'splash' ? curr : 'login'));
+          }
+        });
+    }
+
+    return () => window.removeEventListener('gb-session-revoked', handleRevoked);
+  }, []);
+
+  const finishSplash = useCallback(() => {
+    if (hasRoleSession('customer')) {
+      setStage('home');
+    } else if (!hasSavedRoleLang('customer')) {
+      setStage('language');
+    } else {
+      setStage('login');
+    }
   }, []);
 
   const loadStoresAndProducts = useCallback(async () => {
     setLoadingCatalog(true);
     setCatalogError(null);
     try {
+      const catsPromise = apiFetch<CategoryItem[]>('customer', '/categories', { auth: false }).catch(() => []);
+      const gwPromise = apiFetch<PaymentGatewayStatus>('customer', '/payments/status', { auth: false }).catch(() => null);
+
+      if (!hasConfirmedLocation) {
+        const [cats, gw] = await Promise.all([catsPromise, gwPromise]);
+        setCategories(Array.isArray(cats) ? cats : []);
+        if (gw) setGatewayStatus(gw);
+        setStores([]);
+        setProductsByStore({});
+        return;
+      }
+
       const [cats, nearbyStores, gw] = await Promise.all([
-        apiFetch<CategoryItem[]>('customer', '/categories', { auth: false }).catch(() => []),
+        catsPromise,
         apiFetch<StoreItem[]>(
           'customer',
           `/stores/nearby?latitude=${activeLoc.lat}&longitude=${activeLoc.lng}&radius_km=${MAX_DELIVERY_RADIUS_KM}`,
           { auth: false }
         ),
-        apiFetch<PaymentGatewayStatus>('customer', '/payments/status', { auth: false }).catch(() => null),
+        gwPromise,
       ]);
 
       setCategories(Array.isArray(cats) ? cats : []);
-      const storeList = Array.isArray(nearbyStores) ? nearbyStores : [];
-      setStores(storeList);
       if (gw) setGatewayStatus(gw);
 
-      if (storeList.length > 0) {
-        const activeId =
-          selectedStoreId && storeList.some((s) => s.id === selectedStoreId)
-            ? selectedStoreId
-            : (storeList.find((s) => s.is_online) || storeList[0]).id;
-        setSelectedStoreId(activeId);
+      const storeList = (Array.isArray(nearbyStores) ? nearbyStores : []).filter((s) => s.is_approved !== false);
+      setStores(storeList);
+      setLoadingCatalog(false);
 
+      if (storeList.length > 0) {
+        setLoadingProducts(true);
         const prodsEntries = await Promise.all(
-          storeList.slice(0, 6).map(async (st) => {
+          storeList.slice(0, 10).map(async (st) => {
             try {
-              const items = await apiFetch<ProductItem[]>('customer', `/stores/${st.id}/products`, {
-                auth: false,
-              });
+              const items = await apiFetch<ProductItem[]>('customer', `/stores/${st.id}/products`, { auth: false });
               return [st.id, Array.isArray(items) ? items : []] as const;
             } catch {
               return [st.id, [] as ProductItem[]] as const;
@@ -226,40 +381,44 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           map[sid] = list;
         }
         setProductsByStore(map);
+        setLoadingProducts(false);
       } else {
-        setSelectedStoreId('');
         setProductsByStore({});
       }
     } catch (err) {
       setCatalogError(err instanceof Error ? err.message : 'Could not load nearby village stores.');
     } finally {
       setLoadingCatalog(false);
+      setLoadingProducts(false);
     }
-  }, [activeLoc.lat, activeLoc.lng, selectedStoreId]);
+  }, [hasConfirmedLocation, activeLoc.lat, activeLoc.lng]);
 
   useEffect(() => {
     if (stage === 'home') {
       void loadStoresAndProducts();
     }
-  }, [stage, activeLoc.lat, activeLoc.lng, loadStoresAndProducts]);
+  }, [stage, hasConfirmedLocation, activeLoc.lat, activeLoc.lng, loadStoresAndProducts]);
 
   const loadAuthenticatedUserData = useCallback(async () => {
     if (!user) {
       setAddresses([]);
       setOrders([]);
       setRationLists([]);
+      setPendingVerifications([]);
+      setNotifications([]);
       return;
     }
     try {
-      const [addrs, ords, rls, notifs] = await Promise.all([
+      const [addrs, ords, rls, notifs, pendingPays] = await Promise.all([
         apiFetch<AddressItem[]>('customer', '/addresses').catch(() => []),
         apiFetch<OrderRecord[]>('customer', '/orders').catch(() => []),
         apiFetch<RationListRecord[]>('customer', '/ration-lists').catch(() => []),
-        apiFetch<{ unread_count?: number } | Array<{ is_read?: boolean }>>('customer', '/notifications').catch(() => null),
+        apiFetch<NotificationItemData[]>('customer', '/notifications').catch(() => []),
+        apiFetch<PendingVerificationOrder[]>('customer', '/payments/pending-verifications').catch(() => []),
       ]);
       const addrList = Array.isArray(addrs) ? addrs : [];
       setAddresses(addrList);
-      if (addrList.length > 0 && !activeLoc.addressId) {
+      if (addrList.length > 0 && !activeLoc.addressId && !activeLoc.lat) {
         const def = addrList.find((a) => a.is_default) || addrList[0];
         setActiveLoc({
           lat: def.latitude,
@@ -275,15 +434,12 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       }
       setOrders(Array.isArray(ords) ? ords : []);
       setRationLists(Array.isArray(rls) ? rls : []);
-      if (Array.isArray(notifs)) {
-        setUnreadCount(notifs.filter((n) => !n.is_read).length);
-      } else if (notifs && typeof notifs.unread_count === 'number') {
-        setUnreadCount(notifs.unread_count);
-      }
+      setNotifications(Array.isArray(notifs) ? notifs : []);
+      setPendingVerifications(Array.isArray(pendingPays) ? pendingPays : []);
     } catch {
       // Non-fatal
     }
-  }, [user, activeLoc.addressId]);
+  }, [user, activeLoc.addressId, activeLoc.lat]);
 
   useEffect(() => {
     if (stage === 'home') {
@@ -291,9 +447,18 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     }
   }, [stage, user, loadAuthenticatedUserData]);
 
-  // Cart manipulation
+  const markAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    try {
+      await apiFetch('customer', '/notifications/mark-all-read', { method: 'POST' });
+    } catch {
+      // non-fatal
+    }
+  };
+
+  // Cart helpers
   const addProductToCart = (prod: ProductItem | AiMatchedProduct, storeName: string, qtyDelta = 1) => {
-    const storeId = prod.store_id || selectedStoreId;
+    const storeId = prod.store_id || '';
     if (!storeId) return;
 
     setCart((prev) => {
@@ -345,7 +510,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         return prev.filter((c) => c.productId !== prod.id);
       }
       if (nextQty > prev[idx].maxStock) {
-        showToast(isHi ? 'अधिकतम उपलब्ध स्टॉक तक पहुँच गए' : 'Reached available stock limit');
+        showToast(isHi ? `अधिकतम उपलब्ध स्टॉक (${prev[idx].maxStock}) तक पहुँच गए` : `Maximum available stock (${prev[idx].maxStock}) reached.`);
         return prev;
       }
       return prev.map((c, i) => (i === idx ? { ...c, quantity: nextQty } : c));
@@ -361,53 +526,128 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const totalCartItems = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
   const cartSubtotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
 
-  // Filtered products
+  const cartStore = useMemo(() => {
+    if (cart.length === 0) return null;
+    return stores.find((s) => s.id === cart[0].storeId) || null;
+  }, [cart, stores]);
+
+  const cartDistanceKm = useMemo(() => {
+    if (!hasConfirmedLocation || !cartStore) return null;
+    if (cartStore.distance_km != null) return cartStore.distance_km;
+    if (cartStore.latitude && cartStore.longitude) {
+      return haversineDistanceKm(activeLoc.lat, activeLoc.lng, cartStore.latitude, cartStore.longitude);
+    }
+    return null;
+  }, [hasConfirmedLocation, cartStore, activeLoc.lat, activeLoc.lng]);
+
+  const cartDeliveryFee = useMemo(() => (cartDistanceKm != null ? calculateDeliveryFeeClient(cartDistanceKm) : null), [cartDistanceKm]);
+  const cartTotal = useMemo(
+    () => (cartDeliveryFee != null ? cartSubtotal + cartDeliveryFee + PLATFORM_FEE_INR : null),
+    [cartSubtotal, cartDeliveryFee]
+  );
+
+  // Category resolution matching home_tab.dart
+  const resolvedCategories = useMemo(() => {
+    if (categories.length === 0) return DEFAULT_CATEGORIES;
+    const defaultAll = DEFAULT_CATEGORIES[0];
+    return [
+      defaultAll,
+      ...categories.map((c) => {
+        const match = DEFAULT_CATEGORIES.find((d) => d.id.toLowerCase() === (c.name_en || c.id).toLowerCase());
+        return {
+          id: c.name_en || c.id,
+          name_hi: c.name_hi,
+          name_en: c.name_en,
+          Icon: match?.Icon || Package,
+        };
+      }),
+    ];
+  }, [categories]);
+
   const storeNameMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const s of stores) map[s.id] = s.shop_name;
     return map;
   }, [stores]);
 
-  const displayedProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list: ProductItem[] = q
-      ? stores.flatMap((st) => productsByStore[st.id] || [])
-      : productsByStore[selectedStoreId] || [];
-
-    return list.filter((p) => {
-      if (selectedCategory !== 'ALL') {
-        const cat = (p.category || '').toLowerCase();
-        if (cat !== selectedCategory.toLowerCase()) return false;
+  // Grouped sections per store (exact home_tab.dart filtering + Hinglish search)
+  const storeProductSections = useMemo(() => {
+    const sections: Array<{ store: StoreItem; products: ProductItem[] }> = [];
+    for (const st of stores) {
+      const rawList = productsByStore[st.id] || [];
+      const filtered = rawList.filter((p) => {
+        if (selectedCategory !== 'All') {
+          const cat = (p.category || '').toLowerCase();
+          const sel = selectedCategory.toLowerCase();
+          const generalMatches =
+            sel === 'general' &&
+            ['household', 'personalcare', 'stationery', 'kitchen', 'cleaning', 'general'].includes(cat);
+          if (cat !== sel && !generalMatches) return false;
+        }
+        return matchesSearchWithHinglish(p, searchQuery);
+      });
+      if (filtered.length > 0) {
+        sections.push({ store: st, products: filtered });
       }
-      if (!q) return true;
-      const haystack = `${p.name_en} ${p.name_hi} ${p.category} ${p.brand || ''} ${p.unit}`.toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [searchQuery, stores, productsByStore, selectedStoreId, selectedCategory]);
+    }
+    return sections;
+  }, [stores, productsByStore, selectedCategory, searchQuery]);
 
-  const startVoiceSearch = () => {
-    const SR = (window as unknown as {
+  const filteredStores = useMemo(() => {
+    if (selectedCategory === 'All' && !searchQuery.trim()) return stores;
+    return stores.filter((st) => {
+      if (storeProductSections.some((sec) => sec.store.id === st.id)) return true;
+      if (selectedCategory !== 'All' && !searchQuery.trim()) {
+        return (st.category || '').toLowerCase() === selectedCategory.toLowerCase();
+      }
+      return false;
+    });
+  }, [stores, storeProductSections, selectedCategory, searchQuery]);
+
+  const totalFilteredCount = useMemo(
+    () => storeProductSections.reduce((acc, s) => acc + s.products.length, 0),
+    [storeProductSections]
+  );
+
+  // Voice Search / Assistant
+  const startVoiceSearch = (target: 'home' | 'ai') => {
+    setVoiceNotice(null);
+    const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstance;
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
-    }).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionInstance }).webkitSpeechRecognition;
+    };
+    const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
 
     if (!SR) {
-      showToast(isHi ? 'इस ब्राउज़र में वॉइस सर्च समर्थित नहीं है' : 'Voice search is not supported in this browser');
+      const msg = isHi
+        ? 'इस ब्राउज़र में माइक्रोफोन वॉइस-टू-टेक्स्ट समर्थित नहीं है; कृपया नीचे टाइप करें या Chrome का उपयोग करें।'
+        : 'Browser speech recognition is unavailable here; type your query below or use Chrome/Edge.';
+      if (target === 'ai') setVoiceNotice(msg);
+      else showToast(msg);
       return;
     }
+
     const rec = new SR();
-    rec.lang = isHi ? 'hi-IN' : 'en-IN';
+    rec.lang = target === 'ai' ? voiceLocale : isHi ? 'hi-IN' : 'en-IN';
     rec.interimResults = false;
     setListening(true);
     rec.onresult = (ev) => {
       const transcript = ev.results?.[0]?.[0]?.transcript || '';
       if (transcript) {
-        if (tab === 'ai') setAiInput(transcript);
-        else setSearchQuery(transcript);
+        if (target === 'ai') {
+          setAiInput(transcript);
+          void sendAiPrompt(transcript);
+        } else {
+          setSearchQuery(transcript);
+        }
       }
     };
-    rec.onerror = () => setListening(false);
+    rec.onerror = () => {
+      setListening(false);
+      if (target === 'ai') {
+        setVoiceNotice(isHi ? 'आवाज़ सुनने में समस्या आई, कृपया टाइप करें।' : 'Could not hear clearly, please type below.');
+      }
+    };
     rec.onend = () => setListening(false);
     rec.start();
   };
@@ -419,15 +659,16 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     if (!customText) setAiInput('');
     setAiBusy(true);
     try {
+      const locCoords = hasConfirmedLocation ? activeLoc : DEFAULT_COORDS;
       const res = await apiFetch<AiQueryResponse>('customer', '/ai/query', {
         method: 'POST',
         auth: Boolean(user),
         body: JSON.stringify({
           query: q,
           preferred_language: lang,
-          latitude: activeLoc.lat,
-          longitude: activeLoc.lng,
-          store_id: selectedStoreId || undefined,
+          latitude: locCoords.lat,
+          longitude: locCoords.lng,
+          store_id: cart[0]?.storeId || stores[0]?.id || undefined,
           cart_items: cart.map((c) => ({ product_id: c.productId, quantity: c.quantity, price: c.price })),
         }),
       });
@@ -438,9 +679,20 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           from: 'bot',
           text,
           items: res.items,
+          candidates: res.candidate_products,
           redirectSupport: res.intent === 'REDIRECT_SUPPORT',
         },
       ]);
+      if (voiceOutputEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utt = new SpeechSynthesisUtterance(text);
+          utt.lang = voiceLocale;
+          window.speechSynthesis.speak(utt);
+        } catch {
+          // ignore speech synthesis restrictions
+        }
+      }
       if (res.intent === 'ADD_TO_CART' && res.items && res.items.length > 0) {
         for (const it of res.items) {
           addProductToCart(it.product, it.product.store_name || storeNameMap[it.product.store_id || ''] || 'GaonBazaar Store', it.quantity || 1);
@@ -462,9 +714,9 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       setStage('login');
       return;
     }
-    const targetStoreId = selectedStoreId || stores[0]?.id;
+    const targetStoreId = cart[0]?.storeId || stores[0]?.id;
     if (!targetStoreId) {
-      showToast(isHi ? 'नज़दीक कोई दुकान उपलब्ध नहीं है' : 'No nearby store available');
+      showToast(isHi ? 'पहले अपना डिलीवरी स्थान चुनें ताकि नज़दीकी दुकान मिल सके' : 'Please select your delivery location first');
       return;
     }
     setRationBusy(true);
@@ -507,7 +759,30 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     }
   };
 
-  // Stage 1: Language Onboarding
+  const reconcilePendingOrder = async (orderId: string) => {
+    try {
+      const res = await apiFetch<{ payment_status?: string }>('customer', `/payments/upi-status/${orderId}`);
+      await loadAuthenticatedUserData();
+      const ps = (res.payment_status || 'PENDING').toUpperCase();
+      showToast(
+        ps === 'PAID'
+          ? isHi
+            ? 'भुगतान पुष्ट हो गया! ऑर्डर सक्रिय है।'
+            : 'Payment confirmed! Your order is active.'
+          : isHi
+          ? `भुगतान स्थिति: ${ps}`
+          : `Current payment status: ${ps}`
+      );
+    } catch {
+      showToast(isHi ? 'भुगतान स्थिति की जांच नहीं हो सकी' : 'Could not check payment status');
+    }
+  };
+
+  // Boot Stages matching Android 1:1
+  if (stage === 'splash') {
+    return <SplashScreenView role="customer" onFinish={finishSplash} />;
+  }
+
   if (stage === 'language') {
     return (
       <LanguageSelectionView
@@ -525,106 +800,237 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     );
   }
 
-  // Stage 2: Phone OTP Login
   if (stage === 'login') {
     return (
       <PhoneOtpAuthView
         role="customer"
         lang={lang}
         onToggleLang={toggleLanguage}
+        onBackToLanguage={() => setStage('language')}
         onAuthenticated={(res) => {
           setUser(res.user);
           setStage('home');
         }}
-        onSkipToBrowse={() => setStage('home')}
       />
     );
   }
 
-  const selectedStore = stores.find((s) => s.id === selectedStoreId) || stores[0] || null;
-  const activeOrders = orders.filter((o) => !['DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'].includes((o.status || '').toUpperCase()));
-  const pastOrders = orders.filter((o) => ['DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'].includes((o.status || '').toUpperCase()));
+  const confirmedOrders = orders.filter((o) => {
+    const pm = (o.payment_method || '').toUpperCase();
+    if (pm === 'COD') return true;
+    const ps = (o.payment_status || '').toUpperCase();
+    return ['PAID', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(ps);
+  });
+  const activeOrders = confirmedOrders.filter(
+    (o) => !['DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'].includes((o.status || '').toUpperCase())
+  );
+  const pastOrders = confirmedOrders.filter((o) =>
+    ['DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'].includes((o.status || '').toUpperCase())
+  );
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col pb-20 md:pb-6">
-      {/* Sticky Top Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 shadow-xs">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5">
-            <PortalBrandIcon role="customer" size="sm" />
-            <div>
-              <div className="text-sm sm:text-base font-black text-slate-900 leading-tight">
-                {isHi ? 'अपना गाँव बाज़ार' : 'Apna GaonBazaar'}
+  const renderProductCard = (p: ProductItem, stName: string) => {
+    const unitPrice = p.customer_price ?? p.price;
+    const qty = cartQtyMap[p.id] || 0;
+    const outOfStock = !p.in_stock || p.stock_quantity <= 0;
+
+    return (
+      <div
+        key={p.id}
+        className="bg-white rounded-[12px] border border-[#E5E7EB] p-2.5 flex flex-col justify-between shadow-2xs hover:shadow-sm transition cursor-pointer"
+        onClick={() => setDetailProduct({ product: p, storeName: stName })}
+      >
+        <div>
+          <div className="w-full h-28 sm:h-32 rounded-lg overflow-hidden bg-white flex items-center justify-center">
+            <ProductThumbnail src={p.image_url} alt={isHi ? p.name_hi : p.name_en} className="w-full h-full" />
+          </div>
+          <div className="mt-2 text-[11px] font-medium text-[#9CA3AF] truncate">{p.unit}</div>
+          <div className="text-[13px] font-semibold text-[#111827] line-clamp-2 leading-tight min-h-[32px]">
+            {isHi ? p.name_hi : p.name_en}
+          </div>
+        </div>
+
+        <div
+          className="mt-2 flex items-end justify-between gap-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="min-w-0">
+            {p.mrp && p.mrp > unitPrice && (
+              <div className="text-[11px] text-[#9CA3AF] line-through leading-none">
+                {formatInr(p.mrp)}
               </div>
+            )}
+            <div className="text-[15px] font-extrabold text-[#0C8346] leading-tight">
+              {formatInr(unitPrice)}
+            </div>
+          </div>
+
+          {outOfStock ? (
+            <span className="px-2 py-1 rounded-md bg-slate-100 text-[10px] font-bold text-[#9CA3AF]">
+              {isHi ? 'समाप्त' : 'Out'}
+            </span>
+          ) : qty === 0 ? (
+            <button
+              type="button"
+              onClick={() => addProductToCart(p, stName, 1)}
+              className="px-3 py-1.5 rounded-lg border-[1.5px] border-[#0C8346] text-[#0C8346] hover:bg-[#0C8346] hover:text-white text-xs font-extrabold transition"
+            >
+              {isHi ? '+ जोड़ें' : '+ ADD'}
+            </button>
+          ) : (
+            <div className="flex items-center gap-1 bg-[#0C8346] text-white rounded-lg px-1.5 py-1">
               <button
                 type="button"
-                onClick={() => setLocationModalOpen(true)}
-                className="flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline max-w-[200px] sm:max-w-[280px]"
+                onClick={() => addProductToCart(p, stName, -1)}
+                className="w-5 h-5 flex items-center justify-center font-bold"
+                aria-label="Decrease"
               >
-                <MapPin className="w-3 h-3 shrink-0" />
-                <span className="truncate">{activeLoc.label}</span>
-                <ChevronDown className="w-3 h-3 shrink-0" />
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-xs font-extrabold min-w-[14px] text-center">{qty}</span>
+              <button
+                type="button"
+                onClick={() => addProductToCart(p, stName, 1)}
+                className="w-5 h-5 flex items-center justify-center font-bold"
+                aria-label="Increase"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ backgroundColor: GB_BG_LIGHT }} className="min-h-screen text-[#111827] flex flex-col pb-16 md:pb-8">
+      {/* Persistent Desktop / Tablet Header */}
+      <header className="hidden md:block bg-white border-b border-[#E5E7EB] sticky top-0 z-30">
+        <div className="max-w-[1440px] mx-auto px-4 lg:px-8 h-16 flex items-center justify-between gap-3 lg:gap-5">
+          {/* Brand + Delivery Location */}
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setDetailProduct(null);
+                setDetailStore(null);
+                setTab('home');
+              }}
+              className="flex items-center gap-2.5 shrink-0 text-left group"
+            >
+              <div className="w-9 h-9 rounded-xl bg-[#0C8346] text-white flex items-center justify-center shadow-xs group-hover:bg-[#065F36] transition">
+                <Truck className="w-5 h-5" />
+              </div>
+              <div className="hidden lg:block">
+                <div className="text-[15px] font-black text-[#111827] leading-none">
+                  {isHi ? 'अपना गाँव बाज़ार' : 'Apna GaonBazaar'}
+                </div>
+                <div className="text-[10.5px] font-bold text-[#0C8346] mt-0.5">
+                  {isHi ? '8 किमी ग्रामीण डिलीवरी' : '8 km Village Delivery'}
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLocationModalOpen(true)}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#E5E7EB] hover:border-[#0C8346]/50 bg-[#F8F9FA] min-w-0 max-w-[230px] text-left transition"
+            >
+              <MapPin className="w-4 h-4 text-[#0C8346] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold text-[#9CA3AF] leading-none">
+                  {isHi ? 'डिलीवरी स्थान' : 'Deliver to'}
+                </div>
+                <div className="text-xs font-extrabold text-[#111827] truncate mt-0.5">
+                  {hasConfirmedLocation
+                    ? `${activeLoc.village || activeLoc.label}${
+                        activeLoc.pin_code?.trim() ? ` - ${activeLoc.pin_code.trim()}` : ''
+                      }`
+                    : isHi
+                    ? 'पता चुनें'
+                    : 'Select Address'}
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {/* Center Global Search Bar (Desktop lg+) */}
+          <div className="hidden lg:block flex-1 max-w-xl">
+            <div className="bg-[#F8F9FA] focus-within:bg-white rounded-xl border border-[#E5E7EB] focus-within:border-[#0C8346] px-3 py-1.5 flex items-center gap-2 transition">
+              <Search className="w-4 h-4 text-[#0C8346] shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  if (tab !== 'home') setTab('home');
+                }}
+                placeholder={isHi ? 'किराना, सब्ज़ी, दूध, आटा खोजें...' : 'Search grocery, vegetables, dairy, atta...'}
+                className="w-full bg-transparent text-xs lg:text-sm text-[#111827] outline-none placeholder:text-[#9CA3AF]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="p-1 rounded-full text-[#9CA3AF] hover:bg-slate-200"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => startVoiceSearch('home')}
+                title={isHi ? 'बोलकर खोजें' : 'Voice search'}
+                className={`p-1.5 rounded-lg transition ${
+                  listening ? 'bg-red-100 text-[#DC2626]' : 'bg-[#0C8346]/10 text-[#0C8346] hover:bg-[#0C8346]/20'
+                }`}
+              >
+                <Mic className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Desktop Search Bar */}
-          <div className="order-3 md:order-2 w-full md:w-auto md:flex-1 max-w-md flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-2xl px-3 py-1.5 focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500">
-            <Search className="w-4 h-4 text-slate-400 shrink-0" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                if (tab !== 'home') setTab('home');
-              }}
-              placeholder={isHi ? 'आटा, दाल, सरसों तेल या दुकान खोजें...' : 'Search atta, dal, oil, vegetables...'}
-              className="w-full bg-transparent text-xs sm:text-sm font-semibold outline-none"
-            />
-            <button
-              type="button"
-              onClick={startVoiceSearch}
-              title={isHi ? 'बोलकर खोजें' : 'Voice search'}
-              className={`p-1 rounded-lg transition ${listening ? 'bg-red-100 text-red-600' : 'text-slate-500 hover:bg-slate-200'}`}
-            >
-              <Mic className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Desktop Navigation Tabs + Controls */}
-          <div className="order-2 md:order-3 flex items-center gap-1.5 sm:gap-2">
-            <nav className="hidden md:flex items-center gap-1 mr-1">
-              {[
-                { id: 'home' as const, label: isHi ? 'दुकान' : 'Home', Icon: Home },
-                { id: 'ai' as const, label: isHi ? 'AI व राशन' : 'AI & Ration', Icon: Sparkles },
-                { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList },
-                { id: 'account' as const, label: isHi ? 'खाता' : 'Account', Icon: User },
-              ].map((nav) => (
+          {/* Desktop Navigation Pills + Cart + Controls */}
+          <nav className="flex items-center gap-1 lg:gap-1.5 shrink-0">
+            {[
+              { id: 'home' as const, label: isHi ? 'होम' : 'Home', Icon: Home },
+              { id: 'ai' as const, label: isHi ? 'AI सहायक' : 'AI', Icon: Sparkles },
+              { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList },
+              { id: 'account' as const, label: isHi ? 'खाता' : 'Account', Icon: User },
+            ].map((item) => {
+              const active = tab === item.id;
+              return (
                 <button
-                  key={nav.id}
+                  key={item.id}
                   type="button"
-                  onClick={() => setTab(nav.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition ${
-                    tab === nav.id ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                  onClick={() => setTab(item.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition ${
+                    active
+                      ? 'bg-[#0C8346]/10 text-[#0C8346]'
+                      : 'text-[#4B5563] hover:bg-slate-100 hover:text-[#111827]'
                   }`}
                 >
-                  <nav.Icon className="w-3.5 h-3.5" />
-                  {nav.label}
+                  <item.Icon className="w-4 h-4" />
+                  <span className="hidden lg:inline">{item.label}</span>
                 </button>
-              ))}
-            </nav>
+              );
+            })}
 
             <button
               type="button"
               onClick={() => setTab('cart')}
-              className={`relative px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition ${
-                tab === 'cart' ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+              className={`relative ml-1 px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${
+                tab === 'cart'
+                  ? 'bg-[#065F36] text-white shadow-xs'
+                  : 'bg-[#0C8346] hover:bg-[#065F36] text-white'
               }`}
             >
               <ShoppingCart className="w-4 h-4" />
-              <span className="hidden sm:inline">{formatInr(cartSubtotal)}</span>
+              <span>{isHi ? 'कार्ट' : 'Cart'}</span>
               {totalCartItems > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px] font-black">
+                <span className="px-1.5 py-0.5 rounded-full bg-white text-[#0C8346] text-[10px] font-black leading-none">
                   {totalCartItems}
                 </span>
               )}
@@ -633,77 +1039,168 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
             <button
               type="button"
               onClick={toggleLanguage}
-              className="p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold flex items-center gap-1"
-              title="Toggle Hindi/English"
+              className="ml-1 px-2.5 py-1.5 rounded-full border border-[#0C8346]/35 text-[#0C8346] text-xs font-extrabold hover:bg-[#0C8346]/5"
             >
-              <Globe className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isHi ? 'EN' : 'हिन्दी'}</span>
+              {isHi ? 'EN' : 'हिंदी'}
             </button>
-
-            {user ? (
-              <button
-                type="button"
-                onClick={() => setTab('orders')}
-                className="relative p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50"
-                title="Notifications"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-600 text-white text-[9px] font-black flex items-center justify-center">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setStage('login')}
-                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
-              >
-                {isHi ? 'लॉगिन' : 'Login'}
-              </button>
-            )}
-          </div>
+            <NotificationBellButton unreadCount={unreadCount} onClick={() => setNotifOpen(true)} />
+          </nav>
         </div>
       </header>
 
-      {/* Main Content Container */}
-      <main className="max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 flex-1">
-        {/* TAB: HOME */}
+      {/* Main Content */}
+      <main className="w-full max-w-[1440px] mx-auto flex-1 md:px-6 lg:px-8 md:py-6">
+        {/* TAB 0: HOME (Exact home_tab.dart structure, ZERO invented hero banner) */}
         {tab === 'home' && (
-          <div className="space-y-5">
-            {/* Hero Banner */}
-            <div className="rounded-3xl bg-gradient-to-r from-emerald-700 via-emerald-600 to-green-700 text-white p-5 sm:p-7 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1.5">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-extrabold">
-                  <MapPin className="w-3 h-3" />
-                  {activeLoc.village || activeLoc.label} • {MAX_DELIVERY_RADIUS_KM} km Zone
-                </span>
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-                  {isHi
-                    ? 'गाँव की असली दुकानों से सीधा ताज़ा सामान'
-                    : 'Fresh Groceries Direct From Your Village Dukaan'}
-                </h1>
-                <p className="text-xs sm:text-sm text-emerald-50 font-medium">
-                  {isHi
-                    ? 'सिर्फ ₹3 प्लेटफ़ॉर्म शुल्क • ₹15 से शुरू डिलीवरी • ऑनलाइन UPI व COD दोनों उपलब्ध'
-                    : 'Flat ₹3 Platform Fee • Delivery from ₹15 • Online UPI & Cash on Delivery'}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2 shrink-0">
+          <div className="space-y-3 md:space-y-0 pb-4">
+            {/* Mobile Top Location Bar */}
+            <div className="md:hidden bg-white border-b border-[#E5E7EB] px-4 py-3 flex items-center justify-between gap-2.5 sticky top-0 z-20">
+              <button
+                type="button"
+                onClick={() => setLocationModalOpen(true)}
+                className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+              >
+                <div className="w-9 h-9 rounded-[10px] bg-[#0C8346]/10 text-[#0C8346] flex items-center justify-center shrink-0">
+                  <MapPin className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-[#9CA3AF] leading-none">
+                    {isHi ? 'डिलीवरी स्थान' : 'Deliver to'}
+                  </div>
+                  <div className="text-[14px] font-extrabold text-[#111827] truncate mt-0.5">
+                    {hasConfirmedLocation
+                      ? `${activeLoc.village || activeLoc.label}${
+                          activeLoc.pin_code?.trim() ? ` - ${activeLoc.pin_code.trim()}` : ''
+                        }`
+                      : isHi
+                      ? 'डिलीवरी पता चुनें'
+                      : 'Select delivery address'}
+                  </div>
+                </div>
+              </button>
+
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setTab('ai')}
-                  className="px-4 py-2.5 rounded-2xl bg-white text-emerald-800 text-xs font-extrabold shadow-sm hover:bg-emerald-50 flex items-center gap-1.5"
+                  onClick={toggleLanguage}
+                  className="px-2.5 py-1.5 rounded-full border border-[#0C8346]/35 text-[#0C8346] text-xs font-extrabold hover:bg-[#0C8346]/5"
                 >
-                  <Sparkles className="w-4 h-4" />
-                  {isHi ? 'AI से राशन मंगाएँ' : 'Order via AI Assistant'}
+                  {isHi ? 'EN' : 'हिंदी'}
+                </button>
+                <NotificationBellButton unreadCount={unreadCount} onClick={() => setNotifOpen(true)} />
+              </div>
+            </div>
+
+            {/* Mobile & Tablet Search Bar Row */}
+            <div className="lg:hidden px-4 md:px-0 md:pb-1">
+              <div className="bg-white rounded-[12px] border border-[#E5E7EB] px-3 py-2 flex items-center gap-2 shadow-2xs">
+                <Search className="w-5 h-5 text-[#0C8346] shrink-0" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={isHi ? 'किराना, सब्ज़ी, दूध, आटा खोजें...' : 'Search grocery, vegetables, dairy, atta...'}
+                  className="w-full bg-transparent text-sm text-[#111827] outline-none placeholder:text-[#9CA3AF]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="p-1 rounded-full text-[#9CA3AF] hover:bg-slate-100"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => startVoiceSearch('home')}
+                  title={isHi ? 'बोलकर खोजें' : 'Voice search'}
+                  className={`p-1.5 rounded-lg transition ${
+                    listening ? 'bg-red-100 text-[#DC2626]' : 'bg-[#0C8346]/10 text-[#0C8346] hover:bg-[#0C8346]/20'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
+            {/* Mobile & Tablet Horizontal Categories Strip */}
+            <div className="lg:hidden px-4 md:px-0 pt-1 md:pb-3">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {resolvedCategories.map((cat) => {
+                  const isSelected = selectedCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat.id)}
+                      className={`min-w-[84px] px-2.5 py-2 rounded-[14px] flex flex-col items-center justify-center shrink-0 transition border-[1.5px] ${
+                        isSelected
+                          ? 'bg-[#0C8346]/10 border-[#0C8346]'
+                          : 'bg-transparent border-transparent hover:bg-white'
+                      }`}
+                    >
+                      <div
+                        className={`w-11 h-11 rounded-full flex items-center justify-center mb-1.5 border ${
+                          isSelected
+                            ? 'bg-white border-[#0C8346] text-[#0C8346]'
+                            : 'bg-white border-[#E5E7EB] text-[#4B5563]'
+                        }`}
+                      >
+                        <cat.Icon className="w-5 h-5" />
+                      </div>
+                      <span
+                        className={`text-[11.5px] whitespace-nowrap leading-tight ${
+                          isSelected ? 'font-extrabold text-[#0C8346]' : 'font-semibold text-[#111827]'
+                        }`}
+                      >
+                        {isHi ? cat.name_hi : cat.name_en}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Responsive Desktop Sidebar + Catalog Content Grid */}
+            <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start">
+              {/* Desktop Left Category Sidebar */}
+              <aside className="hidden lg:block lg:col-span-3 xl:col-span-2 sticky top-20 bg-white rounded-2xl border border-[#E5E7EB] p-3 space-y-1 shadow-2xs">
+                <div className="px-2.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#9CA3AF]">
+                  {isHi ? 'श्रेणियाँ' : 'Categories'}
+                </div>
+                {resolvedCategories.map((cat) => {
+                  const isSelected = selectedCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat.id)}
+                      className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left transition ${
+                        isSelected
+                          ? 'bg-[#0C8346]/10 text-[#0C8346] font-extrabold'
+                          : 'text-[#111827] hover:bg-slate-50 font-semibold'
+                      }`}
+                    >
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          isSelected ? 'bg-[#0C8346] text-white' : 'bg-[#F8F9FA] text-[#4B5563]'
+                        }`}
+                      >
+                        <cat.Icon className="w-4 h-4" />
+                      </div>
+                      <span className="text-xs truncate">{isHi ? cat.name_hi : cat.name_en}</span>
+                    </button>
+                  );
+                })}
+              </aside>
+
+              {/* Right Main Catalog Feed */}
+              <div className="lg:col-span-9 xl:col-span-10 space-y-5">
+
             {catalogError && (
-              <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center justify-between gap-3">
+              <div className="mx-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-[#DC2626] flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   {catalogError}
@@ -711,274 +1208,277 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                 <button
                   type="button"
                   onClick={() => void loadStoresAndProducts()}
-                  className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold"
+                  className="px-3 py-1 rounded-lg bg-[#DC2626] text-white font-bold"
                 >
-                  Retry
+                  {isHi ? 'पुनः प्रयास' : 'Retry'}
                 </button>
               </div>
             )}
 
-            {/* Categories Strip */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-              <button
-                type="button"
-                onClick={() => setSelectedCategory('ALL')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border transition ${
-                  selectedCategory === 'ALL'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {isHi ? 'सभी श्रेणी' : 'All Categories'}
-              </button>
-              {categories.map((c) => {
-                const active = selectedCategory.toLowerCase() === (c.name_en || c.id).toLowerCase();
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setSelectedCategory(c.name_en)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border transition ${
-                      active
-                        ? 'bg-emerald-600 text-white border-emerald-600'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {isHi ? c.name_hi : c.name_en}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Nearby Stores Row */}
-            <section className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  <Store className="w-4 h-4 text-emerald-600" />
+            {/* Location Required Empty State OR Available Stores + Products */}
+            {!hasConfirmedLocation ? (
+              <div className="mx-4 my-6 bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3">
+                <div className="w-16 h-16 mx-auto rounded-full bg-[#0C8346]/10 text-[#0C8346] flex items-center justify-center">
+                  <MapPin className="w-8 h-8" />
+                </div>
+                <h3 className="text-[17px] font-extrabold text-[#111827]">
+                  {isHi ? 'अपना डिलीवरी स्थान चुनें' : 'Set Your Delivery Location'}
+                </h3>
+                <p className="text-xs text-[#4B5563] max-w-sm mx-auto leading-relaxed">
                   {isHi
-                    ? `आपके पास उपलब्ध दुकानें (${stores.length})`
-                    : `Nearby Village Stores (${stores.length})`}
-                </h2>
+                    ? 'आपके पते पर डिलीवरी करने वाली दुकानें और ताज़ा उत्पाद देखने के लिए पता चुनें या GPS चालू करें।'
+                    : 'Choose a delivery address or allow GPS to view stores currently delivering to your area.'}
+                </p>
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setLocationModalOpen(true)}
+                    className="px-6 py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold shadow-xs"
+                  >
+                    {isHi ? 'पता चुनें' : 'Select Address'}
+                  </button>
+                </div>
+              </div>
+            ) : loadingCatalog ? (
+              <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#4B5563]">
+                <Loader2 className="w-7 h-7 animate-spin text-[#0C8346]" />
+                {isHi ? 'नज़दीकी दुकानें लोड हो रही हैं...' : 'Loading nearby village stores...'}
+              </div>
+            ) : stores.length === 0 ? (
+              <div className="mx-4 my-6 bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3">
+                <div className="w-14 h-14 mx-auto rounded-full bg-[#F8F9FA] text-[#4B5563] flex items-center justify-center">
+                  <Store className="w-7 h-7" />
+                </div>
+                <h3 className="text-base font-extrabold text-[#111827]">
+                  {isHi ? 'इस स्थान पर अभी कोई दुकान डिलीवरी नहीं कर रही है' : 'No stores currently delivering to this location'}
+                </h3>
+                <p className="text-xs text-[#4B5563] max-w-sm mx-auto">
+                  {isHi
+                    ? 'आपके चुने गए पते के 8 किमी दायरे में कोई सक्रिय स्वीकृत दुकान नहीं मिली।'
+                    : 'No approved online stores found within 8.0 km of your selected address.'}
+                </p>
                 <button
                   type="button"
                   onClick={() => setLocationModalOpen(true)}
-                  className="text-xs font-extrabold text-emerald-700 hover:underline"
+                  className="px-5 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
                 >
-                  {isHi ? 'लोकेशन बदलें' : 'Change Location'}
+                  {isHi ? 'पता बदलें' : 'Change Location'}
                 </button>
               </div>
+            ) : (
+              <>
+                {/* Available Stores (Horizontal Strip on Mobile, Multi-Column Grid on Tablet & Desktop) */}
+                {filteredStores.length > 0 && (
+                  <section className="pt-1 space-y-2.5">
+                    <div className="px-4 md:px-0 flex items-center justify-between">
+                      <h2 className="text-[16px] md:text-lg font-extrabold text-[#111827]">
+                        {isHi ? `उपलब्ध दुकानें (${filteredStores.length})` : `Available Stores (${filteredStores.length})`}
+                      </h2>
+                      {selectedCategory !== 'All' && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCategory('All')}
+                          className="text-xs font-bold text-[#0C8346] hover:underline"
+                        >
+                          {isHi ? 'सभी दिखाएं' : 'View All'}
+                        </button>
+                      )}
+                    </div>
 
-              {loadingCatalog ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="h-24 rounded-2xl bg-white border border-slate-200 animate-pulse p-4" />
-                  ))}
-                </div>
-              ) : stores.length === 0 ? (
-                <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center space-y-2">
-                  <p className="text-sm font-extrabold text-slate-800">
-                    {isHi
-                      ? `${activeLoc.label} के 8 किमी के भीतर अभी कोई सक्रिय दुकान नहीं मिली।`
-                      : `No active stores found within ${MAX_DELIVERY_RADIUS_KM} km of ${activeLoc.label}.`}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveLoc({
-                        ...DEFAULT_ACTIVE_LOC,
-                      })
-                    }
-                    className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
-                  >
-                    {isHi ? 'चतुर्शी हब पर वापस जाएँ' : 'Switch to Pilot Hub (Chaturshi)'}
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {stores.map((st) => {
-                    const selected = st.id === selectedStore?.id;
-                    return (
-                      <button
-                        key={st.id}
-                        type="button"
-                        onClick={() => setSelectedStoreId(st.id)}
-                        className={`p-4 rounded-2xl border-2 text-left transition flex items-start justify-between gap-3 ${
-                          selected
-                            ? 'border-emerald-600 bg-emerald-50/70 shadow-sm'
-                            : 'border-slate-200 bg-white hover:border-emerald-300'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-extrabold text-slate-900 truncate">{st.shop_name}</span>
-                          </div>
-                          <p className="text-xs text-slate-500 mt-0.5 truncate">
-                            {st.category} • {st.village}, {st.block}
-                          </p>
-                          <div className="flex items-center gap-2 mt-2 text-[11px] font-bold">
-                            <span className="inline-flex items-center gap-0.5 text-amber-600">
-                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                    <div className="flex gap-3 overflow-x-auto px-4 pb-2 no-scrollbar md:grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 md:gap-3.5 md:px-0 md:pb-0 md:overflow-visible">
+                      {filteredStores.map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => {
+                            setDetailStore(st);
+                            setDetailStoreCat('All');
+                          }}
+                          className="w-[176px] md:w-full shrink-0 bg-white rounded-[12px] border border-[#E5E7EB] p-2.5 md:p-3 text-left shadow-2xs hover:shadow-md hover:border-[#0C8346]/40 transition"
+                        >
+                          <div className="relative h-[72px] md:h-24 w-full rounded-lg bg-[#0C8346]/12 overflow-hidden flex items-center justify-center">
+                            {st.banner_url && !brokenBanners[st.id] ? (
+                              <img
+                                src={st.banner_url}
+                                alt={st.shop_name}
+                                onError={() => setBrokenBanners((prev) => ({ ...prev, [st.id]: true }))}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Store className="w-8 h-8 text-[#0C8346]" />
+                            )}
+                            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-bold flex items-center gap-0.5">
+                              <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                               {(st.rating || 4.8).toFixed(1)}
                             </span>
-                            {st.distance_km != null && (
-                              <span className="text-slate-600">{st.distance_km.toFixed(1)} km</span>
-                            )}
                           </div>
-                        </div>
-                        <StatusBadge status={st.is_online ? 'ONLINE' : 'OFFLINE'} />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+                          <div className="mt-2 text-[13px] md:text-sm font-bold text-[#111827] truncate">{st.shop_name}</div>
+                          <div className="text-[11px] text-[#9CA3AF] truncate">{st.village}</div>
+                          <div className="mt-1.5 flex items-center justify-between text-[10.5px] font-semibold">
+                            <span className="text-[#4B5563] flex items-center gap-0.5">
+                              <Navigation className="w-2.5 h-2.5" />
+                              {st.distance_km != null ? `${st.distance_km.toFixed(1)} km` : '--'}
+                            </span>
+                            <span className="flex items-center gap-1 font-bold" style={{ color: st.is_online ? '#16A34A' : '#9CA3AF' }}>
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ backgroundColor: st.is_online ? '#16A34A' : '#9CA3AF' }}
+                              />
+                              {st.is_online ? (isHi ? 'खुला' : 'Open') : isHi ? 'बंद' : 'Closed'}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
-            {/* Products Grid */}
-            {stores.length > 0 && (
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-                    {searchQuery.trim()
+                {/* Popular Products + Per-Store Product Sections */}
+                <div className="px-4 md:px-0 pt-1">
+                  <h2 className="text-[16px] md:text-lg font-extrabold text-[#111827]">
+                    {selectedCategory === 'All'
                       ? isHi
-                        ? `"${searchQuery}" के परिणाम (${displayedProducts.length})`
-                        : `Search results for "${searchQuery}" (${displayedProducts.length})`
-                      : isHi
-                      ? `${selectedStore?.shop_name || 'दुकान'} के उत्पाद (${displayedProducts.length})`
-                      : `${selectedStore?.shop_name || 'Store'} Products (${displayedProducts.length})`}
+                        ? 'लोकप्रिय उत्पाद'
+                        : 'Popular Products'
+                      : `${selectedCategory} (${totalFilteredCount})`}
                   </h2>
                 </div>
 
-                {displayedProducts.length === 0 ? (
-                  <div className="p-8 rounded-2xl bg-white border border-slate-200 text-center text-xs text-slate-500">
-                    {isHi ? 'इस श्रेणी या खोज में कोई उत्पाद नहीं मिला।' : 'No matching items found in this store/category.'}
+                {loadingProducts && storeProductSections.length === 0 ? (
+                  <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#4B5563]">
+                    <Loader2 className="w-6 h-6 animate-spin text-[#0C8346]" />
+                    {isHi ? 'ताज़ा उत्पाद लोड हो रहे हैं...' : 'Loading store products...'}
+                  </div>
+                ) : storeProductSections.length === 0 ? (
+                  <div className="mx-4 md:mx-0 bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3">
+                    <div className="text-sm font-bold text-[#111827]">
+                      {isHi ? 'कोई उत्पाद नहीं मिला' : 'No products found'}
+                    </div>
+                    <p className="text-xs text-[#4B5563]">
+                      {isHi
+                        ? 'इस श्रेणी या खोज में कोई उत्पाद उपलब्ध नहीं है।'
+                        : 'No products available in this category or search query.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('All');
+                        setSearchQuery('');
+                      }}
+                      className="px-5 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
+                    >
+                      {isHi ? 'सभी उत्पाद देखें' : 'View All Products'}
+                    </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-                    {displayedProducts.map((p) => {
-                      const unitPrice = p.customer_price ?? p.price;
-                      const qty = cartQtyMap[p.id] || 0;
-                      const stName = storeNameMap[p.store_id] || selectedStore?.shop_name || 'GaonBazaar Store';
-                      const outOfStock = !p.in_stock || p.stock_quantity <= 0;
-                      return (
-                        <div
-                          key={p.id}
-                          className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition"
-                        >
-                          <div>
-                            <ProductThumbnail src={p.image_url} alt={isHi ? p.name_hi : p.name_en} className="w-full h-32 sm:h-36" />
-                            <div className="p-3 space-y-1">
-                              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 truncate">
-                                {p.category} • {p.unit}
-                              </div>
-                              <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 line-clamp-2 leading-snug">
-                                {isHi ? p.name_hi : p.name_en}
-                              </h3>
-                              {searchQuery.trim() && (
-                                <p className="text-[10px] text-slate-500 truncate">{stName}</p>
-                              )}
-                            </div>
+                  storeProductSections.map(({ store, products }) => (
+                    <section key={store.id} className="px-4 md:px-0 pt-2 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="p-1.5 rounded-lg bg-[#0C8346]/12 text-[#0C8346] shrink-0">
+                            <Store className="w-4 h-4" />
                           </div>
-
-                          <div className="px-3 pb-3 pt-1 flex items-center justify-between gap-2">
-                            <div>
-                              <div className="text-sm font-black text-slate-900">{formatInr(unitPrice)}</div>
-                              {p.mrp && p.mrp > unitPrice && (
-                                <div className="text-[10px] text-slate-400 line-through">{formatInr(p.mrp)}</div>
-                              )}
-                            </div>
-
-                            {outOfStock ? (
-                              <span className="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-bold text-slate-500">
-                                {isHi ? 'स्टॉक समाप्त' : 'Out'}
-                              </span>
-                            ) : qty === 0 ? (
-                              <button
-                                type="button"
-                                onClick={() => addProductToCart(p, stName, 1)}
-                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition active:scale-95"
-                              >
-                                {isHi ? '+ जोड़ें' : '+ Add'}
-                              </button>
-                            ) : (
-                              <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-xl px-1.5 py-1">
-                                <button
-                                  type="button"
-                                  onClick={() => addProductToCart(p, stName, -1)}
-                                  className="w-6 h-6 rounded-lg bg-white text-emerald-800 flex items-center justify-center font-bold shadow-2xs"
-                                >
-                                  <Minus className="w-3.5 h-3.5" />
-                                </button>
-                                <span className="text-xs font-black text-emerald-900 min-w-[14px] text-center">
-                                  {qty}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => addProductToCart(p, stName, 1)}
-                                  className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                          <h3 className="text-[14px] md:text-[15px] font-extrabold text-[#111827] truncate">
+                            {isHi ? `${store.shop_name} के उत्पाद` : `Products from ${store.shop_name}`}
+                          </h3>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailStore(store);
+                            setDetailStoreCat('All');
+                          }}
+                          className="text-xs font-bold text-[#0C8346] hover:underline shrink-0"
+                        >
+                          {isHi ? 'दुकान खोलें' : 'View Store'}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-3.5">
+                        {products.map((p) => renderProductCard(p, store.shop_name))}
+                      </div>
+                    </section>
+                  ))
                 )}
-              </section>
+              </>
             )}
-            <LegalFooter lang={lang} />
+              </div>
+            </div>
           </div>
         )}
 
-        {/* TAB: AI ASSISTANT & MONTHLY RATION */}
+        {/* TAB 1: SMART SHOPPING ASSISTANT */}
         {tab === 'ai' && (
-          <div className="max-w-3xl mx-auto space-y-4">
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setAiSubTab('assistant')}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold border transition flex items-center justify-center gap-1.5 ${
-                  aiSubTab === 'assistant'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white text-slate-700 border-slate-200'
-                }`}
-              >
-                <Bot className="w-4 h-4" />
-                {isHi ? 'AI स्मार्ट शॉपिंग सहायक' : 'AI Shopping Assistant'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setAiSubTab('ration')}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold border transition flex items-center justify-center gap-1.5 ${
-                  aiSubTab === 'ration'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white text-slate-700 border-slate-200'
-                }`}
-              >
-                <ShoppingBag className="w-4 h-4" />
-                {isHi ? 'मासिक राशन सूची' : 'Monthly Ration List'}
-              </button>
+          <div className="flex flex-col min-h-[calc(100vh-4rem)] md:min-h-0">
+            <div className="bg-white border-b border-[#E5E7EB] md:rounded-2xl md:border px-4 md:px-6 py-3 flex items-center justify-between sticky top-0 md:static z-20">
+              <h2 className="text-[17px] md:text-lg font-extrabold text-[#111827]">
+                {isHi ? 'स्मार्ट शॉपिंग सहायक' : 'Smart Shopping Assistant'}
+              </h2>
+              <div className="flex items-center gap-1.5">
+                {totalCartItems > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('cart')}
+                    className="px-2.5 py-1 rounded-lg text-xs font-extrabold text-[#0C8346] flex items-center gap-1 hover:bg-[#0C8346]/5"
+                  >
+                    <ShoppingCart className="w-4 h-4" />
+                    {totalCartItems} • {formatInr(cartSubtotal)}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setVoiceOutputEnabled((v) => !v)}
+                  className="p-2 rounded-full hover:bg-slate-100 text-[#4B5563]"
+                  title="Toggle voice output"
+                >
+                  {voiceOutputEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVoiceLocale((v) => (v === 'hi-IN' ? 'en-IN' : 'hi-IN'))}
+                  className="px-2 py-1 rounded-lg border border-[#E5E7EB] text-[11px] font-bold text-[#111827]"
+                >
+                  {voiceLocale === 'hi-IN' ? 'hi-IN' : 'en-IN'}
+                </button>
+              </div>
             </div>
 
-            {aiSubTab === 'assistant' ? (
-              <div className="bg-white rounded-3xl border border-slate-200 p-4 sm:p-6 space-y-4 shadow-xs">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-                      {isHi ? 'हिंदी / हिंग्लिश में बोलकर या लिखकर सामान मंगाएँ' : 'Shop Naturally in Hindi, Hinglish or English'}
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      {isHi ? 'केवल लाइव उपलब्ध स्टॉक से सीधे कार्ट में जुड़ता है' : 'Matches live store inventory & adds straight to cart'}
-                    </p>
-                  </div>
+            <div className="flex-1 w-full max-w-6xl mx-auto px-4 md:px-0 py-4 md:py-5 md:grid md:grid-cols-12 md:gap-6 items-start space-y-4 md:space-y-0">
+              {/* Centered Microphone Hero */}
+              <div className="md:col-span-5 bg-white rounded-2xl border border-[#E5E7EB] p-5 md:p-6 text-center space-y-3">
+                <button
+                  type="button"
+                  onClick={() => startVoiceSearch('ai')}
+                  className={`mx-auto rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95 ${
+                    aiMessages.length === 0 ? 'w-20 h-20' : 'w-14 h-14'
+                  } ${listening ? 'bg-[#DC2626] animate-pulse' : 'bg-[#0C8346] hover:bg-[#065F36]'}`}
+                  aria-label="Tap to Speak"
+                >
+                  <Mic className={aiMessages.length === 0 ? 'w-9 h-9' : 'w-6 h-6'} />
+                </button>
+                <div className={`font-extrabold ${listening ? 'text-[#DC2626]' : 'text-[#0C8346]'} text-sm`}>
+                  {listening
+                    ? isHi
+                      ? 'सुन रहा हूँ... बोलें'
+                      : 'Listening... Speak now'
+                    : isHi
+                    ? 'बोलने के लिए माइक पर टैप करें'
+                    : 'Tap Mic to Speak'}
                 </div>
+                {aiMessages.length === 0 && (
+                  <p className="text-xs text-[#4B5563]">
+                    {isHi
+                      ? 'उदाहरण: "1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो"'
+                      : 'Try saying: "Add 1 litre milk and 2 biscuits"'}
+                  </p>
+                )}
+                {voiceNotice && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
+                    {voiceNotice}
+                  </div>
+                )}
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap justify-center gap-2 pt-1">
                   {[
                     isHi ? '1 लीटर दूध जोड़ें' : 'Add 1 litre milk',
                     isHi ? '2 किलो आलू और 1 किलो प्याज' : '2 kg aloo and 1 kg onion',
@@ -989,428 +1489,863 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       key={chip}
                       type="button"
                       onClick={() => void sendAiPrompt(chip)}
-                      className="px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                      className="px-3 py-1.5 rounded-full bg-[#0C8346]/10 border border-[#0C8346]/25 text-[11.5px] font-bold text-[#0C8346] hover:bg-[#0C8346]/15"
                     >
                       {chip}
                     </button>
                   ))}
                 </div>
+              </div>
 
-                <div className="min-h-[220px] max-h-96 overflow-y-auto space-y-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
-                  {aiMessages.length === 0 ? (
-                    <p className="text-xs text-slate-500 text-center py-12">
-                      {isHi ? 'ऊपर किसी बटन पर टैप करें या अपनी ज़रूरत लिखें।' : 'Tap a quick suggestion above or type what groceries you need.'}
-                    </p>
-                  ) : (
-                    aiMessages.map((m, idx) => (
-                      <div key={idx} className={`space-y-1.5 ${m.from === 'user' ? 'text-right' : ''}`}>
+              {/* Right Column: Conversation Area & Persistent Input */}
+              <div className="md:col-span-7 md:bg-white md:rounded-2xl md:border md:border-[#E5E7EB] md:p-5 flex flex-col justify-between gap-4 md:min-h-[420px]">
+                {aiMessages.length > 0 ? (
+                  <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+                    {aiMessages.map((m, idx) => (
+                      <div key={idx} className={m.from === 'user' ? 'flex justify-end' : 'flex justify-start'}>
                         <div
-                          className={`inline-block text-left text-xs px-3.5 py-2.5 rounded-2xl max-w-[88%] ${
+                          className={`rounded-2xl px-4 py-3 text-xs sm:text-sm max-w-[88%] ${
                             m.from === 'user'
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-white border border-slate-200 text-slate-800'
+                              ? 'bg-[#0C8346] text-white rounded-br-sm font-semibold'
+                              : 'bg-white border border-[#E5E7EB] text-[#111827] rounded-bl-sm space-y-2'
                           }`}
                         >
-                          {m.text}
-                        </div>
-                        {m.redirectSupport && (
-                          <div>
+                          <div className="font-semibold">{m.text}</div>
+                          {m.items && m.items.length > 0 && (
+                            <div className="p-2.5 rounded-xl bg-[#0C8346]/8 border border-[#0C8346]/25 space-y-1.5">
+                              {m.items.map((it) => (
+                                <div key={it.product.id} className="flex items-center gap-2 text-xs font-bold">
+                                  <CheckCircle2 className="w-4 h-4 text-[#0C8346] shrink-0" />
+                                  <span>
+                                    {isHi ? it.product.name_hi : it.product.name_en} ({it.quantity} × {it.product.unit}) • ₹
+                                    {it.product.price}
+                                  </span>
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setTab('cart')}
+                                className="w-full py-2 mt-1 rounded-lg bg-[#0C8346] text-white text-xs font-bold"
+                              >
+                                {isHi ? 'कार्ट देखें' : 'View Cart'}
+                              </button>
+                            </div>
+                          )}
+                          {m.redirectSupport && (
                             <button
                               type="button"
                               onClick={() => setTab('account')}
-                              className="text-[11px] font-extrabold text-emerald-700 underline"
+                              className="text-xs font-extrabold text-[#0C8346] underline"
                             >
                               {isHi ? 'सहायता चैट खोलें →' : 'Open Support Chat →'}
                             </button>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </div>
-                    ))
-                  )}
-                </div>
+                    ))}
+                    {aiBusy && (
+                      <div className="flex items-center gap-2 text-xs text-[#4B5563] bg-white border border-[#E5E7EB] rounded-xl p-3">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#0C8346]" />
+                        {isHi ? 'सामान खोजा जा रहा है...' : 'Searching stores & updating cart...'}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="hidden md:flex flex-1 flex-col items-center justify-center text-center p-6 rounded-xl bg-[#F8F9FA] border border-dashed border-[#E5E7EB]">
+                    <Sparkles className="w-8 h-8 text-[#0C8346] mb-2" />
+                    <div className="text-sm font-extrabold text-[#111827]">
+                      {isHi ? 'बोलकर या लिखकर सामान जोड़ें' : 'Ask AI to Find Groceries & Build Your Cart'}
+                    </div>
+                    <p className="text-xs text-[#4B5563] mt-1 max-w-sm">
+                      {isHi
+                        ? 'अपनी ज़रूरत की चीज़ें लिखें या बाईं ओर किसी त्वरित सुझाव पर क्लिक करें।'
+                        : 'Type what you need below or tap any quick suggestion card to search nearby stores.'}
+                    </p>
+                  </div>
+                )}
 
+                {/* Bottom Text Input */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     void sendAiPrompt();
                   }}
-                  className="flex gap-2"
+                  className="flex gap-2 bg-white md:bg-[#F8F9FA] p-2.5 rounded-2xl border border-[#E5E7EB] sticky bottom-16 md:static"
                 >
                   <input
                     type="text"
                     value={aiInput}
                     onChange={(e) => setAiInput(e.target.value)}
-                    placeholder={isHi ? 'उदा. 2 किलो आटा और 1 लीटर तेल जोड़ो...' : 'e.g. Add 5kg atta and 1L mustard oil...'}
-                    className="flex-1 px-3.5 py-2.5 rounded-2xl border border-slate-300 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                    placeholder={isHi ? 'हिंदी या अंग्रेजी में बोलें/लिखें...' : 'Type or speak what groceries you need...'}
+                    className="flex-1 px-3 py-2 bg-transparent text-sm outline-none"
                   />
-                  <button
-                    type="button"
-                    onClick={startVoiceSearch}
-                    className="p-2.5 rounded-2xl border border-slate-300 text-slate-700 hover:bg-slate-50"
-                  >
-                    <Mic className="w-4 h-4" />
-                  </button>
                   <button
                     type="submit"
                     disabled={aiBusy}
-                    className="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5"
+                    className="px-4 py-2 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold flex items-center gap-1"
                   >
                     {aiBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   </button>
                 </form>
               </div>
-            ) : (
-              <div className="bg-white rounded-3xl border border-slate-200 p-4 sm:p-6 space-y-4">
-                <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-                  {isHi ? 'आपकी मासिक राशन सूची' : 'Your Monthly Ration Lists'}
-                </h2>
-                {!user ? (
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2">
-                    <p className="text-xs text-slate-600">
-                      {isHi ? 'अपनी मासिक राशन सूची देखने और एक टैप में ऑर्डर करने के लिए लॉगिन करें।' : 'Sign in with OTP to view & reorder your saved Monthly Ration List.'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setStage('login')}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
-                    >
-                      {isHi ? 'लॉगिन करें' : 'Sign In'}
-                    </button>
-                  </div>
-                ) : rationLists.length === 0 ? (
-                  <p className="text-xs text-slate-500">{isHi ? 'कोई राशन सूची लोड नहीं हुई।' : 'Loading ration lists...'}</p>
-                ) : (
-                  rationLists.map((lst) => (
-                    <div key={lst.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <h3 className="text-sm font-extrabold text-slate-900">{lst.name}</h3>
-                          <p className="text-[11px] text-slate-500">{lst.items.length} items</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={rationBusy}
-                          onClick={() => void validateRationIntoCart(lst.id)}
-                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5"
-                        >
-                          {rationBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          {isHi ? 'सभी उपलब्ध कार्ट में डालें' : 'Add All Available to Cart'}
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {lst.items.map((it) => (
-                          <div key={it.id} className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs flex justify-between">
-                            <span className="font-bold text-slate-800">{isHi ? it.product_name_hi || it.product_name_en : it.product_name_en}</span>
-                            <span className="text-slate-500">
-                              {it.quantity} × {it.unit}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
+            </div>
           </div>
         )}
 
-        {/* TAB: CART */}
+        {/* TAB 2: MY CART */}
         {tab === 'cart' && (
-          <div className="max-w-3xl mx-auto space-y-4">
-            <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
-              <ShoppingCart className="w-5 h-5 text-emerald-600" />
-              {isHi ? `आपका कार्ट (${totalCartItems})` : `Your Cart (${totalCartItems})`}
-            </h2>
-
-            {cart.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3">
-                <Package className="w-10 h-10 text-emerald-600 mx-auto" />
-                <p className="text-sm font-extrabold text-slate-800">
-                  {isHi ? 'आपका कार्ट अभी खाली है' : 'Your cart is empty'}
-                </p>
+          <div className="min-h-[calc(100vh-4rem)] md:min-h-0 flex flex-col">
+            <div className="md:hidden bg-white border-b border-[#E5E7EB] px-4 py-3 flex items-center justify-between sticky top-0 z-20">
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setTab('home')}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
+                  className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#111827]"
+                  aria-label="Back to Home"
                 >
-                  {isHi ? 'सामान देखें' : 'Browse Groceries'}
+                  <ArrowLeft className="w-5 h-5" />
                 </button>
+                <h2 className="text-[17px] font-extrabold text-[#111827]">
+                  {isHi ? 'मेरा कार्ट' : 'My Cart'}
+                </h2>
+              </div>
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCart([])}
+                  className="text-xs font-bold text-[#DC2626] hover:underline flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {isHi ? 'खाली करें' : 'Clear'}
+                </button>
+              )}
+            </div>
+
+            {cart.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center p-6 md:py-16">
+                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center max-w-md w-full space-y-3 shadow-2xs">
+                  <ShoppingCart className="w-12 h-12 text-[#0C8346] mx-auto" />
+                  <h3 className="text-base font-extrabold text-[#111827]">
+                    {isHi ? 'आपका कार्ट खाली है' : 'Your cart is empty'}
+                  </h3>
+                  <p className="text-xs text-[#4B5563]">
+                    {isHi ? 'ताज़ा गाँव की दुकानों से सामान जोड़ना शुरू करें।' : 'Start adding fresh items from nearby village stores.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTab('home')}
+                    className="px-6 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
+                  >
+                    {isHi ? 'खरीदारी शुरू करें' : 'Start Shopping'}
+                  </button>
+                </div>
               </div>
             ) : (
-              <div className="bg-white rounded-3xl border border-slate-200 p-4 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div>
-                    <div className="text-xs font-bold text-slate-500">{isHi ? 'दुकान' : 'Store'}</div>
-                    <div className="text-sm font-extrabold text-slate-900">{cart[0].storeName}</div>
-                  </div>
+              <div className="flex-1 max-w-6xl w-full mx-auto p-4 md:px-0 md:py-2 space-y-4">
+                <div className="hidden md:flex items-center justify-between">
+                  <h2 className="text-xl font-black text-[#111827]">{isHi ? 'मेरा कार्ट' : 'My Cart'}</h2>
                   <button
                     type="button"
                     onClick={() => setCart([])}
-                    className="text-xs font-bold text-red-600 hover:underline flex items-center gap-1"
+                    className="text-xs font-bold text-[#DC2626] hover:underline flex items-center gap-1"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     {isHi ? 'कार्ट खाली करें' : 'Clear Cart'}
                   </button>
                 </div>
 
-                <div className="divide-y divide-slate-100">
-                  {cart.map((it) => (
-                    <div key={it.productId} className="py-3 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <ProductThumbnail src={it.imageUrl} alt={it.nameEn} className="w-12 h-12 rounded-xl shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
-                            {isHi ? it.nameHi : it.nameEn}
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {it.unit} • {formatInr(it.price)}
-                          </div>
-                        </div>
+                <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start space-y-4 lg:space-y-0">
+                  {/* Left: Store Banner + Items */}
+                  <div className="lg:col-span-7 xl:col-span-8 space-y-3">
+                    <div className="p-3.5 rounded-2xl bg-[#0C8346]/8 border border-[#0C8346]/30 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Store className="w-5 h-5 text-[#0C8346] shrink-0" />
+                        <span className="text-sm font-bold text-[#111827] truncate">{cart[0].storeName}</span>
                       </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-xl px-1.5 py-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              addProductToCart(
-                                {
-                                  id: it.productId,
-                                  store_id: it.storeId,
-                                  name_en: it.nameEn,
-                                  name_hi: it.nameHi,
-                                  unit: it.unit,
-                                  price: it.price,
-                                  stock_quantity: it.maxStock,
-                                  in_stock: true,
-                                },
-                                it.storeName,
-                                -1
-                              )
-                            }
-                            className="w-6 h-6 rounded-lg bg-white text-emerald-800 flex items-center justify-center font-bold"
-                          >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
-                          <span className="text-xs font-black min-w-[16px] text-center">{it.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              addProductToCart(
-                                {
-                                  id: it.productId,
-                                  store_id: it.storeId,
-                                  name_en: it.nameEn,
-                                  name_hi: it.nameHi,
-                                  unit: it.unit,
-                                  price: it.price,
-                                  stock_quantity: it.maxStock,
-                                  in_stock: true,
-                                },
-                                it.storeName,
-                                1
-                              )
-                            }
-                            className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
+                      {cartDistanceKm != null && (
+                        <span className="text-xs font-bold text-[#0C8346] shrink-0">
+                          {cartDistanceKm.toFixed(1)} {isHi ? 'किमी' : 'km'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
+                      {cart.map((it) => (
+                        <div
+                          key={it.productId}
+                          className="bg-white rounded-[12px] border border-[#E5E7EB] p-3.5 flex items-center gap-3.5 shadow-2xs"
+                        >
+                          <ProductThumbnail src={it.imageUrl} alt={it.nameEn} className="w-[54px] h-[54px] rounded-lg shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-bold text-[#111827] truncate">{isHi ? it.nameHi : it.nameEn}</div>
+                            <div className="text-xs text-[#9CA3AF]">{it.unit}</div>
+                            <div className="text-sm font-extrabold text-[#0C8346] mt-0.5">{formatInr(it.price)}</div>
+                          </div>
+                          <div className="flex items-center gap-1.5 bg-[#0C8346] text-white rounded-lg px-2 py-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                addProductToCart(
+                                  {
+                                    id: it.productId,
+                                    store_id: it.storeId,
+                                    name_en: it.nameEn,
+                                    name_hi: it.nameHi,
+                                    unit: it.unit,
+                                    price: it.price,
+                                    stock_quantity: it.maxStock,
+                                    in_stock: true,
+                                  },
+                                  it.storeName,
+                                  -1
+                                )
+                              }
+                              className="w-5 h-5 flex items-center justify-center font-bold"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="text-xs font-extrabold min-w-[16px] text-center">{it.quantity}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                addProductToCart(
+                                  {
+                                    id: it.productId,
+                                    store_id: it.storeId,
+                                    name_en: it.nameEn,
+                                    name_hi: it.nameHi,
+                                    unit: it.unit,
+                                    price: it.price,
+                                    stock_quantity: it.maxStock,
+                                    in_stock: true,
+                                  },
+                                  it.storeName,
+                                  1
+                                )
+                              }
+                              className="w-5 h-5 flex items-center justify-center font-bold"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                        <div className="text-sm font-extrabold text-slate-900 min-w-[60px] text-right">
-                          {formatInr(it.price * it.quantity)}
-                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Right: Address + Bill Details + Checkout CTA */}
+                  <div className="lg:col-span-5 xl:col-span-4 space-y-4 lg:sticky lg:top-24">
+                    <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-1.5 shadow-2xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-bold text-[#111827] flex items-center gap-1.5">
+                          <MapPin className="w-4 h-4 text-[#0C8346]" />
+                          {isHi ? 'डिलीवरी का पता' : 'Delivery Address'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setLocationModalOpen(true)}
+                          className="text-xs font-bold text-[#0C8346] hover:underline"
+                        >
+                          {isHi ? 'बदलें' : 'Change'}
+                        </button>
+                      </div>
+                      <p className="text-xs text-[#4B5563]">
+                        {hasConfirmedLocation
+                          ? [activeLoc.village, activeLoc.block, activeLoc.district, activeLoc.pin_code].filter(Boolean).join(', ')
+                          : isHi
+                          ? 'अभी कोई पता सहेजा नहीं गया है — पता जोड़ें'
+                          : 'No delivery address saved — tap Change to add address'}
+                      </p>
+                    </div>
+
+                    <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-2.5 shadow-2xs">
+                      <h3 className="text-[15px] font-extrabold text-[#111827]">
+                        {isHi ? 'बिल विवरण' : 'Bill Details'}
+                      </h3>
+                      <div className="flex justify-between text-xs text-[#4B5563]">
+                        <span>{isHi ? 'सामान कुल' : 'Items Subtotal'}</span>
+                        <span className="font-bold text-[#111827]">{formatInr(cartSubtotal)}</span>
+                      </div>
+                      <div className="flex justify-between text-xs text-[#4B5563]">
+                        <span>
+                          {isHi ? 'डिलीवरी शुल्क' : 'Delivery Fee'}
+                          {cartDistanceKm != null ? ` (${cartDistanceKm.toFixed(1)} km)` : ''}
+                        </span>
+                        <span className="font-bold text-[#111827]">
+                          {cartDeliveryFee != null ? formatInr(cartDeliveryFee) : '--'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-xs text-[#4B5563]">
+                        <span>{isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee'}</span>
+                        <span className="font-bold text-[#111827]">{formatInr(PLATFORM_FEE_INR)}</span>
+                      </div>
+                      <div className="border-t border-[#E5E7EB] pt-2.5 flex justify-between items-center">
+                        <span className="text-base font-extrabold text-[#111827]">{isHi ? 'कुल देय' : 'Total to Pay'}</span>
+                        <span className="text-lg font-black text-[#0C8346]">
+                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + PLATFORM_FEE_INR)}
+                        </span>
                       </div>
                     </div>
-                  ))}
-                </div>
 
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs text-slate-500">{isHi ? 'सामान का कुल योग' : 'Items Subtotal'}</div>
-                    <div className="text-lg font-black text-slate-900">{formatInr(cartSubtotal)}</div>
+                    <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 flex items-center justify-between gap-4 shadow-2xs">
+                      <div>
+                        <div className="text-lg font-black text-[#111827]">
+                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + PLATFORM_FEE_INR)}
+                        </div>
+                        <div className="text-[11px] text-[#9CA3AF]">{isHi ? 'कुल राशि' : 'Total Bill'}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!user) {
+                            setStage('login');
+                            return;
+                          }
+                          if (!hasConfirmedLocation) {
+                            setLocationModalOpen(true);
+                            return;
+                          }
+                          setCheckoutOpen(true);
+                        }}
+                        className="flex-1 py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold"
+                      >
+                        {isHi ? 'चेकआउट करें' : 'Proceed to Checkout'}
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!user) {
-                        setStage('login');
-                        return;
-                      }
-                      setCheckoutOpen(true);
-                    }}
-                    className="px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md transition"
-                  >
-                    {isHi ? 'चेकआउट के लिए आगे बढ़ें' : 'Proceed to Checkout'}
-                  </button>
                 </div>
               </div>
             )}
           </div>
         )}
 
-        {/* TAB: ORDERS */}
+        {/* TAB 3: ORDERS + MONTHLY RATION LIST */}
         {tab === 'orders' && (
-          <div className="max-w-3xl mx-auto space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-slate-900">
-                {isHi ? 'आपके ऑर्डर और लाइव ट्रैकिंग' : 'Your Orders & Live Tracking'}
-              </h2>
-              {user && (
+          <div className="min-h-[calc(100vh-4rem)] md:min-h-0 flex flex-col">
+            <div className="bg-white border-b border-[#E5E7EB] md:rounded-2xl md:border sticky top-0 md:static z-20">
+              <div className="px-4 md:px-6 py-3 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setTab('home')}
+                    className="md:hidden p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#111827]"
+                    aria-label="Back to Home"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                  <h2 className="text-[17px] md:text-lg font-extrabold text-[#111827]">
+                    {isHi ? 'मेरे ऑर्डर और मासिक राशन' : 'Orders & Monthly Ration'}
+                  </h2>
+                </div>
                 <button
                   type="button"
                   onClick={() => void loadAuthenticatedUserData()}
-                  className="text-xs font-extrabold text-emerald-700 hover:underline"
+                  className="p-2 rounded-full text-[#0C8346] hover:bg-[#0C8346]/10"
+                  aria-label="Refresh orders"
                 >
-                  {isHi ? 'रीफ्रेश करें' : 'Refresh'}
+                  <RefreshCw className="w-4 h-4" />
                 </button>
-              )}
+              </div>
+
+              {/* 3 Sub-Tabs */}
+              <div className="grid grid-cols-3 border-t border-[#E5E7EB] max-w-3xl">
+                {[
+                  { id: 'current' as const, label: `${isHi ? 'वर्तमान ऑर्डर' : 'Current Orders'} (${activeOrders.length})` },
+                  { id: 'past' as const, label: `${isHi ? 'पुराने ऑर्डर' : 'Past Orders'} (${pastOrders.length})` },
+                  { id: 'ration' as const, label: isHi ? 'मासिक राशन' : 'Monthly Ration List' },
+                ].map((sub) => {
+                  const active = ordersSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setOrdersSubTab(sub.id)}
+                      className={`py-3 px-2 text-xs font-extrabold border-b-2 truncate ${
+                        active ? 'border-[#0C8346] text-[#0C8346]' : 'border-transparent text-[#4B5563]'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {!user ? (
-              <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3">
-                <p className="text-sm font-bold text-slate-700">
-                  {isHi ? 'अपने ऑर्डर और डिलीवरी OTP देखने के लिए लॉगिन करें।' : 'Sign in with OTP to view your orders & live delivery map.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setStage('login')}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
-                >
-                  {isHi ? 'मोबाइल OTP लॉगिन' : 'Sign In with OTP'}
-                </button>
-              </div>
-            ) : orders.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3">
-                <p className="text-sm font-bold text-slate-700">
-                  {isHi ? 'अभी तक कोई ऑर्डर नहीं मिला।' : 'No orders placed yet.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setTab('home')}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
-                >
-                  {isHi ? 'खरीदारी शुरू करें' : 'Start Shopping'}
-                </button>
-              </div>
-            ) : (
-              <>
-                {activeOrders.length > 0 && (
-                  <div className="space-y-2.5">
-                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-700">
-                      {isHi ? `सक्रिय ऑर्डर (${activeOrders.length})` : `Active Orders (${activeOrders.length})`}
-                    </h3>
-                    {activeOrders.map((o) => (
-                      <button
-                        key={o.id}
-                        type="button"
-                        onClick={() => setSelectedOrder(o)}
-                        className="w-full text-left p-4 rounded-2xl bg-white border-2 border-emerald-200 hover:border-emerald-400 shadow-xs space-y-2 transition"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-extrabold text-slate-900">
-                            {o.store_name} • #{o.order_id || o.id.slice(0, 8)}
-                          </span>
-                          <StatusBadge status={o.status} />
+            <div className="max-w-6xl w-full mx-auto p-4 md:px-0 md:py-5 space-y-3.5 flex-1">
+              {ordersSubTab === 'current' && (
+                <>
+                  {pendingVerifications.map((pending, idx) => {
+                    const oid = (pending.order_id || '').toString();
+                    return (
+                      <div key={oid || idx} className="p-4 rounded-[14px] bg-amber-50 border border-amber-300 space-y-2">
+                        <div className="text-sm font-extrabold text-amber-900">
+                          {isHi ? 'भुगतान पुष्टि लंबित' : 'Payment Verification Pending'}
                         </div>
-                        <div className="flex flex-wrap items-center justify-between text-xs text-slate-600 gap-2">
-                          <span>
-                            {formatInr(o.total_amount)} • {o.payment_method} ({o.payment_status})
-                          </span>
-                          {o.delivery_otp && (
-                            <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 font-black text-emerald-800">
-                              OTP: {o.delivery_otp}
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                        <p className="text-xs text-amber-800">
+                          {isHi
+                            ? `प्रयास #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — बैंक/UPI पुष्टि की प्रतीक्षा है।`
+                            : `Attempt #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — awaiting Razorpay/UPI confirmation.`}
+                        </p>
+                        {oid && (
+                          <button
+                            type="button"
+                            onClick={() => void reconcilePendingOrder(oid)}
+                            className="px-4 py-2 rounded-lg border border-amber-700 text-amber-900 text-xs font-bold"
+                          >
+                            {isHi ? 'भुगतान स्थिति जांचें' : 'Check Payment Status'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
 
-                {pastOrders.length > 0 && (
-                  <div className="space-y-2.5">
-                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                      {isHi ? `पिछले ऑर्डर (${pastOrders.length})` : `Past Orders (${pastOrders.length})`}
-                    </h3>
-                    {pastOrders.map((o) => (
+                  {activeOrders.length === 0 && pendingVerifications.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3 max-w-lg mx-auto">
+                      <ClipboardList className="w-10 h-10 text-[#0C8346] mx-auto" />
+                      <div className="text-sm font-extrabold text-[#111827]">
+                        {isHi ? 'कोई सक्रिय ऑर्डर नहीं है' : 'No Active Orders'}
+                      </div>
+                      <p className="text-xs text-[#4B5563]">
+                        {isHi ? 'आपके द्वारा दिए गए नए ऑर्डर यहाँ दिखाई देंगे।' : 'New orders will appear here while in progress.'}
+                      </p>
                       <button
-                        key={o.id}
                         type="button"
-                        onClick={() => setSelectedOrder(o)}
-                        className="w-full text-left p-4 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 space-y-1.5 transition"
+                        onClick={() => setTab('home')}
+                        className="px-5 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-slate-900">
-                            {o.store_name} • #{o.order_id || o.id.slice(0, 8)}
-                          </span>
-                          <StatusBadge status={o.status} />
-                        </div>
-                        <div className="text-xs text-slate-500 flex justify-between">
-                          <span>{formatInr(o.total_amount)} • {o.payment_method}</span>
-                          <span>{new Date(o.placed_at).toLocaleDateString()}</span>
-                        </div>
+                        {isHi ? 'खरीदारी शुरू करें' : 'Start Shopping'}
                       </button>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      {activeOrders.map((o) => (
+                        <button
+                          key={o.id}
+                          type="button"
+                          onClick={() => setSelectedOrder(o)}
+                          className="w-full text-left p-4 rounded-[14px] bg-white border border-[#E5E7EB] hover:border-[#0C8346] space-y-1.5 shadow-2xs transition"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[15px] font-extrabold text-[#111827] truncate">{o.store_name}</span>
+                            <StatusBadge status={o.status} />
+                          </div>
+                          <div className="text-sm font-extrabold text-[#0C8346]">
+                            {formatInr(o.total_amount)} • {o.payment_method === 'COD' ? (isHi ? 'कैश ऑन डिलीवरी' : 'Cash on Delivery') : isHi ? 'ऑनलाइन UPI' : 'Online UPI'}
+                          </div>
+                          <div className="text-[11.5px] font-semibold text-[#9CA3AF]">
+                            {new Date(o.placed_at).toLocaleString()}
+                          </div>
+                          {o.delivery_otp && (
+                            <div className="inline-block mt-1 px-2.5 py-0.5 rounded bg-[#0C8346]/10 text-[#0C8346] text-xs font-extrabold">
+                              Delivery OTP: {o.delivery_otp}
+                            </div>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {ordersSubTab === 'past' && (
+                <>
+                  {pastOrders.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3 max-w-lg mx-auto">
+                      <Package className="w-10 h-10 text-[#9CA3AF] mx-auto" />
+                      <div className="text-sm font-extrabold text-[#111827]">
+                        {isHi ? 'कोई पुराना ऑर्डर नहीं है' : 'No Past Orders'}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab('home')}
+                        className="px-5 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
+                      >
+                        {isHi ? 'खरीदारी शुरू करें' : 'Start Shopping'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      {pastOrders.map((o) => (
+                        <button
+                          key={o.id}
+                          type="button"
+                          onClick={() => setSelectedOrder(o)}
+                          className="w-full text-left p-4 rounded-[14px] bg-white border border-[#E5E7EB] hover:bg-slate-50 space-y-1.5 transition"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[15px] font-extrabold text-[#111827] truncate">{o.store_name}</span>
+                            <StatusBadge status={o.status} />
+                          </div>
+                          <div className="text-sm font-extrabold text-[#0C8346]">
+                            {formatInr(o.total_amount)} • {o.payment_method}
+                          </div>
+                          <div className="text-[11.5px] font-semibold text-[#9CA3AF]">
+                            {new Date(o.placed_at).toLocaleDateString()}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {ordersSubTab === 'ration' && (
+                <div>
+                  {rationLists.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-2 max-w-lg mx-auto">
+                      <ShoppingBag className="w-9 h-9 text-[#0C8346] mx-auto" />
+                      <div className="text-sm font-extrabold text-[#111827]">
+                        {isHi ? 'मासिक राशन सूची' : 'Monthly Ration List'}
+                      </div>
+                      <p className="text-xs text-[#4B5563]">
+                        {isHi ? 'आपकी सहेजी गई मासिक राशन सूची यहाँ दिखाई देगी।' : 'Your saved monthly household ration lists will appear here.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {rationLists.map((lst) => (
+                        <div key={lst.id} className="p-4 rounded-[14px] bg-white border border-[#E5E7EB] space-y-3 shadow-2xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <h3 className="text-sm font-extrabold text-[#111827]">{lst.name}</h3>
+                              <p className="text-[11px] text-[#4B5563]">{lst.items.length} items</p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={rationBusy}
+                              onClick={() => void validateRationIntoCart(lst.id)}
+                              className="px-3.5 py-2 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold flex items-center gap-1.5"
+                            >
+                              {rationBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                              {isHi ? 'कार्ट में जोड़ें' : 'Add All Available'}
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {lst.items.map((it) => (
+                              <div key={it.id} className="px-3 py-2 rounded-lg bg-[#F8F9FA] border border-[#E5E7EB] text-xs flex justify-between">
+                                <span className="font-bold text-[#111827]">
+                                  {isHi ? it.product_name_hi || it.product_name_en : it.product_name_en}
+                                </span>
+                                <span className="text-[#4B5563]">
+                                  {it.quantity} × {it.unit}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {/* TAB: ACCOUNT */}
+        {/* TAB 4: ACCOUNT */}
         {tab === 'account' && (
-          <CustomerAccountTab
-            lang={lang}
-            user={user}
-            addresses={addresses}
-            onToggleLang={toggleLanguage}
-            onUserUpdated={(next) => setUser(next)}
-            onOpenLocationModal={() => setLocationModalOpen(true)}
-            onRequireLogin={() => setStage('login')}
-          />
+          <div>
+            <div className="md:hidden bg-white border-b border-[#E5E7EB] px-4 py-3 flex items-center gap-2.5 sticky top-0 z-20">
+              <button
+                type="button"
+                onClick={() => setTab('home')}
+                className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#111827]"
+                aria-label="Back to Home"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h2 className="text-[17px] font-extrabold text-[#111827]">
+                {isHi ? 'खाता' : 'Account'}
+              </h2>
+            </div>
+            <CustomerAccountTab
+              lang={lang}
+              user={user}
+              addresses={addresses}
+              onToggleLang={toggleLanguage}
+              onSetLang={(next) => {
+                setLang(next);
+                setRoleLang('customer', next);
+                setVoiceLocale(next === 'hi' ? 'hi-IN' : 'en-IN');
+              }}
+              onUserUpdated={(next) => {
+                setUser(next);
+                if (!next) setStage('login');
+              }}
+              onOpenLocationModal={() => setLocationModalOpen(true)}
+              onNavigateOrders={() => setTab('orders')}
+              onRequireLogin={() => setStage('login')}
+            />
+          </div>
         )}
       </main>
 
-      {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-5 py-1.5 px-1 shadow-[0_-4px_12px_rgba(0,0,0,0.06)]">
-        {[
-          { id: 'home' as const, label: isHi ? 'दुकान' : 'Home', Icon: Home },
-          { id: 'ai' as const, label: 'AI', Icon: Sparkles },
-          { id: 'cart' as const, label: isHi ? 'कार्ट' : 'Cart', Icon: ShoppingCart, badge: totalCartItems },
-          { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList, badge: activeOrders.length },
-          { id: 'account' as const, label: isHi ? 'खाता' : 'Account', Icon: User },
-        ].map((item) => {
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`relative flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-extrabold ${
-                active ? 'text-emerald-700' : 'text-slate-500'
-              }`}
-            >
-              <item.Icon className={`w-5 h-5 ${active ? 'text-emerald-600' : ''}`} />
-              <span>{item.label}</span>
-              {item.badge != null && item.badge > 0 && (
-                <span className="absolute top-0.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[9px] font-black flex items-center justify-center">
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* Mobile Fixed Bottom Navigation Bar */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E7EB] h-16">
+        <div className="max-w-5xl mx-auto h-full grid grid-cols-5">
+          {[
+            { id: 'home' as const, label: isHi ? 'होम' : 'Home', Icon: Home },
+            { id: 'ai' as const, label: 'AI', Icon: Sparkles },
+            { id: 'cart' as const, label: isHi ? 'कार्ट' : 'Cart', Icon: ShoppingCart, badge: totalCartItems },
+            { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList },
+            { id: 'account' as const, label: isHi ? 'खाता' : 'Account', Icon: User },
+          ].map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
+                  active ? 'text-[#0C8346]' : 'text-[#4B5563]'
+                }`}
+              >
+                <div className="relative">
+                  <item.Icon className="w-[22px] h-[22px]" />
+                  {item.badge != null && item.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#DC2626] text-white text-[9.5px] font-extrabold flex items-center justify-center">
+                      {item.badge}
+                    </span>
+                  )}
+                </div>
+                <span className={active ? 'text-[12px] font-extrabold' : 'text-[11px] font-medium'}>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
+      {/* Store Details Modal */}
+      {detailStore && (
+        <div className="fixed inset-0 z-40 bg-[#F8F9FA] overflow-y-auto flex flex-col">
+          <div className="bg-white border-b border-[#E5E7EB] px-4 lg:px-8 py-3 sticky top-0 z-10">
+            <div className="max-w-6xl mx-auto flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setDetailStore(null)}
+                className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#111827]"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h2 className="text-[16px] md:text-lg font-extrabold text-[#111827] truncate">{detailStore.shop_name}</h2>
+            </div>
+          </div>
+
+          <div className="max-w-6xl w-full mx-auto flex-1 md:py-5 md:px-6 lg:px-8">
+            {/* Store Info Banner */}
+            <div className="bg-white md:rounded-2xl border-b md:border border-[#E5E7EB] p-4 md:p-5 flex items-center gap-4">
+              <div className="w-12 h-12 md:w-14 md:h-14 rounded-[12px] bg-[#0C8346]/12 text-[#0C8346] flex items-center justify-center shrink-0">
+                <Store className="w-7 h-7" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[15px] md:text-lg font-extrabold text-[#111827] truncate">{detailStore.shop_name}</div>
+                <div className="text-xs text-[#9CA3AF] truncate">
+                  {detailStore.village}, {detailStore.block}
+                </div>
+                <div className="flex items-center gap-1 text-[11px] font-semibold text-[#111827] mt-0.5">
+                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                  {(detailStore.rating || 4.8).toFixed(1)}
+                  {detailStore.distance_km != null && ` • ${detailStore.distance_km.toFixed(1)} ${isHi ? 'किमी दूर' : 'km away'}`}
+                </div>
+              </div>
+            </div>
+
+            {(() => {
+              const allStoreProds = productsByStore[detailStore.id] || [];
+              const storeCats = ['All', ...Array.from(new Set(allStoreProds.map((p) => p.category)))];
+              const filtered =
+                detailStoreCat === 'All'
+                  ? allStoreProds
+                  : allStoreProds.filter((p) => p.category.toLowerCase() === detailStoreCat.toLowerCase());
+
+              return (
+                <div className="p-4 md:px-0 space-y-4">
+                  {storeCats.length > 2 && (
+                    <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+                      {storeCats.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setDetailStoreCat(cat)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap ${
+                            detailStoreCat === cat
+                              ? 'bg-[#0C8346]/12 border-[#0C8346] text-[#0C8346]'
+                              : 'bg-white border-[#E5E7EB] text-[#4B5563]'
+                          }`}
+                        >
+                          {cat === 'All' ? (isHi ? 'सभी' : 'All') : cat}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {filtered.length === 0 ? (
+                    <div className="bg-white rounded-xl border border-[#E5E7EB] p-8 text-center text-xs text-[#4B5563]">
+                      {isHi ? 'इस श्रेणी में कोई उत्पाद उपलब्ध नहीं है।' : 'No approved in-stock items in this category yet.'}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-4">
+                      {filtered.map((p) => renderProductCard(p, detailStore.shop_name))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Product Details Modal */}
+      {detailProduct && (
+        <div className="fixed inset-0 z-50 bg-[#F8F9FA] overflow-y-auto flex flex-col">
+          <div className="bg-white border-b border-[#E5E7EB] px-4 lg:px-8 py-3 sticky top-0 z-10">
+            <div className="max-w-5xl mx-auto flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setDetailProduct(null)}
+                className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#111827]"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h2 className="text-[16px] md:text-lg font-extrabold text-[#111827] truncate">
+                {isHi ? detailProduct.product.name_hi : detailProduct.product.name_en}
+              </h2>
+            </div>
+          </div>
+
+          <div className="max-w-5xl w-full mx-auto p-5 md:py-8 flex-1 md:grid md:grid-cols-12 md:gap-8 items-start space-y-4 md:space-y-0">
+            <div className="md:col-span-5 bg-white rounded-2xl border border-[#E5E7EB] p-6 h-56 md:h-80 flex items-center justify-center shadow-2xs">
+              <ProductThumbnail
+                src={detailProduct.product.image_url}
+                alt={detailProduct.product.name_en}
+                className="w-full h-full"
+              />
+            </div>
+
+            <div className="md:col-span-7 space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="px-2.5 py-1 rounded-md bg-[#0C8346]/10 text-[#0C8346] text-xs font-bold">
+                  {detailProduct.product.category}
+                </span>
+                <span
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 ${
+                    detailProduct.product.in_stock && detailProduct.product.stock_quantity > 0
+                      ? 'bg-emerald-50 text-[#16A34A]'
+                      : 'bg-red-50 text-[#DC2626]'
+                  }`}
+                >
+                  {detailProduct.product.in_stock && detailProduct.product.stock_quantity > 0
+                    ? isHi
+                      ? `उपलब्ध (${detailProduct.product.stock_quantity})`
+                      : `In Stock (${detailProduct.product.stock_quantity})`
+                    : isHi
+                    ? 'स्टॉक समाप्त'
+                    : 'Out of Stock'}
+                </span>
+              </div>
+
+              <div>
+                <h1 className="text-[22px] md:text-[28px] font-black text-[#111827]">
+                  {isHi ? detailProduct.product.name_hi : detailProduct.product.name_en}
+                </h1>
+                <p className="text-[13px] md:text-sm text-[#9CA3AF] mt-1">
+                  {isHi
+                    ? `इकाई: ${detailProduct.product.unit} • दुकान: ${detailProduct.storeName}`
+                    : `Unit: ${detailProduct.product.unit} • Store: ${detailProduct.storeName}`}
+                </p>
+                <div className="flex items-center gap-2.5 mt-3">
+                  <span className="text-[26px] md:text-[30px] font-black text-[#0C8346]">
+                    {formatInr(detailProduct.product.customer_price ?? detailProduct.product.price)}
+                  </span>
+                  {detailProduct.product.mrp &&
+                    detailProduct.product.mrp > (detailProduct.product.customer_price ?? detailProduct.product.price) && (
+                      <span className="text-base text-[#9CA3AF] line-through">
+                        {formatInr(detailProduct.product.mrp)}
+                      </span>
+                    )}
+                </div>
+              </div>
+
+              {/* Desktop inline CTA */}
+              <div className="hidden md:flex items-center gap-4 pt-2">
+                <button
+                  type="button"
+                  disabled={!detailProduct.product.in_stock || detailProduct.product.stock_quantity <= 0}
+                  onClick={() => {
+                    addProductToCart(detailProduct.product, detailProduct.storeName, 1);
+                    showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
+                  }}
+                  className="px-8 py-3.5 rounded-[12px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-extrabold disabled:opacity-50 shadow-xs"
+                >
+                  {(cartQtyMap[detailProduct.product.id] || 0) > 0
+                    ? isHi
+                      ? `कार्ट में (${cartQtyMap[detailProduct.product.id]}) • +1 जोड़ें`
+                      : `In Cart (${cartQtyMap[detailProduct.product.id]}) • Add +1`
+                    : isHi
+                    ? 'कार्ट में जोड़ें'
+                    : 'Add to Cart'}
+                </button>
+              </div>
+
+              <div className="bg-white rounded-xl border border-[#E5E7EB] p-4 space-y-2">
+                <div className="text-[13px] font-extrabold text-[#111827]">
+                  {isHi ? 'गाँव बाज़ार सेवा गारंटी' : 'GaonBazaar Rural Guarantee'}
+                </div>
+                <p className="text-xs text-[#4B5563] leading-relaxed whitespace-pre-line">
+                  {isHi
+                    ? '• ताज़ा एवं जाँचा-परखा सामान सीधे स्थानीय गाँव की दुकान से।\n• आपके डिलीवरी स्थान के 8.0 किमी दायरे में गाँव डिलीवरी।\n• केवल ₹3.00 प्लेटफ़ॉर्म शुल्क व 180 सेकंड रद्दीकरण सुरक्षा।'
+                    : '• Fresh, quality-checked items directly from local village stores.\n• Local doorstep delivery within 8.0 km of your store.\n• Flat ₹3.00 platform fee with 180s cancellation protection.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="md:hidden bg-white border-t border-[#E5E7EB] p-4 sticky bottom-0">
+            <div className="max-w-xl mx-auto flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xl font-black text-[#111827]">
+                  {formatInr(detailProduct.product.customer_price ?? detailProduct.product.price)}
+                </div>
+                <div className="text-[11px] text-[#9CA3AF]">{detailProduct.product.unit}</div>
+              </div>
+              <button
+                type="button"
+                disabled={!detailProduct.product.in_stock || detailProduct.product.stock_quantity <= 0}
+                onClick={() => {
+                  addProductToCart(detailProduct.product, detailProduct.storeName, 1);
+                  showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
+                }}
+                className="px-6 py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold disabled:opacity-50"
+              >
+                {(cartQtyMap[detailProduct.product.id] || 0) > 0
+                  ? isHi
+                    ? `कार्ट में (${cartQtyMap[detailProduct.product.id]}) • +1 जोड़ें`
+                    : `In Cart (${cartQtyMap[detailProduct.product.id]}) • Add +1`
+                  : isHi
+                  ? 'कार्ट में जोड़ें'
+                  : 'Add to Cart'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modals */}
+      <NotificationSheetModal
+        open={notifOpen}
+        lang={lang}
+        notifications={notifications}
+        onClose={() => setNotifOpen(false)}
+        onMarkAllRead={() => void markAllNotificationsRead()}
+      />
+
       <CustomerLocationModal
         open={locationModalOpen}
         lang={lang}
         isLoggedIn={Boolean(user)}
         userName={user?.name}
         userPhone={user?.phone}
-        activeLocation={activeLoc}
+        activeLocation={hasConfirmedLocation ? activeLoc : { ...EMPTY_ACTIVE_LOC, lat: DEFAULT_COORDS.lat, lng: DEFAULT_COORDS.lng }}
         addresses={addresses}
         onClose={() => setLocationModalOpen(false)}
         onSelectLocation={(loc) => setActiveLoc(loc)}
@@ -1438,6 +2373,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           setCheckoutOpen(false);
           setCart([]);
           setTab('orders');
+          setOrdersSubTab('current');
           setSelectedOrder(created);
           void loadAuthenticatedUserData();
           showToast(isHi ? 'ऑर्डर सफलतापूर्वक दर्ज हुआ ✓' : 'Order placed successfully ✓');
@@ -1464,7 +2400,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       />
 
       {toast && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-extrabold shadow-xl">
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs font-extrabold shadow-xl">
           {toast}
         </div>
       )}

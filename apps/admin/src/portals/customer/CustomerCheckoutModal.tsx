@@ -207,7 +207,7 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
           name: user.name || activeAddr.recipient_name,
           contact: user.phone,
         },
-        theme: { color: '#16A34A' },
+        theme: { color: '#0C8346' },
         handler: async (resp: RazorpaySuccessPayload) => {
           try {
             await apiFetch('customer', '/payments/razorpay/verify', {
@@ -304,24 +304,24 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
             disabled={!onlineAvailable}
             className={`w-full p-3.5 rounded-2xl border-2 text-left flex items-center justify-between transition disabled:opacity-50 ${
               paymentMethod === 'ONLINE'
-                ? 'border-emerald-600 bg-emerald-50/70'
-                : 'border-slate-200 bg-white hover:bg-slate-50'
+                ? 'border-[#0C8346] bg-[#0C8346]/5'
+                : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
             }`}
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-[#0C8346]/10 text-[#0C8346] flex items-center justify-center">
                 <CreditCard className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs sm:text-sm font-extrabold text-slate-900">
-                  {isHi ? 'ऑनलाइन UPI / कार्ड (Razorpay)' : 'Pay Online (UPI / Cards)'}
+                <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
+                  {isHi ? 'ऑनलाइन UPI भुगतान (Razorpay)' : 'Pay Online (UPI via Razorpay)'}
                 </div>
-                <div className="text-[11px] font-semibold text-emerald-700">
-                  {isHi ? '₹0 COD शुल्क — ₹10 बचाएँ!' : '₹0 COD fee — Save ₹10 instantly!'}
+                <div className="text-[11px] font-semibold text-[#0C8346]">
+                  {isHi ? 'GPay, PhonePe, Paytm व अन्य UPI • ₹0 हैंडलिंग शुल्क' : 'GPay, PhonePe, Paytm & UPI QR • ₹0 COD fee — Save ₹10!'}
                 </div>
               </div>
             </div>
-            {paymentMethod === 'ONLINE' && <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />}
+            {paymentMethod === 'ONLINE' && <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />}
           </button>
 
           <button
@@ -329,8 +329,8 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
             onClick={() => setPaymentMethod('COD')}
             className={`w-full p-3.5 rounded-2xl border-2 text-left flex items-center justify-between transition ${
               paymentMethod === 'COD'
-                ? 'border-emerald-600 bg-emerald-50/70'
-                : 'border-slate-200 bg-white hover:bg-slate-50'
+                ? 'border-[#0C8346] bg-[#0C8346]/5'
+                : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
             }`}
           >
             <div className="flex items-center gap-3">
@@ -338,15 +338,15 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
                 <Banknote className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs sm:text-sm font-extrabold text-slate-900">
+                <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
                   {isHi ? 'कैश ऑन डिलीवरी (COD)' : 'Cash on Delivery (COD)'}
                 </div>
-                <div className="text-[11px] text-slate-600">
+                <div className="text-[11px] text-[#4B5563]">
                   {isHi ? `सामान मिलने पर नकद दें (+₹${COD_HANDLING_FEE_INR} हैंडलिंग शुल्क)` : `Pay cash on delivery (+₹${COD_HANDLING_FEE_INR} COD handling fee)`}
                 </div>
               </div>
             </div>
-            {paymentMethod === 'COD' && <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />}
+            {paymentMethod === 'COD' && <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />}
           </button>
         </div>
 
@@ -407,7 +407,7 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
           type="button"
           disabled={placing || syncing || cart.length === 0 || (breakdown != null && !breakdown.is_serviceable)}
           onClick={handlePlaceOrder}
-          className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-md transition"
+          className="w-full py-3.5 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] disabled:opacity-50 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-md transition"
         >
           {placing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
           {paymentMethod === 'ONLINE'

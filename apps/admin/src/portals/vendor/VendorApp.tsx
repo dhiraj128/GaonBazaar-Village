@@ -1,23 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  AlertCircle,
   Boxes,
   CheckCircle2,
   ClipboardList,
   Clock,
   Globe,
+  Headphones,
   IndianRupee,
+  Landmark,
   Loader2,
   LogOut,
   MapPin,
   MessageSquare,
-  PackagePlus,
+  PackageOpen,
+  Plus,
   RefreshCw,
+  Search,
   Send,
-  ShieldAlert,
+  ShieldCheck,
   Store,
   Upload,
   User,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -26,12 +30,13 @@ import {
   fileToBase64,
   formatInr,
   getRoleLang,
-  getRoleToken,
   getRoleUser,
+  hasRoleSession,
   hasSavedRoleLang,
   logoutRoleSession,
   reverseGeocodeCoords,
   setRoleLang,
+  updateRoleUserCache,
   type CategoryItem,
   type GlobalCatalogProduct,
   type OrderMessage,
@@ -45,37 +50,41 @@ import {
 } from '../shared/apiClient';
 import {
   DeleteAccountModal,
+  GB_BG_LIGHT,
   LanguageSelectionView,
   LegalFooter,
+  NotificationBellButton,
+  NotificationSheetModal,
+  PartnerPendingApprovalView,
   PhoneOtpAuthView,
-  PortalBrandIcon,
   ProductThumbnail,
+  SplashScreenView,
   StatusBadge,
+  type NotificationItemData,
 } from '../shared/components';
 import LeafletMap from '../shared/LeafletMap';
 import PayoutStep, { type PayoutDraft } from '../shared/PayoutStep';
 import VendorOnboardingWizard from './VendorOnboardingWizard';
 
-type VendorTab = 'orders' | 'inventory' | 'ledger' | 'account';
+type VendorTab = 'orders' | 'inventory' | 'ledger' | 'profile';
 type OrderSubTab = 'NEW' | 'PREPARING' | 'READY' | 'HISTORY';
 
 export interface VendorAppProps {
-  initialStage?: 'auto' | 'language' | 'login' | 'dashboard';
+  initialStage?: 'auto' | 'splash' | 'language' | 'login' | 'dashboard';
 }
 
 export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) => {
   const [lang, setLang] = useState<PortalLang>(() => getRoleLang('vendor'));
-  const [user, setUser] = useState<PortalUser | null>(() => {
-    const tok = getRoleToken('vendor');
-    return tok ? getRoleUser('vendor') : null;
-  });
+  const [user, setUser] = useState<PortalUser | null>(() =>
+    hasRoleSession('vendor') ? getRoleUser('vendor') : null
+  );
 
-  const [stage, setStage] = useState<'language' | 'login' | 'app'>(() => {
+  const [stage, setStage] = useState<'splash' | 'language' | 'login' | 'app'>(() => {
+    if (initialStage === 'splash') return 'splash';
     if (initialStage === 'language') return 'language';
     if (initialStage === 'login') return 'login';
-    if (getRoleToken('vendor')) return 'app';
-    if (!hasSavedRoleLang('vendor')) return 'language';
-    return 'login';
+    if (initialStage === 'dashboard') return 'app';
+    return 'splash';
   });
 
   const [tab, setTab] = useState<VendorTab>('orders');
@@ -90,8 +99,10 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [finances, setFinances] = useState<VendorFinances | null>(null);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItemData[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
 
-  // Search / inventory filters
+  // Inventory state
   const [prodSearch, setProdSearch] = useState('');
   const [addProdOpen, setAddProdOpen] = useState(false);
   const [addMode, setAddMode] = useState<'master' | 'custom'>('master');
@@ -111,14 +122,18 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
   const [uploadingImg, setUploadingImg] = useState(false);
   const [savingProd, setSavingProd] = useState(false);
 
-  // Handover OTP modal & order chat
+  // Modals
   const [handoffOrder, setHandoffOrder] = useState<OrderRecord | null>(null);
   const [handoverCode, setHandoverCode] = useState('');
   const [chatOrder, setChatOrder] = useState<OrderRecord | null>(null);
   const [chatMessages, setChatMessages] = useState<OrderMessage[]>([]);
   const [chatText, setChatText] = useState('');
+  const [bankModalOpen, setBankModalOpen] = useState(false);
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
-  // Payout & Location edit state in Account tab
+  // Payout & Location edit state
   const [payoutDraft, setPayoutDraft] = useState<PayoutDraft>({
     payout_method: 'upi',
     upi_id: '',
@@ -151,17 +166,42 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
     });
   };
 
+  useEffect(() => {
+    const handleRevoked = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ role?: string }>).detail;
+      if (detail?.role === 'vendor') {
+        setUser(null);
+        setStage((curr) => (curr === 'splash' ? curr : 'login'));
+      }
+    };
+    window.addEventListener('gb-session-revoked', handleRevoked);
+    return () => window.removeEventListener('gb-session-revoked', handleRevoked);
+  }, []);
+
+  const finishSplash = useCallback(() => {
+    if (hasRoleSession('vendor')) {
+      setStage('app');
+    } else if (!hasSavedRoleLang('vendor')) {
+      setStage('language');
+    } else {
+      setStage('login');
+    }
+  }, []);
+
   const refreshVendorState = useCallback(async () => {
-    if (!getRoleToken('vendor')) return;
+    if (!hasRoleSession('vendor')) return;
     setLoading(true);
     setErrorBanner(null);
     try {
-      const [me, cats] = await Promise.all([
+      const [me, cats, notifs] = await Promise.all([
         apiFetch<PortalUser>('vendor', '/auth/me'),
         apiFetch<CategoryItem[]>('vendor', '/categories', { auth: false }).catch(() => []),
+        apiFetch<NotificationItemData[]>('vendor', '/notifications').catch(() => []),
       ]);
       setUser(me);
+      updateRoleUserCache('vendor', me);
       setCategories(Array.isArray(cats) ? cats : []);
+      setNotifications(Array.isArray(notifs) ? notifs : []);
 
       try {
         const myStore = await apiFetch<StoreItem>('vendor', '/stores/me');
@@ -196,7 +236,7 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
         }
       }
     } catch (err) {
-      if (!getRoleToken('vendor')) {
+      if (!hasRoleSession('vendor')) {
         setUser(null);
         setStage('login');
       } else {
@@ -208,10 +248,19 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
   }, []);
 
   useEffect(() => {
-    if (stage === 'app' && user) {
+    if (stage === 'app' && hasRoleSession('vendor')) {
       void refreshVendorState();
     }
   }, [stage, user?.id, refreshVendorState]);
+
+  const markAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    try {
+      await apiFetch('vendor', '/notifications/mark-all-read', { method: 'POST' });
+    } catch {
+      // non-fatal
+    }
+  };
 
   const handleToggleStoreOnline = async () => {
     if (!store) return;
@@ -222,7 +271,7 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
         body: JSON.stringify({ is_online: next }),
       });
       setStore({ ...store, is_online: next });
-      showToast(next ? (isHi ? 'दुकान अब खुली है ✓' : 'Store is now ONLINE ✓') : isHi ? 'दुकान बंद की गई' : 'Store is now OFFLINE');
+      showToast(next ? (isHi ? 'दुकान अब खुली है ✓' : 'Store is now Open ✓') : isHi ? 'दुकान बंद की गई' : 'Store is now Closed');
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Unable to toggle status');
     }
@@ -380,7 +429,11 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
     }
   };
 
-  // Stage 1: Language Onboarding
+  // Boot Stages matching Android 1:1
+  if (stage === 'splash') {
+    return <SplashScreenView role="vendor" onFinish={finishSplash} />;
+  }
+
   if (stage === 'language') {
     return (
       <LanguageSelectionView
@@ -398,13 +451,13 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
     );
   }
 
-  // Stage 2: Phone OTP Login
   if (stage === 'login' || !user) {
     return (
       <PhoneOtpAuthView
         role="vendor"
         lang={lang}
         onToggleLang={toggleLanguage}
+        onBackToLanguage={() => setStage('language')}
         onAuthenticated={(res) => {
           setUser(res.user);
           setStage('app');
@@ -413,185 +466,97 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
     );
   }
 
-  // Suspended Guard
-  if (user.is_active === false || store?.is_suspended) {
-    return (
-      <div className="min-h-screen bg-red-50 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-3xl border border-red-200 p-6 text-center space-y-4 shadow-xl">
-          <ShieldAlert className="w-12 h-12 text-red-600 mx-auto" />
-          <h1 className="text-lg font-black text-slate-900">
-            {isHi ? 'दुकान खाता निलंबित है' : 'Vendor Account Suspended'}
-          </h1>
-          <p className="text-xs text-slate-600">
-            {isHi ? 'कृपया अधिक जानकारी के लिए एडमिन सहायता से संपर्क करें।' : 'Please contact Apna GaonBazaar Support for assistance.'}
-          </p>
-          <button
-            type="button"
-            onClick={async () => {
-              await logoutRoleSession('vendor');
-              setUser(null);
-              setStage('login');
-            }}
-            className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
-          >
-            {isHi ? 'लॉग आउट करें' : 'Sign Out'}
-          </button>
-          <LegalFooter lang={lang} />
-        </div>
-      </div>
-    );
-  }
-
-  // Initial loading
+  // Initial Loading Spinner
   if (loading && !store && !storeMissing) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 p-4">
-        <PortalBrandIcon role="vendor" size="lg" />
-        <Loader2 className="w-6 h-6 animate-spin text-orange-600" />
-        <p className="text-xs font-bold text-slate-600">
-          {isHi ? 'गाँव दुकान लोड हो रहा है...' : 'Loading Gaon Dukaan Portal...'}
+      <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center gap-3 p-4">
+        <Loader2 className="w-8 h-8 animate-spin text-[#0C8346]" />
+        <p className="text-xs font-bold text-[#4B5563]">
+          {isHi ? 'गाँव दुकान लोड हो रहा है...' : 'Loading Gaon Dukaan...'}
         </p>
       </div>
     );
   }
 
-  // Needs Onboarding or Editing after Rejection
+  // Needs Onboarding OR Editing after Rejection
   const needsOnboarding = storeMissing || !store || !store.onboarding_submitted || editingRejected;
   if (needsOnboarding) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
-        <header className="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <PortalBrandIcon role="vendor" size="sm" />
-            <span className="text-sm font-black text-slate-900">{isHi ? 'गाँव दुकान' : 'Gaon Dukaan'}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={toggleLanguage} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold">
-              {isHi ? 'EN' : 'हिन्दी'}
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await logoutRoleSession('vendor');
-                setUser(null);
-                setStage('login');
-              }}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-700"
-            >
-              {isHi ? 'लॉग आउट' : 'Sign Out'}
-            </button>
-          </div>
-        </header>
-
-        <VendorOnboardingWizard
-          lang={lang}
-          user={user}
-          categories={categories}
-          existingStore={store}
-          onCompleted={(created, updatedUser) => {
-            setStore(created);
-            setStoreMissing(false);
-            setEditingRejected(false);
-            if (updatedUser) setUser(updatedUser);
-            showToast(isHi ? 'दुकान सत्यापन के लिए जमा की गई ✓' : 'Store submitted for admin review ✓');
-          }}
-        />
-        <LegalFooter lang={lang} />
-      </div>
+      <VendorOnboardingWizard
+        lang={lang}
+        user={user}
+        categories={categories}
+        existingStore={store}
+        onSignOut={async () => {
+          await logoutRoleSession('vendor');
+          setUser(null);
+          setStage('login');
+        }}
+        onCompleted={(created, updatedUser) => {
+          setStore(created);
+          setStoreMissing(false);
+          setEditingRejected(false);
+          if (updatedUser) setUser(updatedUser);
+          showToast(isHi ? 'दुकान सत्यापन के लिए जमा की गई ✓' : 'Registration Submitted Successfully ✓');
+        }}
+      />
     );
   }
 
-  // Pending / Rejected Approval Screen (ZERO Simulate Approval button!)
-  if (!store.is_approved) {
-    const isRejected = Boolean(store.rejection_reason?.trim());
+  // Pending / Rejected / Suspended View — exact match to vendor_after_splash.png!
+  const isSuspended = user.is_active === false || Boolean(store.is_suspended);
+  const isRejected = Boolean(store.rejection_reason?.trim());
+  if (!store.is_approved || isSuspended) {
+    const identityStatusText = store.aadhaar_verified
+      ? isHi
+        ? 'आधार QR सत्यापित'
+        : 'Aadhaar QR Verified'
+      : store.manual_kyc_submitted || user.manual_kyc_submitted
+      ? isHi
+        ? 'मैनुअल KYC सबमिट'
+        : 'Manual KYC Submitted'
+      : store.kyc_status || 'Pending Review';
+
+    const approvalText = isSuspended
+      ? isHi
+        ? 'खाता निलंबित'
+        : 'Account Suspended'
+      : isRejected
+      ? isHi
+        ? 'सुधार आवश्यक'
+        : 'Revision Required'
+      : isHi
+      ? 'एडमिन समीक्षा लंबित'
+      : 'Pending Admin Review';
+
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-4">
-        <header className="max-w-3xl w-full mx-auto flex items-center justify-between py-2">
-          <div className="flex items-center gap-2">
-            <PortalBrandIcon role="vendor" size="sm" />
-            <span className="text-sm font-black text-slate-900">{store.shop_name}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={toggleLanguage} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
-              {isHi ? 'EN' : 'हिन्दी'}
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await logoutRoleSession('vendor');
-                setUser(null);
-                setStage('login');
-              }}
-              className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700"
-            >
-              {isHi ? 'लॉग आउट' : 'Sign Out'}
-            </button>
-          </div>
-        </header>
-
-        <div className="max-w-lg w-full mx-auto my-auto bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-xl space-y-5 text-center">
-          <div
-            className={`w-16 h-16 mx-auto rounded-2xl flex items-center justify-center ${
-              isRejected ? 'bg-red-100 text-red-600' : 'bg-amber-100 text-amber-700'
-            }`}
-          >
-            {isRejected ? <AlertCircle className="w-8 h-8" /> : <Clock className="w-8 h-8" />}
-          </div>
-          <div className="space-y-1.5">
-            <h1 className="text-xl font-black text-slate-900">
-              {isRejected
-                ? isHi
-                  ? 'आवेदन में सुधार आवश्यक है'
-                  : 'Application Needs Revision'
-                : isHi
-                ? 'सुपर एडमिन सत्यापन लंबित है'
-                : 'Pending Super Admin Approval'}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600">
-              {isRejected
-                ? store.rejection_reason
-                : isHi
-                ? 'आपका आधार KYC, दुकान स्थान और पेआउट विवरण सफलतापूर्वक प्राप्त हो गया है। स्वीकृति मिलते ही आपकी दुकान लाइव हो जाएगी।'
-                : 'Your store registration, 18+ Aadhaar KYC, and payout details are under review by our verification team.'}
-            </p>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-left text-xs space-y-1.5">
-            <div className="flex justify-between"><span className="text-slate-500">Shop:</span> <strong>{store.shop_name}</strong></div>
-            <div className="flex justify-between"><span className="text-slate-500">Location:</span> <strong>{store.village}, {store.block}</strong></div>
-            <div className="flex justify-between"><span className="text-slate-500">KYC Status:</span> <StatusBadge status={store.aadhaar_verified ? 'VERIFIED' : store.kyc_status || 'PENDING'} /></div>
-            <div className="flex justify-between"><span className="text-slate-500">Payout:</span> <strong>{store.payout_account_summary || store.upi_id || 'Configured'}</strong></div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <button
-              type="button"
-              onClick={() => void refreshVendorState()}
-              className="flex-1 py-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
-            >
-              <RefreshCw className="w-4 h-4" />
-              {isHi ? 'स्थिति रीफ्रेश करें' : 'Refresh Approval Status'}
-            </button>
-            {isRejected && (
-              <button
-                type="button"
-                onClick={() => setEditingRejected(true)}
-                className="flex-1 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs font-extrabold"
-              >
-                {isHi ? 'विवरण सुधारें व पुनः भेजें' : 'Edit & Resubmit'}
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setDeleteOpen(true)}
-            className="text-xs font-bold text-red-600 hover:underline"
-          >
-            {isHi ? 'खाता हटाएँ' : 'Delete Account'}
-          </button>
-        </div>
-
-        <LegalFooter lang={lang} />
+      <>
+        <PartnerPendingApprovalView
+          role="vendor"
+          lang={lang}
+          isSuspended={isSuspended}
+          isRejected={isRejected}
+          rejectionReason={store.rejection_reason}
+          summaryTitle={isHi ? 'सबमिट की गई दुकान सारांश:' : 'Submitted Store Summary:'}
+          summaryRows={[
+            { label: isHi ? 'दुकान का नाम' : 'Shop Name', value: store.shop_name },
+            { label: isHi ? 'सत्यापित मालिक' : 'Verified Owner', value: store.owner_name || user.verified_identity_name || user.name || '-' },
+            { label: isHi ? 'पहचान स्थिति' : 'Identity Status', value: identityStatusText },
+            { label: isHi ? 'श्रेणी' : 'Category', value: store.category || 'Grocery' },
+            { label: isHi ? 'गाँव / क्षेत्र' : 'Village / Area', value: `${store.village}${store.block ? `, ${store.block}` : ''}` },
+            { label: isHi ? 'पेआउट माध्यम' : 'Payout Method', value: store.payout_account_summary || store.upi_id || 'Configured' },
+            { label: isHi ? 'अनुमोदन स्थिति' : 'Approval Status', value: approvalText, highlight: true },
+          ]}
+          onToggleLang={toggleLanguage}
+          onRefresh={refreshVendorState}
+          onEditResubmit={isRejected ? () => setEditingRejected(true) : undefined}
+          onSignOut={async () => {
+            await logoutRoleSession('vendor');
+            setUser(null);
+            setStage('login');
+          }}
+          onOpenDeleteAccount={() => setDeleteOpen(true)}
+        />
         <DeleteAccountModal
           open={deleteOpen}
           role="vendor"
@@ -603,11 +568,11 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
             setStage('login');
           }}
         />
-      </div>
+      </>
     );
   }
 
-  // Approved Vendor Dashboard
+  // Approved Vendor Dashboard (Exact 4 Tabs from vendor_dashboard_screen.dart)
   const newOrders = orders.filter((o) => ['PLACED', 'PENDING', 'CONFIRMED'].includes((o.status || '').toUpperCase()));
   const prepOrders = orders.filter((o) => ['ACCEPTED', 'PREPARING'].includes((o.status || '').toUpperCase()));
   const readyOrders = orders.filter((o) => ['PACKED', 'READY_FOR_PICKUP', 'RUNNER_ASSIGNED'].includes((o.status || '').toUpperCase()));
@@ -628,429 +593,826 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
     return `${m.name_en} ${m.name_hi} ${m.category} ${m.brand || ''}`.toLowerCase().includes(q);
   });
 
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col pb-20 md:pb-6">
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 shadow-xs">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <PortalBrandIcon role="vendor" size="sm" />
-            <div className="min-w-0">
-              <div className="text-sm sm:text-base font-black text-slate-900 truncate">{store.shop_name}</div>
-              <div className="text-[11px] text-slate-500 truncate">
-                {store.village}, {store.block} • 0% Commission
-              </div>
+    <div style={{ backgroundColor: GB_BG_LIGHT }} className="min-h-screen text-[#111827] flex flex-col md:flex-row pb-16 md:pb-0">
+      {/* Persistent Desktop / Tablet Sidebar */}
+      <aside className="hidden md:flex md:flex-col md:w-64 lg:w-72 shrink-0 bg-white border-r border-[#E5E7EB] sticky top-0 h-screen">
+        <div className="p-5 border-b border-[#E5E7EB] flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-[#B45309] text-white flex items-center justify-center shadow-xs shrink-0">
+            <Store className="w-6 h-6" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[15px] font-black text-[#111827] truncate">
+              {store.shop_name || (isHi ? 'गाँव दुकान' : 'Gaon Dukaan')}
+            </div>
+            <div className="text-[11px] font-semibold text-[#4B5563] truncate">
+              {store.village}
+              {store.block ? `, ${store.block}` : ''}
             </div>
           </div>
+        </div>
 
-          <nav className="hidden md:flex items-center gap-1">
-            {[
-              { id: 'orders' as const, label: isHi ? `ऑर्डर (${newOrders.length})` : `Orders (${newOrders.length})`, Icon: ClipboardList },
-              { id: 'inventory' as const, label: isHi ? 'इन्वेंटरी' : 'Inventory', Icon: Boxes },
-              { id: 'ledger' as const, label: isHi ? 'हिसाब-किताब' : 'Ledger', Icon: IndianRupee },
-              { id: 'account' as const, label: isHi ? 'खाता' : 'Account', Icon: User },
-            ].map((nav) => (
+        <nav className="flex-1 p-3.5 space-y-1.5">
+          {[
+            {
+              id: 'orders' as const,
+              label: isHi ? 'ऑर्डर प्रबंधन' : 'Orders',
+              Icon: ClipboardList,
+              badge: newOrders.length,
+            },
+            {
+              id: 'inventory' as const,
+              label: isHi ? 'उत्पाद व स्टॉक' : 'Inventory',
+              Icon: Boxes,
+              badge: products.length,
+            },
+            { id: 'ledger' as const, label: isHi ? 'बहीखाता व पेआउट' : 'Ledger & Payouts', Icon: Wallet },
+            { id: 'profile' as const, label: isHi ? 'दुकान प्रोफ़ाइल' : 'Store Profile', Icon: User },
+          ].map((item) => {
+            const active = tab === item.id;
+            return (
               <button
-                key={nav.id}
+                key={item.id}
                 type="button"
-                onClick={() => setTab(nav.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition ${
-                  tab === nav.id ? 'bg-orange-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                onClick={() => setTab(item.id)}
+                className={`w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-left ${
+                  active
+                    ? 'bg-[#0C8346]/10 text-[#0C8346] font-extrabold'
+                    : 'text-[#4B5563] hover:bg-slate-50 hover:text-[#111827] font-bold'
                 }`}
               >
-                <nav.Icon className="w-3.5 h-3.5" />
-                {nav.label}
+                <span className="flex items-center gap-2.5 text-sm truncate">
+                  <item.Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge != null && item.badge > 0 && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold ${
+                      active ? 'bg-[#0C8346] text-white' : 'bg-[#F3F4F6] text-[#111827]'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
               </button>
-            ))}
-          </nav>
+            );
+          })}
+        </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleToggleStoreOnline()}
-              className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition flex items-center gap-1.5 ${
-                store.is_online
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                  : 'bg-slate-200 text-slate-800 border-slate-300'
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${store.is_online ? 'bg-white animate-pulse' : 'bg-slate-500'}`} />
-              {store.is_online ? (isHi ? 'दुकान खुली है' : 'OPEN') : isHi ? 'बंद है' : 'CLOSED'}
-            </button>
-
+        <div className="p-4 border-t border-[#E5E7EB] space-y-3 bg-[#F8F9FA]">
+          <div className="p-3 rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-bold text-[#4B5563]">{isHi ? 'कमीशन नीति' : 'Commission'}</div>
+              <div className="text-xs font-black text-[#0C8346]">
+                {isHi ? '0% प्लेटफ़ॉर्म शुल्क' : '0% Rural Policy'}
+              </div>
+            </div>
+            <ShieldCheck className="w-5 h-5 text-[#16A34A] shrink-0" />
+          </div>
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={toggleLanguage}
-              className="p-2 rounded-xl border border-slate-200 text-xs font-bold hover:bg-slate-50"
-              title="Toggle Hindi/English"
+              className="flex-1 py-2 px-3 rounded-xl border border-[#E5E7EB] bg-white hover:bg-slate-50 text-xs font-bold text-[#111827] flex items-center justify-center gap-1.5"
             >
-              <Globe className="w-4 h-4" />
+              <Globe className="w-3.5 h-3.5 text-[#0C8346]" />
+              {isHi ? 'English' : 'हिंदी'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLogoutConfirmOpen(true)}
+              className="py-2 px-3 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-xs font-bold text-[#DC2626]"
+              title={isHi ? 'लॉगआउट' : 'Logout'}
+            >
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
-      </header>
+      </aside>
 
-      <main className="max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 flex-1 space-y-5">
-        {errorBanner && (
-          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex justify-between">
-            <span>{errorBanner}</span>
-            <button type="button" onClick={() => void refreshVendorState()} className="underline font-bold">
-              Retry
+      {/* Main Workspace Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Desktop Header */}
+        <header className="hidden md:flex sticky top-0 z-30 bg-white border-b border-[#E5E7EB] h-16 px-6 lg:px-8 items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="text-lg font-black text-[#111827] truncate">
+              {tab === 'orders'
+                ? isHi
+                  ? 'ऑर्डर डैशबोर्ड'
+                  : 'Orders Dashboard'
+                : tab === 'inventory'
+                ? isHi
+                  ? 'दुकान इन्वेंट्री'
+                  : 'Store Inventory'
+                : tab === 'ledger'
+                ? isHi
+                  ? 'दुकानदार बहीखाता एवं पेआउट'
+                  : 'Shopkeeper Ledger & Payouts'
+                : isHi
+                ? 'दुकान प्रोफ़ाइल और सेटिंग्स'
+                : 'Store Profile & Settings'}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void refreshVendorState()}
+              className="px-3 py-1.5 rounded-xl border border-[#E5E7EB] hover:bg-slate-50 text-xs font-bold text-[#111827] flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#0C8346]" />
+              {isHi ? 'रीफ्रेश' : 'Refresh'}
+            </button>
+
+            <NotificationBellButton unreadCount={unreadCount} onClick={() => setNotifOpen(true)} />
+
+            <button
+              type="button"
+              onClick={() => void handleToggleStoreOnline()}
+              className="flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-full border border-[#E5E7EB] bg-white hover:bg-slate-50"
+            >
+              <span className="text-xs font-bold" style={{ color: store.is_online ? '#16A34A' : '#DC2626' }}>
+                {store.is_online ? (isHi ? 'दुकान खुली' : 'Store Open') : isHi ? 'दुकान बंद' : 'Store Closed'}
+              </span>
+              <span className={`w-9 h-5 rounded-full relative transition ${store.is_online ? 'bg-[#16A34A]' : 'bg-slate-300'}`}>
+                <span
+                  className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition ${
+                    store.is_online ? 'right-0.5' : 'left-0.5'
+                  }`}
+                />
+              </span>
             </button>
           </div>
-        )}
+        </header>
 
-        {/* KPI Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200">
-            <div className="text-[11px] font-bold text-slate-500">{isHi ? 'नए ऑर्डर' : 'New Orders'}</div>
-            <div className="text-xl font-black text-orange-600 mt-0.5">{newOrders.length}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200">
-            <div className="text-[11px] font-bold text-slate-500">{isHi ? 'आज की बिक्री' : "Today's Net Sales"}</div>
-            <div className="text-xl font-black text-slate-900 mt-0.5">{formatInr(finances?.today_sales)}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200">
-            <div className="text-[11px] font-bold text-slate-500">{isHi ? 'बाकी पेआउट' : 'Unpaid Payout'}</div>
-            <div className="text-xl font-black text-emerald-700 mt-0.5">{formatInr(finances?.unpaid_balance)}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200">
-            <div className="text-[11px] font-bold text-slate-500">{isHi ? 'कुल प्रोडक्ट' : 'Products Listed'}</div>
-            <div className="text-xl font-black text-slate-900 mt-0.5">{products.length}</div>
-          </div>
-        </div>
-
-        {/* TAB 1: ORDERS */}
-        {tab === 'orders' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: 'NEW' as const, label: isHi ? `नए (${newOrders.length})` : `New (${newOrders.length})` },
-                  { id: 'PREPARING' as const, label: isHi ? `पैकिंग (${prepOrders.length})` : `Preparing (${prepOrders.length})` },
-                  { id: 'READY' as const, label: isHi ? `तैयार (${readyOrders.length})` : `Ready (${readyOrders.length})` },
-                  { id: 'HISTORY' as const, label: isHi ? `इतिहास (${histOrders.length})` : `History (${histOrders.length})` },
-                ].map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setOrderTab(s.id)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition ${
-                      orderTab === s.id
-                        ? 'bg-orange-600 text-white border-orange-600'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => void refreshVendorState()}
-                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {isHi ? 'रीफ्रेश' : 'Refresh'}
-              </button>
-            </div>
-
-            {activeOrderList.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-                {isHi ? 'इस सूची में अभी कोई ऑर्डर नहीं है।' : 'No orders in this queue right now.'}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-                {activeOrderList.map((ord) => {
-                  const statusUp = (ord.status || '').toUpperCase();
-                  return (
-                    <div key={ord.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-sm font-black text-slate-900">
-                            #{ord.order_id || ord.id.slice(0, 8)} • {ord.customer_name || 'Customer'}
-                          </div>
-                          <div className="text-xs text-slate-500 mt-0.5">
-                            {ord.delivery_village || ord.delivery_address} • {ord.payment_method} ({ord.payment_status})
-                          </div>
-                        </div>
-                        <StatusBadge status={ord.status} />
-                      </div>
-
-                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs">
-                        {(ord.items || []).map((it) => (
-                          <div key={it.id} className="flex justify-between">
-                            <span>
-                              {isHi ? it.name_hi : it.name_en} × {it.quantity} ({it.unit})
-                            </span>
-                            <span className="font-bold">{formatInr(it.total_price)}</span>
-                          </div>
-                        ))}
-                        <div className="border-t border-slate-200 pt-1.5 flex justify-between font-black text-slate-900">
-                          <span>{isHi ? 'कुल ऑर्डर राशि' : 'Order Total'}</span>
-                          <span>{formatInr(ord.total_amount)}</span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2">
-                        {['PLACED', 'PENDING', 'CONFIRMED'].includes(statusUp) && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => void handleOrderAction(ord.id, 'ACCEPT')}
-                              className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
-                            >
-                              {isHi ? 'स्वीकार करें (Accept)' : 'Accept Order'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (window.confirm(isHi ? 'क्या आप यह ऑर्डर रद्द करना चाहते हैं?' : 'Reject this order?')) {
-                                  void handleOrderAction(ord.id, 'REJECT');
-                                }
-                              }}
-                              className="py-2 px-3 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-extrabold"
-                            >
-                              {isHi ? 'अस्वीकार' : 'Reject'}
-                            </button>
-                          </>
-                        )}
-
-                        {['ACCEPTED', 'PREPARING'].includes(statusUp) && (
-                          <button
-                            type="button"
-                            onClick={() => void handleOrderAction(ord.id, 'PACK')}
-                            className="flex-1 py-2 px-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold"
-                          >
-                            {isHi ? 'पैक तैयार करें (Mark Packed)' : 'Mark Packed & Ready'}
-                          </button>
-                        )}
-
-                        {['PACKED', 'READY_FOR_PICKUP', 'RUNNER_ASSIGNED'].includes(statusUp) && (
-                          <button
-                            type="button"
-                            onClick={() => setHandoffOrder(ord)}
-                            className="flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold"
-                          >
-                            {isHi ? 'रनर को सौंपें (Handover)' : 'Hand Off to Runner'}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => void openOrderChat(ord)}
-                          className="py-2 px-3 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold flex items-center gap-1"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                          {isHi ? 'चैट' : 'Chat'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 2: INVENTORY */}
-        {tab === 'inventory' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <input
-                type="text"
-                value={prodSearch}
-                onChange={(e) => setProdSearch(e.target.value)}
-                placeholder={isHi ? 'दुकान के सामान खोजें...' : 'Filter inventory items...'}
-                className="flex-1 min-w-[200px] max-w-sm px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold outline-none focus:ring-2 focus:ring-orange-500"
-              />
-              <button
-                type="button"
-                onClick={() => void openAddProductModal()}
-                className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs"
-              >
-                <PackagePlus className="w-4 h-4" />
-                {isHi ? '+ नया सामान जोड़ें' : '+ Add Product'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {filteredProducts.map((p) => (
-                <div key={p.id} className="bg-white rounded-2xl border border-slate-200 p-3.5 flex gap-3 items-start">
-                  <ProductThumbnail src={p.image_url} alt={p.name_en} className="w-16 h-16 rounded-xl shrink-0" />
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
-                          {isHi ? p.name_hi : p.name_en}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {p.unit} • {p.category}
-                        </div>
-                      </div>
-                      <StatusBadge status={p.approval_status || 'APPROVED'} />
-                    </div>
-
-                    <div className="text-xs font-bold text-slate-800 flex items-center gap-2 pt-0.5">
-                      <span>{isHi ? 'आपका मूल्य:' : 'Your Price:'} {formatInr(p.vendor_price ?? p.price)}</span>
-                      {p.customer_price != null && (
-                        <span className="text-[11px] text-slate-500">(Cust: {formatInr(p.customer_price)})</span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1.5 gap-2">
-                      <span className="text-[11px] font-bold text-slate-600">
-                        Stock: <strong>{p.stock_quantity}</strong>
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextStr = window.prompt(isHi ? 'नया स्टॉक और मूल्य दर्ज करें? अभी स्टॉक:' : 'Update Stock Quantity:', String(p.stock_quantity));
-                            if (nextStr !== null && Number.isFinite(Number(nextStr))) {
-                              void handleQuickStockUpdate(p, { stock_quantity: Math.max(0, Math.floor(Number(nextStr))), in_stock: Number(nextStr) > 0 });
-                            }
-                          }}
-                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] font-bold hover:bg-slate-50"
-                        >
-                          {isHi ? 'स्टॉक बदलें' : 'Edit Qty'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleQuickStockUpdate(p, { in_stock: !p.in_stock })}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${
-                            p.in_stock ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'
-                          }`}
-                        >
-                          {p.in_stock ? 'In Stock' : 'Out'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: LEDGER */}
-        {tab === 'ledger' && (
-          <div className="max-w-4xl mx-auto space-y-4">
-            <div className="bg-gradient-to-r from-orange-600 to-amber-600 text-white rounded-3xl p-5 sm:p-6 shadow-md space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
-                  0% Platform Commission
-                </span>
-                <StatusBadge status={finances?.payout_status || 'UNPAID'} />
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-                <div>
-                  <div className="text-[11px] text-orange-100">{isHi ? 'कुल सकल बिक्री' : 'Gross Sales'}</div>
-                  <div className="text-lg sm:text-xl font-black">{formatInr(finances?.gross_sales)}</div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-orange-100">{isHi ? 'ऑनलाइन पेमेंट शुल्क (2%+GST)' : 'Online Fee (2%+GST)'}</div>
-                  <div className="text-lg sm:text-xl font-black">{formatInr(finances?.total_online_deductions)}</div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-orange-100">{isHi ? 'शुद्ध आय' : 'Net Eligible'}</div>
-                  <div className="text-lg sm:text-xl font-black">{formatInr(finances?.total_sales)}</div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-orange-100">{isHi ? 'शेष बकाया पेआउट' : 'Balance Due'}</div>
-                  <div className="text-lg sm:text-xl font-black">{formatInr(finances?.unpaid_balance)}</div>
-                </div>
-              </div>
-              <p className="text-[11px] text-orange-100">
-                {finances?.fee_label || 'COD orders have ₹0 gateway deductions; 2% + 18% GST applies strictly on Razorpay Online orders.'}
+        {/* Mobile AppBar */}
+        <header className="md:hidden sticky top-0 z-30 bg-white border-b border-[#E5E7EB]">
+          <div className="max-w-5xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <h1 className="text-[16px] font-extrabold text-[#111827] truncate">
+                {store.shop_name || (isHi ? 'गाँव बाज़ार विक्रेता' : 'GaonBazaar Shopkeeper')}
+              </h1>
+              <p className="text-[11px] text-[#4B5563] truncate">
+                {store.village}
+                {store.block ? `, ${store.block}` : ''}
               </p>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
-              <h3 className="text-sm font-extrabold text-slate-900">
-                {isHi ? 'ऑर्डर के अनुसार निपटान विवरण' : 'Recent Order Settlements'}
-              </h3>
-              {(finances?.recent_settlements || []).length === 0 ? (
-                <p className="text-xs text-slate-500">{isHi ? 'अभी तक कोई डिलीवर ऑर्डर नहीं है।' : 'No delivered orders settled yet.'}</p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {finances!.recent_settlements.map((s) => (
-                    <div key={s.order_id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                      <div>
-                        <div className="font-extrabold text-slate-900">Order #{s.order_id.slice(0, 8)} • {s.payment_method}</div>
-                        <div className="text-[11px] text-slate-500">{s.date} • {s.customer_payment_status}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-black text-emerald-700">{s.net_amount}</div>
-                        {s.total_deduction > 0 && (
-                          <div className="text-[10px] text-slate-500">Fee: {formatInr(s.total_deduction)}</div>
-                        )}
-                      </div>
-                    </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <NotificationBellButton unreadCount={unreadCount} onClick={() => setNotifOpen(true)} />
+
+              <button
+                type="button"
+                onClick={() => void handleToggleStoreOnline()}
+                className="flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full border border-[#E5E7EB] bg-white hover:bg-slate-50"
+              >
+                <span
+                  className="text-xs font-bold"
+                  style={{ color: store.is_online ? '#16A34A' : '#DC2626' }}
+                >
+                  {store.is_online ? (isHi ? 'दुकान खुली' : 'Open') : isHi ? 'दुकान बंद' : 'Closed'}
+                </span>
+                <span
+                  className={`w-9 h-5 rounded-full relative transition ${
+                    store.is_online ? 'bg-[#16A34A]' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition ${
+                      store.is_online ? 'right-0.5' : 'left-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="max-w-[1440px] w-full mx-auto flex-1 md:px-6 lg:px-8 md:py-5">
+          {errorBanner && (
+            <div className="m-4 md:mx-0 md:mt-0 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-[#DC2626] flex justify-between">
+              <span>{errorBanner}</span>
+              <button type="button" onClick={() => void refreshVendorState()} className="underline font-bold">
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* TAB 1: ORDERS */}
+          {tab === 'orders' && (
+            <div className="flex flex-col space-y-3 md:space-y-5">
+              {/* Desktop KPI Summary Cards */}
+              <div className="hidden md:grid md:grid-cols-4 gap-3.5">
+                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
+                  <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'नए ऑर्डर' : 'New Orders'}</div>
+                  <div className="text-2xl font-black text-[#B45309] mt-1">{newOrders.length}</div>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
+                  <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'तैयारी में' : 'Preparing'}</div>
+                  <div className="text-2xl font-black text-indigo-700 mt-1">{prepOrders.length}</div>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
+                  <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'पिकअप तैयार' : 'Ready for Pickup'}</div>
+                  <div className="text-2xl font-black text-[#0C8346] mt-1">{readyOrders.length}</div>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
+                  <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'आज की बिक्री' : "Today's Sales"}</div>
+                  <div className="text-2xl font-black text-[#111827] mt-1">{formatInr(finances?.today_sales)}</div>
+                </div>
+              </div>
+
+              <div className="bg-white border-b md:border md:rounded-2xl border-[#E5E7EB]">
+                <div className="grid grid-cols-3 md:max-w-2xl">
+                  {[
+                    { id: 'NEW' as const, label: isHi ? `नए ऑर्डर (${newOrders.length})` : `New Orders (${newOrders.length})` },
+                    { id: 'PREPARING' as const, label: isHi ? `तैयार हो रहे (${prepOrders.length})` : `Preparing (${prepOrders.length})` },
+                    { id: 'READY' as const, label: isHi ? `पिकअप तैयार (${readyOrders.length})` : `Ready (${readyOrders.length})` },
+                  ].map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setOrderTab(s.id)}
+                      className={`py-3 px-2 text-xs font-extrabold border-b-2 transition truncate ${
+                        orderTab === s.id ? 'border-[#0C8346] text-[#0C8346]' : 'border-transparent text-[#4B5563]'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="p-4 md:p-0 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setOrderTab(orderTab === 'HISTORY' ? 'NEW' : 'HISTORY')}
+                  className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                    orderTab === 'HISTORY'
+                      ? 'bg-[#0C8346] text-white border-[#0C8346]'
+                      : 'bg-white text-[#4B5563] border-[#E5E7EB]'
+                  }`}
+                >
+                  {isHi ? `पिछले ऑर्डर (${histOrders.length})` : `Completed / History (${histOrders.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void refreshVendorState()}
+                  className="text-xs font-bold text-[#0C8346] flex items-center gap-1 hover:underline"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {isHi ? 'रीफ्रेश' : 'Refresh'}
+                </button>
+              </div>
+
+              {activeOrderList.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-10 text-center space-y-2">
+                  <PackageOpen className="w-12 h-12 text-[#9CA3AF] mx-auto" />
+                  <div className="text-sm font-bold text-[#111827]">
+                    {isHi ? 'इस सूची में कोई ऑर्डर नहीं है' : 'No orders in this stage'}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3.5">
+                  {activeOrderList.map((ord) => {
+                    const statusUp = (ord.status || '').toUpperCase();
+                    return (
+                      <div key={ord.id} className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-3 shadow-2xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-extrabold text-[#111827]">
+                              #{ord.order_id || ord.id.slice(0, 8)} • {ord.customer_name || 'Customer'}
+                            </div>
+                            <div className="text-xs text-[#4B5563] mt-0.5">
+                              {ord.delivery_village || ord.delivery_address} • {ord.payment_method} ({ord.payment_status})
+                            </div>
+                          </div>
+                          <StatusBadge status={ord.status} />
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-[#F8F9FA] border border-[#E5E7EB] space-y-1 text-xs">
+                          {(ord.items || []).map((it) => (
+                            <div key={it.id} className="flex justify-between">
+                              <span>
+                                {isHi ? it.name_hi : it.name_en} × {it.quantity} ({it.unit})
+                              </span>
+                              <span className="font-bold">{formatInr(it.total_price)}</span>
+                            </div>
+                          ))}
+                          <div className="border-t border-[#E5E7EB] pt-1.5 flex justify-between font-extrabold text-[#111827]">
+                            <span>{isHi ? 'कुल ऑर्डर राशि' : 'Order Total'}</span>
+                            <span className="text-[#0C8346]">{formatInr(ord.total_amount)}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          {['PLACED', 'PENDING', 'CONFIRMED'].includes(statusUp) && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleOrderAction(ord.id, 'ACCEPT')}
+                                className="flex-1 py-2 px-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold"
+                              >
+                                {isHi ? 'स्वीकार करें' : 'Accept Order'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (window.confirm(isHi ? 'क्या आप यह ऑर्डर अस्वीकार करना चाहते हैं?' : 'Reject this order?')) {
+                                    void handleOrderAction(ord.id, 'REJECT');
+                                  }
+                                }}
+                                className="py-2 px-3 rounded-[10px] border border-red-200 text-[#DC2626] hover:bg-red-50 text-xs font-bold"
+                              >
+                                {isHi ? 'अस्वीकार' : 'Reject'}
+                              </button>
+                            </>
+                          )}
+
+                          {['ACCEPTED', 'PREPARING'].includes(statusUp) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOrderAction(ord.id, 'PACK')}
+                              className="flex-1 py-2 px-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold"
+                            >
+                              {isHi ? 'पैक तैयार करें' : 'Mark Packed & Ready'}
+                            </button>
+                          )}
+
+                          {['PACKED', 'READY_FOR_PICKUP', 'RUNNER_ASSIGNED'].includes(statusUp) && (
+                            <button
+                              type="button"
+                              onClick={() => setHandoffOrder(ord)}
+                              className="flex-1 py-2 px-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold"
+                            >
+                              {isHi ? 'रनर को सौंपें (Handover)' : 'Hand Off to Runner'}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => void openOrderChat(ord)}
+                            className="py-2 px-3 rounded-[10px] border border-[#E5E7EB] text-[#111827] hover:bg-slate-50 text-xs font-bold flex items-center gap-1"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            {isHi ? 'चैट' : 'Chat'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* TAB 4: ACCOUNT */}
-        {tab === 'account' && (
-          <div className="max-w-3xl mx-auto space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
-              <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-orange-600" />
-                {isHi ? 'दुकान स्थान अपडेट करें' : 'Update Store Location Pin'}
-              </h3>
-              <LeafletMap
-                center={editLocCoords}
-                zoom={15}
-                interactive
-                onSelectPosition={(lat, lng) => setEditLocCoords([lat, lng])}
-                className="h-44 w-full rounded-2xl overflow-hidden border border-slate-200"
-              />
+        {/* TAB 2: INVENTORY */}
+        {tab === 'inventory' && (
+          <div className="p-4 md:p-0 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  value={prodSearch}
+                  onChange={(e) => setProdSearch(e.target.value)}
+                  placeholder={isHi ? 'उत्पाद खोजें (उदा: तेल, चीनी, आटा)...' : 'Search store products...'}
+                  className="w-full pl-10 pr-4 py-2.5 rounded-[10px] border border-[#E5E7EB] bg-white text-sm outline-none focus:border-[#0C8346]"
+                />
+              </div>
+
+              <div className="flex items-center justify-between sm:justify-end gap-3">
+                <span className="text-xs font-bold text-[#4B5563]">
+                  {filteredProducts.length} {isHi ? 'उत्पाद उपलब्ध' : 'Products'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void openAddProductModal()}
+                  className="px-4 py-2 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white flex items-center gap-1.5 text-xs font-extrabold"
+                >
+                  <Plus className="w-4 h-4" />
+                  {isHi ? 'नया उत्पाद जोड़ें' : 'Add Product'}
+                </button>
+              </div>
+            </div>
+
+            {filteredProducts.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center text-xs text-[#4B5563]">
+                {isHi ? 'कोई उत्पाद नहीं मिला' : 'No products found'}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                {filteredProducts.map((p) => (
+                  <div
+                    key={p.id}
+                    className="bg-white rounded-[12px] border border-[#E5E7EB] p-3.5 flex items-center gap-3 shadow-2xs"
+                  >
+                    <ProductThumbnail src={p.image_url} alt={p.name_en} className="w-12 h-12 rounded-lg shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-[#111827] truncate">
+                          {isHi ? p.name_hi : p.name_en}
+                        </span>
+                        {p.approval_status && p.approval_status !== 'APPROVED' && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                            {p.approval_status}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[#4B5563]">
+                        {formatInr(p.vendor_price ?? p.price)} • {p.unit} • {isHi ? 'स्टॉक' : 'Stock'}:{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextStr = window.prompt(
+                              isHi ? 'नया स्टॉक दर्ज करें:' : 'Update Stock Quantity:',
+                              String(p.stock_quantity)
+                            );
+                            if (nextStr !== null && Number.isFinite(Number(nextStr))) {
+                              void handleQuickStockUpdate(p, {
+                                stock_quantity: Math.max(0, Math.floor(Number(nextStr))),
+                                in_stock: Number(nextStr) > 0,
+                              });
+                            }
+                          }}
+                          className="font-bold text-[#0C8346] underline"
+                        >
+                          {p.stock_quantity}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickStockUpdate(p, { in_stock: !p.in_stock })}
+                      className="flex items-center gap-1.5 shrink-0"
+                    >
+                      <span
+                        className="text-[11px] font-bold"
+                        style={{ color: p.in_stock ? '#16A34A' : '#DC2626' }}
+                      >
+                        {p.in_stock ? (isHi ? 'उपलब्ध' : 'In Stock') : isHi ? 'समाप्त' : 'Out'}
+                      </span>
+                      <span
+                        className={`w-9 h-5 rounded-full relative transition ${
+                          p.in_stock ? 'bg-[#16A34A]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition ${
+                            p.in_stock ? 'right-0.5' : 'left-0.5'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: LEDGER */}
+        {tab === 'ledger' && (
+          <div className="max-w-6xl mx-auto p-4 md:p-0 space-y-5">
+            <div className="md:hidden">
+              <h2 className="text-[18px] font-black text-[#111827]">
+                {isHi ? 'दुकानदार बहीखाता एवं बैंक पेआउट' : 'Shopkeeper Ledger & Payouts'}
+              </h2>
+              <p className="text-xs text-[#4B5563]">
+                {isHi ? 'दैनिक बिक्री, साप्ताहिक आय एवं भुगतान निपटान इतिहास।' : 'Daily sales, weekly totals, and payout history.'}
+              </p>
+            </div>
+
+            <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start space-y-4 lg:space-y-0">
+              <div className="lg:col-span-6 space-y-3.5">
+                {/* Daily Sales & Weekly Sales Cards */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 shadow-2xs">
+                    <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'आज की बिक्री' : 'Daily Sales'}</div>
+                    <div className="text-xl font-black text-[#0C8346] mt-1">{formatInr(finances?.today_sales)}</div>
+                  </div>
+                  <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 shadow-2xs">
+                    <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'साप्ताहिक बिक्री' : 'Weekly Sales'}</div>
+                    <div className="text-xl font-black text-indigo-700 mt-1">{formatInr(finances?.weekly_sales ?? finances?.total_sales)}</div>
+                  </div>
+                </div>
+
+                {/* Commission Deduction Tile (0%) */}
+                <div className="p-3.5 rounded-[12px] bg-[#0C8346]/8 border border-[#0C8346]/30 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <ShieldCheck className="w-5 h-5 text-[#16A34A] shrink-0" />
+                    <div>
+                      <div className="text-[13px] font-bold text-[#111827]">
+                        {isHi ? 'प्लेटफ़ॉर्म कमीशन कटौती (0%)' : 'Platform Commission Deductions (0%)'}
+                      </div>
+                      <div className="text-[11px] text-[#4B5563]">
+                        {isHi ? 'गाँव बाज़ार शून्य-कमीशन ग्रामीण नीति' : 'GaonBazaar 0% Rural Introductory Policy'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[15px] font-black text-[#16A34A]">₹0</span>
+                </div>
+
+                {/* Razorpay Online Processing Deduction Card */}
+                <div className="p-3.5 rounded-[12px] bg-amber-50 border border-amber-200 space-y-2 text-xs">
+                  <div className="font-bold text-[#111827]">
+                    {isHi
+                      ? 'Razorpay ऑनलाइन कटौती (केवल ऑनलाइन भुगतान पर; COD ₹0)'
+                      : 'Razorpay Processing Deductions (Online Orders Only; ₹0 on COD)'}
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#4B5563]">{isHi ? 'सकल वस्तु बिक्री:' : 'Gross Item Sales:'}</span>
+                    <span className="font-bold text-[#111827]">{formatInr(finances?.gross_sales)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#4B5563]">{isHi ? 'ऑनलाइन शुल्क व GST:' : 'Online Deductions (2%+GST):'}</span>
+                    <span className="font-bold text-amber-800">- {formatInr(finances?.total_online_deductions)}</span>
+                  </div>
+                </div>
+
+                {/* Net Unpaid Balance Green Gradient Card */}
+                <div
+                  style={{ background: 'linear-gradient(135deg, #1B5E20 0%, #2E7D32 100%)' }}
+                  className="rounded-[14px] p-4 text-white flex items-center justify-between gap-3 shadow-xs"
+                >
+                  <div>
+                    <div className="text-xs text-white/75">
+                      {isHi ? 'बैंक में बकाया शुद्ध पेआउट:' : 'Net Unpaid Bank Balance:'}
+                    </div>
+                    <div className="text-2xl font-black mt-0.5">{formatInr(finances?.unpaid_balance)}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBankModalOpen(true)}
+                    className="px-3.5 py-2 rounded-lg bg-white text-[#0C8346] text-xs font-extrabold"
+                  >
+                    {isHi ? 'बैंक खाता जांचें' : 'View Bank'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Right: Payout & Order Settlements History */}
+              <div className="lg:col-span-6 bg-white rounded-[14px] border border-[#E5E7EB] p-4 sm:p-5 space-y-2.5 shadow-2xs">
+                <h3 className="text-sm font-extrabold text-[#111827]">
+                  {isHi ? 'ऑर्डर के अनुसार निपटान विवरण' : 'Net Payout & Order Settlements'}
+                </h3>
+                {(finances?.recent_settlements || []).length === 0 ? (
+                  <p className="text-xs text-[#4B5563] py-6 text-center">{isHi ? 'अभी तक कोई डिलीवर ऑर्डर नहीं है।' : 'No delivered orders settled yet.'}</p>
+                ) : (
+                  <div className="divide-y divide-[#E5E7EB]">
+                    {finances!.recent_settlements.map((s) => (
+                      <div key={s.order_id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <div>
+                          <div className="font-bold text-[#111827]">Order #{s.order_id.slice(0, 8)} • {s.payment_method}</div>
+                          <div className="text-[11px] text-[#4B5563]">{s.date} • {s.customer_payment_status}</div>
+                        </div>
+                        <span className="font-extrabold text-[#0C8346]">{s.net_amount}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: PROFILE */}
+        {tab === 'profile' && (
+          <div className="max-w-5xl mx-auto p-4 md:p-0 space-y-4">
+            <div className="md:grid md:grid-cols-12 md:gap-6 items-start space-y-3 md:space-y-0">
+              <div className="md:col-span-5 space-y-3">
+                {/* Store Summary Card */}
+                <div className="bg-white rounded-[14px] border border-[#E5E7EB] p-4 flex items-center gap-3.5 shadow-2xs">
+                  <div className="w-14 h-14 rounded-full bg-[#0C8346] text-white flex items-center justify-center shrink-0">
+                    <Store className="w-7 h-7" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-base font-black text-[#111827] truncate">{store.shop_name}</div>
+                    <div className="text-xs text-[#4B5563] truncate">{store.owner_name || user.name || 'Shopkeeper'}</div>
+                    <div className="text-xs font-bold text-[#111827]">+91 {user.phone}</div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-[#0C8346]/40 text-[#0C8346] text-[11px] font-bold shrink-0">
+                    {isHi ? 'स्वीकृत दुकान' : 'Approved Store'}
+                  </span>
+                </div>
+
+                {/* Change Language Card */}
+                <div className="bg-white rounded-[10px] border border-[#E5E7EB] p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <Globe className="w-5 h-5 text-[#0C8346] shrink-0" />
+                    <div>
+                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'ऐप की भाषा बदलें' : 'Change App Language'}</div>
+                      <div className="text-xs text-[#4B5563]">
+                        {isHi ? 'वर्तमान: हिंदी (हिंदी / English)' : 'Current: English (Hindi / English)'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={toggleLanguage}
+                    className="px-3 py-1.5 rounded-lg border border-[#0C8346]/40 text-xs font-extrabold text-[#0C8346]"
+                  >
+                    {isHi ? 'English' : 'हिंदी'}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setLogoutConfirmOpen(true)}
+                  className="w-full py-3 rounded-[10px] bg-[#DC2626] hover:bg-red-700 text-white text-sm font-bold flex items-center justify-center gap-2"
+                >
+                  <LogOut className="w-4 h-4" />
+                  {isHi ? 'लॉगआउट करें' : 'Logout'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDeleteOpen(true)}
+                  className="w-full py-2 text-xs font-bold text-[#DC2626] underline"
+                >
+                  {isHi ? 'खाता निष्क्रिय / हटाएँ' : 'Deactivate / Delete Account'}
+                </button>
+              </div>
+
+              <div className="md:col-span-7 space-y-3">
+                {/* Bank & Payout Card */}
+                <div className="bg-white rounded-[10px] border border-[#E5E7EB] p-4 flex items-center justify-between gap-3 shadow-2xs">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Landmark className="w-5 h-5 text-[#0C8346] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'बैंक / यूपीआई पेआउट विवरण' : 'Bank & Payout Details'}</div>
+                      <div className="text-xs text-[#4B5563] truncate">
+                        {store.payout_account_summary || store.upi_id || 'Configured'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBankModalOpen(true)}
+                    className="px-3 py-1.5 rounded-lg bg-[#0C8346] text-white text-xs font-bold shrink-0"
+                  >
+                    {isHi ? 'अपडेट' : 'Update'}
+                  </button>
+                </div>
+
+                {/* Store Location Card */}
+                <button
+                  type="button"
+                  onClick={() => setLocationModalOpen(true)}
+                  className="w-full bg-white rounded-[10px] border border-[#E5E7EB] p-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 shadow-2xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <MapPin className="w-5 h-5 text-[#0C8346] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'स्थान व लैंडमार्क अपडेट' : 'Landmark & Location Updates'}</div>
+                      <div className="text-xs text-[#4B5563] truncate">
+                        {store.village}, {store.district}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+
+                {/* Support Tickets Card */}
+                <button
+                  type="button"
+                  onClick={() => setSupportModalOpen(true)}
+                  className="w-full bg-white rounded-[10px] border border-[#E5E7EB] p-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 shadow-2xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Headphones className="w-5 h-5 text-[#0C8346] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'सहायता टिकट व एडमिन सपोर्ट' : 'Contact Admin / Support Tickets'}</div>
+                      <div className="text-xs text-[#4B5563]">support@apnagaonbazaar.in</div>
+                    </div>
+                  </div>
+                </button>
+
+                <LegalFooter lang={lang} />
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Fixed 4-Tab Bottom Navigation Bar on Mobile */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E7EB] h-16">
+        <div className="max-w-5xl mx-auto h-full grid grid-cols-4">
+          {[
+            { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList },
+            { id: 'inventory' as const, label: isHi ? 'इन्वेंटरी' : 'Inventory', Icon: Boxes },
+            { id: 'ledger' as const, label: isHi ? 'बहीखाता' : 'Ledger', Icon: Wallet },
+            { id: 'profile' as const, label: isHi ? 'प्रोफ़ाइल' : 'Profile', Icon: User },
+          ].map((item) => {
+            const active = tab === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={async () => {
-                  try {
-                    const geo = await reverseGeocodeCoords('vendor', editLocCoords[0], editLocCoords[1]).catch(() => null);
-                    const updated = await apiFetch<StoreItem>('vendor', '/stores/location', {
-                      method: 'PUT',
-                      body: JSON.stringify({
-                        latitude: editLocCoords[0],
-                        longitude: editLocCoords[1],
-                        village: geo?.village || store.village,
-                        block: geo?.block || store.block,
-                        district: geo?.district || store.district,
-                      }),
-                    });
-                    setStore(updated);
-                    showToast(isHi ? 'दुकान लोकेशन सहेजी गई ✓' : 'Store location updated ✓');
-                  } catch (e) {
-                    showToast(e instanceof Error ? e.message : 'Failed to update store pin');
-                  }
-                }}
-                className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold"
+                onClick={() => setTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
+                  active ? 'text-[#0C8346]' : 'text-[#4B5563]'
+                }`}
               >
-                {isHi ? 'नया स्थान सहेजें' : 'Save Store Location'}
+                <item.Icon className="w-[22px] h-[22px]" />
+                <span>{item.label}</span>
               </button>
-            </div>
+            );
+          })}
+        </div>
+      </nav>
+      </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
-              <h3 className="text-sm font-extrabold text-slate-900">
-                {isHi ? 'बैंक / UPI पेआउट सेटिंग्स' : 'Bank / UPI Payout Settings'}
-              </h3>
-              <PayoutStep
-                role="vendor"
-                lang={lang}
-                draft={payoutDraft}
-                onChange={setPayoutDraft}
-                defaultHolderName={store.owner_name}
-                shopName={store.shop_name}
-                standaloneSave
-                onSaved={() => void refreshVendorState()}
-              />
-            </div>
+      {/* Notifications Sheet */}
+      <NotificationSheetModal
+        open={notifOpen}
+        lang={lang}
+        notifications={notifications}
+        onClose={() => setNotifOpen(false)}
+        onMarkAllRead={() => void markAllNotificationsRead()}
+      />
 
+      {/* Bank / Payout Modal */}
+      {bankModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
+              <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'बैंक / UPI पेआउट विवरण' : 'Bank & Payout Details'}</h3>
+              <button type="button" onClick={() => setBankModalOpen(false)} className="p-1 text-[#4B5563]"><X className="w-5 h-5" /></button>
+            </div>
+            <PayoutStep
+              role="vendor"
+              lang={lang}
+              draft={payoutDraft}
+              onChange={setPayoutDraft}
+              defaultHolderName={store.owner_name}
+              shopName={store.shop_name}
+              standaloneSave
+              onSaved={() => {
+                setBankModalOpen(false);
+                void refreshVendorState();
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Store Location Modal */}
+      {locationModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3">
+            <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
+              <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'दुकान स्थान अपडेट करें' : 'Update Store Location Pin'}</h3>
+              <button type="button" onClick={() => setLocationModalOpen(false)} className="p-1 text-[#4B5563]"><X className="w-5 h-5" /></button>
+            </div>
+            <LeafletMap
+              center={editLocCoords}
+              zoom={15}
+              interactive
+              onSelectPosition={(lat, lng) => setEditLocCoords([lat, lng])}
+              className="h-56 w-full rounded-xl overflow-hidden border border-[#E5E7EB]"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const geo = await reverseGeocodeCoords('vendor', editLocCoords[0], editLocCoords[1]).catch(() => null);
+                  const updated = await apiFetch<StoreItem>('vendor', '/stores/location', {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                      latitude: editLocCoords[0],
+                      longitude: editLocCoords[1],
+                      village: geo?.village || store.village,
+                      block: geo?.block || store.block,
+                      district: geo?.district || store.district,
+                    }),
+                  });
+                  setStore(updated);
+                  setLocationModalOpen(false);
+                  showToast(isHi ? 'दुकान लोकेशन सहेजी गई ✓' : 'Store location updated ✓');
+                } catch (e) {
+                  showToast(e instanceof Error ? e.message : 'Failed to update store pin');
+                }
+              }}
+              className="w-full py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
+            >
+              {isHi ? 'नया स्थान सहेजें' : 'Save Store Location'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Support Tickets Modal */}
+      {supportModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
+              <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'पार्टनर सहायता टिकट' : 'Partner Support Tickets'}</h3>
+              <button type="button" onClick={() => setSupportModalOpen(false)} className="p-1 text-[#4B5563]"><X className="w-5 h-5" /></button>
+            </div>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1068,16 +1430,15 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
                   showToast(err instanceof Error ? err.message : 'Ticket error');
                 }
               }}
-              className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3"
+              className="space-y-2.5"
             >
-              <h3 className="text-sm font-extrabold text-slate-900">{isHi ? 'सहायता टिकट' : 'Partner Support Tickets'}</h3>
               <input
                 type="text"
                 required
                 value={ticketSubject}
                 onChange={(e) => setTicketSubject(e.target.value)}
                 placeholder={isHi ? 'विषय लिखें' : 'Subject'}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold"
               />
               <textarea
                 rows={2}
@@ -1085,76 +1446,58 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
                 value={ticketMessage}
                 onChange={(e) => setTicketMessage(e.target.value)}
                 placeholder={isHi ? 'समस्या लिखें...' : 'Describe issue...'}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs"
               />
-              <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold">
+              <button type="submit" className="w-full py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold">
                 {isHi ? 'अनुरोध भेजें' : 'Submit Ticket'}
               </button>
               {tickets.slice(0, 4).map((t) => (
-                <div key={t.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between text-xs">
+                <div key={t.id} className="p-2.5 rounded-xl bg-[#F8F9FA] border border-[#E5E7EB] flex justify-between text-xs">
                   <span className="font-bold">{t.subject}</span>
                   <StatusBadge status={t.status} />
                 </div>
               ))}
             </form>
+          </div>
+        </div>
+      )}
 
-            <div className="bg-white rounded-2xl border border-red-200 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+      {/* Logout Confirm */}
+      {logoutConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4">
+            <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'लॉगआउट की पुष्टि' : 'Confirm Logout'}</h3>
+            <p className="text-xs text-[#4B5563]">{isHi ? 'क्या आप वाकई ऐप से बाहर निकलना चाहते हैं?' : 'Are you sure you want to logout?'}</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setLogoutConfirmOpen(false)} className="px-4 py-2 text-xs font-bold text-[#4B5563]">
+                {isHi ? 'रद्द करें' : 'Cancel'}
+              </button>
               <button
                 type="button"
                 onClick={async () => {
+                  setLogoutConfirmOpen(false);
                   await logoutRoleSession('vendor');
                   setUser(null);
                   setStage('login');
                 }}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-extrabold flex items-center gap-1.5"
+                className="px-4 py-2 rounded-lg bg-[#DC2626] text-white text-xs font-bold"
               >
-                <LogOut className="w-4 h-4" />
-                {isHi ? 'लॉग आउट' : 'Sign Out'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeleteOpen(true)}
-                className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-extrabold"
-              >
-                {isHi ? 'खाता निष्क्रिय / हटाएँ' : 'Deactivate / Delete Account'}
+                {isHi ? 'लॉगआउट' : 'Logout'}
               </button>
             </div>
-            <LegalFooter lang={lang} />
           </div>
-        )}
-      </main>
-
-      {/* Mobile Bottom Nav */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-4 py-1.5 px-1">
-        {[
-          { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList },
-          { id: 'inventory' as const, label: isHi ? 'सामान' : 'Inventory', Icon: Boxes },
-          { id: 'ledger' as const, label: isHi ? 'हिसाब' : 'Ledger', Icon: IndianRupee },
-          { id: 'account' as const, label: isHi ? 'खाता' : 'Account', Icon: User },
-        ].map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id)}
-            className={`flex flex-col items-center py-1 text-[10px] font-extrabold ${
-              tab === item.id ? 'text-orange-600' : 'text-slate-500'
-            }`}
-          >
-            <item.Icon className="w-5 h-5" />
-            <span>{item.label}</span>
-          </button>
-        ))}
-      </nav>
+        </div>
+      )}
 
       {/* Add Product Modal */}
       {addProdOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-[#E5E7EB] max-h-[90vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
+              <h3 className="text-base font-extrabold text-[#111827]">
                 {isHi ? 'दुकान में नया सामान जोड़ें' : 'Add Product to Store'}
               </h3>
-              <button type="button" onClick={() => setAddProdOpen(false)} className="p-1.5 rounded-lg text-slate-400">
+              <button type="button" onClick={() => setAddProdOpen(false)} className="p-1.5 rounded-lg text-[#4B5563]">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1163,14 +1506,14 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
               <button
                 type="button"
                 onClick={() => setAddMode('master')}
-                className={`py-2 rounded-xl text-xs font-extrabold border ${addMode === 'master' ? 'bg-orange-600 text-white border-orange-600' : 'bg-white border-slate-200'}`}
+                className={`py-2 rounded-[10px] text-xs font-bold border ${addMode === 'master' ? 'bg-[#0C8346] text-white border-[#0C8346]' : 'bg-white border-[#E5E7EB]'}`}
               >
                 {isHi ? 'मास्टर कैटलॉग से चुनें' : 'From Master Catalog'}
               </button>
               <button
                 type="button"
                 onClick={() => setAddMode('custom')}
-                className={`py-2 rounded-xl text-xs font-extrabold border ${addMode === 'custom' ? 'bg-orange-600 text-white border-orange-600' : 'bg-white border-slate-200'}`}
+                className={`py-2 rounded-[10px] text-xs font-bold border ${addMode === 'custom' ? 'bg-[#0C8346] text-white border-[#0C8346]' : 'bg-white border-[#E5E7EB]'}`}
               >
                 {isHi ? 'नया कस्टम उत्पाद' : 'New Custom Item'}
               </button>
@@ -1184,9 +1527,9 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
                     value={masterSearch}
                     onChange={(e) => setMasterSearch(e.target.value)}
                     placeholder={isHi ? 'मास्टर कैटलॉग में खोजें (जैसे आटा, दूध)...' : 'Search verified catalog items...'}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+                    className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold"
                   />
-                  <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                  <div className="max-h-36 overflow-y-auto border border-[#E5E7EB] rounded-xl divide-y divide-[#E5E7EB]">
                     {filteredMaster.slice(0, 20).map((m) => (
                       <button
                         key={m.id}
@@ -1201,11 +1544,11 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
                           }));
                         }}
                         className={`w-full text-left px-3 py-2 text-xs flex justify-between ${
-                          selectedMaster?.id === m.id ? 'bg-orange-50 font-extrabold text-orange-900' : 'hover:bg-slate-50'
+                          selectedMaster?.id === m.id ? 'bg-[#0C8346]/10 font-bold text-[#0C8346]' : 'hover:bg-slate-50'
                         }`}
                       >
                         <span>{isHi ? m.name_hi : m.name_en} ({m.default_unit})</span>
-                        {selectedMaster?.id === m.id && <CheckCircle2 className="w-4 h-4 text-orange-600" />}
+                        {selectedMaster?.id === m.id && <CheckCircle2 className="w-4 h-4 text-[#0C8346]" />}
                       </button>
                     ))}
                   </div>
@@ -1213,16 +1556,16 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
               ) : (
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input type="text" required value={prodForm.name_en} onChange={(e) => setProdForm({ ...prodForm, name_en: e.target.value })} placeholder="English Name *" className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
-                    <input type="text" value={prodForm.name_hi} onChange={(e) => setProdForm({ ...prodForm, name_hi: e.target.value })} placeholder="Hindi Name (हिन्दी)" className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
+                    <input type="text" required value={prodForm.name_en} onChange={(e) => setProdForm({ ...prodForm, name_en: e.target.value })} placeholder="English Name *" className="px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
+                    <input type="text" value={prodForm.name_hi} onChange={(e) => setProdForm({ ...prodForm, name_hi: e.target.value })} placeholder="Hindi Name (हिन्दी)" className="px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
                   </div>
-                  <select value={prodForm.category} onChange={(e) => setProdForm({ ...prodForm, category: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold">
+                  <select value={prodForm.category} onChange={(e) => setProdForm({ ...prodForm, category: e.target.value })} className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-bold bg-white">
                     {(categories.length > 0 ? categories.map((c) => c.name_en) : ['Grocery', 'Vegetables & Fruits', 'Dairy & Eggs', 'Snacks', 'Household']).map((c) => (
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
-                  <label className="flex items-center justify-center gap-2 p-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 cursor-pointer text-xs font-bold">
-                    {uploadingImg ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4 text-orange-600" />}
+                  <label className="flex items-center justify-center gap-2 p-2.5 rounded-[10px] border border-dashed border-[#E5E7EB] bg-[#F8F9FA] cursor-pointer text-xs font-bold">
+                    {uploadingImg ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4 text-[#0C8346]" />}
                     <span>{prodForm.image_url ? 'Image uploaded ✓' : 'Upload Product Photo'}</span>
                     <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && void handleUploadProductImage(e.target.files[0])} />
                   </label>
@@ -1231,27 +1574,27 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Unit *</label>
-                  <input type="text" required value={prodForm.unit} onChange={(e) => setProdForm({ ...prodForm, unit: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
+                  <label className="block text-[10px] font-bold text-[#4B5563] mb-1">Unit *</label>
+                  <input type="text" required value={prodForm.unit} onChange={(e) => setProdForm({ ...prodForm, unit: e.target.value })} className="w-full px-2.5 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Your Price ₹ *</label>
-                  <input type="number" required step="0.5" value={prodForm.vendor_price} onChange={(e) => setProdForm({ ...prodForm, vendor_price: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
+                  <label className="block text-[10px] font-bold text-[#4B5563] mb-1">Your Price ₹ *</label>
+                  <input type="number" required step="0.5" value={prodForm.vendor_price} onChange={(e) => setProdForm({ ...prodForm, vendor_price: e.target.value })} className="w-full px-2.5 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">MRP ₹</label>
-                  <input type="number" step="0.5" value={prodForm.mrp} onChange={(e) => setProdForm({ ...prodForm, mrp: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
+                  <label className="block text-[10px] font-bold text-[#4B5563] mb-1">MRP ₹</label>
+                  <input type="number" step="0.5" value={prodForm.mrp} onChange={(e) => setProdForm({ ...prodForm, mrp: e.target.value })} className="w-full px-2.5 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Stock Qty *</label>
-                  <input type="number" required value={prodForm.stock_quantity} onChange={(e) => setProdForm({ ...prodForm, stock_quantity: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
+                  <label className="block text-[10px] font-bold text-[#4B5563] mb-1">Stock Qty *</label>
+                  <input type="number" required value={prodForm.stock_quantity} onChange={(e) => setProdForm({ ...prodForm, stock_quantity: e.target.value })} className="w-full px-2.5 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
                 </div>
               </div>
 
               <button
                 type="submit"
                 disabled={savingProd || (addMode === 'master' && !selectedMaster)}
-                className="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold disabled:opacity-50"
+                className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold disabled:opacity-50"
               >
                 {savingProd ? 'Saving...' : isHi ? 'उत्पाद जोड़ें' : 'Add to Store Inventory'}
               </button>
@@ -1263,14 +1606,14 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
       {/* Runner Handover OTP Modal */}
       {handoffOrder && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
-            <h3 className="text-base font-extrabold text-slate-900">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
+            <h3 className="text-base font-extrabold text-[#111827]">
               {isHi ? 'रनर हैंडओवर कोड दर्ज करें' : 'Confirm Runner Handover'}
             </h3>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-[#4B5563]">
               {isHi
-                ? 'रनर को सामान सौंपते समय उनके ऐप में दिख रहा 4-अंकीय कोड दर्ज करें (वैकल्पिक यदि रनर अभी तय नहीं है)।'
-                : 'Enter the 4-digit Handover Code from the Delivery Runner (leave blank if confirming dispatch pre-assignment).'}
+                ? 'रनर को सामान सौंपते समय उनके ऐप में दिख रहा 4-अंकीय कोड दर्ज करें।'
+                : 'Enter the 4-digit Handover Code from the Delivery Runner (leave blank pre-assignment).'}
             </p>
             <input
               type="text"
@@ -1279,16 +1622,16 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
               value={handoverCode}
               onChange={(e) => setHandoverCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
               placeholder="4-digit PIN (e.g. 1234)"
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-center text-base font-black tracking-widest"
+              className="w-full px-3 py-2.5 rounded-[10px] border border-[#E5E7EB] text-center text-base font-black tracking-widest"
             />
             <div className="flex gap-2">
-              <button type="button" onClick={() => setHandoffOrder(null)} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold">
+              <button type="button" onClick={() => setHandoffOrder(null)} className="flex-1 py-2.5 rounded-[10px] border border-[#E5E7EB] text-xs font-bold">
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void handleOrderAction(handoffOrder.id, 'HANDOFF', handoverCode)}
-                className="flex-1 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-extrabold"
+                className="flex-1 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
               >
                 Confirm Handover
               </button>
@@ -1300,21 +1643,21 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
       {/* Order Chat Modal */}
       {chatOrder && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3 shadow-2xl">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-extrabold text-slate-900">
+              <h3 className="text-sm font-extrabold text-[#111827]">
                 Order #{chatOrder.order_id || chatOrder.id.slice(0, 8)} Chat
               </h3>
-              <button type="button" onClick={() => setChatOrder(null)} className="p-1 text-slate-400">
+              <button type="button" onClick={() => setChatOrder(null)} className="p-1 text-[#4B5563]">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="max-h-56 overflow-y-auto space-y-1.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="max-h-56 overflow-y-auto space-y-1.5 p-2.5 rounded-xl bg-[#F8F9FA] border border-[#E5E7EB]">
               {chatMessages.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-4">No messages yet.</p>
+                <p className="text-xs text-[#9CA3AF] text-center py-4">No messages yet.</p>
               ) : (
                 chatMessages.map((m) => (
-                  <div key={m.id} className={`text-xs px-3 py-1.5 rounded-xl max-w-[85%] ${m.sender_role === 'vendor' ? 'ml-auto bg-orange-600 text-white' : 'bg-white border border-slate-200'}`}>
+                  <div key={m.id} className={`text-xs px-3 py-1.5 rounded-xl max-w-[85%] ${m.sender_role === 'vendor' ? 'ml-auto bg-[#0C8346] text-white' : 'bg-white border border-[#E5E7EB]'}`}>
                     <div className="text-[10px] opacity-75 font-bold uppercase">{m.sender_role}</div>
                     <div>{m.message}</div>
                   </div>
@@ -1322,8 +1665,8 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
               )}
             </div>
             <form onSubmit={sendOrderChat} className="flex gap-2">
-              <input type="text" value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder="Write message..." className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-              <button type="submit" className="px-3.5 py-2 rounded-xl bg-orange-600 text-white">
+              <input type="text" value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder="Write message..." className="flex-1 px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs" />
+              <button type="submit" className="px-3.5 py-2 rounded-[10px] bg-[#0C8346] text-white">
                 <Send className="w-4 h-4" />
               </button>
             </form>
@@ -1344,7 +1687,7 @@ export const VendorApp: React.FC<VendorAppProps> = ({ initialStage = 'auto' }) =
       />
 
       {toast && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-extrabold shadow-xl">
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs font-extrabold shadow-xl">
           {toast}
         </div>
       )}
