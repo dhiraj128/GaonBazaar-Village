@@ -1,14 +1,53 @@
+import atexit
 import hmac
 import hashlib
+import os
 import secrets
+import tempfile
 import pytest
 import pytest_asyncio
+
+# Isolate EVERY pytest run onto a dedicated temporary SQLite file so developer
+# gaonbazaar.db is never mutated or read during automated tests.
+_TEST_DB_FILE = tempfile.NamedTemporaryFile(
+    prefix="gaonbazaar_pytest_",
+    suffix=".db",
+    delete=False,
+)
+_TEST_DB_FILE.close()
+_TEST_DB_PATH = _TEST_DB_FILE.name.replace("\\", "/")
+_TEST_ASYNC_DB_URL = f"sqlite+aiosqlite:///{_TEST_DB_PATH}"
+_TEST_SYNC_DB_URL = f"sqlite:///{_TEST_DB_PATH}"
+
+os.environ["DATABASE_URL"] = _TEST_ASYNC_DB_URL
+os.environ["SYNC_DATABASE_URL"] = _TEST_SYNC_DB_URL
+
 from app.core.config import settings
-from app.db.session import async_engine
-from app.models.base import Base, OtpChallenge
+
+settings.DATABASE_URL = _TEST_ASYNC_DB_URL
+settings.SYNC_DATABASE_URL = _TEST_SYNC_DB_URL
+
+from app.db.session import async_engine, sync_engine
+from app.models.base import Base
 from app.main import app
 from app.api.v1.auth import OTP_STORAGE
-from sqlalchemy import delete
+
+
+def _cleanup_temp_test_db():
+    try:
+        sync_engine.dispose()
+    except Exception:
+        pass
+    for suffix in ("", "-wal", "-shm"):
+        p = f"{_TEST_DB_FILE.name}{suffix}"
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
+atexit.register(_cleanup_temp_test_db)
 
 # Secure test-only credentials (distinct from default dev and never used in production)
 TEST_ADMIN_API_KEY = "test-sec-admin-key-9999-secure-auth-token"
@@ -169,10 +208,11 @@ async def init_test_db():
     settings.RAZORPAY_KEY_ID = TEST_RAZORPAY_KEY_ID
     settings.RAZORPAY_KEY_SECRET = TEST_RAZORPAY_KEY_SECRET
     settings.RAZORPAY_WEBHOOK_SECRET = TEST_RAZORPAY_WEBHOOK_SECRET
+    OTP_STORAGE.clear()
     async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(delete(OtpChallenge))
-        
+
     async with app.router.lifespan_context(app):
         from tests.test_data_seeder import seed_test_database
         await seed_test_database()

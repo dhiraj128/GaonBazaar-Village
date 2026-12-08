@@ -72,6 +72,75 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
   const [depositNotes, setDepositNotes] = useState<string>('Cash received and reconciled at Muzaffarpur Operations Hub');
   const [isDepositSubmitting, setIsDepositSubmitting] = useState<boolean>(false);
 
+  // Partner Ledger Adjustment / Hold Release / Compensation Modal State
+  const [adjModalOpen, setAdjModalOpen] = useState<boolean>(false);
+  const [adjPartnerType, setAdjPartnerType] = useState<'vendor' | 'runner'>('vendor');
+  const [adjPartnerId, setAdjPartnerId] = useState<string>('');
+  const [adjPartnerName, setAdjPartnerName] = useState<string>('');
+  const [adjType, setAdjType] = useState<string>('HOLD_RELEASE');
+  const [adjAmount, setAdjAmount] = useState<string>('0');
+  const [adjResponsibility, setAdjResponsibility] = useState<string>('PLATFORM');
+  const [adjReason, setAdjReason] = useState<string>('');
+  const [adjNotes, setAdjNotes] = useState<string>('');
+  const [adjError, setAdjError] = useState<string | null>(null);
+  const [adjSubmitting, setAdjSubmitting] = useState<boolean>(false);
+
+  const openAdjustmentModal = (
+    partnerType: 'vendor' | 'runner',
+    partnerId: string,
+    partnerName: string,
+    defaultType: string,
+    defaultAmount: number = 0
+  ) => {
+    setAdjPartnerType(partnerType);
+    setAdjPartnerId(partnerId);
+    setAdjPartnerName(partnerName);
+    setAdjType(defaultType);
+    setAdjAmount(defaultAmount > 0 ? defaultAmount.toFixed(2) : '0');
+    setAdjResponsibility(partnerType === 'vendor' ? 'PLATFORM' : 'CUSTOMER');
+    setAdjReason('');
+    setAdjNotes('');
+    setAdjError(null);
+    setAdjModalOpen(true);
+  };
+
+  const handleSubmitAdjustment = async () => {
+    const amt = parseFloat(adjAmount);
+    if (isNaN(amt) || amt < 0) {
+      setAdjError('Please enter a valid non-negative amount.');
+      return;
+    }
+    if (amt === 0 && adjType !== 'VERIFIED_DAMAGE_RESPONSIBILITY' && adjType !== 'HOLD_RELEASE') {
+      setAdjError('Amount must be greater than ₹0 for this adjustment type.');
+      return;
+    }
+    if (!adjReason.trim()) {
+      setAdjError('Reason is required for the audit ledger.');
+      return;
+    }
+    setAdjSubmitting(true);
+    setAdjError(null);
+    try {
+      await adminApi.createPartnerAdjustment({
+        partner_type: adjPartnerType,
+        partner_id: adjPartnerId,
+        adjustment_type: adjType,
+        amount: amt,
+        responsibility: adjResponsibility,
+        reason: adjReason.trim(),
+        notes: adjNotes.trim() || undefined,
+      });
+      if (onRefresh) {
+        await onRefresh();
+      }
+      setAdjModalOpen(false);
+    } catch (e: any) {
+      setAdjError(e?.message || 'Failed to record adjustment');
+    } finally {
+      setAdjSubmitting(false);
+    }
+  };
+
   // History Ledger State
   const [payoutHistory, setPayoutHistory] = useState<PartnerPayoutItem[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
@@ -119,9 +188,11 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
     const initialType = 'vendor';
     const initialId = defaultVendor?.store_id || '';
     const initialName = defaultVendor?.store_name || '';
-    const initialUnpaid = defaultVendor?.unpaid_balance ?? defaultVendor?.total_payout ?? 0;
+    const vHeld = defaultVendor?.held_amount ?? defaultVendor?.held_vendor_amount ?? 0;
+    const vUnp = defaultVendor?.unpaid_balance ?? defaultVendor?.total_payout ?? 0;
+    const initialAvail = defaultVendor?.available_for_payout ?? Math.max(0, vUnp - vHeld);
 
-    handleOpenPayoutModal(initialType, initialId, initialName, initialUnpaid);
+    handleOpenPayoutModal(initialType, initialId, initialName, initialAvail);
   };
 
   const handlePartnerSelectChange = (partnerId: string) => {
@@ -130,17 +201,21 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
       const v = ledger?.vendor_settlements.find((item) => item.store_id === partnerId);
       if (v) {
         setPayoutRecipientName(v.store_name);
+        const held = v.held_amount ?? v.held_vendor_amount ?? 0;
         const unp = v.unpaid_balance ?? v.total_payout;
-        setPayoutMaxAmount(unp);
-        setPayoutAmount(unp > 0 ? unp.toString() : '');
+        const avail = v.available_for_payout ?? Math.max(0, unp - held);
+        setPayoutMaxAmount(avail);
+        setPayoutAmount(avail > 0 ? avail.toString() : '');
       }
     } else {
       const r = ledger?.runner_settlements.find((item) => item.runner_id === partnerId);
       if (r) {
         setPayoutRecipientName(r.runner_name || r.runner_id);
+        const held = r.held_amount ?? 0;
         const unp = r.unpaid_balance ?? r.total_payout;
-        setPayoutMaxAmount(unp);
-        setPayoutAmount(unp > 0 ? unp.toString() : '');
+        const avail = r.available_for_payout ?? Math.max(0, unp - held);
+        setPayoutMaxAmount(avail);
+        setPayoutAmount(avail > 0 ? avail.toString() : '');
       }
     }
     setPayoutError(null);
@@ -152,16 +227,20 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
       const v = ledger?.vendor_settlements?.[0];
       setPayoutPartnerId(v?.store_id || '');
       setPayoutRecipientName(v?.store_name || '');
+      const held = v ? (v.held_amount ?? v.held_vendor_amount ?? 0) : 0;
       const unp = v ? (v.unpaid_balance ?? v.total_payout) : 0;
-      setPayoutMaxAmount(unp);
-      setPayoutAmount(unp > 0 ? unp.toString() : '');
+      const avail = v ? (v.available_for_payout ?? Math.max(0, unp - held)) : 0;
+      setPayoutMaxAmount(avail);
+      setPayoutAmount(avail > 0 ? avail.toString() : '');
     } else {
       const r = ledger?.runner_settlements?.[0];
       setPayoutPartnerId(r?.runner_id || '');
       setPayoutRecipientName(r?.runner_name || r?.runner_id || '');
+      const held = r ? (r.held_amount ?? 0) : 0;
       const unp = r ? (r.unpaid_balance ?? r.total_payout) : 0;
-      setPayoutMaxAmount(unp);
-      setPayoutAmount(unp > 0 ? unp.toString() : '');
+      const avail = r ? (r.available_for_payout ?? Math.max(0, unp - held)) : 0;
+      setPayoutMaxAmount(avail);
+      setPayoutAmount(avail > 0 ? avail.toString() : '');
     }
     setPayoutError(null);
   };
@@ -401,7 +480,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
               ₹{(ledger?.item_margins_total || 0).toFixed(2)}
             </span>
             <p className="text-[10px] text-slate-500 mt-0.5">
-              ₹2 (packaged below MRP) & ₹4 (loose items). Kept separate from deductions.
+              ₹0 (₹5/₹10 MRP & full MRP), up to ₹2 (below MRP), ₹5 (loose items). Kept separate from deductions.
             </p>
           </div>
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
@@ -437,7 +516,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
               ₹{(ledger?.razorpay_actual_gateway_fee_total || 0).toFixed(2)}
             </span>
             <p className="text-[10px] text-rose-800 mt-0.5">
-              Incl. Razorpay GST ₹{(ledger?.razorpay_actual_gateway_tax_total || 0).toFixed(2)}. Charged on full payment; separate from Vendor 2%.
+              Incl. Razorpay GST ₹{(ledger?.razorpay_actual_gateway_tax_total || 0).toFixed(2)} • Platform absorbed gap: ₹{(ledger?.razorpay_fee_uncovered_platform_cost || 0).toFixed(2)} • Maturing (&lt;48h): ₹{((ledger?.total_vendor_maturing || 0) + (ledger?.total_runner_maturing || 0)).toFixed(2)}
             </p>
           </div>
         </div>
@@ -520,11 +599,12 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                   <th className="px-5 py-3">Bank / UPI Account</th>
                   <th className="px-5 py-3">Delivered Orders</th>
                   <th className="px-5 py-3">Gross Price (₹)</th>
-                  <th className="px-5 py-3">Online 2% Fee</th>
+                  <th className="px-5 py-3">Gateway Fee</th>
                   <th className="px-5 py-3">18% GST</th>
                   <th className="px-5 py-3">Net Eligible (₹)</th>
                   <th className="px-5 py-3">Total Paid (₹)</th>
-                  <th className="px-5 py-3">Unpaid Balance (₹)</th>
+                  <th className="px-5 py-3">Held (₹)</th>
+                  <th className="px-5 py-3">Available Payout (₹)</th>
                   <th className="px-5 py-3">Payout Status</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
@@ -532,7 +612,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                 {(ledger?.vendor_settlements || []).length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="px-5 py-10 text-center text-slate-400">
+                    <td colSpan={12} className="px-5 py-10 text-center text-slate-400">
                       No delivered vendor orders recorded yet.
                     </td>
                   </tr>
@@ -544,6 +624,9 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                     const eligible = v.total_eligible_earnings ?? v.total_payout;
                     const paid = v.total_paid ?? 0;
                     const unpaid = v.unpaid_balance ?? v.total_payout;
+                    const held = v.held_amount ?? v.held_vendor_amount ?? 0;
+                    const maturing = v.maturing_amount ?? 0;
+                    const available = v.available_for_payout ?? Math.max(0, unpaid - held - maturing);
                     const status = v.payout_status || (unpaid === 0 && paid > 0 ? 'FULLY_PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
 
                     return (
@@ -585,11 +668,33 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                         <td className="px-5 py-4 font-bold text-emerald-700">
                           ₹{paid.toFixed(2)}
                         </td>
+                        <td className="px-5 py-4 font-bold text-rose-700">
+                          {held > 0 ? `₹${held.toFixed(2)}` : '—'}
+                          {(v.recovery_pending_amount ?? 0) > 0 && (
+                            <div className="text-[10px] font-bold text-rose-600 mt-0.5">
+                              Recovery: ₹{Number(v.recovery_pending_amount).toFixed(2)}
+                            </div>
+                          )}
+                        </td>
                         <td className="px-5 py-4 font-black text-base text-amber-700">
-                          ₹{unpaid.toFixed(2)}
+                          ₹{available.toFixed(2)}
+                          {(held > 0 || maturing > 0 || (v.adjustments_net ?? 0) !== 0) && (
+                            <div className="text-[10px] font-medium text-slate-500">
+                              Unpaid: ₹{unpaid.toFixed(0)}
+                              {maturing > 0 ? ` • <48h: ₹${maturing.toFixed(0)}` : ''}
+                              {(v.adjustments_net ?? 0) !== 0
+                                ? ` • Adj: ${(v.adjustments_net ?? 0) >= 0 ? '+' : ''}₹${Number(v.adjustments_net).toFixed(0)}`
+                                : ''}
+                            </div>
+                          )}
                         </td>
                         <td className="px-5 py-4">
-                          {status === 'FULLY_PAID' ? (
+                          {status === 'RECOVERY_PENDING' || (v.recovery_pending_amount ?? 0) > 0 ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-900 bg-rose-100 px-2.5 py-1 rounded-full border border-rose-300">
+                              <AlertTriangle className="w-3 h-3 text-rose-700" />
+                              RECOVERY DUE
+                            </span>
+                          ) : status === 'FULLY_PAID' ? (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                               FULLY PAID
@@ -607,13 +712,30 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                           )}
                         </td>
                         <td className="px-5 py-4 text-right">
-                          <button
-                            onClick={() => handleOpenPayoutModal('vendor', v.store_id, v.store_name, unpaid)}
-                            disabled={unpaid <= 0}
-                            className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-xs transition disabled:opacity-40 disabled:hover:bg-emerald-600"
-                          >
-                            {unpaid <= 0 ? 'All Settled' : 'Record Payout'}
-                          </button>
+                          <div className="inline-flex flex-col items-end gap-1.5">
+                            <button
+                              onClick={() => handleOpenPayoutModal('vendor', v.store_id, v.store_name, available)}
+                              disabled={available <= 0}
+                              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-xs transition disabled:opacity-40 disabled:hover:bg-emerald-600"
+                            >
+                              {available <= 0 ? (held > 0 ? 'On Hold' : 'All Settled') : 'Record Payout'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openAdjustmentModal(
+                                  'vendor',
+                                  v.store_id,
+                                  v.store_name,
+                                  held > 0 ? 'HOLD_RELEASE' : 'RESPONSIBILITY_CREDIT',
+                                  held > 0 ? held : 0
+                                )
+                              }
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-bold text-[10px] transition"
+                            >
+                              {held > 0 ? 'Adjust / Release Hold' : 'Ledger Adjust'}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -655,7 +777,9 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                   <th className="px-5 py-3">Completed Deliveries</th>
                   <th className="px-5 py-3">Total Eligible (₹)</th>
                   <th className="px-5 py-3">Total Paid (₹)</th>
-                  <th className="px-5 py-3">Unpaid Balance (₹)</th>
+                  <th className="px-5 py-3">Held / Incidents</th>
+                  <th className="px-5 py-3">Maturing (&lt;48h)</th>
+                  <th className="px-5 py-3">Available Payout (₹)</th>
                   <th className="px-5 py-3">Payout Status</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
@@ -663,7 +787,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                 {(ledger?.runner_settlements || []).length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-5 py-10 text-center text-slate-400">
+                    <td colSpan={10} className="px-5 py-10 text-center text-slate-400">
                       No delivered runner orders recorded yet.
                     </td>
                   </tr>
@@ -673,6 +797,12 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                     const eligible = r.total_eligible_earnings ?? r.delivery_fees ?? r.total_payout;
                     const paid = r.total_paid ?? 0;
                     const unpaid = r.unpaid_balance ?? r.total_payout;
+                    const held = r.held_amount ?? 0;
+                    const maturing = r.maturing_amount ?? 0;
+                    const available = r.available_for_payout ?? Math.max(0, unpaid - held - maturing);
+                    const comp = r.compensation_earnings ?? 0;
+                    const baseFees = r.base_delivery_earnings ?? r.delivery_fees ?? eligible;
+                    const incidents = r.verified_responsibility_incidents ?? 0;
                     const status = r.payout_status || (unpaid === 0 && paid > 0 ? 'FULLY_PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
 
                     return (
@@ -701,12 +831,32 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                         </td>
                         <td className="px-5 py-4 font-bold text-slate-900">
                           ₹{eligible.toFixed(2)}
+                          <div className="text-[10px] font-medium text-slate-500 mt-0.5">
+                            Base: ₹{baseFees.toFixed(0)}
+                            {comp > 0 && (
+                              <span className="ml-1 text-emerald-700 font-bold">+Comp ₹{comp.toFixed(0)}</span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-5 py-4 font-bold text-blue-700">
                           ₹{paid.toFixed(2)}
                         </td>
+                        <td className="px-5 py-4 font-bold text-rose-700">
+                          {held > 0 ? `₹${held.toFixed(2)}` : '—'}
+                          {incidents > 0 && (
+                            <div className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-700">
+                              {incidents} Fault{incidents > 1 ? 's' : ''}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-5 py-4 font-bold text-amber-700">
+                          {maturing > 0 ? `₹${maturing.toFixed(2)}` : '—'}
+                        </td>
                         <td className="px-5 py-4 font-black text-base text-amber-700">
-                          ₹{unpaid.toFixed(2)}
+                          ₹{available.toFixed(2)}
+                          {(held > 0 || maturing > 0) && (
+                            <div className="text-[10px] font-medium text-slate-500">Unpaid: ₹{unpaid.toFixed(0)}</div>
+                          )}
                         </td>
                         <td className="px-5 py-4">
                           {status === 'FULLY_PAID' ? (
@@ -727,13 +877,30 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                           )}
                         </td>
                         <td className="px-5 py-4 text-right">
-                          <button
-                            onClick={() => handleOpenPayoutModal('runner', r.runner_id, rName, unpaid)}
-                            disabled={unpaid <= 0}
-                            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs shadow-xs transition disabled:opacity-40 disabled:hover:bg-blue-600"
-                          >
-                            {unpaid <= 0 ? 'All Settled' : 'Record Payout'}
-                          </button>
+                          <div className="inline-flex flex-col items-end gap-1.5">
+                            <button
+                              onClick={() => handleOpenPayoutModal('runner', r.runner_id, rName, available)}
+                              disabled={available <= 0}
+                              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs shadow-xs transition disabled:opacity-40 disabled:hover:bg-blue-600"
+                            >
+                              {available <= 0 ? (unpaid > 0 ? '48h Hold' : 'All Settled') : 'Record Payout'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openAdjustmentModal(
+                                  'runner',
+                                  r.runner_id,
+                                  rName,
+                                  'POST_DISPATCH_CANCEL_COMP',
+                                  20
+                                )
+                              }
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-bold text-[10px] transition"
+                            >
+                              Compensate / Fault
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1015,22 +1182,30 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none font-medium text-xs text-slate-900"
                 >
                   {payoutPartnerType === 'vendor'
-                    ? (ledger?.vendor_settlements || []).map((v) => (
-                        <option key={v.store_id} value={v.store_id}>
-                          {v.store_name} — Unpaid Due: ₹{(v.unpaid_balance ?? v.total_payout).toFixed(2)}
-                        </option>
-                      ))
-                    : (ledger?.runner_settlements || []).map((r) => (
-                        <option key={r.runner_id} value={r.runner_id}>
-                          {r.runner_name || r.runner_id} — Unpaid Due: ₹{(r.unpaid_balance ?? r.total_payout).toFixed(2)}
-                        </option>
-                      ))}
+                    ? (ledger?.vendor_settlements || []).map((v) => {
+                        const avail = v.available_for_payout ?? Math.max(0, (v.unpaid_balance ?? v.total_payout) - (v.held_amount ?? 0) - (v.maturing_amount ?? 0));
+                        const mat = v.maturing_amount ?? 0;
+                        return (
+                          <option key={v.store_id} value={v.store_id}>
+                            {v.store_name} — Matured Available: ₹{avail.toFixed(2)}{mat > 0 ? ` (<48h: ₹${mat.toFixed(2)})` : ''}
+                          </option>
+                        );
+                      })
+                    : (ledger?.runner_settlements || []).map((r) => {
+                        const avail = r.available_for_payout ?? Math.max(0, (r.unpaid_balance ?? r.total_payout) - (r.held_amount ?? 0) - (r.maturing_amount ?? 0));
+                        const mat = r.maturing_amount ?? 0;
+                        return (
+                          <option key={r.runner_id} value={r.runner_id}>
+                            {r.runner_name || r.runner_id} — Matured Available: ₹{avail.toFixed(2)}{mat > 0 ? ` (<48h: ₹${mat.toFixed(2)})` : ''}
+                          </option>
+                        );
+                      })}
                 </select>
               </div>
 
-              {/* Outstanding Unpaid Balance Banner */}
+              {/* Outstanding Matured Payout Balance Banner */}
               <div className="bg-amber-50 border border-amber-200 p-2.5 rounded-xl flex items-center justify-between text-xs">
-                <span className="text-amber-800 font-semibold">Remaining Unpaid Balance:</span>
+                <span className="text-amber-800 font-semibold">Available Matured Balance (T+2 / 48h):</span>
                 <span className="text-base font-black text-amber-900">₹{payoutMaxAmount.toFixed(2)}</span>
               </div>
 
@@ -1234,6 +1409,139 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
                 className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl shadow-sm transition"
               >
                 {t.receivedAndDeposited}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Partner Adjustment / Hold Release / Runner Compensation Modal */}
+      {adjModalOpen && (
+        <div className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  {adjPartnerType === 'vendor' ? 'Vendor Ledger Adjustment' : 'Runner Compensation / Responsibility'}
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">{adjPartnerName}</p>
+              </div>
+              <button onClick={() => setAdjModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {adjError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+                {adjError}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                  Adjustment Type
+                </label>
+                <select
+                  value={adjType}
+                  onChange={(e) => setAdjType(e.target.value)}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs outline-none"
+                >
+                  {adjPartnerType === 'vendor' ? (
+                    <>
+                      <option value="HOLD_RELEASE">Release Disputed Hold (HOLD_RELEASE)</option>
+                      <option value="RESPONSIBILITY_CREDIT">Responsibility Protection Credit (+)</option>
+                      <option value="MANUAL_CREDIT">Manual Credit (+)</option>
+                      <option value="REFUND_CLAWBACK_RECOVERY">Refund Clawback Recovery Offset (-)</option>
+                      <option value="MANUAL_DEDUCTION">Manual Recovery / Deduction (-)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="POST_DISPATCH_CANCEL_COMP">Post-Dispatch Cancel Compensation (+)</option>
+                      <option value="REVERSE_PICKUP_FEE">Reverse Pickup Fee (+)</option>
+                      <option value="EXCHANGE_DELIVERY_FEE">Exchange Delivery Fee (+)</option>
+                      <option value="MANUAL_CREDIT">Manual Bonus / Credit (+)</option>
+                      <option value="VERIFIED_DAMAGE_RESPONSIBILITY">Verified Damage Responsibility (Incident Log / Debit)</option>
+                      <option value="MANUAL_DEDUCTION">Manual Deduction (-)</option>
+                    </>
+                  )}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                    Amount (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={adjAmount}
+                    onChange={(e) => setAdjAmount(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-black text-slate-900 text-sm outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                    Responsibility Attribution
+                  </label>
+                  <select
+                    value={adjResponsibility}
+                    onChange={(e) => setAdjResponsibility(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs outline-none"
+                  >
+                    <option value="PLATFORM">Platform</option>
+                    <option value="VENDOR">Vendor</option>
+                    <option value="RUNNER">Runner</option>
+                    <option value="CUSTOMER">Customer</option>
+                    <option value="NEUTRAL">Neutral</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                  Audit Reason *
+                </label>
+                <input
+                  type="text"
+                  value={adjReason}
+                  onChange={(e) => setAdjReason(e.target.value)}
+                  placeholder="e.g. Verified perishable defect / Post-dispatch cancel trip fee"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                  Internal Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={adjNotes}
+                  onChange={(e) => setAdjNotes(e.target.value)}
+                  placeholder="Order / ticket reference"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 flex items-center justify-end space-x-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setAdjModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitAdjustment}
+                disabled={adjSubmitting}
+                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-sm transition disabled:opacity-50"
+              >
+                {adjSubmitting ? 'Saving...' : 'Apply Adjustment'}
               </button>
             </div>
           </div>

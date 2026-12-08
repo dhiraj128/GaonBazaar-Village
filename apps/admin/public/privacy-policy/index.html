@@ -35,13 +35,13 @@
     <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 md:p-10 space-y-8">
       <div>
         <div class="inline-block px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold uppercase tracking-wider mb-2">DPDP Act 2023 &amp; Google Play Data Policy</div>
-        <h2 class="text-2xl md:text-3xl font-extrabold text-slate-900">Privacy Policy (गोपनीयता नीति)</h2>
+        <h2 class="text-2xl md:text-3xl font-extrabold text-slate-900">Privacy Policy (प्राइवेसी पॉलिसी)</h2>
         <p class="text-xs text-slate-500 mt-1">Effective Date: December 2026 &bull; Version 3.0 &bull; Covers Customer, Vendor (Gaon Dukaan) &amp; Runner (Gaon Mitra) Apps &amp; Web Portals</p>
       </div>
 
       <div class="border-t border-slate-100 pt-6 space-y-6 text-sm text-slate-700 leading-relaxed">
         <section>
-          <h3 class="text-base font-bold text-slate-900 mb-2">1. Overview &amp; Scope / परिचय एवं दायरा</h3>
+          <h3 class="text-base font-bold text-slate-900 mb-2">1. Overview &amp; Scope / परिचय और दायरा</h3>
           <p>This Privacy Policy governs how <strong>Apna GaonBazaar</strong> ("we", "our", "us") collects, uses, stores, protects, and deletes personal data across our three mobile applications and corresponding web portals:</p>
           <ul class="list-disc pl-5 mt-2 space-y-1 text-slate-600">
             <li><strong>Apna GaonBazaar (Customer App)</strong> &mdash; <code>com.gaonbazaar.customer</code> &amp; <code>www.apnagaonbazaar.in</code></li>
@@ -52,14 +52,14 @@
         </section>
 
         <section>
-          <h3 class="text-base font-bold text-slate-900 mb-2">2. Information We Collect / एकत्र की जाने वाली जानकारी</h3>
+          <h3 class="text-base font-bold text-slate-900 mb-2">2. Information We Collect / हम क्या जानकारी लेते हैं</h3>
           <ul class="list-disc pl-5 space-y-2 text-slate-600">
             <li><strong>Account &amp; Authentication Information:</strong> Indian mobile phone number, display name, optional email address, and preferred app language (Hindi or English). Mobile numbers are verified via transactional SMS OTP through <strong>2Factor.in</strong>.</li>
             <li><strong>Delivery Addresses &amp; Location Coordinates:</strong>
               <ul class="list-circle pl-5 mt-1 space-y-1">
                 <li><em>Customers:</em> Village, panchayat, landmark, PIN code, recipient contact details, and foreground GPS / confirmed map-pin coordinates used to verify serviceability within our <strong>8.0 km</strong> delivery radius and route assigned deliveries.</li>
                 <li><em>Vendors (Gaon Dukaan):</em> Store address, village, landmark, and store GPS coordinates for storefront discovery and delivery distance calculation.</li>
-                <li><em>Runners (Gaon Mitra):</em> Home hub area, foreground GPS location, and an active <strong>Android Location Foreground Service</strong> while online or actively fulfilling an assigned delivery order so real-time route navigation and accurate customer ETA updates work reliably. Live tracking stops when the runner goes offline or completes delivery.</li>
+                <li><em>Runners (Gaon Mitra):</em> Home hub area and foreground GPS location shared strictly while the Runner app is open and actively in-app tracking during an online shift or assigned delivery order so route navigation and accurate customer ETA updates work reliably. Background/manifest Android location foreground service (<code>FOREGROUND_SERVICE_LOCATION</code>) is explicitly disabled, and live tracking stops when the runner goes offline or completes delivery.</li>
               </ul>
             </li>
             <li><strong>Partner Identity &amp; Age (18+) KYC (Vendors &amp; Runners Only):</strong> Customers are <strong>never</strong> asked for government IDs. Vendors and Runners must confirm minimum age (<strong>18+</strong>) and complete onboarding identity verification:
@@ -69,10 +69,10 @@
                 <li><em>PAN &amp; Vehicle Details:</em> PAN (where submitted by partners) and Runner vehicle type, registration number, or driving licence reference where provided during partner onboarding.</li>
               </ul>
             </li>
-            <li><strong>Orders, Support &amp; In-App Messages:</strong> Items ordered, quantities, pricing breakdown, delivery confirmation PINs, in-app order chat messages, support tickets, and privacy grievances.</li>
+            <li><strong>Orders, Product Serials, Support &amp; In-App Messages:</strong> Items ordered, selected variant/size/colour/add-on options, pricing breakdown, optional manufacturer serial/IMEI recorded at packing for high-value electronics/appliances (masked on restricted courier views), delivery confirmation PINs, return/exchange requests &amp; evidence photos, in-app order chat messages, support tickets, and privacy grievances.</li>
             <li><strong>Payments, Refunds &amp; Payout Accounts:</strong>
               <ul class="list-circle pl-5 mt-1 space-y-1">
-                <li><em>Online Customer Payments:</em> Handled through <strong>Razorpay</strong> (UPI / Checkout). Apna GaonBazaar never stores UPI PINs, CVVs, or card secrets.</li>
+                <li><em>Online Customer Payments:</em> Handled through <strong>Razorpay</strong> (Direct UPI App Intent on Android &amp; Razorpay Standard Checkout for UPI, Debit/Credit Cards, Net Banking, and eligible EMI options where enabled by merchant gateway capabilities). We may remember only your non-sensitive preferred payment method or preferred Net Banking bank code. Apna GaonBazaar <strong>never collects or stores raw card numbers (PAN), CVVs, expiry secrets, Net Banking passwords, or UPI PINs</strong>. Saved-card convenience, when enabled, uses strictly RBI-compliant Razorpay network card tokenization (COFT) with explicit customer consent.</li>
                 <li><em>Saved Customer Refund Accounts &amp; Partner Payouts:</em> Customer-saved refund UPI/bank references and Partner (Vendor/Runner) UPI ID, bank account number, IFSC code (validated against Razorpay's public IFSC directory), bank name, and beneficiary name stored in protected records solely to disburse order refunds and verified partner settlements.</li>
               </ul>
             </li>
@@ -80,14 +80,15 @@
               <ul class="list-circle pl-5 mt-1 space-y-1">
                 <li><em>Microphone (Customer):</em> Used strictly when you tap the voice-search microphone button to speak grocery queries.</li>
                 <li><em>Camera &amp; Gallery (Vendor &amp; Runner):</em> Used when scanning Aadhaar/PAN QR codes, capturing/selecting KYC review photos, or adding shop product photos.</li>
-                <li><em>Notifications:</em> Used for transactional order updates, dispatch alerts, and approval/support updates.</li>
+                <li><em>Notifications:</em> In-app database notifications and transactional SMS OTP / order updates only (no third-party push advertising or analytics SDK is integrated).</li>
               </ul>
             </li>
+            <li><strong>Anti-Fraud &amp; Service Integrity Records:</strong> We maintain a bounded audit log of post-120s order cancellations, temporary COD restrictions, ordering-review states, refund transaction references, and Super Admin dispute/responsibility logs solely to prevent duplicate/over-refunds, stop COD abuse, and protect local shopkeepers and delivery partners.</li>
           </ul>
         </section>
 
         <section>
-          <h3 class="text-base font-bold text-slate-900 mb-2">3. Third-Party Service Providers &amp; APIs / तृतीय-पक्ष सेवा प्रदाता</h3>
+          <h3 class="text-base font-bold text-slate-900 mb-2">3. Third-Party Service Providers &amp; APIs / मदद करने वाली बाहरी सेवाएँ</h3>
           <p class="mb-2">We integrate strictly the essential infrastructure services required to operate rural commerce. We do <strong>not</strong> include any advertising SDKs or sell data to third parties:</p>
           <ul class="list-disc pl-5 space-y-1 text-slate-600">
             <li><strong>2Factor.in:</strong> Transactional SMS OTP delivery for account login verification.</li>
@@ -109,19 +110,19 @@
         </section>
 
         <section>
-          <h3 class="text-base font-bold text-slate-900 mb-2">5. Account Deletion, Deactivation &amp; Retention / खाता विलोपन एवं डेटा प्रतिधारण</h3>
+          <h3 class="text-base font-bold text-slate-900 mb-2">5. Account Deletion, Deactivation &amp; Retention / खाता बंद करना, हमेशा के लिए हटाना और डेटा सुरक्षा</h3>
           <p class="mb-2">You remain in control of your data across all three apps:</p>
           <ul class="list-disc pl-5 space-y-1.5 text-slate-600 mb-3">
             <li><strong>In-App Permanent Deletion:</strong> Customers can open <em>Account &rarr; Privacy &amp; Security &rarr; Delete My Account</em>; Vendors and Runners can open <em>Dashboard / Account Tab &rarr; Delete Account &amp; Data</em>. Authenticated deletion runs immediately unless blocked by an active order or delivery in progress.</li>
             <li><strong>Temporary Deactivation (Customer App):</strong> Customers may also pause access via <em>Privacy &amp; Security &rarr; Deactivate My Account</em> without erasing saved addresses or order history; logging in again via verified SMS OTP restores access.</li>
             <li><strong>Public Web Deletion Portal:</strong> Even if you have uninstalled the app, submit a request anytime at <a href="/delete-account" class="text-emerald-700 font-semibold underline hover:text-emerald-800">www.apnagaonbazaar.in/delete-account</a>.</li>
           </ul>
-          <p><strong>What Happens on Deletion:</strong> Your name, mobile number (replaced with an irreversible deletion placeholder), email, avatar, saved delivery addresses, ration lists, notifications, Aadhaar/PAN fields, uploaded manual KYC review images, saved refund methods, partner payout account PII (UPI/bank/IFSC), runner location coordinates, and vehicle/licence details are immediately erased/anonymized and all active sessions are revoked.</p>
+          <p><strong>What Happens on Deletion:</strong> Your name, mobile number (replaced with an irreversible deletion placeholder), email, avatar, saved delivery addresses, ration lists, notifications, Aadhaar/PAN fields, uploaded manual KYC review images, saved refund methods, preferred bank codes, any tokenized card references, partner payout account PII (UPI/bank/IFSC), runner location coordinates, and vehicle/licence details are immediately erased/anonymized and all active sessions are revoked.</p>
           <p class="mt-2"><strong>Lawful Retention:</strong> Completed order invoices, payment/refund references, partner payout disbursement ledgers, GST/tax accounting records, and security audit logs must be retained under Indian commercial, tax, and anti-fraud laws under an anonymized internal reference that can no longer be used to sign in or contact you.</p>
         </section>
 
         <section>
-          <h3 class="text-base font-bold text-slate-900 mb-2">6. Children's Privacy / बच्चों की गोपनीयता</h3>
+          <h3 class="text-base font-bold text-slate-900 mb-2">6. Children's Privacy / बच्चों की प्राइवेसी</h3>
           <p>Vendor (<em>Gaon Dukaan</em>) and Delivery Partner (<em>Gaon Mitra</em>) accounts are strictly restricted to adults aged <strong>18 years or older</strong> (enforced during KYC verification). Customer purchases and deliveries are intended for adult household decision-makers (18+) and we do not knowingly collect personal information from children under 13.</p>
         </section>
 
@@ -146,6 +147,10 @@
       <div class="flex flex-wrap items-center justify-center gap-4">
         <a href="/terms" class="hover:text-slate-900 underline">Terms &amp; Conditions</a>
         <a href="/privacy-policy" class="hover:text-slate-900 underline font-semibold text-emerald-700">Privacy Policy</a>
+        <a href="/refund-policy" class="hover:text-slate-900 underline">Refund Policy</a>
+        <a href="/cancellation-policy" class="hover:text-slate-900 underline">Cancellation Policy</a>
+        <a href="/payment-policy" class="hover:text-slate-900 underline">Payment Policy</a>
+        <a href="/vendor-settlement-policy" class="hover:text-slate-900 underline">Vendor Policy</a>
         <a href="/delete-account" class="hover:text-slate-900 underline">Delete Account</a>
         <a href="/contact" class="hover:text-slate-900 underline">Contact &amp; Support</a>
       </div>

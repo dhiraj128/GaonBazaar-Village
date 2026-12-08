@@ -320,7 +320,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
         if (pStoreId.isEmpty || !inStock) {
           skippedReasons.add(
-            isHi ? '$pName अभी उपलब्ध नहीं है' : '$pName is currently out of stock',
+            isHi ? '$pName अभी स्टॉक में नहीं है' : '$pName is currently out of stock',
           );
           continue;
         }
@@ -346,7 +346,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           storeId: pStoreId,
           nameEn: p['name_en']?.toString() ?? 'Item',
           nameHi: p['name_hi']?.toString() ?? (p['name_en']?.toString() ?? 'सामान'),
-          category: 'Grocery',
+          category: p['category']?.toString() ?? 'Grocery',
+          subcategory: p['subcategory']?.toString(),
+          brand: p['brand']?.toString(),
           unit: p['unit']?.toString() ?? '1 unit',
           price: (p['price'] as num?)?.toDouble() ?? 0.0,
           mrp: (p['mrp'] as num?)?.toDouble() ?? ((p['price'] as num?)?.toDouble() ?? 0.0),
@@ -383,7 +385,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         } else {
           skippedReasons.add(
             isHi
-                ? '$pName कार्ट में नहीं जोड़ा जा सका (स्टॉक सीमा या स्टोर मेल नहीं)'
+                ? '$pName कार्ट में नहीं जुड़ पाया (स्टॉक खत्म या दूसरी दुकान का सामान)'
                 : 'Could not add $pName (stock limit reached)',
           );
         }
@@ -405,7 +407,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         displayMessage = skippedReasons.isNotEmpty
             ? skippedReasons.join('. ')
             : (isHi
-                ? 'कोई भी सामान कार्ट में नहीं जोड़ा जा सका। कृपया उपलब्ध सामान चुनें।'
+                ? 'कार्ट में कोई सामान नहीं जुड़ पाया। कृपया जो सामान स्टॉक में है वह चुनें।'
                 : 'No items were added to your cart. Please choose an available item.');
       }
     } else if (intent == 'REMOVE_FROM_CART' && matchedProdMap != null) {
@@ -520,7 +522,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       setState(() {
         _isListening = false;
         _voiceErrorHint = isHi
-            ? 'इस डिवाइस पर स्पीच सेवा उपलब्ध नहीं है या माइक अनुमति बंद है।'
+            ? 'इस फ़ोन में बोलकर खोजने की सुविधा नहीं चल रही या माइक की इजाज़त बंद है।'
             : 'Speech recognition unavailable or microphone permission denied on this device.';
       });
     }
@@ -812,7 +814,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(isHi ? 'कुल राशि:' : 'Cart Total:', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                  Text(isHi ? 'कुल बिल:' : 'Cart Total:', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
                   Text('₹${state.cartTotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: GBColors.primary)),
                 ],
               ),

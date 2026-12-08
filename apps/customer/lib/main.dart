@@ -18,13 +18,29 @@ class GaonBazaarCustomerApp extends StatefulWidget {
   State<GaonBazaarCustomerApp> createState() => _GaonBazaarCustomerAppState();
 }
 
-class _GaonBazaarCustomerAppState extends State<GaonBazaarCustomerApp> {
+class _GaonBazaarCustomerAppState extends State<GaonBazaarCustomerApp> with WidgetsBindingObserver {
   final CustomerAppState _appState = CustomerAppState();
 
   @override
   void initState() {
     super.initState();
+    GBProductImage.mediaBaseHost =
+        _appState.apiClient.baseUrl.replaceAll(RegExp(r'/api/v1/?$'), '');
+    WidgetsBinding.instance.addObserver(this);
     _appState.init();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _appState.refreshSessionIfNeeded();
+    }
   }
 
   @override

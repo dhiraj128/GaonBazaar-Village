@@ -444,19 +444,23 @@ void main() {
 
     expect(errors, isEmpty, reason: 'Small-screen layout errors: $errors');
 
-    // Verify Settings -> Change App Language switches EN -> HI cleanly
+    // Verify Settings -> Choose Language popup switches EN -> HI cleanly
     await state.setLocale('en');
     await tester.pumpWidget(_wrapVendor(state, const VendorDashboardScreen()));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Change App Language'));
-    await tester.tap(find.text('Change App Language'));
+    await tester.scrollUntilVisible(
+      find.text('8. Language Settings'),
+      180,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('8. Language Settings'));
     await tester.pumpAndSettle();
-    expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);
-    await tester.tap(find.text('हिंदी'));
+    expect(find.text('Choose Language'), findsOneWidget);
+    await tester.tap(find.text('हिंदी (Hindi)'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(GBPrimaryButton, 'आगे बढ़ें'));
+    await tester.tap(find.text('सहेजें और जारी रखें'));
     await tester.pumpAndSettle();
     expect(state.currentLocale, equals('hi'));
   });
@@ -504,5 +508,40 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const Key('payout_option_upi')), findsNothing);
+  });
+
+  testWidgets('VendorPendingApprovalScreen removes both logout options while preserving Check Approval Status',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
+    final api = _OnboardingMockVendorApi();
+    final state = VendorAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'tok_v'
+      ..currentUser = GBUser(id: 'u_v1', phone: '9800000001', name: 'Ramesh', role: 'vendor')
+      ..myStore = GBStore(
+        id: 'st_1',
+        ownerId: 'u_v1',
+        shopName: 'Ramesh Kirana',
+        ownerName: 'Ramesh',
+        category: 'Kirana / Grocery',
+        latitude: 26.1501,
+        longitude: 85.3902,
+        village: 'Minapur',
+        isApproved: false,
+        onboardingSubmitted: true,
+      );
+
+    await tester.pumpWidget(_wrapVendor(state, const VendorPendingApprovalScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Store Verification Status'), findsOneWidget);
+    expect(find.text('Registration Submitted Successfully'), findsOneWidget);
+    expect(find.widgetWithText(GBPrimaryButton, 'Check Approval Status'), findsOneWidget);
+    expect(find.byIcon(Icons.language_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.logout_rounded), findsNothing);
+    expect(find.byIcon(Icons.logout), findsNothing);
+    expect(find.text('Sign Out'), findsNothing);
+    expect(find.text('लॉग आउट करें'), findsNothing);
   });
 }

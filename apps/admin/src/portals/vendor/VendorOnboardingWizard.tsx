@@ -25,13 +25,26 @@ import PayoutStep, { type PayoutDraft } from '../shared/PayoutStep';
 
 const FALLBACK_STORE_CATEGORIES = [
   'Grocery',
-  'Vegetables & Fruits',
-  'Dairy & Eggs',
-  'Bakery & Snacks',
-  'Household & Cleaning',
-  'Personal Care',
-  'Pharmacy',
-  'Electronics & Hardware',
+  'Vegetables',
+  'Fruits',
+  'Dairy',
+  'Food',
+  'Snacks',
+  'Fashion',
+  'Footwear',
+  'Mobiles',
+  'Laptops',
+  'Electronics',
+  'MobileAccessories',
+  'HomeAppliances',
+  'Beauty',
+  'Pooja',
+  'Electrical',
+  'PersonalCare',
+  'Cleaning',
+  'Household',
+  'Kitchen',
+  'Stationery',
 ];
 
 interface Props {
@@ -418,11 +431,11 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
             <div className="space-y-4">
               <div>
                 <h2 className="text-[18px] font-black text-[#111827]">
-                  {isHi ? 'दुकान का विवरण दर्ज करें' : 'Store Details'}
+                  {isHi ? 'दुकान की जानकारी भरें' : 'Store Details'}
                 </h2>
                 <p className="text-xs text-[#4B5563] mt-0.5">
                   {isHi
-                    ? '0% प्लेटफ़ॉर्म कमीशन के साथ अपना गाँव दुकान जोड़ें। मालिक का नाम चरण 3 में आधार से स्वतः सत्यापित होगा।'
+                    ? '0% कमीशन के साथ अपनी गाँव दुकान जोड़ें। मालिक का नाम चरण 3 में आधार से अपने-आप जाँच हो जाएगा।'
                     : 'Join GaonBazaar with 0% commission. Owner legal name will verify automatically via Aadhaar in Step 3.'}
                 </p>
               </div>
@@ -440,7 +453,7 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
               </div>
               <div>
                 <label className="block text-xs font-bold text-[#111827] mb-1.5">
-                  {isHi ? 'दुकान की श्रेणी *' : 'Store Category *'}
+                  {isHi ? 'दुकान की कैटेगरी *' : 'Store Category *'}
                 </label>
                 <select
                   value={category}
@@ -474,7 +487,7 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
                   className="px-3.5 py-2 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold flex items-center gap-1.5"
                 >
                   {detecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crosshair className="w-4 h-4" />}
-                  {isHi ? 'वर्तमान GPS लोकेशन उपयोग करें' : 'Use Current GPS Location'}
+                  {isHi ? 'अभी की GPS लोकेशन इस्तेमाल करें' : 'Use Current GPS Location'}
                 </button>
                 <div className="flex-1 min-w-[200px] flex gap-1.5">
                   <input
@@ -610,11 +623,11 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
             <div className="space-y-3">
               <div>
                 <h2 className="text-[18px] font-black text-[#111827]">
-                  {isHi ? 'समीक्षा करें और सबमिट करें' : 'Review & Submit'}
+                  {isHi ? 'जाँच लें और सबमिट करें' : 'Review & Submit'}
                 </h2>
                 <p className="text-xs text-[#4B5563] mt-0.5">
                   {isHi
-                    ? 'सबमिट करने से पहले अपनी दुकान, स्थान, पहचान और भुगतान विवरण की जांच कर लें।'
+                    ? 'भेजने से पहले अपनी दुकान, जगह, पहचान और पेमेंट की जानकारी ठीक से जाँच लें।'
                     : 'Review your store, location, Aadhaar identity, and payout details before submitting.'}
                 </p>
               </div>
@@ -622,10 +635,10 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
               {/* Card 1: Store Details */}
               <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
                 <div className="font-extrabold text-[13.5px] text-[#0C8346] border-b border-[#E5E7EB] pb-1.5">
-                  {isHi ? 'दुकान का विवरण' : 'Store Details'}
+                  {isHi ? 'दुकान की जानकारी' : 'Store Details'}
                 </div>
                 <div className="flex justify-between"><span className="text-[#4B5563]">{isHi ? 'दुकान का नाम' : 'Store Name'}</span><span className="font-bold text-[#111827]">{shopName}</span></div>
-                <div className="flex justify-between"><span className="text-[#4B5563]">{isHi ? 'श्रेणी' : 'Category'}</span><span className="font-bold text-[#111827]">{category}</span></div>
+                <div className="flex justify-between"><span className="text-[#4B5563]">{isHi ? 'कैटेगरी' : 'Category'}</span><span className="font-bold text-[#111827]">{category}</span></div>
                 {fssai.trim() && <div className="flex justify-between"><span className="text-[#4B5563]">FSSAI</span><span className="font-bold text-[#111827]">{fssai}</span></div>}
                 {gst.trim() && <div className="flex justify-between"><span className="text-[#4B5563]">GSTIN</span><span className="font-bold text-[#111827]">{gst}</span></div>}
               </div>
@@ -633,7 +646,7 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
               {/* Card 2: Store Location */}
               <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
                 <div className="font-extrabold text-[13.5px] text-[#0C8346] border-b border-[#E5E7EB] pb-1.5">
-                  {isHi ? 'दुकान का स्थान' : 'Store Location'}
+                  {isHi ? 'दुकान की जगह' : 'Store Location'}
                 </div>
                 <div className="flex justify-between"><span className="text-[#4B5563]">{isHi ? 'गाँव / बाज़ार' : 'Village'}</span><span className="font-bold text-[#111827]">{village}</span></div>
                 <div className="flex justify-between"><span className="text-[#4B5563]">{isHi ? 'ब्लॉक / जिला' : 'Block / District'}</span><span className="font-bold text-[#111827]">{block}, {district}</span></div>
@@ -644,25 +657,25 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
               <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
                 <div className="font-extrabold text-[13.5px] text-[#0C8346] border-b border-[#E5E7EB] pb-1.5">
                   {isManualKyc
-                    ? isHi ? 'आधार दस्तावेज़ समीक्षा' : 'Aadhaar Manual Review'
-                    : isHi ? 'आधार सुरक्षित क्यूआर पहचान' : 'Verified Identity (Aadhaar QR)'}
+                    ? isHi ? 'आधार कागज़ात जाँच' : 'Aadhaar Manual Review'
+                    : isHi ? 'आधार QR से पक्की पहचान' : 'Verified Identity (Aadhaar QR)'}
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#4B5563]">{isManualKyc ? (isHi ? 'दर्ज कानूनी नाम' : 'Submitted Name') : (isHi ? 'सत्यापित कानूनी नाम' : 'Verified Name')}</span>
+                  <span className="text-[#4B5563]">{isManualKyc ? (isHi ? 'लिखा गया नाम' : 'Submitted Name') : (isHi ? 'जाँचा गया नाम' : 'Verified Name')}</span>
                   <span className="font-bold text-[#111827]">{verifiedName || user.name || '-'}</span>
                 </div>
                 {maskedAadhaar && (
                   <div className="flex justify-between"><span className="text-[#4B5563]">{isHi ? 'आधार' : 'Masked Aadhaar'}</span><span className="font-bold text-[#111827]">{maskedAadhaar}</span></div>
                 )}
                 <div className="flex justify-between gap-3">
-                  <span className="text-[#4B5563] shrink-0">{isHi ? 'सत्यापन स्थिति' : 'KYC Status'}</span>
+                  <span className="text-[#4B5563] shrink-0">{isHi ? 'KYC जाँच की स्थिति' : 'KYC Status'}</span>
                   <span className="font-bold text-[#111827] text-right">
                     {isManualKyc
                       ? isHi
-                        ? 'मैनुअल दस्तावेज़ जमा • सुपर एडमिन समीक्षा लंबित'
+                        ? 'कागज़ात की फ़ोटो जमा हो गई है • एडमिन जाँच बाकी है'
                         : 'Manual Documents Submitted • Pending Admin Review'
                       : isHi
-                      ? 'UIDAI डिजिटल हस्ताक्षर सत्यापित'
+                      ? 'आधार QR से जाँच हो गई'
                       : 'UIDAI Signature Verified • Pending Admin Approval'}
                   </span>
                 </div>
@@ -671,11 +684,11 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
               {/* Card 4: Payout Method */}
               <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
                 <div className="font-extrabold text-[13.5px] text-[#0C8346] border-b border-[#E5E7EB] pb-1.5">
-                  {isHi ? 'भुगतान विवरण' : 'Payout Method'}
+                  {isHi ? 'पेमेंट मिलने का तरीका' : 'Payout Method'}
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#4B5563]">{isHi ? 'माध्यम' : 'Method'}</span>
-                  <span className="font-bold text-[#111827]">{payout.payout_method === 'upi' ? (isHi ? 'व्यावसायिक यूपीआई' : 'Business UPI ID') : isHi ? 'बैंक खाता' : 'Bank Account'}</span>
+                  <span className="text-[#4B5563]">{isHi ? 'तरीका' : 'Method'}</span>
+                  <span className="font-bold text-[#111827]">{payout.payout_method === 'upi' ? (isHi ? 'दुकान UPI ID' : 'Business UPI ID') : isHi ? 'बैंक खाता' : 'Bank Account'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#4B5563]">{isHi ? 'खाता / यूपीआई' : 'Destination'}</span>
@@ -695,7 +708,7 @@ export const VendorOnboardingWizard: React.FC<Props> = ({
                 />
                 <span>
                   {isHi
-                    ? 'मैं प्रमाणित करता हूँ कि मेरे द्वारा दी गई सभी व्यावसायिक एवं पहचान संबंधी जानकारी सत्य है।'
+                    ? 'मैं पक्का करता हूँ कि दुकान और मेरी पहचान से जुड़ी सारी जानकारी बिल्कुल सही है।'
                     : 'I declare that all submitted store, Aadhaar identity, and payout details are authentic and accurate.'}
                 </span>
               </label>

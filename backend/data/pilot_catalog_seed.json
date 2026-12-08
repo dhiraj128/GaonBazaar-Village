@@ -1,0 +1,5792 @@
+{
+  "pilot_tag": "PILOT_V1",
+  "total_products": 181,
+  "products": [
+    {
+      "pilot_key": "PILOT_PRD_001",
+      "store_role": "fresh_basket",
+      "name_en": "Fresh Farm Potato (Jyoti Aloo)",
+      "name_hi": "ताज़ा ज्योति आलू",
+      "category": "Vegetables",
+      "subcategory": "Root Vegetables",
+      "brand": "Local Farm",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 28.0,
+      "mrp": null,
+      "stock_quantity": 80,
+      "in_stock": true,
+      "image_url": "/product-images/cat_potato.jpg",
+      "variants": [
+        {
+          "label": "1 kg",
+          "weight": "1 kg",
+          "vendor_price": 28,
+          "mrp": null,
+          "stock_quantity": 80
+        },
+        {
+          "label": "2 kg",
+          "weight": "2 kg",
+          "vendor_price": 54,
+          "mrp": null,
+          "stock_quantity": 45
+        }
+      ],
+      "specifications": {
+        "description": "Clean dry-soil farm potatoes graded for daily curries and fries.",
+        "highlights": [
+          "Clean dry-soil farm potatoes graded for daily curries and fries."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Root Vegetables"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_002",
+      "store_role": "kirana_hub",
+      "name_en": "Red Nashik Onion (Pyaaz)",
+      "name_hi": "नासिक लाल प्याज",
+      "category": "Vegetables",
+      "subcategory": "Root Vegetables",
+      "brand": "Farm Direct",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 36.0,
+      "mrp": null,
+      "stock_quantity": 75,
+      "in_stock": true,
+      "image_url": "/product-images/cat_onion.jpg",
+      "variants": [
+        {
+          "label": "1 kg",
+          "weight": "1 kg",
+          "vendor_price": 36,
+          "mrp": null,
+          "stock_quantity": 75
+        },
+        {
+          "label": "2 kg",
+          "weight": "2 kg",
+          "vendor_price": 70,
+          "mrp": null,
+          "stock_quantity": 40
+        }
+      ],
+      "specifications": {
+        "description": "Crisp, pungent red onions sorted for everyday tadka and salads.",
+        "highlights": [
+          "Crisp, pungent red onions sorted for everyday tadka and salads."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Root Vegetables"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_003",
+      "store_role": "fresh_basket",
+      "name_en": "Sweet Red Carrot (Gajar)",
+      "name_hi": "मीठी लाल गाजर",
+      "category": "Vegetables",
+      "subcategory": "Root Vegetables",
+      "brand": "Kisan Mandi",
+      "variant": "500 g",
+      "unit": "500 g",
+      "vendor_price": 24.0,
+      "mrp": null,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_potato.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Tender seasonal red carrots rich in natural sweetness for sabzi and halwa.",
+        "highlights": [
+          "Tender seasonal red carrots rich in natural sweetness for sabzi and halwa."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Root Vegetables"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_004",
+      "store_role": "fresh_basket",
+      "name_en": "Desi Vine Tomato (Tamatar)",
+      "name_hi": "ताज़ा देसी टमाटर",
+      "category": "Vegetables",
+      "subcategory": "Daily Cooking",
+      "brand": "Farm Direct",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 34.0,
+      "mrp": null,
+      "stock_quantity": 65,
+      "in_stock": true,
+      "image_url": "/product-images/cat_tomato.jpg",
+      "variants": [
+        {
+          "label": "500 g",
+          "weight": "500 g",
+          "vendor_price": 18,
+          "mrp": null,
+          "stock_quantity": 50
+        },
+        {
+          "label": "1 kg",
+          "weight": "1 kg",
+          "vendor_price": 34,
+          "mrp": null,
+          "stock_quantity": 65
+        }
+      ],
+      "specifications": {
+        "description": "Ripe red tomatoes harvested fresh for dals, gravies, and chutneys.",
+        "highlights": [
+          "Ripe red tomatoes harvested fresh for dals, gravies, and chutneys."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Daily Cooking"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_005",
+      "store_role": "fresh_basket",
+      "name_en": "Fresh Cauliflower (Phool Gobhi)",
+      "name_hi": "ताज़ा फूल गोभी",
+      "category": "Vegetables",
+      "subcategory": "Daily Cooking",
+      "brand": "Village Mandi",
+      "variant": "1 piece",
+      "unit": "1 piece",
+      "vendor_price": 32.0,
+      "mrp": null,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_cauliflower.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Tight white cauliflower florets ideal for aloo-gobhi and parathas.",
+        "highlights": [
+          "Tight white cauliflower florets ideal for aloo-gobhi and parathas."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Daily Cooking"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_006",
+      "store_role": "kirana_hub",
+      "name_en": "Farm Okra / Lady Finger (Bhindi)",
+      "name_hi": "हरी ताज़ी भिंडी",
+      "category": "Vegetables",
+      "subcategory": "Daily Cooking",
+      "brand": "Farm Direct",
+      "variant": "500 g",
+      "unit": "500 g",
+      "vendor_price": 26.0,
+      "mrp": null,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_green_chili.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Tender green bhindi pods snap-checked for crisp bhindi bhujia.",
+        "highlights": [
+          "Tender green bhindi pods snap-checked for crisp bhindi bhujia."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Daily Cooking"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_007",
+      "store_role": "fresh_basket",
+      "name_en": "Spicy Green Chili (Hari Mirch)",
+      "name_hi": "तीखी हरी मिर्च",
+      "category": "Vegetables",
+      "subcategory": "Herbs & Chilies",
+      "brand": "Local Farm",
+      "variant": "250 g",
+      "unit": "250 g",
+      "vendor_price": 20.0,
+      "mrp": null,
+      "stock_quantity": 55,
+      "in_stock": true,
+      "image_url": "/product-images/cat_green_chili.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Fresh aromatic green chilies picked early morning for kitchen use.",
+        "highlights": [
+          "Fresh aromatic green chilies picked early morning for kitchen use."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Herbs & Chilies"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_008",
+      "store_role": "fresh_basket",
+      "name_en": "Fresh Hill Ginger (Adrak)",
+      "name_hi": "ताज़ा पहाड़ी अदरक",
+      "category": "Vegetables",
+      "subcategory": "Herbs & Chilies",
+      "brand": "Mandi Fresh",
+      "variant": "250 g",
+      "unit": "250 g",
+      "vendor_price": 42.0,
+      "mrp": null,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_ginger.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Juicy, fibrous ginger roots ideal for masala chai and tadka.",
+        "highlights": [
+          "Juicy, fibrous ginger roots ideal for masala chai and tadka."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Herbs & Chilies"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_009",
+      "store_role": "kirana_hub",
+      "name_en": "Fresh Coriander Bunch (Hara Dhaniya)",
+      "name_hi": "ताज़ा हरा धनिया",
+      "category": "Vegetables",
+      "subcategory": "Herbs & Chilies",
+      "brand": "Local Farm",
+      "variant": "150 g",
+      "unit": "1 bunch",
+      "vendor_price": 15.0,
+      "mrp": null,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_green_chili.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Fragrant leafy green coriander bunch washed and tied fresh.",
+        "highlights": [
+          "Fragrant leafy green coriander bunch washed and tied fresh."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Herbs & Chilies"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_010",
+      "store_role": "fresh_basket",
+      "name_en": "Kinnaur Crunchy Red Apple (Seb)",
+      "name_hi": "ताज़ा लाल सेब",
+      "category": "Fruits",
+      "subcategory": "Seasonal Fruits",
+      "brand": "Orchard Select",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 145.0,
+      "mrp": 175.0,
+      "stock_quantity": 28,
+      "in_stock": true,
+      "image_url": "/product-images/cat_apple.jpg",
+      "variants": [
+        {
+          "label": "500 g (3-4 pcs)",
+          "weight": "500 g",
+          "vendor_price": 75,
+          "mrp": 90,
+          "stock_quantity": 30
+        },
+        {
+          "label": "1 kg (6-7 pcs)",
+          "weight": "1 kg",
+          "vendor_price": 145,
+          "mrp": 175,
+          "stock_quantity": 28
+        }
+      ],
+      "specifications": {
+        "description": "Sweet juicy apples hand-picked for snacking and lunchboxes.",
+        "highlights": [
+          "Sweet juicy apples hand-picked for snacking and lunchboxes."
+        ],
+        "category": "Fruits",
+        "subcategory": "Seasonal Fruits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_011",
+      "store_role": "kirana_hub",
+      "name_en": "Sweet Anaar / Pomegranate",
+      "name_hi": "मीठा दानेदार अनार",
+      "category": "Fruits",
+      "subcategory": "Seasonal Fruits",
+      "brand": "Farm Orchard",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 160.0,
+      "mrp": 195.0,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_apple.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Ruby-red sweet arils ideal for fresh juice and immunity.",
+        "highlights": [
+          "Ruby-red sweet arils ideal for fresh juice and immunity."
+        ],
+        "category": "Fruits",
+        "subcategory": "Seasonal Fruits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_012",
+      "store_role": "fresh_basket",
+      "name_en": "Sweet Ripe Papaya (Papita)",
+      "name_hi": "पका मीठा पपीता",
+      "category": "Fruits",
+      "subcategory": "Seasonal Fruits",
+      "brand": "Kisan Orchard",
+      "variant": "1 kg",
+      "unit": "1 piece",
+      "vendor_price": 55.0,
+      "mrp": null,
+      "stock_quantity": 22,
+      "in_stock": true,
+      "image_url": "/product-images/cat_banana.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Naturally ripened juicy papaya rich in digestive enzymes.",
+        "highlights": [
+          "Naturally ripened juicy papaya rich in digestive enzymes."
+        ],
+        "category": "Fruits",
+        "subcategory": "Seasonal Fruits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_013",
+      "store_role": "fresh_basket",
+      "name_en": "Hajipur Ripe Banana (Kela)",
+      "name_hi": "पका ताज़ा केला (1 दर्जन)",
+      "category": "Fruits",
+      "subcategory": "Everyday Fruits",
+      "brand": "Local Orchard",
+      "variant": "1 dozen",
+      "unit": "1 dozen",
+      "vendor_price": 50.0,
+      "mrp": null,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_banana.jpg",
+      "variants": [
+        {
+          "label": "6 pcs",
+          "weight": "6 pcs",
+          "vendor_price": 26,
+          "mrp": null,
+          "stock_quantity": 40
+        },
+        {
+          "label": "12 pcs (1 Dozen)",
+          "weight": "12 pcs",
+          "vendor_price": 50,
+          "mrp": null,
+          "stock_quantity": 40
+        }
+      ],
+      "specifications": {
+        "description": "Sweet yellow bananas packed with potassium for everyday breakfast.",
+        "highlights": [
+          "Sweet yellow bananas packed with potassium for everyday breakfast."
+        ],
+        "category": "Fruits",
+        "subcategory": "Everyday Fruits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_014",
+      "store_role": "fresh_basket",
+      "name_en": "Nagpur Sweet Orange (Santra)",
+      "name_hi": "रसीला संतरा",
+      "category": "Fruits",
+      "subcategory": "Everyday Fruits",
+      "brand": "Orchard Select",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 85.0,
+      "mrp": null,
+      "stock_quantity": 26,
+      "in_stock": true,
+      "image_url": "/product-images/cat_apple.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Easy-peel tangy sweet oranges bursting with vitamin C.",
+        "highlights": [
+          "Easy-peel tangy sweet oranges bursting with vitamin C."
+        ],
+        "category": "Fruits",
+        "subcategory": "Everyday Fruits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_015",
+      "store_role": "kirana_hub",
+      "name_en": "Guava (Desi Amrood)",
+      "name_hi": "ताज़ा देसी अमरूद",
+      "category": "Fruits",
+      "subcategory": "Everyday Fruits",
+      "brand": "Local Farm",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 65.0,
+      "mrp": null,
+      "stock_quantity": 32,
+      "in_stock": true,
+      "image_url": "/product-images/cat_banana.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Crisp pink-heart guavas fresh from local village orchards.",
+        "highlights": [
+          "Crisp pink-heart guavas fresh from local village orchards."
+        ],
+        "category": "Fruits",
+        "subcategory": "Everyday Fruits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_016",
+      "store_role": "kirana_hub",
+      "name_en": "Aashirvaad Shudh Chakki Atta",
+      "name_hi": "आशीर्वाद शुद्ध चक्की आटा",
+      "category": "Grocery",
+      "subcategory": "Atta & Flours",
+      "brand": "Aashirvaad",
+      "variant": "5 kg",
+      "unit": "5 kg",
+      "vendor_price": 230.0,
+      "mrp": 260.0,
+      "stock_quantity": 48,
+      "in_stock": true,
+      "image_url": "/product-images/cat_atta.jpg",
+      "variants": [
+        {
+          "label": "5 kg Pack",
+          "weight": "5 kg",
+          "vendor_price": 230,
+          "mrp": 260,
+          "stock_quantity": 48
+        },
+        {
+          "label": "10 kg Saver",
+          "weight": "10 kg",
+          "vendor_price": 445,
+          "mrp": 495,
+          "stock_quantity": 30
+        }
+      ],
+      "specifications": {
+        "description": "100% MP wheat whole-grain atta ground in traditional chakki style.",
+        "highlights": [
+          "100% MP wheat whole-grain atta ground in traditional chakki style."
+        ],
+        "category": "Grocery",
+        "subcategory": "Atta & Flours"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_017",
+      "store_role": "kirana_hub",
+      "name_en": "Fortune Chana Besan",
+      "name_hi": "फॉर्च्यून शुद्ध चना बेसन",
+      "category": "Grocery",
+      "subcategory": "Atta & Flours",
+      "brand": "Fortune",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 95.0,
+      "mrp": 115.0,
+      "stock_quantity": 42,
+      "in_stock": true,
+      "image_url": "/product-images/cat_besan.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Fine 100% chana dal besan ideal for pakoras, kadhi, and laddoo.",
+        "highlights": [
+          "Fine 100% chana dal besan ideal for pakoras, kadhi, and laddoo."
+        ],
+        "category": "Grocery",
+        "subcategory": "Atta & Flours"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_018",
+      "store_role": "kirana_hub",
+      "name_en": "Rajdhani Fine Sooji / Rava",
+      "name_hi": "राजधानी बारीक सूजी",
+      "category": "Grocery",
+      "subcategory": "Atta & Flours",
+      "brand": "Rajdhani",
+      "variant": "500 g",
+      "unit": "500 g",
+      "vendor_price": 34.0,
+      "mrp": 42.0,
+      "stock_quantity": 50,
+      "in_stock": true,
+      "image_url": "/product-images/cat_poha.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Granular semolina ideal for halwa, idli, and upma.",
+        "highlights": [
+          "Granular semolina ideal for halwa, idli, and upma."
+        ],
+        "category": "Grocery",
+        "subcategory": "Atta & Flours"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_019",
+      "store_role": "kirana_hub",
+      "name_en": "India Gate Mogra Basmati Rice",
+      "name_hi": "इंडिया गेट बासमती चावल",
+      "category": "Grocery",
+      "subcategory": "Rice & Pulses",
+      "brand": "India Gate",
+      "variant": "5 kg",
+      "unit": "5 kg",
+      "vendor_price": 420.0,
+      "mrp": 495.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_rice.jpg",
+      "variants": [
+        {
+          "label": "1 kg Pack",
+          "weight": "1 kg",
+          "vendor_price": 90,
+          "mrp": 105,
+          "stock_quantity": 40
+        },
+        {
+          "label": "5 kg Bag",
+          "weight": "5 kg",
+          "vendor_price": 420,
+          "mrp": 495,
+          "stock_quantity": 35
+        }
+      ],
+      "specifications": {
+        "description": "Aromatic long-grain rice aged for fluffy everyday pulao and dal-chawal.",
+        "highlights": [
+          "Aromatic long-grain rice aged for fluffy everyday pulao and dal-chawal."
+        ],
+        "category": "Grocery",
+        "subcategory": "Rice & Pulses"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_020",
+      "store_role": "kirana_hub",
+      "name_en": "Unpolished Arhar / Toor Dal",
+      "name_hi": "बिना पॉलिश अरहर (तुअर) दाल",
+      "category": "Grocery",
+      "subcategory": "Rice & Pulses",
+      "brand": "Desi Farm",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 148.0,
+      "mrp": 170.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_toor_dal.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Protein-rich golden arhar dal that cooks evenly and smells rich.",
+        "highlights": [
+          "Protein-rich golden arhar dal that cooks evenly and smells rich."
+        ],
+        "category": "Grocery",
+        "subcategory": "Rice & Pulses"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_021",
+      "store_role": "kirana_hub",
+      "name_en": "Split Yellow Moong Dal",
+      "name_hi": "पीली मूंग दाल",
+      "category": "Grocery",
+      "subcategory": "Rice & Pulses",
+      "brand": "Desi Farm",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 128.0,
+      "mrp": 150.0,
+      "stock_quantity": 38,
+      "in_stock": true,
+      "image_url": "/product-images/cat_moong_dal.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Light easy-to-digest yellow moong dal ideal for khichdi and daily meals.",
+        "highlights": [
+          "Light easy-to-digest yellow moong dal ideal for khichdi and daily meals."
+        ],
+        "category": "Grocery",
+        "subcategory": "Rice & Pulses"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_022",
+      "store_role": "kirana_hub",
+      "name_en": "Fortune Kachi Ghani Mustard Oil",
+      "name_hi": "फॉर्च्यून कच्ची घानी सरसों तेल",
+      "category": "Grocery",
+      "subcategory": "Edible Oils",
+      "brand": "Fortune",
+      "variant": "1 L Bottle",
+      "unit": "1 L",
+      "vendor_price": 154.0,
+      "mrp": 175.0,
+      "stock_quantity": 60,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mustard_oil.jpg",
+      "variants": [
+        {
+          "label": "1 L Bottle",
+          "weight": "1 L",
+          "vendor_price": 154,
+          "mrp": 175,
+          "stock_quantity": 60
+        },
+        {
+          "label": "2 L Jar",
+          "weight": "2 L",
+          "vendor_price": 304,
+          "mrp": 345,
+          "stock_quantity": 25
+        }
+      ],
+      "specifications": {
+        "description": "Pure cold-pressed mustard oil with traditional pungent aroma.",
+        "highlights": [
+          "Pure cold-pressed mustard oil with traditional pungent aroma."
+        ],
+        "category": "Grocery",
+        "subcategory": "Edible Oils"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_023",
+      "store_role": "kirana_hub",
+      "name_en": "Dhara Refined Soyabean Oil",
+      "name_hi": "धारा रिफाइंड सोयाबीन ऑयल",
+      "category": "Grocery",
+      "subcategory": "Edible Oils",
+      "brand": "Dhara",
+      "variant": "1 L Pouch",
+      "unit": "1 L",
+      "vendor_price": 132.0,
+      "mrp": 155.0,
+      "stock_quantity": 50,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mustard_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Light everyday cooking oil enriched with Vitamin A & D.",
+        "highlights": [
+          "Light everyday cooking oil enriched with Vitamin A & D."
+        ],
+        "category": "Grocery",
+        "subcategory": "Edible Oils"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_024",
+      "store_role": "boundary_mart",
+      "name_en": "Emami Healthy & Tasty Mustard Oil",
+      "name_hi": "इमामी सरसों तेल",
+      "category": "Grocery",
+      "subcategory": "Edible Oils",
+      "brand": "Emami",
+      "variant": "1 L",
+      "unit": "1 L",
+      "vendor_price": 148.0,
+      "mrp": 170.0,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mustard_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Triple-filtered kachi ghani mustard oil for authentic flavour.",
+        "highlights": [
+          "Triple-filtered kachi ghani mustard oil for authentic flavour."
+        ],
+        "category": "Grocery",
+        "subcategory": "Edible Oils"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_025",
+      "store_role": "kirana_hub",
+      "name_en": "Tata Iodized Vacuum Salt",
+      "name_hi": "टाटा आयोडीन नमक",
+      "category": "Grocery",
+      "subcategory": "Salt, Sugar & Tea",
+      "brand": "Tata Salt",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 26.0,
+      "mrp": 28.0,
+      "stock_quantity": 90,
+      "in_stock": true,
+      "image_url": "/product-images/cat_salt.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Desh Ka Namak — clean, free-flowing iodized salt.",
+        "highlights": [
+          "Desh Ka Namak — clean, free-flowing iodized salt."
+        ],
+        "category": "Grocery",
+        "subcategory": "Salt, Sugar & Tea"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_026",
+      "store_role": "kirana_hub",
+      "name_en": "Uttam Fine Sulphurless Sugar",
+      "name_hi": "उत्तम सफ़ेद चीनी",
+      "category": "Grocery",
+      "subcategory": "Salt, Sugar & Tea",
+      "brand": "Uttam",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 46.0,
+      "mrp": 52.0,
+      "stock_quantity": 75,
+      "in_stock": true,
+      "image_url": "/product-images/cat_sugar.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Pure hygienic white crystal sugar for chai and mithai.",
+        "highlights": [
+          "Pure hygienic white crystal sugar for chai and mithai."
+        ],
+        "category": "Grocery",
+        "subcategory": "Salt, Sugar & Tea"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_027",
+      "store_role": "kirana_hub",
+      "name_en": "Tata Tea Gold Assam Blend",
+      "name_hi": "टाटा टी गोल्ड चायपत्ती",
+      "category": "Grocery",
+      "subcategory": "Salt, Sugar & Tea",
+      "brand": "Tata Tea",
+      "variant": "250 g",
+      "unit": "250 g",
+      "vendor_price": 138.0,
+      "mrp": 155.0,
+      "stock_quantity": 50,
+      "in_stock": true,
+      "image_url": "/product-images/cat_tea.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Rich Assam tea with 15% gently rolled long leaves for strong aroma.",
+        "highlights": [
+          "Rich Assam tea with 15% gently rolled long leaves for strong aroma."
+        ],
+        "category": "Grocery",
+        "subcategory": "Salt, Sugar & Tea"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_028",
+      "store_role": "kirana_hub",
+      "name_en": "MDH Haldi / Turmeric Powder",
+      "name_hi": "एमडीएच हल्दी पाउडर",
+      "category": "Grocery",
+      "subcategory": "Spices & Masala",
+      "brand": "MDH",
+      "variant": "200 g",
+      "unit": "200 g",
+      "vendor_price": 58.0,
+      "mrp": 68.0,
+      "stock_quantity": 55,
+      "in_stock": true,
+      "image_url": "/product-images/cat_turmeric.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Bright golden Salem turmeric with natural curcumin goodness.",
+        "highlights": [
+          "Bright golden Salem turmeric with natural curcumin goodness."
+        ],
+        "category": "Grocery",
+        "subcategory": "Spices & Masala"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_029",
+      "store_role": "kirana_hub",
+      "name_en": "Everest Kashmiri Lal Mirch",
+      "name_hi": "एवरेस्ट लाल मिर्च पाउडर",
+      "category": "Grocery",
+      "subcategory": "Spices & Masala",
+      "brand": "Everest",
+      "variant": "200 g",
+      "unit": "200 g",
+      "vendor_price": 88.0,
+      "mrp": 102.0,
+      "stock_quantity": 48,
+      "in_stock": true,
+      "image_url": "/product-images/cat_chilli_powder.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Vibrant natural red chili powder for rich gravy colour.",
+        "highlights": [
+          "Vibrant natural red chili powder for rich gravy colour."
+        ],
+        "category": "Grocery",
+        "subcategory": "Spices & Masala"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_030",
+      "store_role": "kirana_hub",
+      "name_en": "Catch Sabut Jeera & Garam Masala",
+      "name_hi": "कैच साबुत जीरा व गरम मसाला कॉम्बो",
+      "category": "Grocery",
+      "subcategory": "Spices & Masala",
+      "brand": "Catch",
+      "variant": "100 g + 100 g",
+      "unit": "1 pack",
+      "vendor_price": 118.0,
+      "mrp": 138.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_garam_masala.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Aromatic roasted whole cumin paired with authentic 12-spice garam masala.",
+        "highlights": [
+          "Aromatic roasted whole cumin paired with authentic 12-spice garam masala."
+        ],
+        "category": "Grocery",
+        "subcategory": "Spices & Masala"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_031",
+      "store_role": "kirana_hub",
+      "name_en": "MDH Coriander (Dhaniya) Powder",
+      "name_hi": "एमडीएच धनिया पाउडर",
+      "category": "Grocery",
+      "subcategory": "Spices & Masala",
+      "brand": "MDH",
+      "variant": "200 g",
+      "unit": "200 g",
+      "vendor_price": 56.0,
+      "mrp": 66.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_coriander_powder.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Freshly ground roasted coriander seeds for everyday curry thickening.",
+        "highlights": [
+          "Freshly ground roasted coriander seeds for everyday curry thickening."
+        ],
+        "category": "Grocery",
+        "subcategory": "Spices & Masala"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_032",
+      "store_role": "kirana_hub",
+      "name_en": "Whole Roasted Cumin Seeds (Jeera)",
+      "name_hi": "साबुत जीरा",
+      "category": "Grocery",
+      "subcategory": "Spices & Masala",
+      "brand": "Catch",
+      "variant": "100 g",
+      "unit": "100 g",
+      "vendor_price": 62.0,
+      "mrp": 75.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_cumin.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Clean bold jeera seeds ready for aromatic tempering.",
+        "highlights": [
+          "Clean bold jeera seeds ready for aromatic tempering."
+        ],
+        "category": "Grocery",
+        "subcategory": "Spices & Masala"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_033",
+      "store_role": "fresh_basket",
+      "name_en": "Amul Taaza Toned Milk",
+      "name_hi": "अमूल ताज़ा टोंड दूध",
+      "category": "Dairy",
+      "subcategory": "Fresh Milk",
+      "brand": "Amul",
+      "variant": "1 L Pack",
+      "unit": "1 L",
+      "vendor_price": 56.0,
+      "mrp": 58.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_amul_milk.jpg",
+      "variants": [
+        {
+          "label": "500 ml",
+          "weight": "500 ml",
+          "vendor_price": 28,
+          "mrp": 29,
+          "stock_quantity": 55
+        },
+        {
+          "label": "1 L Pack",
+          "weight": "1 L",
+          "vendor_price": 56,
+          "mrp": 58,
+          "stock_quantity": 45
+        }
+      ],
+      "specifications": {
+        "description": "Ultra-pasteurized homogenized toned milk safe to drink & boil.",
+        "highlights": [
+          "Ultra-pasteurized homogenized toned milk safe to drink & boil."
+        ],
+        "category": "Dairy",
+        "subcategory": "Fresh Milk"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_034",
+      "store_role": "kirana_hub",
+      "name_en": "Sudha Gold Full Cream Milk",
+      "name_hi": "सुधा गोल्ड फुल क्रीम दूध",
+      "category": "Dairy",
+      "subcategory": "Fresh Milk",
+      "brand": "Sudha",
+      "variant": "500 ml",
+      "unit": "500 ml",
+      "vendor_price": 32.0,
+      "mrp": 33.0,
+      "stock_quantity": 50,
+      "in_stock": true,
+      "image_url": "/product-images/cat_milk.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Thick creamy fresh milk ideal for curd setting, tea, and sweets.",
+        "highlights": [
+          "Thick creamy fresh milk ideal for curd setting, tea, and sweets."
+        ],
+        "category": "Dairy",
+        "subcategory": "Fresh Milk"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_035",
+      "store_role": "fresh_basket",
+      "name_en": "Fresh Morning Buffalo Milk",
+      "name_hi": "ताज़ा भैंस का दूध",
+      "category": "Dairy",
+      "subcategory": "Fresh Milk",
+      "brand": "Gaon Dairy",
+      "variant": "1 L",
+      "unit": "1 L",
+      "vendor_price": 64.0,
+      "mrp": null,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_milk.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Chilled morning collection straight from local dairy co-op.",
+        "highlights": [
+          "Chilled morning collection straight from local dairy co-op."
+        ],
+        "category": "Dairy",
+        "subcategory": "Fresh Milk"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_036",
+      "store_role": "fresh_basket",
+      "name_en": "Amul Malai Fresh Paneer",
+      "name_hi": "अमूल मलाई ताज़ा पनीर",
+      "category": "Dairy",
+      "subcategory": "Curd & Paneer",
+      "brand": "Amul",
+      "variant": "200 g",
+      "unit": "200 g",
+      "vendor_price": 88.0,
+      "mrp": 95.0,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_paneer.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Soft milky cottage cheese block for mattar paneer and tikka.",
+        "highlights": [
+          "Soft milky cottage cheese block for mattar paneer and tikka."
+        ],
+        "category": "Dairy",
+        "subcategory": "Curd & Paneer"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_037",
+      "store_role": "kirana_hub",
+      "name_en": "Amul Masti Spiced / Plain Dahi",
+      "name_hi": "अमूल मस्ती ताज़ा दही",
+      "category": "Dairy",
+      "subcategory": "Curd & Paneer",
+      "brand": "Amul",
+      "variant": "400 g",
+      "unit": "400 g",
+      "vendor_price": 34.0,
+      "mrp": 38.0,
+      "stock_quantity": 36,
+      "in_stock": true,
+      "image_url": "/product-images/cat_curd.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Creamy probiotic cup curd ready for raita and meals.",
+        "highlights": [
+          "Creamy probiotic cup curd ready for raita and meals."
+        ],
+        "category": "Dairy",
+        "subcategory": "Curd & Paneer"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_038",
+      "store_role": "fresh_basket",
+      "name_en": "Desi Cow Bilona Pure Ghee",
+      "name_hi": "शुद्ध देसी गाय का घी",
+      "category": "Dairy",
+      "subcategory": "Curd & Paneer",
+      "brand": "Amul",
+      "variant": "500 ml",
+      "unit": "500 ml",
+      "vendor_price": 315.0,
+      "mrp": 345.0,
+      "stock_quantity": 22,
+      "in_stock": true,
+      "image_url": "/product-images/cat_ghee.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Granular fragrant cow ghee crafted for rotis and festive prasad.",
+        "highlights": [
+          "Granular fragrant cow ghee crafted for rotis and festive prasad."
+        ],
+        "category": "Dairy",
+        "subcategory": "Curd & Paneer"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_039",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Desi Maharaja Veg Thali",
+      "name_hi": "महाराजा शुद्ध शाकाहारी थाली",
+      "category": "Food",
+      "subcategory": "Thali & Meals",
+      "brand": "Village Rasoi",
+      "variant": "Full Thali",
+      "unit": "1 plate",
+      "vendor_price": 140.0,
+      "mrp": null,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_food.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "4 Butter Tawa Roti, Jeera Rice, Dal Tadka, Paneer Curry, Raita, Pickle & Gulab Jamun.",
+        "highlights": [
+          "4 Butter Tawa Roti, Jeera Rice, Dal Tadka, Paneer Curry, Raita, Pickle & Gulab Jamun."
+        ],
+        "category": "Food",
+        "subcategory": "Thali & Meals",
+        "dietary": "VEG",
+        "prep_minutes": 18,
+        "addons": [
+          {
+            "name": "Extra Butter Roti (2 pcs)",
+            "price": 25
+          },
+          {
+            "name": "Boondi Raita Cup",
+            "price": 20
+          },
+          {
+            "name": "Papad & Salad",
+            "price": 15
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_040",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Homestyle Dal-Chawal Aloo Bhujia Bowl",
+      "name_hi": "घर जैसा दाल-चावल आलू भुजिया बाउल",
+      "category": "Food",
+      "subcategory": "Thali & Meals",
+      "brand": "Village Rasoi",
+      "variant": "Regular Bowl",
+      "unit": "1 bowl",
+      "vendor_price": 95.0,
+      "mrp": null,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_food.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Fresh steam rice served with hot tadka arhar dal, crispy potato bhujia & chutney.",
+        "highlights": [
+          "Fresh steam rice served with hot tadka arhar dal, crispy potato bhujia & chutney."
+        ],
+        "category": "Food",
+        "subcategory": "Thali & Meals",
+        "dietary": "VEG",
+        "prep_minutes": 15,
+        "addons": [
+          {
+            "name": "Desi Ghee Tadka",
+            "price": 20
+          },
+          {
+            "name": "Extra Papad",
+            "price": 10
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_041",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Hyderabadi Veg Paneer Dum Biryani",
+      "name_hi": "पनीर दम बिरयानी (रायता सहित)",
+      "category": "Food",
+      "subcategory": "Biryani & Rice",
+      "brand": "Village Rasoi",
+      "variant": "Half / Full",
+      "unit": "1 box",
+      "vendor_price": 155.0,
+      "mrp": null,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_biryani.jpg",
+      "variants": [
+        {
+          "label": "Regular (350g)",
+          "portion": "Regular",
+          "vendor_price": 155,
+          "stock_quantity": 25
+        },
+        {
+          "label": "Family Jumbo (700g)",
+          "portion": "Jumbo",
+          "vendor_price": 270,
+          "stock_quantity": 12
+        }
+      ],
+      "specifications": {
+        "description": "Slow-cooked basmati saffron rice layered with spiced paneer & mint raita.",
+        "highlights": [
+          "Slow-cooked basmati saffron rice layered with spiced paneer & mint raita."
+        ],
+        "category": "Food",
+        "subcategory": "Biryani & Rice",
+        "dietary": "VEG",
+        "prep_minutes": 20,
+        "addons": [
+          {
+            "name": "Extra Paneer Cubes",
+            "price": 35
+          },
+          {
+            "name": "Burani Garlic Raita",
+            "price": 25
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_042",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Egg Tawa Pulao with Raita",
+      "name_hi": "अंडा तवा पुलाव",
+      "category": "Food",
+      "subcategory": "Biryani & Rice",
+      "brand": "Village Rasoi",
+      "variant": "Full Box",
+      "unit": "1 box",
+      "vendor_price": 130.0,
+      "mrp": null,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_biryani.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Spicy masala tawa rice tossed with 2 boiled & roasted masala eggs.",
+        "highlights": [
+          "Spicy masala tawa rice tossed with 2 boiled & roasted masala eggs."
+        ],
+        "category": "Food",
+        "subcategory": "Biryani & Rice",
+        "dietary": "NON_VEG",
+        "prep_minutes": 16,
+        "addons": [
+          {
+            "name": "Extra Boiled Egg",
+            "price": 20
+          },
+          {
+            "name": "Mint Chutney",
+            "price": 10
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_043",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Crispy Punjabi Samosa & Chole Plate",
+      "name_hi": "खस्ता समोसा व छोले प्लेट (4 पीस)",
+      "category": "Food",
+      "subcategory": "Fast Food & Rolls",
+      "brand": "Village Rasoi",
+      "variant": "4 pcs",
+      "unit": "1 plate",
+      "vendor_price": 60.0,
+      "mrp": null,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_samosa_snacks.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Hot crispy potato-cashew samosas served with spicy matar chole and tamarind chutney.",
+        "highlights": [
+          "Hot crispy potato-cashew samosas served with spicy matar chole and tamarind chutney."
+        ],
+        "category": "Food",
+        "subcategory": "Fast Food & Rolls",
+        "dietary": "VEG",
+        "prep_minutes": 10,
+        "addons": [
+          {
+            "name": "Extra Sweet Tamarind Chutney",
+            "price": 10
+          },
+          {
+            "name": "Hot Jalebi 100g Add-on",
+            "price": 30
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_044",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Paneer Tikka Kathi Roll",
+      "name_hi": "पनीर टिक्का काठी रोल",
+      "category": "Food",
+      "subcategory": "Fast Food & Rolls",
+      "brand": "Village Rasoi",
+      "variant": "Single Roll",
+      "unit": "1 roll",
+      "vendor_price": 85.0,
+      "mrp": null,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_samosa_snacks.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Flaky lachha paratha wrapped around smoky marinated paneer cubes and onions.",
+        "highlights": [
+          "Flaky lachha paratha wrapped around smoky marinated paneer cubes and onions."
+        ],
+        "category": "Food",
+        "subcategory": "Fast Food & Rolls",
+        "dietary": "VEG",
+        "prep_minutes": 12,
+        "addons": [
+          {
+            "name": "Extra Cheese Slice",
+            "price": 25
+          },
+          {
+            "name": "Mint Mayo Dip",
+            "price": 15
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_045",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Kulhad Adrak Masala Chai Flask",
+      "name_hi": "कुल्हड़ अदरक मसाला चाय (2 कप फ्लास्क)",
+      "category": "Food",
+      "subcategory": "Breakfast & Chai",
+      "brand": "Village Rasoi",
+      "variant": "250 ml Flask",
+      "unit": "250 ml",
+      "vendor_price": 45.0,
+      "mrp": null,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_tea.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Hot boiled full-cream ginger-cardamom tea packed with 2 eco clay kulhads.",
+        "highlights": [
+          "Hot boiled full-cream ginger-cardamom tea packed with 2 eco clay kulhads."
+        ],
+        "category": "Food",
+        "subcategory": "Breakfast & Chai",
+        "dietary": "VEG",
+        "prep_minutes": 8,
+        "addons": [
+          {
+            "name": "Crispy Bun Maska",
+            "price": 25
+          },
+          {
+            "name": "Poha Cup",
+            "price": 30
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_046",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Aloo Paratha Curd & Pickle Combo",
+      "name_hi": "आलू पराठा दही-अचार कॉम्बो (2 पीस)",
+      "category": "Food",
+      "subcategory": "Breakfast & Chai",
+      "brand": "Village Rasoi",
+      "variant": "2 Parathas",
+      "unit": "1 plate",
+      "vendor_price": 75.0,
+      "mrp": null,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_food.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Stuffed tawa aloo parathas topped with white butter, fresh curd & mango pickle.",
+        "highlights": [
+          "Stuffed tawa aloo parathas topped with white butter, fresh curd & mango pickle."
+        ],
+        "category": "Food",
+        "subcategory": "Breakfast & Chai",
+        "dietary": "VEG",
+        "prep_minutes": 14,
+        "addons": [
+          {
+            "name": "Extra Amul Butter",
+            "price": 15
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_047",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Hot Desi Ghee Gulab Jamun",
+      "name_hi": "गरम गुलाब जामुन (4 पीस)",
+      "category": "Food",
+      "subcategory": "Sweets & Bakery",
+      "brand": "Village Rasoi",
+      "variant": "4 pcs Box",
+      "unit": "1 box",
+      "vendor_price": 70.0,
+      "mrp": null,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_samosa_snacks.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Soft khoya dumplings soaked in warm cardamom saffron syrup.",
+        "highlights": [
+          "Soft khoya dumplings soaked in warm cardamom saffron syrup."
+        ],
+        "category": "Food",
+        "subcategory": "Sweets & Bakery",
+        "dietary": "VEG",
+        "prep_minutes": 10,
+        "addons": [
+          {
+            "name": "Rabri Topping",
+            "price": 30
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_048",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Fresh Pineapple Birthday Cream Cake",
+      "name_hi": "पाइनएप्पल फ्रेश क्रीम केक",
+      "category": "Food",
+      "subcategory": "Sweets & Bakery",
+      "brand": "Village Rasoi",
+      "variant": "500 g Eggless",
+      "unit": "500 g",
+      "vendor_price": 340.0,
+      "mrp": null,
+      "stock_quantity": 8,
+      "in_stock": true,
+      "image_url": "/product-images/cat_biscuits.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Soft eggless vanilla sponge layered with whipped cream and pineapple chunks.",
+        "highlights": [
+          "Soft eggless vanilla sponge layered with whipped cream and pineapple chunks."
+        ],
+        "category": "Food",
+        "subcategory": "Sweets & Bakery",
+        "dietary": "VEG",
+        "prep_minutes": 25,
+        "addons": [
+          {
+            "name": "Happy Birthday Candle & Knife",
+            "price": 20
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_049",
+      "store_role": "kirana_hub",
+      "name_en": "Parle-G Gold Glucose Biscuits",
+      "name_hi": "पारले-जी गोल्ड बिस्कुट (फैमिली पैक)",
+      "category": "Snacks",
+      "subcategory": "Biscuits",
+      "brand": "Parle",
+      "variant": "400 g",
+      "unit": "1 pack",
+      "vendor_price": 42.0,
+      "mrp": 45.0,
+      "stock_quantity": 70,
+      "in_stock": true,
+      "image_url": "/product-images/cat_biscuits.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Crunchy golden wheat biscuits loved with morning and evening tea.",
+        "highlights": [
+          "Crunchy golden wheat biscuits loved with morning and evening tea."
+        ],
+        "category": "Snacks",
+        "subcategory": "Biscuits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_050",
+      "store_role": "kirana_hub",
+      "name_en": "Britannia Good Day Cashew Cookies",
+      "name_hi": "ब्रिटानिया गुड डे काजू बिस्कुट",
+      "category": "Snacks",
+      "subcategory": "Biscuits",
+      "brand": "Britannia",
+      "variant": "200 g",
+      "unit": "1 pack",
+      "vendor_price": 38.0,
+      "mrp": 40.0,
+      "stock_quantity": 55,
+      "in_stock": true,
+      "image_url": "/product-images/cat_biscuits.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Buttery melt-in-mouth cookies topped with roasted cashew bits.",
+        "highlights": [
+          "Buttery melt-in-mouth cookies topped with roasted cashew bits."
+        ],
+        "category": "Snacks",
+        "subcategory": "Biscuits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_051",
+      "store_role": "kirana_hub",
+      "name_en": "Maggi 2-Minute Masala Noodles",
+      "name_hi": "मैगी मसाला नूडल्स (4 पैक)",
+      "category": "Snacks",
+      "subcategory": "Instant Noodles",
+      "brand": "Maggi",
+      "variant": "280 g (4x70g)",
+      "unit": "1 pack",
+      "vendor_price": 56.0,
+      "mrp": 60.0,
+      "stock_quantity": 65,
+      "in_stock": true,
+      "image_url": "/product-images/cat_noodles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "India's favourite masala instant noodles with classic tastemaker sachet.",
+        "highlights": [
+          "India's favourite masala instant noodles with classic tastemaker sachet."
+        ],
+        "category": "Snacks",
+        "subcategory": "Instant Noodles"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_052",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Maggi Single Pocket Pack",
+      "name_hi": "मैगी मसाला (सिंगल ₹10 पैक)",
+      "category": "Snacks",
+      "subcategory": "Instant Noodles",
+      "brand": "Maggi",
+      "variant": "50 g",
+      "unit": "1 pack",
+      "vendor_price": 10.0,
+      "mrp": 10.0,
+      "stock_quantity": 80,
+      "in_stock": true,
+      "image_url": "/product-images/cat_noodles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Fixed ₹10 quick evening snack pack (0% markup compliant).",
+        "highlights": [
+          "Fixed ₹10 quick evening snack pack (0% markup compliant)."
+        ],
+        "category": "Snacks",
+        "subcategory": "Instant Noodles"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_053",
+      "store_role": "kirana_hub",
+      "name_en": "Haldiram Aloo Bhujia Namkeen",
+      "name_hi": "हल्दीराम आलू भुजिया नमकीन",
+      "category": "Snacks",
+      "subcategory": "Namkeen & Chips",
+      "brand": "Haldiram",
+      "variant": "200 g",
+      "unit": "1 pack",
+      "vendor_price": 52.0,
+      "mrp": 58.0,
+      "stock_quantity": 60,
+      "in_stock": true,
+      "image_url": "/product-images/cat_namkeen.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Crispy spicy besan and potato sev perfect for tea time & guests.",
+        "highlights": [
+          "Crispy spicy besan and potato sev perfect for tea time & guests."
+        ],
+        "category": "Snacks",
+        "subcategory": "Namkeen & Chips"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_054",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Lay's India's Magic Masala Chips",
+      "name_hi": "लेज़ मैजिक मसाला चिप्स",
+      "category": "Snacks",
+      "subcategory": "Namkeen & Chips",
+      "brand": "Lay's",
+      "variant": "50 g",
+      "unit": "1 pack",
+      "vendor_price": 20.0,
+      "mrp": 20.0,
+      "stock_quantity": 55,
+      "in_stock": true,
+      "image_url": "/product-images/cat_namkeen.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Crispy spiced potato wafers.",
+        "highlights": [
+          "Crispy spiced potato wafers."
+        ],
+        "category": "Snacks",
+        "subcategory": "Namkeen & Chips"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_055",
+      "store_role": "kirana_hub",
+      "name_en": "Indori Poha Roasted Flakes",
+      "name_hi": "इंदौरी मोटा पोहा",
+      "category": "Snacks",
+      "subcategory": "Namkeen & Chips",
+      "brand": "Fortune",
+      "variant": "500 g",
+      "unit": "500 g",
+      "vendor_price": 44.0,
+      "mrp": 52.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_poha.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Light crispy beaten rice flakes for healthy morning poha or chivda.",
+        "highlights": [
+          "Light crispy beaten rice flakes for healthy morning poha or chivda."
+        ],
+        "category": "Snacks",
+        "subcategory": "Namkeen & Chips"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_056",
+      "store_role": "vastralay_fashion",
+      "name_en": "Pure Cotton Formal White Check Shirt",
+      "name_hi": "पुरुष शुद्ध सूती चेक शर्ट",
+      "category": "Fashion",
+      "subcategory": "Men's Shirts & T-Shirts",
+      "brand": "VastraGram",
+      "variant": "M / L / XL",
+      "unit": "1 piece",
+      "vendor_price": 499.0,
+      "mrp": 899.0,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_kurta_white.jpg",
+      "variants": [
+        {
+          "label": "White / Size M",
+          "size": "M",
+          "colour": "White",
+          "vendor_price": 499,
+          "mrp": 899,
+          "stock_quantity": 8
+        },
+        {
+          "label": "White / Size L",
+          "size": "L",
+          "colour": "White",
+          "vendor_price": 499,
+          "mrp": 899,
+          "stock_quantity": 7
+        },
+        {
+          "label": "Sky Blue / Size XL",
+          "size": "XL",
+          "colour": "Sky Blue",
+          "vendor_price": 499,
+          "mrp": 899,
+          "stock_quantity": 5
+        }
+      ],
+      "specifications": {
+        "description": "Breathable 100% cotton weave button-down shirt tailored for comfort.",
+        "highlights": [
+          "Breathable 100% cotton weave button-down shirt tailored for comfort."
+        ],
+        "category": "Fashion",
+        "subcategory": "Men's Shirts & T-Shirts"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_057",
+      "store_role": "vastralay_fashion",
+      "name_en": "Cotton Collar Polo T-Shirt (Navy Blue)",
+      "name_hi": "नेवी ब्लू कॉलर टी-शर्ट",
+      "category": "Fashion",
+      "subcategory": "Men's Shirts & T-Shirts",
+      "brand": "GraminWear",
+      "variant": "M / L / XL",
+      "unit": "1 piece",
+      "vendor_price": 349.0,
+      "mrp": 599.0,
+      "stock_quantity": 24,
+      "in_stock": true,
+      "image_url": "/product-images/cat_kurta_blue.jpg",
+      "variants": [
+        {
+          "label": "Navy / Size M",
+          "size": "M",
+          "colour": "Navy",
+          "vendor_price": 349,
+          "mrp": 599,
+          "stock_quantity": 10
+        },
+        {
+          "label": "Navy / Size L",
+          "size": "L",
+          "colour": "Navy",
+          "vendor_price": 349,
+          "mrp": 599,
+          "stock_quantity": 14
+        }
+      ],
+      "specifications": {
+        "description": "Soft combed cotton pique polo t-shirt for casual and travel wear.",
+        "highlights": [
+          "Soft combed cotton pique polo t-shirt for casual and travel wear."
+        ],
+        "category": "Fashion",
+        "subcategory": "Men's Shirts & T-Shirts"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_058",
+      "store_role": "vastralay_fashion",
+      "name_en": "Khadi Cotton Festive Straight Kurta",
+      "name_hi": "खादी कॉटन फेस्टिव कुर्ता (नीला व सफ़ेद)",
+      "category": "Fashion",
+      "subcategory": "Men's Jeans & Kurtas",
+      "brand": "Desi Loom",
+      "variant": "M / L / XL",
+      "unit": "1 piece",
+      "vendor_price": 599.0,
+      "mrp": 999.0,
+      "stock_quantity": 18,
+      "in_stock": true,
+      "image_url": "/product-images/cat_kurta_blue.jpg",
+      "variants": [
+        {
+          "label": "Royal Blue / Size L",
+          "size": "L",
+          "colour": "Royal Blue",
+          "vendor_price": 599,
+          "mrp": 999,
+          "stock_quantity": 9
+        },
+        {
+          "label": "Ivory White / Size XL",
+          "size": "XL",
+          "colour": "Ivory White",
+          "vendor_price": 599,
+          "mrp": 999,
+          "stock_quantity": 9
+        }
+      ],
+      "specifications": {
+        "description": "Breathable handloom-finish cotton kurta ideal for festivals, puja & weddings.",
+        "highlights": [
+          "Breathable handloom-finish cotton kurta ideal for festivals, puja & weddings."
+        ],
+        "category": "Fashion",
+        "subcategory": "Men's Jeans & Kurtas"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_059",
+      "store_role": "vastralay_fashion",
+      "name_en": "Classic Stretch Dark Denim Jeans",
+      "name_hi": "क्लासिक स्ट्रेच डेनिम जींस",
+      "category": "Fashion",
+      "subcategory": "Men's Jeans & Kurtas",
+      "brand": "Denim Craft",
+      "variant": "30 / 32 / 34",
+      "unit": "1 piece",
+      "vendor_price": 749.0,
+      "mrp": 1299.0,
+      "stock_quantity": 15,
+      "in_stock": true,
+      "image_url": "/product-images/cat_fashion.jpg",
+      "variants": [
+        {
+          "label": "Dark Indigo / 30",
+          "size": "30",
+          "colour": "Indigo",
+          "vendor_price": 749,
+          "mrp": 1299,
+          "stock_quantity": 5
+        },
+        {
+          "label": "Dark Indigo / 32",
+          "size": "32",
+          "colour": "Indigo",
+          "vendor_price": 749,
+          "mrp": 1299,
+          "stock_quantity": 6
+        },
+        {
+          "label": "Charcoal / 34",
+          "size": "34",
+          "colour": "Charcoal",
+          "vendor_price": 749,
+          "mrp": 1299,
+          "stock_quantity": 4
+        }
+      ],
+      "specifications": {
+        "description": "Comfortable mid-rise slim-straight cotton stretch denim jeans.",
+        "highlights": [
+          "Comfortable mid-rise slim-straight cotton stretch denim jeans."
+        ],
+        "category": "Fashion",
+        "subcategory": "Men's Jeans & Kurtas"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_060",
+      "store_role": "vastralay_fashion",
+      "name_en": "Banarasi Silk Blend Festive Red Saree",
+      "name_hi": "बनारसी लाल जरी बॉर्डर साड़ी",
+      "category": "Fashion",
+      "subcategory": "Women's Sarees & Kurtis",
+      "brand": "Mithila Weaves",
+      "variant": "Free Size (6.3m)",
+      "unit": "1 saree",
+      "vendor_price": 1199.0,
+      "mrp": 1999.0,
+      "stock_quantity": 14,
+      "in_stock": true,
+      "image_url": "/product-images/cat_saree_red.jpg",
+      "variants": [
+        {
+          "label": "Crimson Red + Gold Zari",
+          "size": "6.3 m",
+          "colour": "Red",
+          "vendor_price": 1199,
+          "mrp": 1999,
+          "stock_quantity": 9
+        },
+        {
+          "label": "Maroon + Zari",
+          "size": "6.3 m",
+          "colour": "Maroon",
+          "vendor_price": 1199,
+          "mrp": 1999,
+          "stock_quantity": 5
+        }
+      ],
+      "specifications": {
+        "description": "Rich crimson art-silk saree with gold zari pallu and matching unstitched blouse piece.",
+        "highlights": [
+          "Rich crimson art-silk saree with gold zari pallu and matching unstitched blouse piece."
+        ],
+        "category": "Fashion",
+        "subcategory": "Women's Sarees & Kurtis"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_061",
+      "store_role": "vastralay_fashion",
+      "name_en": "Floral Printed Cotton Straight Kurti",
+      "name_hi": "महिला सूती प्रिंटेड कुर्ती",
+      "category": "Fashion",
+      "subcategory": "Women's Sarees & Kurtis",
+      "brand": "Nari Vastra",
+      "variant": "M / L / XL",
+      "unit": "1 piece",
+      "vendor_price": 449.0,
+      "mrp": 799.0,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_saree_red.jpg",
+      "variants": [
+        {
+          "label": "Red / Size M",
+          "size": "M",
+          "colour": "Red",
+          "vendor_price": 449,
+          "mrp": 799,
+          "stock_quantity": 10
+        },
+        {
+          "label": "Red / Size L",
+          "size": "L",
+          "colour": "Red",
+          "vendor_price": 449,
+          "mrp": 799,
+          "stock_quantity": 10
+        }
+      ],
+      "specifications": {
+        "description": "Soft summer cotton daily-wear kurti with 3/4th sleeves and breathable fit.",
+        "highlights": [
+          "Soft summer cotton daily-wear kurti with 3/4th sleeves and breathable fit."
+        ],
+        "category": "Fashion",
+        "subcategory": "Women's Sarees & Kurtis"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_062",
+      "store_role": "vastralay_fashion",
+      "name_en": "Kids Cotton Festive Kurta Pajama Set",
+      "name_hi": "बच्चों का कॉटन कुर्ता-पायजामा सेट",
+      "category": "Fashion",
+      "subcategory": "Kids Wear",
+      "brand": "Little Loom",
+      "variant": "4-6 Y / 7-9 Y",
+      "unit": "1 set",
+      "vendor_price": 429.0,
+      "mrp": 699.0,
+      "stock_quantity": 16,
+      "in_stock": true,
+      "image_url": "/product-images/cat_kurta_white.jpg",
+      "variants": [
+        {
+          "label": "White / 4-6 Years",
+          "size": "4-6 Y",
+          "colour": "White",
+          "vendor_price": 429,
+          "mrp": 699,
+          "stock_quantity": 8
+        },
+        {
+          "label": "Blue / 7-9 Years",
+          "size": "7-9 Y",
+          "colour": "Blue",
+          "vendor_price": 429,
+          "mrp": 699,
+          "stock_quantity": 8
+        }
+      ],
+      "specifications": {
+        "description": "Skin-friendly breathable cotton festive set for boys.",
+        "highlights": [
+          "Skin-friendly breathable cotton festive set for boys."
+        ],
+        "category": "Fashion",
+        "subcategory": "Kids Wear"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_063",
+      "store_role": "vastralay_fashion",
+      "name_en": "Kids Everyday Cotton T-Shirt & Shorts",
+      "name_hi": "बच्चों का कॉटन टी-शर्ट निक्कर सेट",
+      "category": "Fashion",
+      "subcategory": "Kids Wear",
+      "brand": "Kiddo Wear",
+      "variant": "2-4 Y / 5-7 Y",
+      "unit": "1 set",
+      "vendor_price": 299.0,
+      "mrp": 499.0,
+      "stock_quantity": 22,
+      "in_stock": true,
+      "image_url": "/product-images/cat_fashion.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Play-ready pure cotton printed summer outfit.",
+        "highlights": [
+          "Play-ready pure cotton printed summer outfit."
+        ],
+        "category": "Fashion",
+        "subcategory": "Kids Wear"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_064",
+      "store_role": "vastralay_fashion",
+      "name_en": "Men's Formal Leather Belt & Wallet Combo",
+      "name_hi": "लेदर बेल्ट और वॉलेट कॉम्बो पैक",
+      "category": "Fashion",
+      "subcategory": "Fashion Accessories",
+      "brand": "Urban Craft",
+      "variant": "Free Size",
+      "unit": "1 set",
+      "vendor_price": 399.0,
+      "mrp": 799.0,
+      "stock_quantity": 18,
+      "in_stock": true,
+      "image_url": "/product-images/cat_fashion.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Reversible black/brown belt with multi-card wallet.",
+        "highlights": [
+          "Reversible black/brown belt with multi-card wallet."
+        ],
+        "category": "Fashion",
+        "subcategory": "Fashion Accessories"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_065",
+      "store_role": "vastralay_fashion",
+      "name_en": "Pure Cotton Soft Gamcha / Scarf",
+      "name_hi": "शुद्ध सूती हल्का गमछा / दुपट्टा",
+      "category": "Fashion",
+      "subcategory": "Fashion Accessories",
+      "brand": "Desi Loom",
+      "variant": "1.8 m",
+      "unit": "1 piece",
+      "vendor_price": 120.0,
+      "mrp": 180.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_kurta_white.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Absorbent lightweight cotton gamcha for summer comfort.",
+        "highlights": [
+          "Absorbent lightweight cotton gamcha for summer comfort."
+        ],
+        "category": "Fashion",
+        "subcategory": "Fashion Accessories"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_066",
+      "store_role": "vastralay_fashion",
+      "name_en": "Padded Brown Leather Casual Sandals",
+      "name_hi": "पुरुष भूरा लेदर सैंडल",
+      "category": "Footwear",
+      "subcategory": "Men's Shoes & Sandals",
+      "brand": "WalkEase",
+      "variant": "UK 7 / 8 / 9",
+      "unit": "1 pair",
+      "vendor_price": 599.0,
+      "mrp": 999.0,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_leather_sandal_brown.jpg",
+      "variants": [
+        {
+          "label": "Brown / UK 7",
+          "size": "UK 7",
+          "colour": "Brown",
+          "vendor_price": 599,
+          "mrp": 999,
+          "stock_quantity": 7
+        },
+        {
+          "label": "Brown / UK 8",
+          "size": "UK 8",
+          "colour": "Brown",
+          "vendor_price": 599,
+          "mrp": 999,
+          "stock_quantity": 7
+        },
+        {
+          "label": "Brown / UK 9",
+          "size": "UK 9",
+          "colour": "Brown",
+          "vendor_price": 599,
+          "mrp": 999,
+          "stock_quantity": 6
+        }
+      ],
+      "specifications": {
+        "description": "Anti-slip cushioned TPR sole sandals with Velcro grip straps.",
+        "highlights": [
+          "Anti-slip cushioned TPR sole sandals with Velcro grip straps."
+        ],
+        "category": "Footwear",
+        "subcategory": "Men's Shoes & Sandals"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_067",
+      "store_role": "vastralay_fashion",
+      "name_en": "Formal Black Derby Lace-Up Shoes",
+      "name_hi": "फॉर्मल ब्लैक लेदर जूते",
+      "category": "Footwear",
+      "subcategory": "Men's Shoes & Sandals",
+      "brand": "MetroStep",
+      "variant": "UK 8 / 9",
+      "unit": "1 pair",
+      "vendor_price": 799.0,
+      "mrp": 1399.0,
+      "stock_quantity": 12,
+      "in_stock": true,
+      "image_url": "/product-images/cat_footwear.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Cushioned insole formal shoes for office, exams, and weddings.",
+        "highlights": [
+          "Cushioned insole formal shoes for office, exams, and weddings."
+        ],
+        "category": "Footwear",
+        "subcategory": "Men's Shoes & Sandals"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_068",
+      "store_role": "vastralay_fashion",
+      "name_en": "Women's Cushioned Block Heel Sandal",
+      "name_hi": "महिला आरामदायक कुशन सैंडल",
+      "category": "Footwear",
+      "subcategory": "Women's Footwear",
+      "brand": "ComfortSole",
+      "variant": "UK 5 / 6 / 7",
+      "unit": "1 pair",
+      "vendor_price": 499.0,
+      "mrp": 849.0,
+      "stock_quantity": 16,
+      "in_stock": true,
+      "image_url": "/product-images/cat_leather_sandal_brown.jpg",
+      "variants": [
+        {
+          "label": "Tan / UK 5",
+          "size": "UK 5",
+          "colour": "Tan",
+          "vendor_price": 499,
+          "mrp": 849,
+          "stock_quantity": 8
+        },
+        {
+          "label": "Tan / UK 6",
+          "size": "UK 6",
+          "colour": "Tan",
+          "vendor_price": 499,
+          "mrp": 849,
+          "stock_quantity": 8
+        }
+      ],
+      "specifications": {
+        "description": "Soft footbed festive & daily wear slip-on sandals.",
+        "highlights": [
+          "Soft footbed festive & daily wear slip-on sandals."
+        ],
+        "category": "Footwear",
+        "subcategory": "Women's Footwear"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_069",
+      "store_role": "vastralay_fashion",
+      "name_en": "Women's Washable Daily Flat Chappal",
+      "name_hi": "महिला डेली वियर हल्की चप्पल",
+      "category": "Footwear",
+      "subcategory": "Women's Footwear",
+      "brand": "WalkEase",
+      "variant": "UK 5 / 6",
+      "unit": "1 pair",
+      "vendor_price": 249.0,
+      "mrp": 399.0,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_footwear.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Lightweight textured sole waterproof slippers.",
+        "highlights": [
+          "Lightweight textured sole waterproof slippers."
+        ],
+        "category": "Footwear",
+        "subcategory": "Women's Footwear"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_070",
+      "store_role": "vastralay_fashion",
+      "name_en": "Kids School Velcro Black Shoes",
+      "name_hi": "बच्चों के स्कूल ब्लैक शूज़",
+      "category": "Footwear",
+      "subcategory": "Kids' Footwear",
+      "brand": "CampusJunior",
+      "variant": "UK 1 / 2 / 3",
+      "unit": "1 pair",
+      "vendor_price": 349.0,
+      "mrp": 549.0,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_running_shoes_black.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Easy Velcro fastening durable school shoes.",
+        "highlights": [
+          "Easy Velcro fastening durable school shoes."
+        ],
+        "category": "Footwear",
+        "subcategory": "Kids' Footwear"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_071",
+      "store_role": "vastralay_fashion",
+      "name_en": "Kids Soft EVA Cartoon Clogs",
+      "name_hi": "बच्चों की हल्की सैंडल / क्लॉग्स",
+      "category": "Footwear",
+      "subcategory": "Kids' Footwear",
+      "brand": "KiddoStep",
+      "variant": "18-22 cm",
+      "unit": "1 pair",
+      "vendor_price": 229.0,
+      "mrp": 399.0,
+      "stock_quantity": 22,
+      "in_stock": true,
+      "image_url": "/product-images/cat_footwear.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Breathable washable strap clogs for kids.",
+        "highlights": [
+          "Breathable washable strap clogs for kids."
+        ],
+        "category": "Footwear",
+        "subcategory": "Kids' Footwear"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_072",
+      "store_role": "vastralay_fashion",
+      "name_en": "Lightweight Black Running & Walking Shoes",
+      "name_hi": "हल्के काले रनिंग और स्पोर्ट्स शूज़",
+      "category": "Footwear",
+      "subcategory": "Sports & Slippers",
+      "brand": "StrideMax",
+      "variant": "UK 7 / 8 / 9 / 10",
+      "unit": "1 pair",
+      "vendor_price": 699.0,
+      "mrp": 1199.0,
+      "stock_quantity": 24,
+      "in_stock": true,
+      "image_url": "/product-images/cat_running_shoes_black.jpg",
+      "variants": [
+        {
+          "label": "Black / UK 7",
+          "size": "UK 7",
+          "colour": "Black",
+          "vendor_price": 699,
+          "mrp": 1199,
+          "stock_quantity": 6
+        },
+        {
+          "label": "Black / UK 8",
+          "size": "UK 8",
+          "colour": "Black",
+          "vendor_price": 699,
+          "mrp": 1199,
+          "stock_quantity": 9
+        },
+        {
+          "label": "Black / UK 9",
+          "size": "UK 9",
+          "colour": "Black",
+          "vendor_price": 699,
+          "mrp": 1199,
+          "stock_quantity": 9
+        }
+      ],
+      "specifications": {
+        "description": "Breathable mesh upper with high-grip Phylon sole for running & daily walks.",
+        "highlights": [
+          "Breathable mesh upper with high-grip Phylon sole for running & daily walks."
+        ],
+        "category": "Footwear",
+        "subcategory": "Sports & Slippers"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_073",
+      "store_role": "vastralay_fashion",
+      "name_en": "Orthopedic Soft Eva Bathroom Hawai Slippers",
+      "name_hi": "ऑर्थोपेडिक मुलायम चप्पल",
+      "category": "Footwear",
+      "subcategory": "Sports & Slippers",
+      "brand": "Relaxo",
+      "variant": "UK 7 / 8 / 9",
+      "unit": "1 pair",
+      "vendor_price": 179.0,
+      "mrp": 249.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_footwear.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Washable anti-skid daily indoor & outdoor hawai chappal.",
+        "highlights": [
+          "Washable anti-skid daily indoor & outdoor hawai chappal."
+        ],
+        "category": "Footwear",
+        "subcategory": "Sports & Slippers"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_074",
+      "store_role": "kirana_hub",
+      "name_en": "Mangaldeep Sandalwood Agarbatti Pouch",
+      "name_hi": "मंगलदीप चंदन अगरबत्ती पैक",
+      "category": "Pooja",
+      "subcategory": "Incense & Dhoop",
+      "brand": "Mangaldeep",
+      "variant": "100 sticks",
+      "unit": "1 pack",
+      "vendor_price": 48.0,
+      "mrp": 55.0,
+      "stock_quantity": 60,
+      "in_stock": true,
+      "image_url": "/product-images/cat_pooja_agarbatti.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Long-burning soothing sandalwood fragrance sticks for daily prayer.",
+        "highlights": [
+          "Long-burning soothing sandalwood fragrance sticks for daily prayer."
+        ],
+        "category": "Pooja",
+        "subcategory": "Incense & Dhoop"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_075",
+      "store_role": "kirana_hub",
+      "name_en": "Pure Cow Dung Loban & Gugal Dhoop Cups",
+      "name_hi": "गाय गोबर लोबान धूप कप (12 पीस)",
+      "category": "Pooja",
+      "subcategory": "Incense & Dhoop",
+      "brand": "Shubh Pooja",
+      "variant": "12 cups",
+      "unit": "1 box",
+      "vendor_price": 65.0,
+      "mrp": 80.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_pooja_agarbatti.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Charcoal-free natural resin sambrani cups for calming temple aroma.",
+        "highlights": [
+          "Charcoal-free natural resin sambrani cups for calming temple aroma."
+        ],
+        "category": "Pooja",
+        "subcategory": "Incense & Dhoop"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_076",
+      "store_role": "kirana_hub",
+      "name_en": "Terracotta Handcrafted Clay Diya Pack",
+      "name_hi": "मिट्टी के सुंदर दीपक (12 पीस)",
+      "category": "Pooja",
+      "subcategory": "Diya & Lamps",
+      "brand": "Desi Kumhar",
+      "variant": "12 pcs",
+      "unit": "1 pack",
+      "vendor_price": 45.0,
+      "mrp": 60.0,
+      "stock_quantity": 50,
+      "in_stock": true,
+      "image_url": "/product-images/cat_pooja_diya.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Traditional baked earthenware diyas crafted for puja and festivals.",
+        "highlights": [
+          "Traditional baked earthenware diyas crafted for puja and festivals."
+        ],
+        "category": "Pooja",
+        "subcategory": "Diya & Lamps"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_077",
+      "store_role": "kirana_hub",
+      "name_en": "Pure Bhimseni Kapur (Camphor) Jar",
+      "name_hi": "भीमसेनी शुद्ध पूजा कपूर",
+      "category": "Pooja",
+      "subcategory": "Diya & Lamps",
+      "brand": "Shubh Pooja",
+      "variant": "100 g",
+      "unit": "1 jar",
+      "vendor_price": 95.0,
+      "mrp": 120.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_pooja_diya.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Clean-burning smokeless pure pine-derived camphor crystals.",
+        "highlights": [
+          "Clean-burning smokeless pure pine-derived camphor crystals."
+        ],
+        "category": "Pooja",
+        "subcategory": "Diya & Lamps"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_078",
+      "store_role": "digi_bazaar",
+      "name_en": "Philips 9W B22 Cool Daylight LED Bulb",
+      "name_hi": "फिलिप्स 9W एलईडी बल्ब (सफ़ेद रोशनी)",
+      "category": "Electrical",
+      "subcategory": "LED Bulbs & Lighting",
+      "brand": "Philips",
+      "variant": "9W B22",
+      "unit": "1 piece",
+      "vendor_price": 92.0,
+      "mrp": 125.0,
+      "stock_quantity": 50,
+      "in_stock": true,
+      "image_url": "/product-images/cat_led_bulb.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "High-lumen 900 lm surge-protected B22 LED bulb with 1-year warranty.",
+        "highlights": [
+          "High-lumen 900 lm surge-protected B22 LED bulb with 1-year warranty."
+        ],
+        "category": "Electrical",
+        "subcategory": "LED Bulbs & Lighting"
+      },
+      "warranty_info": "1 Year Manufacturer Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_079",
+      "store_role": "kirana_hub",
+      "name_en": "Syska 12W Inverter Rechargeable LED Bulb",
+      "name_hi": "सिस्का 12W इन्वर्टर चार्जिंग बल्ब",
+      "category": "Electrical",
+      "subcategory": "LED Bulbs & Lighting",
+      "brand": "Syska",
+      "variant": "12W Backup",
+      "unit": "1 piece",
+      "vendor_price": 299.0,
+      "mrp": 449.0,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_led_bulb.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Automatic 4-hour battery backup LED bulb during rural power cuts.",
+        "highlights": [
+          "Automatic 4-hour battery backup LED bulb during rural power cuts."
+        ],
+        "category": "Electrical",
+        "subcategory": "LED Bulbs & Lighting"
+      },
+      "warranty_info": "1 Year Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_080",
+      "store_role": "digi_bazaar",
+      "name_en": "4-Socket Surge Protector Extension Board (2m)",
+      "name_hi": "4-सॉकेट एक्सटेंशन बोर्ड (2 मीटर तार)",
+      "category": "Electrical",
+      "subcategory": "Extension Boards",
+      "brand": "Anchor",
+      "variant": "4-Socket 6A",
+      "unit": "1 piece",
+      "vendor_price": 249.0,
+      "mrp": 349.0,
+      "stock_quantity": 28,
+      "in_stock": true,
+      "image_url": "/product-images/cat_extension_board.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Heavy-duty 2-meter cord with master switch, fuse & child shutters.",
+        "highlights": [
+          "Heavy-duty 2-meter cord with master switch, fuse & child shutters."
+        ],
+        "category": "Electrical",
+        "subcategory": "Extension Boards"
+      },
+      "warranty_info": "6 Months Replacement Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_081",
+      "store_role": "digi_bazaar",
+      "name_en": "Havells Heavy 16A Fridge/Motor Power Strip",
+      "name_hi": "हैवेल्स 16A हैवी पावर स्ट्रिप",
+      "category": "Electrical",
+      "subcategory": "Extension Boards",
+      "brand": "Havells",
+      "variant": "16A + 6A",
+      "unit": "1 piece",
+      "vendor_price": 399.0,
+      "mrp": 520.0,
+      "stock_quantity": 18,
+      "in_stock": true,
+      "image_url": "/product-images/cat_extension_board.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Fire-retardant polycarbonate socket strip for appliances.",
+        "highlights": [
+          "Fire-retardant polycarbonate socket strip for appliances."
+        ],
+        "category": "Electrical",
+        "subcategory": "Extension Boards"
+      },
+      "warranty_info": "1 Year Brand Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_082",
+      "store_role": "digi_bazaar",
+      "name_en": "Redmi 13C 5G Dual-SIM Smartphone",
+      "name_hi": "रेडमी 13C 5G स्मार्टफोन (4GB/128GB)",
+      "category": "Mobiles",
+      "subcategory": "5G Smartphones",
+      "brand": "Redmi",
+      "variant": "4GB / 128GB",
+      "unit": "1 unit",
+      "vendor_price": 10499.0,
+      "mrp": 13999.0,
+      "stock_quantity": 6,
+      "in_stock": true,
+      "image_url": "/product-images/cat_smartphone_black.jpg",
+      "variants": [
+        {
+          "label": "Starlight Black • 4GB / 128GB",
+          "ram": "4GB",
+          "storage": "128GB",
+          "colour": "Black",
+          "vendor_price": 10499,
+          "mrp": 13999,
+          "stock_quantity": 4
+        },
+        {
+          "label": "Starlight Black • 6GB / 128GB",
+          "ram": "6GB",
+          "storage": "128GB",
+          "colour": "Black",
+          "vendor_price": 11999,
+          "mrp": 15999,
+          "stock_quantity": 2
+        }
+      ],
+      "specifications": {
+        "description": "6.74\" 90Hz Display, Dimensity 6100+ 5G processor, 50MP AI camera & 5000mAh battery.",
+        "highlights": [
+          "6.74\" 90Hz Display, Dimensity 6100+ 5G processor, 50MP AI camera & 5000mAh battery."
+        ],
+        "category": "Mobiles",
+        "subcategory": "5G Smartphones"
+      },
+      "warranty_info": "1 Year Brand Warranty + 6 Months Box Accessories",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_083",
+      "store_role": "digi_bazaar",
+      "name_en": "Samsung Galaxy M15 5G (6000mAh)",
+      "name_hi": "सैमसंग गैलेक्सी M15 5G (6000mAh बैटरी)",
+      "category": "Mobiles",
+      "subcategory": "5G Smartphones",
+      "brand": "Samsung",
+      "variant": "6GB / 128GB",
+      "unit": "1 unit",
+      "vendor_price": 12999.0,
+      "mrp": 15999.0,
+      "stock_quantity": 5,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mobiles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Super AMOLED FHD+ screen, long-lasting 6000mAh battery & 4 OS upgrades.",
+        "highlights": [
+          "Super AMOLED FHD+ screen, long-lasting 6000mAh battery & 4 OS upgrades."
+        ],
+        "category": "Mobiles",
+        "subcategory": "5G Smartphones"
+      },
+      "warranty_info": "1 Year Samsung India Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_084",
+      "store_role": "digi_bazaar",
+      "name_en": "Nokia 105 Dual SIM Classic Keypad Phone",
+      "name_hi": "नोकिया 105 कीपैड फ़ोन (FM व टॉर्च)",
+      "category": "Mobiles",
+      "subcategory": "Feature Phones",
+      "brand": "Nokia",
+      "variant": "Dual SIM",
+      "unit": "1 unit",
+      "vendor_price": 1349.0,
+      "mrp": 1599.0,
+      "stock_quantity": 14,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mobiles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Wireless FM radio, long standby battery, Hindi menu & bright LED torch.",
+        "highlights": [
+          "Wireless FM radio, long standby battery, Hindi menu & bright LED torch."
+        ],
+        "category": "Mobiles",
+        "subcategory": "Feature Phones"
+      },
+      "warranty_info": "1 Year Nokia Replacement Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_085",
+      "store_role": "digi_bazaar",
+      "name_en": "JioBharat V2 4G UPI & Live TV Phone",
+      "name_hi": "जियोभारत 4G UPI कीपैड फ़ोन",
+      "category": "Mobiles",
+      "subcategory": "Feature Phones",
+      "brand": "Jio",
+      "variant": "4G Keypad",
+      "unit": "1 unit",
+      "vendor_price": 999.0,
+      "mrp": 1299.0,
+      "stock_quantity": 15,
+      "in_stock": true,
+      "image_url": "/product-images/cat_smartphone_black.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "4G Voice calling with JioPay UPI Scan-and-Pay built in.",
+        "highlights": [
+          "4G Voice calling with JioPay UPI Scan-and-Pay built in."
+        ],
+        "category": "Mobiles",
+        "subcategory": "Feature Phones"
+      },
+      "warranty_info": "1 Year Manufacturer Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_086",
+      "store_role": "digi_bazaar",
+      "name_en": "Lenovo Tab M9 9-inch HD Wi-Fi + 4G",
+      "name_hi": "लेनोवो टैब M9 (पढ़ाई और वीडियो कॉल के लिए)",
+      "category": "Mobiles",
+      "subcategory": "Tablets",
+      "brand": "Lenovo",
+      "variant": "4GB / 64GB",
+      "unit": "1 unit",
+      "vendor_price": 9999.0,
+      "mrp": 14999.0,
+      "stock_quantity": 4,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mobiles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Dual Dolby speakers & TUV eye-care display great for student classes.",
+        "highlights": [
+          "Dual Dolby speakers & TUV eye-care display great for student classes."
+        ],
+        "category": "Mobiles",
+        "subcategory": "Tablets"
+      },
+      "warranty_info": "1 Year Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_087",
+      "store_role": "digi_bazaar",
+      "name_en": "Redmi Pad SE 11-inch FHD+ Tablet",
+      "name_hi": "रेडमी पैड SE 11-इंच टैबलेट",
+      "category": "Mobiles",
+      "subcategory": "Tablets",
+      "brand": "Redmi",
+      "variant": "4GB / 128GB",
+      "unit": "1 unit",
+      "vendor_price": 12499.0,
+      "mrp": 16999.0,
+      "stock_quantity": 3,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mobiles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Large 90Hz classroom screen with 8000mAh battery.",
+        "highlights": [
+          "Large 90Hz classroom screen with 8000mAh battery."
+        ],
+        "category": "Mobiles",
+        "subcategory": "Tablets"
+      },
+      "warranty_info": "1 Year Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_088",
+      "store_role": "digi_bazaar",
+      "name_en": "HP 15s Intel Core i3 12th Gen Laptop",
+      "name_hi": "एचपी 15s स्टूडेंट लैपटॉप (i3/8GB/512GB SSD)",
+      "category": "Laptops",
+      "subcategory": "Student Laptops",
+      "brand": "HP",
+      "variant": "8GB / 512GB SSD",
+      "unit": "1 unit",
+      "vendor_price": 34990.0,
+      "mrp": 44990.0,
+      "stock_quantity": 3,
+      "in_stock": true,
+      "image_url": "/product-images/cat_laptop.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "15.6\" Anti-glare FHD screen, Windows 11 + MS Office Home & Student included.",
+        "highlights": [
+          "15.6\" Anti-glare FHD screen, Windows 11 + MS Office Home & Student included."
+        ],
+        "category": "Laptops",
+        "subcategory": "Student Laptops"
+      },
+      "warranty_info": "1 Year HP Onsite Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_089",
+      "store_role": "digi_bazaar",
+      "name_en": "ASUS Vivobook Go 14 Ryzen 3 Thin & Light",
+      "name_hi": "एसस वीवोबुक 14 हल्का लैपटॉप",
+      "category": "Laptops",
+      "subcategory": "Student Laptops",
+      "brand": "ASUS",
+      "variant": "8GB / 512GB",
+      "unit": "1 unit",
+      "vendor_price": 29990.0,
+      "mrp": 39990.0,
+      "stock_quantity": 4,
+      "in_stock": true,
+      "image_url": "/product-images/cat_laptop.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "180-degree lay-flat hinge, fast SSD boot & compact carry size.",
+        "highlights": [
+          "180-degree lay-flat hinge, fast SSD boot & compact carry size."
+        ],
+        "category": "Laptops",
+        "subcategory": "Student Laptops"
+      },
+      "warranty_info": "1 Year ASUS Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_090",
+      "store_role": "digi_bazaar",
+      "name_en": "Lenovo IdeaPad Slim 3 Core i5 12th Gen",
+      "name_hi": "लेनोवो आइडियापैड स्लिम 3 ऑफिस लैपटॉप",
+      "category": "Laptops",
+      "subcategory": "Office & Business Laptops",
+      "brand": "Lenovo",
+      "variant": "16GB / 512GB SSD",
+      "unit": "1 unit",
+      "vendor_price": 46990.0,
+      "mrp": 59990.0,
+      "stock_quantity": 3,
+      "in_stock": true,
+      "image_url": "/product-images/cat_laptop.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Multi-tasking 16GB RAM powerhouse with webcam privacy shutter.",
+        "highlights": [
+          "Multi-tasking 16GB RAM powerhouse with webcam privacy shutter."
+        ],
+        "category": "Laptops",
+        "subcategory": "Office & Business Laptops"
+      },
+      "warranty_info": "1 Year Onsite Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_091",
+      "store_role": "digi_bazaar",
+      "name_en": "Dell Vostro 3520 Business Laptop",
+      "name_hi": "डेल वोस्ट्रो बिज़नेस लैपटॉप",
+      "category": "Laptops",
+      "subcategory": "Office & Business Laptops",
+      "brand": "Dell",
+      "variant": "8GB / 512GB",
+      "unit": "1 unit",
+      "vendor_price": 38990.0,
+      "mrp": 49990.0,
+      "stock_quantity": 2,
+      "in_stock": true,
+      "image_url": "/product-images/cat_laptop.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Full numeric keyboard & spill-resistant keys for shop & CSC billing.",
+        "highlights": [
+          "Full numeric keyboard & spill-resistant keys for shop & CSC billing."
+        ],
+        "category": "Laptops",
+        "subcategory": "Office & Business Laptops"
+      },
+      "warranty_info": "1 Year Dell Basic Onsite",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_092",
+      "store_role": "digi_bazaar",
+      "name_en": "Logitech MK215 Wireless Keyboard & Mouse",
+      "name_hi": "लॉजिटेक वायरलेस कीबोर्ड और माउस कॉम्बो",
+      "category": "Laptops",
+      "subcategory": "Computing",
+      "brand": "Logitech",
+      "variant": "Wireless 2.4GHz",
+      "unit": "1 combo",
+      "vendor_price": 1249.0,
+      "mrp": 1795.0,
+      "stock_quantity": 15,
+      "in_stock": true,
+      "image_url": "/product-images/cat_laptop.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Space-saving wireless keyboard & optical mouse with USB nano receiver.",
+        "highlights": [
+          "Space-saving wireless keyboard & optical mouse with USB nano receiver."
+        ],
+        "category": "Laptops",
+        "subcategory": "Computing"
+      },
+      "warranty_info": "2 Years Brand Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_093",
+      "store_role": "digi_bazaar",
+      "name_en": "SanDisk 64GB Ultra USB 3.0 Pendrive",
+      "name_hi": "सैनडिस्क 64GB फास्ट पेनड्राइव",
+      "category": "Laptops",
+      "subcategory": "Computing",
+      "brand": "SanDisk",
+      "variant": "64 GB",
+      "unit": "1 piece",
+      "vendor_price": 449.0,
+      "mrp": 750.0,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_usb_cable.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "High-speed 130MB/s pendrive for documents & CSC backups.",
+        "highlights": [
+          "High-speed 130MB/s pendrive for documents & CSC backups."
+        ],
+        "category": "Laptops",
+        "subcategory": "Computing"
+      },
+      "warranty_info": "5 Years Warranty",
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_094",
+      "store_role": "digi_bazaar",
+      "name_en": "Mi A Series 32-inch HD Ready Smart Google TV",
+      "name_hi": "एमआई 32-इंच स्मार्ट गूगल टीवी",
+      "category": "Electronics",
+      "subcategory": "Smart TVs & Audio",
+      "brand": "Xiaomi",
+      "variant": "32-inch HD",
+      "unit": "1 unit",
+      "vendor_price": 12499.0,
+      "mrp": 19999.0,
+      "stock_quantity": 4,
+      "in_stock": true,
+      "image_url": "/product-images/cat_electronics.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Frameless Smart TV with built-in Wi-Fi, YouTube, Chromecast & 20W Dolby speakers.",
+        "highlights": [
+          "Frameless Smart TV with built-in Wi-Fi, YouTube, Chromecast & 20W Dolby speakers."
+        ],
+        "category": "Electronics",
+        "subcategory": "Smart TVs & Audio"
+      },
+      "warranty_info": "1 Year Product + 1 Year Panel Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_095",
+      "store_role": "digi_bazaar",
+      "name_en": "LG 43-inch 4K UHD WebOS Smart LED TV",
+      "name_hi": "एलजी 43-इंच 4K स्मार्ट एलईडी टीवी",
+      "category": "Electronics",
+      "subcategory": "Smart TVs & Audio",
+      "brand": "LG",
+      "variant": "43-inch 4K",
+      "unit": "1 unit",
+      "vendor_price": 29990.0,
+      "mrp": 42990.0,
+      "stock_quantity": 2,
+      "in_stock": true,
+      "image_url": "/product-images/cat_electronics.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "α5 AI Processor 4K HDR10 Pro vibrant home cinema.",
+        "highlights": [
+          "α5 AI Processor 4K HDR10 Pro vibrant home cinema."
+        ],
+        "category": "Electronics",
+        "subcategory": "Smart TVs & Audio"
+      },
+      "warranty_info": "1 Year LG India Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_096",
+      "store_role": "digi_bazaar",
+      "name_en": "boAt Stone 352 10W Bluetooth Portable Speaker",
+      "name_hi": "बोट स्टोन 10W ब्लूटूथ स्पीकर",
+      "category": "Electronics",
+      "subcategory": "Speakers & Gadgets",
+      "brand": "boAt",
+      "variant": "10W IPX7",
+      "unit": "1 unit",
+      "vendor_price": 1399.0,
+      "mrp": 3490.0,
+      "stock_quantity": 12,
+      "in_stock": true,
+      "image_url": "/product-images/cat_earphones.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "IPX7 splashproof rugged wireless speaker with up to 12 hours playtime.",
+        "highlights": [
+          "IPX7 splashproof rugged wireless speaker with up to 12 hours playtime."
+        ],
+        "category": "Electronics",
+        "subcategory": "Speakers & Gadgets"
+      },
+      "warranty_info": "1 Year boAt Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_097",
+      "store_role": "digi_bazaar",
+      "name_en": "JBL Go 3 Compact Bass Bluetooth Speaker",
+      "name_hi": "जेबीएल गो 3 ब्लूटूथ स्पीकर",
+      "category": "Electronics",
+      "subcategory": "Speakers & Gadgets",
+      "brand": "JBL",
+      "variant": "4.2W Pro Sound",
+      "unit": "1 unit",
+      "vendor_price": 2499.0,
+      "mrp": 3999.0,
+      "stock_quantity": 8,
+      "in_stock": true,
+      "image_url": "/product-images/cat_electronics.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Pocket-sized punchy audio with dust & waterproof fabric loop.",
+        "highlights": [
+          "Pocket-sized punchy audio with dust & waterproof fabric loop."
+        ],
+        "category": "Electronics",
+        "subcategory": "Speakers & Gadgets"
+      },
+      "warranty_info": "1 Year Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_098",
+      "store_role": "digi_bazaar",
+      "name_en": "Luminous Eco Volt Neo 1050VA Sine Wave Inverter",
+      "name_hi": "ल्यूमिनस 1050VA साइन-वेव इन्वर्टर",
+      "category": "Electronics",
+      "subcategory": "Power Backup & Cameras",
+      "brand": "Luminous",
+      "variant": "1050 VA",
+      "unit": "1 unit",
+      "vendor_price": 4899.0,
+      "mrp": 6990.0,
+      "stock_quantity": 5,
+      "in_stock": true,
+      "image_url": "/product-images/cat_electronics.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Low-voltage charging support specifically engineered for rural grids.",
+        "highlights": [
+          "Low-voltage charging support specifically engineered for rural grids."
+        ],
+        "category": "Electronics",
+        "subcategory": "Power Backup & Cameras"
+      },
+      "warranty_info": "24 Months Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_099",
+      "store_role": "digi_bazaar",
+      "name_en": "CP Plus 3MP Wi-Fi Smart Home CCTV Camera",
+      "name_hi": "सीपी प्लस वाई-फाई स्मार्ट सीसीटीवी कैमरा",
+      "category": "Electronics",
+      "subcategory": "Power Backup & Cameras",
+      "brand": "CP Plus",
+      "variant": "3MP Full HD",
+      "unit": "1 unit",
+      "vendor_price": 1699.0,
+      "mrp": 3200.0,
+      "stock_quantity": 10,
+      "in_stock": true,
+      "image_url": "/product-images/cat_electronics.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "360-degree pan/tilt night vision camera with 2-way talk & mobile alert.",
+        "highlights": [
+          "360-degree pan/tilt night vision camera with 2-way talk & mobile alert."
+        ],
+        "category": "Electronics",
+        "subcategory": "Power Backup & Cameras"
+      },
+      "warranty_info": "1 Year Brand Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_100",
+      "store_role": "digi_bazaar",
+      "name_en": "boAt Braided 1.5m Type-C Fast Data Cable",
+      "name_hi": "बोट टाइप-C फास्ट चार्जिंग केबल",
+      "category": "MobileAccessories",
+      "subcategory": "Charging Cables",
+      "brand": "boAt",
+      "variant": "Type-C 1.5m",
+      "unit": "1 cable",
+      "vendor_price": 199.0,
+      "mrp": 499.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_usb_cable.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Tangle-free rugged nylon-braided 3A fast charging & sync cable.",
+        "highlights": [
+          "Tangle-free rugged nylon-braided 3A fast charging & sync cable."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Charging Cables"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_101",
+      "store_role": "kirana_hub",
+      "name_en": "Portronics Konnect Micro-USB Fast Cable",
+      "name_hi": "पोर्ट्रोनिक्स माइक्रो-USB केबल",
+      "category": "MobileAccessories",
+      "subcategory": "Charging Cables",
+      "brand": "Portronics",
+      "variant": "Micro-USB 1m",
+      "unit": "1 cable",
+      "vendor_price": 129.0,
+      "mrp": 299.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_usb_cable.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Sturdy everyday Micro-USB charging wire.",
+        "highlights": [
+          "Sturdy everyday Micro-USB charging wire."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Charging Cables"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_102",
+      "store_role": "digi_bazaar",
+      "name_en": "20W Original Fast USB-C PD Wall Adapter",
+      "name_hi": "20W फास्ट चार्जिंग एडाप्टर (BIS प्रमाणित)",
+      "category": "MobileAccessories",
+      "subcategory": "Adapters & Chargers",
+      "brand": "boAt / BIS",
+      "variant": "20W PD + QC",
+      "unit": "1 piece",
+      "vendor_price": 449.0,
+      "mrp": 999.0,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_wall_adapter.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Surge & over-heat protected BIS-certified fast wall charger.",
+        "highlights": [
+          "Surge & over-heat protected BIS-certified fast wall charger."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Adapters & Chargers"
+      },
+      "warranty_info": "6 Months Replacement Warranty",
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_103",
+      "store_role": "digi_bazaar",
+      "name_en": "Dual USB 18W Quick Charge Car & Home Kit",
+      "name_hi": "18W डुअल पोर्ट फास्ट चार्जर",
+      "category": "MobileAccessories",
+      "subcategory": "Adapters & Chargers",
+      "brand": "Portronics",
+      "variant": "18W Dual USB",
+      "unit": "1 unit",
+      "vendor_price": 399.0,
+      "mrp": 799.0,
+      "stock_quantity": 22,
+      "in_stock": true,
+      "image_url": "/product-images/cat_wall_adapter.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Charge two phones simultaneously safely.",
+        "highlights": [
+          "Charge two phones simultaneously safely."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Adapters & Chargers"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_104",
+      "store_role": "digi_bazaar",
+      "name_en": "9H Edge-to-Edge Anti-Scratch Tempered Glass",
+      "name_hi": "9H फुल प्रोटेक्शन टेम्पर्ड ग्लास",
+      "category": "MobileAccessories",
+      "subcategory": "Cases & Tempered Glass",
+      "brand": "ShieldPro",
+      "variant": "Universal 6.5-6.7\"",
+      "unit": "1 piece",
+      "vendor_price": 149.0,
+      "mrp": 399.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_smartphone_black.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Bubble-free HD tempered screen protector with wipe kit.",
+        "highlights": [
+          "Bubble-free HD tempered screen protector with wipe kit."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Cases & Tempered Glass"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_105",
+      "store_role": "digi_bazaar",
+      "name_en": "Shockproof Matte Bumper Mobile Back Cover",
+      "name_hi": "शॉकप्रूफ मोबाइल बैक कवर",
+      "category": "MobileAccessories",
+      "subcategory": "Cases & Tempered Glass",
+      "brand": "ArmorCase",
+      "variant": "Anti-Drop Matte",
+      "unit": "1 piece",
+      "vendor_price": 179.0,
+      "mrp": 399.0,
+      "stock_quantity": 38,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mobiles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Raised camera lip protective silicone case.",
+        "highlights": [
+          "Raised camera lip protective silicone case."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Cases & Tempered Glass"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_106",
+      "store_role": "digi_bazaar",
+      "name_en": "boAt Rockerz 255 Pro+ Bluetooth Neckband",
+      "name_hi": "बोट रॉकर्ज़ ब्लूटूथ नेकबैंड (40 घंटे बैटरी)",
+      "category": "MobileAccessories",
+      "subcategory": "Earphones & Power Banks",
+      "brand": "boAt",
+      "variant": "Black / 40h",
+      "unit": "1 unit",
+      "vendor_price": 1199.0,
+      "mrp": 2990.0,
+      "stock_quantity": 14,
+      "in_stock": true,
+      "image_url": "/product-images/cat_earphones.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "ASAP fast charge 10 min = 10h playback, magnetic earbuds & clear mic.",
+        "highlights": [
+          "ASAP fast charge 10 min = 10h playback, magnetic earbuds & clear mic."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Earphones & Power Banks"
+      },
+      "warranty_info": "1 Year Brand Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_107",
+      "store_role": "digi_bazaar",
+      "name_en": "Mi Power Bank 3i 10000mAh 18W Fast Charge",
+      "name_hi": "एमआई 10000mAh फास्ट पावर बैंक",
+      "category": "MobileAccessories",
+      "subcategory": "Earphones & Power Banks",
+      "brand": "Xiaomi",
+      "variant": "10000mAh Black",
+      "unit": "1 unit",
+      "vendor_price": 1149.0,
+      "mrp": 1699.0,
+      "stock_quantity": 15,
+      "in_stock": true,
+      "image_url": "/product-images/cat_earphones.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Dual output 12-layer circuit protection power bank.",
+        "highlights": [
+          "Dual output 12-layer circuit protection power bank."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Earphones & Power Banks"
+      },
+      "warranty_info": "6 Months Brand Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_108",
+      "store_role": "digi_bazaar",
+      "name_en": "Bajaj Rex 500W 3-Jar Mixer Grinder",
+      "name_hi": "बजाज रेक्स 500W मिक्सर ग्राइंडर (3 जार)",
+      "category": "HomeAppliances",
+      "subcategory": "Mixers & Kitchen Appliances",
+      "brand": "Bajaj",
+      "variant": "500W 3-Jar",
+      "unit": "1 unit",
+      "vendor_price": 2199.0,
+      "mrp": 3695.0,
+      "stock_quantity": 8,
+      "in_stock": true,
+      "image_url": "/product-images/cat_home_appliances.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Copper motor mixer with liquidizing, dry masala & chutney stainless jars.",
+        "highlights": [
+          "Copper motor mixer with liquidizing, dry masala & chutney stainless jars."
+        ],
+        "category": "HomeAppliances",
+        "subcategory": "Mixers & Kitchen Appliances"
+      },
+      "warranty_info": "1 Year Product + 2 Years Motor Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_109",
+      "store_role": "digi_bazaar",
+      "name_en": "Prestige 1900W PIC 20 Induction Cooktop",
+      "name_hi": "प्रेस्टीज इंडक्शन चूल्हा (1900W)",
+      "category": "HomeAppliances",
+      "subcategory": "Mixers & Kitchen Appliances",
+      "brand": "Prestige",
+      "variant": "1900W",
+      "unit": "1 unit",
+      "vendor_price": 1999.0,
+      "mrp": 3295.0,
+      "stock_quantity": 7,
+      "in_stock": true,
+      "image_url": "/product-images/cat_home_appliances.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Push-button preset cooking modes for Indian roti, curry, milk & dosa.",
+        "highlights": [
+          "Push-button preset cooking modes for Indian roti, curry, milk & dosa."
+        ],
+        "category": "HomeAppliances",
+        "subcategory": "Mixers & Kitchen Appliances"
+      },
+      "warranty_info": "1 Year Brand Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_110",
+      "store_role": "digi_bazaar",
+      "name_en": "Crompton High-Speed Ceiling Fan 1200mm",
+      "name_hi": "क्रॉम्प्टन हाई-स्पीड सीलिंग पंखा",
+      "category": "HomeAppliances",
+      "subcategory": "Fans & Coolers",
+      "brand": "Crompton",
+      "variant": "1200mm Brown",
+      "unit": "1 unit",
+      "vendor_price": 1599.0,
+      "mrp": 2450.0,
+      "stock_quantity": 10,
+      "in_stock": true,
+      "image_url": "/product-images/cat_ceiling_fan.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Double ball-bearing copper motor fan delivering 230 CMM powerful airflow.",
+        "highlights": [
+          "Double ball-bearing copper motor fan delivering 230 CMM powerful airflow."
+        ],
+        "category": "HomeAppliances",
+        "subcategory": "Fans & Coolers"
+      },
+      "warranty_info": "2 Years Onsite Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_111",
+      "store_role": "digi_bazaar",
+      "name_en": "Usha Mist Air Icy Table Fan 400mm",
+      "name_hi": "उषा हाई-स्पीड टेबल फैन",
+      "category": "HomeAppliances",
+      "subcategory": "Fans & Coolers",
+      "brand": "Usha",
+      "variant": "400mm White",
+      "unit": "1 unit",
+      "vendor_price": 1749.0,
+      "mrp": 2690.0,
+      "stock_quantity": 8,
+      "in_stock": true,
+      "image_url": "/product-images/cat_ceiling_fan.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Thermal overload protected quiet high-speed table fan.",
+        "highlights": [
+          "Thermal overload protected quiet high-speed table fan."
+        ],
+        "category": "HomeAppliances",
+        "subcategory": "Fans & Coolers"
+      },
+      "warranty_info": "2 Years Brand Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_112",
+      "store_role": "digi_bazaar",
+      "name_en": "Bajaj Majesty DX 6 1000W Dry Electric Iron",
+      "name_hi": "बजाज 1000W नॉन-स्टिक प्रेस (इस्त्री)",
+      "category": "HomeAppliances",
+      "subcategory": "Irons & Kettles",
+      "brand": "Bajaj",
+      "variant": "1000W",
+      "unit": "1 unit",
+      "vendor_price": 699.0,
+      "mrp": 1195.0,
+      "stock_quantity": 14,
+      "in_stock": true,
+      "image_url": "/product-images/cat_home_appliances.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "American Heritage non-stick soleplate with 360-degree swivel cord.",
+        "highlights": [
+          "American Heritage non-stick soleplate with 360-degree swivel cord."
+        ],
+        "category": "HomeAppliances",
+        "subcategory": "Irons & Kettles"
+      },
+      "warranty_info": "2 Years Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_113",
+      "store_role": "digi_bazaar",
+      "name_en": "Prestige PKOSS 1.5L Electric Stainless Kettle",
+      "name_hi": "प्रेस्टीज 1.5L इलेक्ट्रिक केतली",
+      "category": "HomeAppliances",
+      "subcategory": "Irons & Kettles",
+      "brand": "Prestige",
+      "variant": "1.5 L",
+      "unit": "1 unit",
+      "vendor_price": 749.0,
+      "mrp": 1245.0,
+      "stock_quantity": 12,
+      "in_stock": true,
+      "image_url": "/product-images/cat_home_appliances.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Auto cut-off fast boiling kettle for tea, hot water & noodles.",
+        "highlights": [
+          "Auto cut-off fast boiling kettle for tea, hot water & noodles."
+        ],
+        "category": "HomeAppliances",
+        "subcategory": "Irons & Kettles"
+      },
+      "warranty_info": "1 Year Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_114",
+      "store_role": "digi_bazaar",
+      "name_en": "LG 7kg Semi-Automatic Top Load Washing Machine",
+      "name_hi": "एलजी 7 किग्रा सेमी-ऑटोमैटिक वाशिंग मशीन",
+      "category": "HomeAppliances",
+      "subcategory": "Washing & Cooling",
+      "brand": "LG",
+      "variant": "7 kg",
+      "unit": "1 unit",
+      "vendor_price": 10990.0,
+      "mrp": 14990.0,
+      "stock_quantity": 3,
+      "in_stock": true,
+      "image_url": "/product-images/cat_home_appliances.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Roller jet pulsator with rat-away technology and 5-star energy rating.",
+        "highlights": [
+          "Roller jet pulsator with rat-away technology and 5-star energy rating."
+        ],
+        "category": "HomeAppliances",
+        "subcategory": "Washing & Cooling"
+      },
+      "warranty_info": "2 Years Comprehensive + 5 Years Motor Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_115",
+      "store_role": "digi_bazaar",
+      "name_en": "Bajaj 24L Personal Air Cooler with Honeycomb Pads",
+      "name_hi": "बजाज 24L एयर कूलर",
+      "category": "HomeAppliances",
+      "subcategory": "Washing & Cooling",
+      "brand": "Bajaj",
+      "variant": "24 L",
+      "unit": "1 unit",
+      "vendor_price": 4699.0,
+      "mrp": 6990.0,
+      "stock_quantity": 4,
+      "in_stock": true,
+      "image_url": "/product-images/cat_ceiling_fan.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Hexacool anti-bacterial pads & inverter-compatible turbo airflow.",
+        "highlights": [
+          "Hexacool anti-bacterial pads & inverter-compatible turbo airflow."
+        ],
+        "category": "HomeAppliances",
+        "subcategory": "Washing & Cooling"
+      },
+      "warranty_info": "1 Year Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Defect Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_116",
+      "store_role": "vastralay_fashion",
+      "name_en": "Nivea Soft Light Moisturising Cream",
+      "name_hi": "निविया सॉफ्ट मॉइस्चराइजिंग क्रीम",
+      "category": "Beauty",
+      "subcategory": "Skin Care",
+      "brand": "Nivea",
+      "variant": "200 ml",
+      "unit": "200 ml",
+      "vendor_price": 265.0,
+      "mrp": 340.0,
+      "stock_quantity": 28,
+      "in_stock": true,
+      "image_url": "/product-images/cat_hair_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Non-greasy vitamin E & jojoba oil daily face & hand cream.",
+        "highlights": [
+          "Non-greasy vitamin E & jojoba oil daily face & hand cream."
+        ],
+        "category": "Beauty",
+        "subcategory": "Skin Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_117",
+      "store_role": "kirana_hub",
+      "name_en": "Himalaya Purifying Neem Face Wash",
+      "name_hi": "हिमालया नीम फेस वॉश (पम्प/ट्यूब)",
+      "category": "Beauty",
+      "subcategory": "Skin Care",
+      "brand": "Himalaya",
+      "variant": "150 ml",
+      "unit": "150 ml",
+      "vendor_price": 158.0,
+      "mrp": 195.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_colgate.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Soap-free herbal acne & dirt cleansing daily face wash.",
+        "highlights": [
+          "Soap-free herbal acne & dirt cleansing daily face wash."
+        ],
+        "category": "Beauty",
+        "subcategory": "Skin Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_118",
+      "store_role": "vastralay_fashion",
+      "name_en": "Parachute Advansed Gold Coconut Hair Oil",
+      "name_hi": "पैराशूट एडवांस्ड गोल्ड नारियल तेल",
+      "category": "Beauty",
+      "subcategory": "Hair & Serum",
+      "brand": "Parachute",
+      "variant": "400 ml",
+      "unit": "400 ml",
+      "vendor_price": 175.0,
+      "mrp": 220.0,
+      "stock_quantity": 36,
+      "in_stock": true,
+      "image_url": "/product-images/cat_hair_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Pure vitamin E enriched virgin coconut hair nourishment.",
+        "highlights": [
+          "Pure vitamin E enriched virgin coconut hair nourishment."
+        ],
+        "category": "Beauty",
+        "subcategory": "Hair & Serum"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_119",
+      "store_role": "vastralay_fashion",
+      "name_en": "Streax Walnut Glossy Hair Serum",
+      "name_hi": "स्ट्रीक्स वॉलनट हेयर सीरम",
+      "category": "Beauty",
+      "subcategory": "Hair & Serum",
+      "brand": "Streax",
+      "variant": "100 ml",
+      "unit": "100 ml",
+      "vendor_price": 215.0,
+      "mrp": 280.0,
+      "stock_quantity": 22,
+      "in_stock": true,
+      "image_url": "/product-images/cat_hair_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Frizz-control shine serum for smooth manageable hair.",
+        "highlights": [
+          "Frizz-control shine serum for smooth manageable hair."
+        ],
+        "category": "Beauty",
+        "subcategory": "Hair & Serum"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_120",
+      "store_role": "vastralay_fashion",
+      "name_en": "Lakme Eyeconic Waterproof Kajal Twin Pack",
+      "name_hi": "लैक्मे आईकॉनिक काजल (डबल पैक)",
+      "category": "Beauty",
+      "subcategory": "Cosmetics & Grooming",
+      "brand": "Lakme",
+      "variant": "0.35g x 2",
+      "unit": "1 pack",
+      "vendor_price": 295.0,
+      "mrp": 390.0,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_hair_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Smudge-proof 22-hour deep black eye kajal.",
+        "highlights": [
+          "Smudge-proof 22-hour deep black eye kajal."
+        ],
+        "category": "Beauty",
+        "subcategory": "Cosmetics & Grooming"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_121",
+      "store_role": "vastralay_fashion",
+      "name_en": "Gillette Mach 3 Razor + Cartridge Set",
+      "name_hi": "जिलेट मैक 3 शेविंग रेज़र",
+      "category": "Beauty",
+      "subcategory": "Cosmetics & Grooming",
+      "brand": "Gillette",
+      "variant": "1 Handle + 2 Blades",
+      "unit": "1 pack",
+      "vendor_price": 249.0,
+      "mrp": 310.0,
+      "stock_quantity": 24,
+      "in_stock": true,
+      "image_url": "/product-images/cat_bath_soap.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "3-blade comfort smooth shave with lubrication strip.",
+        "highlights": [
+          "3-blade comfort smooth shave with lubrication strip."
+        ],
+        "category": "Beauty",
+        "subcategory": "Cosmetics & Grooming"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_122",
+      "store_role": "kirana_hub",
+      "name_en": "Colgate Strong Teeth Anticavity Toothpaste",
+      "name_hi": "कोलगेट स्ट्रॉन्ग टीथ टूथपेस्ट (200g)",
+      "category": "PersonalCare",
+      "subcategory": "Oral Care",
+      "brand": "Colgate",
+      "variant": "200 g",
+      "unit": "200 g",
+      "vendor_price": 112.0,
+      "mrp": 130.0,
+      "stock_quantity": 65,
+      "in_stock": true,
+      "image_url": "/product-images/cat_colgate.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Calcium boost amino-shakti formula toothpaste for strong family teeth.",
+        "highlights": [
+          "Calcium boost amino-shakti formula toothpaste for strong family teeth."
+        ],
+        "category": "PersonalCare",
+        "subcategory": "Oral Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_123",
+      "store_role": "kirana_hub",
+      "name_en": "Oral-B Sensitive UltraSoft Toothbrush (4 Pack)",
+      "name_hi": "ओरल-बी सॉफ्ट टूथब्रश (4 पीस पैक)",
+      "category": "PersonalCare",
+      "subcategory": "Oral Care",
+      "brand": "Oral-B",
+      "variant": "4 pcs",
+      "unit": "1 pack",
+      "vendor_price": 88.0,
+      "mrp": 120.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_colgate.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Criss-cross gentle gum bristles for everyday dental hygiene.",
+        "highlights": [
+          "Criss-cross gentle gum bristles for everyday dental hygiene."
+        ],
+        "category": "PersonalCare",
+        "subcategory": "Oral Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_124",
+      "store_role": "kirana_hub",
+      "name_en": "Dettol Original Germ Protection Bath Soap",
+      "name_hi": "डेटॉल ओरिजिनल नहाने का साबुन (4x125g)",
+      "category": "PersonalCare",
+      "subcategory": "Bath & Soap",
+      "brand": "Dettol",
+      "variant": "4x125 g",
+      "unit": "1 pack",
+      "vendor_price": 142.0,
+      "mrp": 168.0,
+      "stock_quantity": 60,
+      "in_stock": true,
+      "image_url": "/product-images/cat_bath_soap.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Trusted antibacterial daily bath bar protecting against 100+ germs.",
+        "highlights": [
+          "Trusted antibacterial daily bath bar protecting against 100+ germs."
+        ],
+        "category": "PersonalCare",
+        "subcategory": "Bath & Soap"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_125",
+      "store_role": "kirana_hub",
+      "name_en": "Dove Cream Beauty Moisturising Bar (3 Pack)",
+      "name_hi": "डव क्रीम ब्यूटी साबुन (3 पैक)",
+      "category": "PersonalCare",
+      "subcategory": "Bath & Soap",
+      "brand": "Dove",
+      "variant": "3x100 g",
+      "unit": "1 pack",
+      "vendor_price": 155.0,
+      "mrp": 185.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_bath_soap.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "1/4 moisturising milk cream soap for soft skin.",
+        "highlights": [
+          "1/4 moisturising milk cream soap for soft skin."
+        ],
+        "category": "PersonalCare",
+        "subcategory": "Bath & Soap"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_126",
+      "store_role": "kirana_hub",
+      "name_en": "Clinic Plus Strong & Long Health Shampoo",
+      "name_hi": "क्लिनिक प्लस शैम्पू बोतल",
+      "category": "PersonalCare",
+      "subcategory": "Hair Care",
+      "brand": "Clinic Plus",
+      "variant": "340 ml",
+      "unit": "340 ml",
+      "vendor_price": 178.0,
+      "mrp": 215.0,
+      "stock_quantity": 42,
+      "in_stock": true,
+      "image_url": "/product-images/cat_hair_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Milk-protein shampoo leaving hair strong and shiny.",
+        "highlights": [
+          "Milk-protein shampoo leaving hair strong and shiny."
+        ],
+        "category": "PersonalCare",
+        "subcategory": "Hair Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_127",
+      "store_role": "kirana_hub",
+      "name_en": "Dabur Amla Hair Oil Value Bottle",
+      "name_hi": "डाबर आंवला केश तेल",
+      "category": "PersonalCare",
+      "subcategory": "Hair Care",
+      "brand": "Dabur",
+      "variant": "275 ml",
+      "unit": "275 ml",
+      "vendor_price": 125.0,
+      "mrp": 150.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_hair_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Traditional Indian gooseberry oil for thick strong roots.",
+        "highlights": [
+          "Traditional Indian gooseberry oil for thick strong roots."
+        ],
+        "category": "PersonalCare",
+        "subcategory": "Hair Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_128",
+      "store_role": "kirana_hub",
+      "name_en": "Surf Excel Easy Wash Detergent Powder",
+      "name_hi": "सर्फ एक्सेल ईज़ी वॉश डिटर्जेंट पाउडर",
+      "category": "Cleaning",
+      "subcategory": "Laundry Detergents",
+      "brand": "Surf Excel",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 124.0,
+      "mrp": 145.0,
+      "stock_quantity": 55,
+      "in_stock": true,
+      "image_url": "/product-images/cat_detergent.jpg",
+      "variants": [
+        {
+          "label": "1 kg Pack",
+          "weight": "1 kg",
+          "vendor_price": 124,
+          "mrp": 145,
+          "stock_quantity": 55
+        },
+        {
+          "label": "2 kg Family Pack",
+          "weight": "2 kg",
+          "vendor_price": 238,
+          "mrp": 275,
+          "stock_quantity": 30
+        }
+      ],
+      "specifications": {
+        "description": "Tough stain removal detergent powder that dissolves instantly.",
+        "highlights": [
+          "Tough stain removal detergent powder that dissolves instantly."
+        ],
+        "category": "Cleaning",
+        "subcategory": "Laundry Detergents"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_129",
+      "store_role": "kirana_hub",
+      "name_en": "Ghadi Detergent Value Bag",
+      "name_hi": "घड़ी डिटर्जेंट पाउडर (3 किग्रा)",
+      "category": "Cleaning",
+      "subcategory": "Laundry Detergents",
+      "brand": "Ghadi",
+      "variant": "3 kg",
+      "unit": "3 kg",
+      "vendor_price": 198.0,
+      "mrp": 225.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_detergent.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Trusted daily laundry washing powder.",
+        "highlights": [
+          "Trusted daily laundry washing powder."
+        ],
+        "category": "Cleaning",
+        "subcategory": "Laundry Detergents"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_130",
+      "store_role": "kirana_hub",
+      "name_en": "Gala No-Dust Soft Grass Phool Broom",
+      "name_hi": "गाला नो-डस्ट फूल झाड़ू",
+      "category": "Cleaning",
+      "subcategory": "Floor Brooms",
+      "brand": "Gala",
+      "variant": "Single Large",
+      "unit": "1 piece",
+      "vendor_price": 165.0,
+      "mrp": 210.0,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_broom.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Zero-bhusa long-handle soft indoor broom with durable grip.",
+        "highlights": [
+          "Zero-bhusa long-handle soft indoor broom with durable grip."
+        ],
+        "category": "Cleaning",
+        "subcategory": "Floor Brooms"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_131",
+      "store_role": "kirana_hub",
+      "name_en": "Lizol Disinfectant Surface Cleaner (Floral)",
+      "name_hi": "लाइज़ोल फर्श क्लीनर (1 लीटर)",
+      "category": "Cleaning",
+      "subcategory": "Floor Brooms",
+      "brand": "Lizol",
+      "variant": "1 L",
+      "unit": "1 L",
+      "vendor_price": 175.0,
+      "mrp": 215.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_dishwash.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Kills 99.9% germs while leaving pleasant fresh fragrance on floors.",
+        "highlights": [
+          "Kills 99.9% germs while leaving pleasant fresh fragrance on floors."
+        ],
+        "category": "Cleaning",
+        "subcategory": "Floor Brooms"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_132",
+      "store_role": "kirana_hub",
+      "name_en": "Duracell AA Alkaline Battery (4 Pack)",
+      "name_hi": "ड्यूरासेल AA बैटरी (4 सेल)",
+      "category": "Household",
+      "subcategory": "Home Utility",
+      "brand": "Duracell",
+      "variant": "AA 4-Pack",
+      "unit": "1 pack",
+      "vendor_price": 145.0,
+      "mrp": 180.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_extension_board.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Long-lasting leak-proof cells for remotes, torches & wall clocks.",
+        "highlights": [
+          "Long-lasting leak-proof cells for remotes, torches & wall clocks."
+        ],
+        "category": "Household",
+        "subcategory": "Home Utility"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_133",
+      "store_role": "kirana_hub",
+      "name_en": "Good Knight Gold Flash Liquid Refill + Machine",
+      "name_hi": "गुड नाइट मच्छर भगाने वाला कॉम्बो",
+      "category": "Household",
+      "subcategory": "Home Utility",
+      "brand": "Good Knight",
+      "variant": "Combi Pack",
+      "unit": "1 pack",
+      "vendor_price": 88.0,
+      "mrp": 105.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_led_bulb.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Dual-mode mosquito protection for peaceful rural nights.",
+        "highlights": [
+          "Dual-mode mosquito protection for peaceful rural nights."
+        ],
+        "category": "Household",
+        "subcategory": "Home Utility"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_134",
+      "store_role": "boundary_mart",
+      "name_en": "Heavy Duty Tarpaulin / Rain Sheet (12x9 ft)",
+      "name_hi": "वाटरप्रूफ तिरपाल शीट (12x9 फीट)",
+      "category": "Household",
+      "subcategory": "Home Utility",
+      "brand": "Kisan Guard",
+      "variant": "12x9 ft",
+      "unit": "1 sheet",
+      "vendor_price": 549.0,
+      "mrp": 799.0,
+      "stock_quantity": 10,
+      "in_stock": true,
+      "image_url": "/product-images/cat_broom.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "UV-stabilized multi-purpose grain & roof protection tarpaulin.",
+        "highlights": [
+          "UV-stabilized multi-purpose grain & roof protection tarpaulin."
+        ],
+        "category": "Household",
+        "subcategory": "Home Utility"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_135",
+      "store_role": "kirana_hub",
+      "name_en": "Hard Coconut Khajoor Courtyard Broom (Seekh)",
+      "name_hi": "नारियल सीख झाड़ू (आंगन के लिए)",
+      "category": "Household",
+      "subcategory": "Brooms & Care",
+      "brand": "Desi Craft",
+      "variant": "1 Bundle",
+      "unit": "1 piece",
+      "vendor_price": 75.0,
+      "mrp": 95.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_broom.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Strong rigid coconut leaf sticks for courtyard, terrace & wet sweeping.",
+        "highlights": [
+          "Strong rigid coconut leaf sticks for courtyard, terrace & wet sweeping."
+        ],
+        "category": "Household",
+        "subcategory": "Brooms & Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_136",
+      "store_role": "kirana_hub",
+      "name_en": "Scotch-Brite 360 Spin Mop Bucket Refill Head",
+      "name_hi": "स्पिन मॉप पोंछा रिफिल हेड",
+      "category": "Household",
+      "subcategory": "Brooms & Care",
+      "brand": "Scotch-Brite",
+      "variant": "Microfiber Refill",
+      "unit": "1 piece",
+      "vendor_price": 199.0,
+      "mrp": 260.0,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_broom.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Super-absorbent microfiber wet floor mop head.",
+        "highlights": [
+          "Super-absorbent microfiber wet floor mop head."
+        ],
+        "category": "Household",
+        "subcategory": "Brooms & Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_137",
+      "store_role": "kirana_hub",
+      "name_en": "Vim Lemon Dishwash Gel Bottle",
+      "name_hi": "विम नींबू बर्तन धोने का जेल (750ml)",
+      "category": "Kitchen",
+      "subcategory": "Dishwash & Kitchen Care",
+      "brand": "Vim",
+      "variant": "750 ml",
+      "unit": "750 ml",
+      "vendor_price": 158.0,
+      "mrp": 195.0,
+      "stock_quantity": 48,
+      "in_stock": true,
+      "image_url": "/product-images/cat_dishwash.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Concentrated power of 100 lemons cuts grease effortlessly without residue.",
+        "highlights": [
+          "Concentrated power of 100 lemons cuts grease effortlessly without residue."
+        ],
+        "category": "Kitchen",
+        "subcategory": "Dishwash & Kitchen Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_138",
+      "store_role": "kirana_hub",
+      "name_en": "Scotch-Brite Heavy Duty Scrub Pad (3 Pack)",
+      "name_hi": "स्कॉच-ब्राइट बर्तन स्क्रबर (3 पैक)",
+      "category": "Kitchen",
+      "subcategory": "Dishwash & Kitchen Care",
+      "brand": "Scotch-Brite",
+      "variant": "3 pcs",
+      "unit": "1 pack",
+      "vendor_price": 42.0,
+      "mrp": 50.0,
+      "stock_quantity": 60,
+      "in_stock": true,
+      "image_url": "/product-images/cat_dishwash.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Rust-free high-abrasive scrub pad for kadais and pressure cookers.",
+        "highlights": [
+          "Rust-free high-abrasive scrub pad for kadais and pressure cookers."
+        ],
+        "category": "Kitchen",
+        "subcategory": "Dishwash & Kitchen Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_139",
+      "store_role": "kirana_hub",
+      "name_en": "Freshwrap Aluminium Food Foil Roll",
+      "name_hi": "फ्रेशरैप एल्युमिनियम फ़ॉइल रोल (9 मीटर)",
+      "category": "Kitchen",
+      "subcategory": "Dishwash & Kitchen Care",
+      "brand": "Hindalco",
+      "variant": "9 meters",
+      "unit": "1 roll",
+      "vendor_price": 74.0,
+      "mrp": 95.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_dishwash.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Food-grade foil keeps rotis & tiffin meals warm and hygienic.",
+        "highlights": [
+          "Food-grade foil keeps rotis & tiffin meals warm and hygienic."
+        ],
+        "category": "Kitchen",
+        "subcategory": "Dishwash & Kitchen Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_140",
+      "store_role": "kirana_hub",
+      "name_en": "Classmate Long Single-Line Exercise Notebooks (6 Pack)",
+      "name_hi": "क्लासमेट लॉन्ग रूलर कॉपी (6 पैक)",
+      "category": "Stationery",
+      "subcategory": "Notebooks & Registers",
+      "brand": "Classmate",
+      "variant": "172 Pages x 6",
+      "unit": "6 books",
+      "vendor_price": 245.0,
+      "mrp": 300.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_notebook.jpg",
+      "variants": [
+        {
+          "label": "Single Pack (172 Pages)",
+          "variant": "1 Book",
+          "vendor_price": 45,
+          "mrp": 55,
+          "stock_quantity": 60
+        },
+        {
+          "label": "Value 6-Pack",
+          "variant": "6 Books",
+          "vendor_price": 245,
+          "mrp": 300,
+          "stock_quantity": 40
+        }
+      ],
+      "specifications": {
+        "description": "Eco-friendly ultra-smooth bright white paper notebooks for school & college.",
+        "highlights": [
+          "Eco-friendly ultra-smooth bright white paper notebooks for school & college."
+        ],
+        "category": "Stationery",
+        "subcategory": "Notebooks & Registers"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_141",
+      "store_role": "kirana_hub",
+      "name_en": "Cello Butterflow Blue Ball Pens (10 Pack)",
+      "name_hi": "सेलो बटरफ्लो नीला बॉल पेन (10 पैक)",
+      "category": "Stationery",
+      "subcategory": "Notebooks & Registers",
+      "brand": "Cello",
+      "variant": "Blue Pack of 10",
+      "unit": "1 pack",
+      "vendor_price": 85.0,
+      "mrp": 100.0,
+      "stock_quantity": 55,
+      "in_stock": true,
+      "image_url": "/product-images/cat_notebook.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Smooth low-viscosity ink pens for exam & office writing.",
+        "highlights": [
+          "Smooth low-viscosity ink pens for exam & office writing."
+        ],
+        "category": "Stationery",
+        "subcategory": "Notebooks & Registers"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_142",
+      "store_role": "kirana_hub",
+      "name_en": "Apsara Extra Dark Pencils & Geometry Box",
+      "name_hi": "अप्सरा पेंसिल और ज्योमेट्री बॉक्स कॉम्बो",
+      "category": "Stationery",
+      "subcategory": "Notebooks & Registers",
+      "brand": "Apsara",
+      "variant": "1 Box + 10 Pencils",
+      "unit": "1 combo",
+      "vendor_price": 135.0,
+      "mrp": 165.0,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_notebook.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Complete school stationery kit with sharpener and eraser.",
+        "highlights": [
+          "Complete school stationery kit with sharpener and eraser."
+        ],
+        "category": "Stationery",
+        "subcategory": "Notebooks & Registers"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_143",
+      "store_role": "kirana_hub",
+      "name_en": "Fresh White Garlic (Lahsun)",
+      "name_hi": "ताज़ा देसी लहसुन",
+      "category": "Vegetables",
+      "subcategory": "Root Vegetables",
+      "brand": "Mandi Fresh",
+      "variant": "250 g",
+      "unit": "250 g",
+      "vendor_price": 55.0,
+      "mrp": null,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_onion.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Pungent whole garlic bulbs ideal for pickles & curries.",
+        "highlights": [
+          "Pungent whole garlic bulbs ideal for pickles & curries."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Root Vegetables"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_144",
+      "store_role": "fresh_basket",
+      "name_en": "Fresh Green Cabbage (Patta Gobhi)",
+      "name_hi": "हरी पत्ता गोभी",
+      "category": "Vegetables",
+      "subcategory": "Daily Cooking",
+      "brand": "Village Mandi",
+      "variant": "1 piece",
+      "unit": "1 piece",
+      "vendor_price": 25.0,
+      "mrp": null,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_cauliflower.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Crisp layered cabbage for dry sabzi and chowmein.",
+        "highlights": [
+          "Crisp layered cabbage for dry sabzi and chowmein."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Daily Cooking"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_145",
+      "store_role": "fresh_basket",
+      "name_en": "Fresh Fragrant Mint Bunch (Pudina)",
+      "name_hi": "ताज़ा हरा पुदीना",
+      "category": "Vegetables",
+      "subcategory": "Herbs & Chilies",
+      "brand": "Local Farm",
+      "variant": "100 g",
+      "unit": "1 bunch",
+      "vendor_price": 12.0,
+      "mrp": null,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_green_chili.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Cooling fresh mint leaves for green chutney and raita.",
+        "highlights": [
+          "Cooling fresh mint leaves for green chutney and raita."
+        ],
+        "category": "Vegetables",
+        "subcategory": "Herbs & Chilies"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_146",
+      "store_role": "fresh_basket",
+      "name_en": "Red Seedless Grapes (Angoor)",
+      "name_hi": "मीठे ताज़ा अंगूर",
+      "category": "Fruits",
+      "subcategory": "Seasonal Fruits",
+      "brand": "Nashik Fresh",
+      "variant": "500 g",
+      "unit": "500 g",
+      "vendor_price": 62.0,
+      "mrp": null,
+      "stock_quantity": 24,
+      "in_stock": true,
+      "image_url": "/product-images/cat_apple.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Sweet juicy table grapes washed and packed fresh.",
+        "highlights": [
+          "Sweet juicy table grapes washed and packed fresh."
+        ],
+        "category": "Fruits",
+        "subcategory": "Seasonal Fruits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_147",
+      "store_role": "kirana_hub",
+      "name_en": "Fresh Coconut Water / Whole Nariyal",
+      "name_hi": "ताज़ा पानी वाला नारियल (डाभ)",
+      "category": "Fruits",
+      "subcategory": "Everyday Fruits",
+      "brand": "Coastal Direct",
+      "variant": "1 piece",
+      "unit": "1 piece",
+      "vendor_price": 48.0,
+      "mrp": null,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_banana.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Naturally hydrating sweet tender coconut.",
+        "highlights": [
+          "Naturally hydrating sweet tender coconut."
+        ],
+        "category": "Fruits",
+        "subcategory": "Everyday Fruits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_148",
+      "store_role": "kirana_hub",
+      "name_en": "Shakti Bhog Maize Makki Atta",
+      "name_hi": "शुद्ध मक्की का आटा",
+      "category": "Grocery",
+      "subcategory": "Atta & Flours",
+      "brand": "Shakti Bhog",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 52.0,
+      "mrp": 62.0,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_besan.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Stone-ground golden yellow cornflour for winters.",
+        "highlights": [
+          "Stone-ground golden yellow cornflour for winters."
+        ],
+        "category": "Grocery",
+        "subcategory": "Atta & Flours"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_149",
+      "store_role": "kirana_hub",
+      "name_en": "Desi Kala Chana (Black Chickpeas)",
+      "name_hi": "देसी काला चना",
+      "category": "Grocery",
+      "subcategory": "Rice & Pulses",
+      "brand": "Desi Farm",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 84.0,
+      "mrp": 98.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_moong_dal.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Nutritious high-fibre whole black chana for sprouts & ghughni.",
+        "highlights": [
+          "Nutritious high-fibre whole black chana for sprouts & ghughni."
+        ],
+        "category": "Grocery",
+        "subcategory": "Rice & Pulses"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_150",
+      "store_role": "kirana_hub",
+      "name_en": "Sonam Everyday Steam Rice",
+      "name_hi": "सोनम डेली चावल (5 किग्रा)",
+      "category": "Grocery",
+      "subcategory": "Rice & Pulses",
+      "brand": "Desi Farm",
+      "variant": "5 kg",
+      "unit": "5 kg",
+      "vendor_price": 265.0,
+      "mrp": 310.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_rice.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Soft fluffy Bihar everyday steam rice.",
+        "highlights": [
+          "Soft fluffy Bihar everyday steam rice."
+        ],
+        "category": "Grocery",
+        "subcategory": "Rice & Pulses"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_151",
+      "store_role": "kirana_hub",
+      "name_en": "Fortune Sunlite Refined Sunflower Oil",
+      "name_hi": "फॉर्च्यून सूरजमुखी रिफाइंड तेल",
+      "category": "Grocery",
+      "subcategory": "Edible Oils",
+      "brand": "Fortune",
+      "variant": "1 L",
+      "unit": "1 L",
+      "vendor_price": 136.0,
+      "mrp": 158.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_mustard_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Low-absorb healthy cooking oil for frying.",
+        "highlights": [
+          "Low-absorb healthy cooking oil for frying."
+        ],
+        "category": "Grocery",
+        "subcategory": "Edible Oils"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_152",
+      "store_role": "kirana_hub",
+      "name_en": "Tata Sampann Desi Gud / Jaggery Block",
+      "name_hi": "शुद्ध देसी गुड़",
+      "category": "Grocery",
+      "subcategory": "Salt, Sugar & Tea",
+      "brand": "Desi Farm",
+      "variant": "1 kg",
+      "unit": "1 kg",
+      "vendor_price": 62.0,
+      "mrp": 75.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_sugar.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Chemical-free golden sugarcane jaggery rich in iron.",
+        "highlights": [
+          "Chemical-free golden sugarcane jaggery rich in iron."
+        ],
+        "category": "Grocery",
+        "subcategory": "Salt, Sugar & Tea"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_153",
+      "store_role": "kirana_hub",
+      "name_en": "Everest Chana / Chole Masala",
+      "name_hi": "एवरेस्ट छोले मसाला",
+      "category": "Grocery",
+      "subcategory": "Spices & Masala",
+      "brand": "Everest",
+      "variant": "100 g",
+      "unit": "100 g",
+      "vendor_price": 58.0,
+      "mrp": 68.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_garam_masala.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Tangy rich spice blend for Punjabi chole.",
+        "highlights": [
+          "Tangy rich spice blend for Punjabi chole."
+        ],
+        "category": "Grocery",
+        "subcategory": "Spices & Masala"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_154",
+      "store_role": "kirana_hub",
+      "name_en": "Amul Salted Pasteurised Table Butter",
+      "name_hi": "अमूल मक्खन पैक",
+      "category": "Dairy",
+      "subcategory": "Curd & Paneer",
+      "brand": "Amul",
+      "variant": "100 g",
+      "unit": "100 g",
+      "vendor_price": 56.0,
+      "mrp": 60.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_ghee.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Classic golden salted butter for bread, pav bhaji & parathas.",
+        "highlights": [
+          "Classic golden salted butter for bread, pav bhaji & parathas."
+        ],
+        "category": "Dairy",
+        "subcategory": "Curd & Paneer"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_155",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Special Chole Bhature & Lassi Meal",
+      "name_hi": "स्पेशल छोले भटूरे व मीठी लस्सी",
+      "category": "Food",
+      "subcategory": "Thali & Meals",
+      "brand": "Village Rasoi",
+      "variant": "2 Bhature + Lassi",
+      "unit": "1 plate",
+      "vendor_price": 115.0,
+      "mrp": null,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_food.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Fluffy hot bhaturas paired with pindi chole & chilled kulhad lassi.",
+        "highlights": [
+          "Fluffy hot bhaturas paired with pindi chole & chilled kulhad lassi."
+        ],
+        "category": "Food",
+        "subcategory": "Thali & Meals",
+        "dietary": "VEG",
+        "prep_minutes": 15,
+        "addons": [
+          {
+            "name": "Extra Bhatura",
+            "price": 25
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_156",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Rajma Chawal Comfort Bowl",
+      "name_hi": "पंजाबी राजमा चावल बाउल",
+      "category": "Food",
+      "subcategory": "Biryani & Rice",
+      "brand": "Village Rasoi",
+      "variant": "Regular",
+      "unit": "1 bowl",
+      "vendor_price": 105.0,
+      "mrp": null,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_biryani.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Slow-simmered jammu rajma masala over fragrant basmati rice.",
+        "highlights": [
+          "Slow-simmered jammu rajma masala over fragrant basmati rice."
+        ],
+        "category": "Food",
+        "subcategory": "Biryani & Rice",
+        "dietary": "VEG",
+        "prep_minutes": 14,
+        "addons": [
+          {
+            "name": "Extra Butter Dollop",
+            "price": 15
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_157",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Desi Street Veg Chowmein Full Plate",
+      "name_hi": "तड़केदार वेज चाऊमीन",
+      "category": "Food",
+      "subcategory": "Fast Food & Rolls",
+      "brand": "Village Rasoi",
+      "variant": "Full Plate",
+      "unit": "1 plate",
+      "vendor_price": 80.0,
+      "mrp": null,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_noodles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Smoky wok-tossed noodles with crisp cabbage, capsicum & chili garlic.",
+        "highlights": [
+          "Smoky wok-tossed noodles with crisp cabbage, capsicum & chili garlic."
+        ],
+        "category": "Food",
+        "subcategory": "Fast Food & Rolls",
+        "dietary": "VEG",
+        "prep_minutes": 12,
+        "addons": [
+          {
+            "name": "Extra Manchurian Gravy",
+            "price": 30
+          }
+        ]
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_158",
+      "store_role": "rasoi_kitchen",
+      "name_en": "Fresh Jalebi & Dahi Morning Combo",
+      "name_hi": "ताज़ी गरमागरम जलेबी व दही",
+      "category": "Food",
+      "subcategory": "Breakfast & Chai",
+      "brand": "Village Rasoi",
+      "variant": "250 g Combo",
+      "unit": "1 plate",
+      "vendor_price": 75.0,
+      "mrp": null,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_samosa_snacks.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Crisp saffron syrup jalebi served morning fresh.",
+        "highlights": [
+          "Crisp saffron syrup jalebi served morning fresh."
+        ],
+        "category": "Food",
+        "subcategory": "Breakfast & Chai",
+        "dietary": "VEG",
+        "prep_minutes": 10
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "2h Refund Or Redelivery",
+      "return_window_hours": 2
+    },
+    {
+      "pilot_key": "PILOT_PRD_159",
+      "store_role": "kirana_hub",
+      "name_en": "Sunfeast Dark Fantasy Choco Fills",
+      "name_hi": "सनफ़ीस्ट डार्क फैंटेसी चोको फ़िल्स",
+      "category": "Snacks",
+      "subcategory": "Biscuits",
+      "brand": "Sunfeast",
+      "variant": "75 g",
+      "unit": "1 pack",
+      "vendor_price": 35.0,
+      "mrp": 40.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_biscuits.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Rich molten chocolate inside a crunchy baked crust.",
+        "highlights": [
+          "Rich molten chocolate inside a crunchy baked crust."
+        ],
+        "category": "Snacks",
+        "subcategory": "Biscuits"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_160",
+      "store_role": "kirana_hub",
+      "name_en": "Yippee Magic Masala Noodles (4 Pack)",
+      "name_hi": "यिप्पी मैजिक मसाला (4 पैक)",
+      "category": "Snacks",
+      "subcategory": "Instant Noodles",
+      "brand": "Sunfeast",
+      "variant": "240 g",
+      "unit": "1 pack",
+      "vendor_price": 52.0,
+      "mrp": 56.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_noodles.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Non-sticky long round noodle block with vegetable bits.",
+        "highlights": [
+          "Non-sticky long round noodle block with vegetable bits."
+        ],
+        "category": "Snacks",
+        "subcategory": "Instant Noodles"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_161",
+      "store_role": "kirana_hub",
+      "name_en": "Kurkure Masala Munch Family Pack",
+      "name_hi": "कुरकुरे मसाला मंच",
+      "category": "Snacks",
+      "subcategory": "Namkeen & Chips",
+      "brand": "Kurkure",
+      "variant": "75 g",
+      "unit": "1 pack",
+      "vendor_price": 20.0,
+      "mrp": 20.0,
+      "stock_quantity": 60,
+      "in_stock": true,
+      "image_url": "/product-images/cat_namkeen.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Crunchy spiced corn puff snack.",
+        "highlights": [
+          "Crunchy spiced corn puff snack."
+        ],
+        "category": "Snacks",
+        "subcategory": "Namkeen & Chips"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_162",
+      "store_role": "boundary_mart",
+      "name_en": "Cotton Linen Half-Sleeve Mandarian Shirt",
+      "name_hi": "कॉटन लिनन मैंडरिन कॉलर शर्ट",
+      "category": "Fashion",
+      "subcategory": "Men's Shirts & T-Shirts",
+      "brand": "Desi Loom",
+      "variant": "L / XL",
+      "unit": "1 piece",
+      "vendor_price": 449.0,
+      "mrp": 799.0,
+      "stock_quantity": 12,
+      "in_stock": true,
+      "image_url": "/product-images/cat_kurta_white.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Breezy cotton-linen weave casual shirt.",
+        "highlights": [
+          "Breezy cotton-linen weave casual shirt."
+        ],
+        "category": "Fashion",
+        "subcategory": "Men's Shirts & T-Shirts"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_163",
+      "store_role": "vastralay_fashion",
+      "name_en": "Printed Anarkali Cotton Gown Kurti",
+      "name_hi": "अनारकली सूती कुर्ती गाउन",
+      "category": "Fashion",
+      "subcategory": "Women's Sarees & Kurtis",
+      "brand": "Nari Vastra",
+      "variant": "M / L / XL",
+      "unit": "1 piece",
+      "vendor_price": 699.0,
+      "mrp": 1199.0,
+      "stock_quantity": 14,
+      "in_stock": true,
+      "image_url": "/product-images/cat_saree_red.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Flared block-print pure cotton festive kurti.",
+        "highlights": [
+          "Flared block-print pure cotton festive kurti."
+        ],
+        "category": "Fashion",
+        "subcategory": "Women's Sarees & Kurtis"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Return Or Exchange",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_164",
+      "store_role": "kirana_hub",
+      "name_en": "Zed Black 3-in-1 Agarbatti Economy Pack",
+      "name_hi": "ज़ेड ब्लैक 3-इन-1 अगरबत्ती",
+      "category": "Pooja",
+      "subcategory": "Incense & Dhoop",
+      "brand": "Zed Black",
+      "variant": "120 sticks",
+      "unit": "1 pack",
+      "vendor_price": 55.0,
+      "mrp": 65.0,
+      "stock_quantity": 50,
+      "in_stock": true,
+      "image_url": "/product-images/cat_pooja_agarbatti.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Three auspicious fragrances — Chandan, Mogra & Rose.",
+        "highlights": [
+          "Three auspicious fragrances — Chandan, Mogra & Rose."
+        ],
+        "category": "Pooja",
+        "subcategory": "Incense & Dhoop"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_165",
+      "store_role": "kirana_hub",
+      "name_en": "Heavy Brass Aarti Diya with Cotton Wicks",
+      "name_hi": "पीतल की आरती दिया व बत्ती सेट",
+      "category": "Pooja",
+      "subcategory": "Diya & Lamps",
+      "brand": "Shubh Pooja",
+      "variant": "1 Brass Diya + 50 Batti",
+      "unit": "1 set",
+      "vendor_price": 165.0,
+      "mrp": 220.0,
+      "stock_quantity": 25,
+      "in_stock": true,
+      "image_url": "/product-images/cat_pooja_diya.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Traditional Akhand Jyoti style thick brass diya.",
+        "highlights": [
+          "Traditional Akhand Jyoti style thick brass diya."
+        ],
+        "category": "Pooja",
+        "subcategory": "Diya & Lamps"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_166",
+      "store_role": "digi_bazaar",
+      "name_en": "Wipro 20W 4ft LED Tubelight Batten",
+      "name_hi": "विप्रो 20W एलईडी ट्यूबलाइट (4 फीट)",
+      "category": "Electrical",
+      "subcategory": "LED Bulbs & Lighting",
+      "brand": "Wipro",
+      "variant": "20W Cool White",
+      "unit": "1 unit",
+      "vendor_price": 225.0,
+      "mrp": 320.0,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_led_bulb.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Glare-free wide beam diffuser LED batten.",
+        "highlights": [
+          "Glare-free wide beam diffuser LED batten."
+        ],
+        "category": "Electrical",
+        "subcategory": "LED Bulbs & Lighting"
+      },
+      "warranty_info": "1 Year Warranty",
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_167",
+      "store_role": "kirana_hub",
+      "name_en": "GM Modular 3-Pin Travel Universal Multi-Plug",
+      "name_hi": "GM 3-पिन यूनिवर्सल मल्टी-प्लग",
+      "category": "Electrical",
+      "subcategory": "Extension Boards",
+      "brand": "GM",
+      "variant": "3-Way 6A",
+      "unit": "1 piece",
+      "vendor_price": 135.0,
+      "mrp": 185.0,
+      "stock_quantity": 35,
+      "in_stock": true,
+      "image_url": "/product-images/cat_extension_board.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Compact spike-protected wall adapter plug.",
+        "highlights": [
+          "Compact spike-protected wall adapter plug."
+        ],
+        "category": "Electrical",
+        "subcategory": "Extension Boards"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": true,
+      "return_policy_summary": "48h Replacement Or Refund",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_168",
+      "store_role": "digi_bazaar",
+      "name_en": "Apple MFi Certified USB-C to Lightning 1m Cable",
+      "name_hi": "फास्ट आईफ़ोन लाइटनिंग डेटा केबल",
+      "category": "MobileAccessories",
+      "subcategory": "Charging Cables",
+      "brand": "Portronics",
+      "variant": "1 m Lightning",
+      "unit": "1 cable",
+      "vendor_price": 349.0,
+      "mrp": 699.0,
+      "stock_quantity": 16,
+      "in_stock": true,
+      "image_url": "/product-images/cat_usb_cable.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "High-speed nylon charging cable compatible with iPhone & iPad.",
+        "highlights": [
+          "High-speed nylon charging cable compatible with iPhone & iPad."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Charging Cables"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_169",
+      "store_role": "kirana_hub",
+      "name_en": "Mi 33W SonicCharge 2.0 Type-C Kit",
+      "name_hi": "एमआई 33W सुपर फास्ट चार्जर व केबल",
+      "category": "MobileAccessories",
+      "subcategory": "Adapters & Chargers",
+      "brand": "Xiaomi",
+      "variant": "33W + Cable",
+      "unit": "1 set",
+      "vendor_price": 899.0,
+      "mrp": 1199.0,
+      "stock_quantity": 12,
+      "in_stock": true,
+      "image_url": "/product-images/cat_wall_adapter.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Fast charger for Redmi, Poco, Samsung & Realme devices.",
+        "highlights": [
+          "Fast charger for Redmi, Poco, Samsung & Realme devices."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Adapters & Chargers"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_170",
+      "store_role": "digi_bazaar",
+      "name_en": "Redmi Wired Bass Earphones with Mic",
+      "name_hi": "रेडमी वायर्ड ईयरफोन (माइक सहित)",
+      "category": "MobileAccessories",
+      "subcategory": "Earphones & Power Banks",
+      "brand": "Xiaomi",
+      "variant": "3.5mm Black",
+      "unit": "1 piece",
+      "vendor_price": 399.0,
+      "mrp": 599.0,
+      "stock_quantity": 28,
+      "in_stock": true,
+      "image_url": "/product-images/cat_earphones.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Tangle-free aluminum sound chamber wired earphones.",
+        "highlights": [
+          "Tangle-free aluminum sound chamber wired earphones."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Earphones & Power Banks"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    },
+    {
+      "pilot_key": "PILOT_PRD_171",
+      "store_role": "vastralay_fashion",
+      "name_en": "Lakme Sun Expert SPF 50 Lotion",
+      "name_hi": "लैक्मे सनस्क्रीन लोशन SPF 50",
+      "category": "Beauty",
+      "subcategory": "Skin Care",
+      "brand": "Lakme",
+      "variant": "100 ml",
+      "unit": "100 ml",
+      "vendor_price": 299.0,
+      "mrp": 399.0,
+      "stock_quantity": 20,
+      "in_stock": true,
+      "image_url": "/product-images/cat_hair_oil.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Broad spectrum UV protection without white cast.",
+        "highlights": [
+          "Broad spectrum UV protection without white cast."
+        ],
+        "category": "Beauty",
+        "subcategory": "Skin Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_172",
+      "store_role": "kirana_hub",
+      "name_en": "Dabur Red Ayurvedic Paste Twin Value",
+      "name_hi": "डाबर लाल आयुर्वेदिक टूथपेस्ट",
+      "category": "PersonalCare",
+      "subcategory": "Oral Care",
+      "brand": "Dabur",
+      "variant": "200g x 2",
+      "unit": "1 pack",
+      "vendor_price": 168.0,
+      "mrp": 198.0,
+      "stock_quantity": 40,
+      "in_stock": true,
+      "image_url": "/product-images/cat_colgate.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Clove, pudina & tomar herbal teeth protection.",
+        "highlights": [
+          "Clove, pudina & tomar herbal teeth protection."
+        ],
+        "category": "PersonalCare",
+        "subcategory": "Oral Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_173",
+      "store_role": "kirana_hub",
+      "name_en": "Lifebuoy Total Germ Protection Liquid Handwash",
+      "name_hi": "लाइफ़बॉय हैंडवॉश पम्प बोतल",
+      "category": "PersonalCare",
+      "subcategory": "Bath & Soap",
+      "brand": "Lifebuoy",
+      "variant": "200 ml",
+      "unit": "200 ml",
+      "vendor_price": 92.0,
+      "mrp": 109.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_bath_soap.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "10-second germ shield family liquid handwash.",
+        "highlights": [
+          "10-second germ shield family liquid handwash."
+        ],
+        "category": "PersonalCare",
+        "subcategory": "Bath & Soap"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_174",
+      "store_role": "kirana_hub",
+      "name_en": "Rin Refresh Detergent Bar (4x250g)",
+      "name_hi": "रिन कपड़ा धोने की साबुन टिकिया (4 पैक)",
+      "category": "Cleaning",
+      "subcategory": "Laundry Detergents",
+      "brand": "Rin",
+      "variant": "1 kg Pack",
+      "unit": "1 pack",
+      "vendor_price": 76.0,
+      "mrp": 88.0,
+      "stock_quantity": 50,
+      "in_stock": true,
+      "image_url": "/product-images/cat_detergent.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Bright clean stain-fighter bar soap for collars & cuffs.",
+        "highlights": [
+          "Bright clean stain-fighter bar soap for collars & cuffs."
+        ],
+        "category": "Cleaning",
+        "subcategory": "Laundry Detergents"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_175",
+      "store_role": "kirana_hub",
+      "name_en": "Harpic Power Plus Toilet Cleaner 1L",
+      "name_hi": "हार्पिक टॉयलेट क्लीनर (1 लीटर)",
+      "category": "Cleaning",
+      "subcategory": "Floor Brooms",
+      "brand": "Harpic",
+      "variant": "1 L",
+      "unit": "1 L",
+      "vendor_price": 182.0,
+      "mrp": 215.0,
+      "stock_quantity": 42,
+      "in_stock": true,
+      "image_url": "/product-images/cat_dishwash.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Thick disinfecting formula eliminates tough stains and odour.",
+        "highlights": [
+          "Thick disinfecting formula eliminates tough stains and odour."
+        ],
+        "category": "Cleaning",
+        "subcategory": "Floor Brooms"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_176",
+      "store_role": "kirana_hub",
+      "name_en": "Stainless Steel Insulated Flask Water Bottle",
+      "name_hi": "स्टील थर्मस पानी बोतल (1 लीटर)",
+      "category": "Household",
+      "subcategory": "Home Utility",
+      "brand": "Milton",
+      "variant": "1 L",
+      "unit": "1 piece",
+      "vendor_price": 599.0,
+      "mrp": 850.0,
+      "stock_quantity": 18,
+      "in_stock": true,
+      "image_url": "/product-images/cat_wall_adapter.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "24-hour hot & cold vacuum insulated 304 steel flask.",
+        "highlights": [
+          "24-hour hot & cold vacuum insulated 304 steel flask."
+        ],
+        "category": "Household",
+        "subcategory": "Home Utility"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_177",
+      "store_role": "kirana_hub",
+      "name_en": "Microfiber Lint-Free Kitchen & Bike Cleaning Cloth (4 Pack)",
+      "name_hi": "माइक्रोफ़ाइबर सफ़ाई कपड़ा (4 पैक)",
+      "category": "Household",
+      "subcategory": "Brooms & Care",
+      "brand": "SpotZero",
+      "variant": "40x40 cm x 4",
+      "unit": "1 pack",
+      "vendor_price": 149.0,
+      "mrp": 220.0,
+      "stock_quantity": 32,
+      "in_stock": true,
+      "image_url": "/product-images/cat_broom.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Scratch-free high-absorbency wiping cloths.",
+        "highlights": [
+          "Scratch-free high-absorbency wiping cloths."
+        ],
+        "category": "Household",
+        "subcategory": "Brooms & Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_178",
+      "store_role": "kirana_hub",
+      "name_en": "Vim Bar Tub Value Pack (800g) + Free Scrubber",
+      "name_hi": "विम बर्तन साबुन टब (800g) + स्क्रबर",
+      "category": "Kitchen",
+      "subcategory": "Dishwash & Kitchen Care",
+      "brand": "Vim",
+      "variant": "800 g",
+      "unit": "1 tub",
+      "vendor_price": 92.0,
+      "mrp": 110.0,
+      "stock_quantity": 45,
+      "in_stock": true,
+      "image_url": "/product-images/cat_dishwash.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Economical dishwash tub with built-in zero-wastage coating.",
+        "highlights": [
+          "Economical dishwash tub with built-in zero-wastage coating."
+        ],
+        "category": "Kitchen",
+        "subcategory": "Dishwash & Kitchen Care"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_179",
+      "store_role": "kirana_hub",
+      "name_en": "Hardbound A4 Account Ledger Register (300 Pages)",
+      "name_hi": "मोटा हिसाब-किताब लेजर रजिस्टर (300 पेज)",
+      "category": "Stationery",
+      "subcategory": "Notebooks & Registers",
+      "brand": "Navneet",
+      "variant": "300 Pages",
+      "unit": "1 register",
+      "vendor_price": 135.0,
+      "mrp": 165.0,
+      "stock_quantity": 30,
+      "in_stock": true,
+      "image_url": "/product-images/cat_notebook.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Numbered hardbound khata register ideal for shop & office accounting.",
+        "highlights": [
+          "Numbered hardbound khata register ideal for shop & office accounting."
+        ],
+        "category": "Stationery",
+        "subcategory": "Notebooks & Registers"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_180",
+      "store_role": "kirana_hub",
+      "name_en": "Saffron / Kashmiri Kesar Gift Vial (Low Stock Test)",
+      "name_hi": "शुद्ध कश्मीरी केसर (सीमित स्टॉक)",
+      "category": "Grocery",
+      "subcategory": "Spices & Masala",
+      "brand": "Kashmir Heritage",
+      "variant": "1 g",
+      "unit": "1 g",
+      "vendor_price": 240.0,
+      "mrp": 299.0,
+      "stock_quantity": 2,
+      "in_stock": true,
+      "image_url": "/product-images/cat_turmeric.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Limited stock A++ Mongra Kashmiri kesar threads — tests quantity cap.",
+        "highlights": [
+          "Limited stock A++ Mongra Kashmiri kesar threads — tests quantity cap."
+        ],
+        "category": "Grocery",
+        "subcategory": "Spices & Masala"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "24h Refund Or Replacement",
+      "return_window_hours": 24
+    },
+    {
+      "pilot_key": "PILOT_PRD_181",
+      "store_role": "digi_bazaar",
+      "name_en": "Out-Of-Stock Reference Silicon Case (OOS Test)",
+      "name_hi": "सिलिकॉन कवर (स्टॉक समाप्त टेस्ट आइटम)",
+      "category": "MobileAccessories",
+      "subcategory": "Cases & Tempered Glass",
+      "brand": "ArmorCase",
+      "variant": "Clear TPU",
+      "unit": "1 piece",
+      "vendor_price": 149.0,
+      "mrp": 299.0,
+      "stock_quantity": 0,
+      "in_stock": false,
+      "image_url": "/product-images/cat_smartphone_black.jpg",
+      "variants": [],
+      "specifications": {
+        "description": "Intentional 0-stock item to verify sold-out customer UI filtering.",
+        "highlights": [
+          "Intentional 0-stock item to verify sold-out customer UI filtering."
+        ],
+        "category": "MobileAccessories",
+        "subcategory": "Cases & Tempered Glass"
+      },
+      "warranty_info": null,
+      "requires_serial_tracking": false,
+      "return_policy_summary": "48h Defect Replacement",
+      "return_window_hours": 48
+    }
+  ]
+}

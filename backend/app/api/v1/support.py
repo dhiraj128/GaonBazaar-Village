@@ -11,8 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from app.db.session import get_db
-from app.models.base import SupportTicket, TicketMessage, Order, OrderItem, OrderTimeline, User, Refund, Replacement
+from app.models.base import SupportTicket, TicketMessage, Order, OrderItem, OrderTimeline, User, Store, Runner, Refund, Replacement
 from app.core.security import get_current_user_payload
+from app.services.geo_service import is_within_service_radius, resolve_store_delivery_radius_km
+from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
+from app.services.pilot_isolation import can_viewer_access_cohort, is_pilot_payload, is_pilot_record
 
 router = APIRouter(prefix="/support", tags=["Customer Support & Help Desk"])
 
@@ -164,6 +167,8 @@ async def upload_support_evidence(
     
     with open(filepath, "wb") as f:
         f.write(image_bytes)
+    with open(f"{filepath}.owner", "w", encoding="utf-8") as mf:
+        mf.write(str(user_id))
         
     rel_url = f"/api/v1/support/evidence/{safe_filename}"
     return EvidenceUploadResponse(
@@ -177,19 +182,64 @@ async def upload_support_evidence(
 @router.get("/evidence/{filename}")
 async def get_support_evidence(
     filename: str,
-    payload: dict = Depends(get_current_user_payload)
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Secure file retrieval for uploaded damage/wrong product evidence.
-    Access restricted to authenticated users (ticket owners and admins).
+    Access restricted to uploader, associated store/runner/customer, and admins.
     """
     if not re.match(r"^ev_[a-zA-Z0-9_\-]+\.(jpg|jpeg|png|webp)$", filename):
         raise HTTPException(status_code=400, detail="Invalid evidence file reference")
-        
+
     filepath = os.path.join(EVIDENCE_DIR, filename)
     if not os.path.exists(filepath):
         raise HTTPException(status_code=404, detail="Evidence photo not found")
-        
+
+    user_id = payload.get("sub")
+    role = (payload.get("role") or "").lower()
+    is_authorized = role in ("admin", "super_admin", "hub_manager")
+
+    owner_sidecar = f"{filepath}.owner"
+    if not is_authorized and os.path.exists(owner_sidecar):
+        try:
+            with open(owner_sidecar, "r", encoding="utf-8") as mf:
+                if mf.read().strip() == str(user_id):
+                    is_authorized = True
+        except Exception:
+            pass
+
+    if not is_authorized:
+        from app.models.base import ReturnRequest
+        ref_url = f"/api/v1/support/evidence/{filename}"
+        t_res = await db.execute(
+            select(SupportTicket).where(SupportTicket.attachment_url.contains(filename))
+        )
+        for t in t_res.scalars().all():
+            if t.customer_id == user_id:
+                is_authorized = True
+                break
+        if not is_authorized:
+            rr_res = await db.execute(
+                select(ReturnRequest).where(ReturnRequest.evidence_urls_json.contains(filename))
+            )
+            for rr in rr_res.scalars().all():
+                if rr.customer_id == user_id:
+                    is_authorized = True
+                    break
+                st = (await db.execute(select(Store).where(Store.id == rr.store_id))).scalars().first()
+                if st and st.owner_id == user_id:
+                    is_authorized = True
+                    break
+                if rr.runner_id:
+                    rn = (await db.execute(select(Runner).where(Runner.id == rr.runner_id))).scalars().first()
+                    if rn and rn.user_id == user_id:
+                        is_authorized = True
+                        break
+
+    if not is_authorized:
+        raise HTTPException(status_code=403, detail="Not authorized to access this evidence file")
+
     ext = filename.split(".")[-1].lower()
     media_type = "image/jpeg" if ext in ["jpg", "jpeg"] else f"image/{ext}"
     return FileResponse(filepath, media_type=media_type)
@@ -206,11 +256,21 @@ async def create_ticket(
     """
     user_id = payload.get("sub")
     
-    # If order_id provided, verify order belongs to customer
+    # If order_id provided, verify order belongs to customer, vendor store owner, or assigned runner
     if req.order_id:
-        o_res = await db.execute(select(Order).where(Order.id == req.order_id, Order.customer_id == user_id))
+        o_res = await db.execute(select(Order).where(Order.id == req.order_id))
         order = o_res.scalars().first()
-        if not order and payload.get("role") != "admin":
+        is_admin = str(payload.get("role") or "").lower() in ("admin", "super_admin", "hub_manager")
+        authorized_order = bool(order and (order.customer_id == user_id or is_admin))
+        if order and not authorized_order:
+            st_res = await db.execute(select(Store).where(Store.id == order.store_id, Store.owner_id == user_id))
+            if st_res.scalars().first():
+                authorized_order = True
+        if order and not authorized_order and order.runner_id:
+            rn_res = await db.execute(select(Runner).where(Runner.id == order.runner_id, Runner.user_id == user_id))
+            if rn_res.scalars().first():
+                authorized_order = True
+        if not authorized_order:
             raise HTTPException(status_code=404, detail="Order not found for current user")
 
     now = datetime.now(timezone.utc)
@@ -315,7 +375,7 @@ async def get_ticket_details(
     if not ticket:
         raise HTTPException(status_code=404, detail="Support ticket not found")
 
-    if ticket.user_id != user_id and role != "admin":
+    if ticket.user_id != user_id and str(role or "").lower() not in ("admin", "super_admin", "hub_manager"):
         raise HTTPException(status_code=403, detail="Not authorized to view this support ticket")
 
     messages_resp = [
@@ -366,13 +426,15 @@ async def reply_to_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="Support ticket not found")
 
-    if ticket.user_id != user_id and role != "admin":
+    if ticket.user_id != user_id and str(role or "").lower() not in ("admin", "super_admin", "hub_manager"):
         raise HTTPException(status_code=403, detail="Not authorized to reply to this ticket")
 
     now = datetime.now(timezone.utc)
 
+    is_admin_role = str(role or "").lower() in ("admin", "super_admin", "hub_manager")
+
     # Reopening rule: customer replying to closed/resolved ticket reopens it
-    if role != "admin" and ticket.status in ["CLOSED", "RESOLVED"]:
+    if not is_admin_role and ticket.status in ["CLOSED", "RESOLVED"]:
         ticket.status = "OPEN"
 
     ticket.updated_at = now
@@ -380,7 +442,7 @@ async def reply_to_ticket(
     msg = TicketMessage(
         ticket_id=ticket.id,
         sender_id=user_id,
-        sender_role="admin" if role == "admin" else "customer",
+        sender_role="admin" if is_admin_role else str(role or "customer"),
         message=req.message.strip(),
         attachment_url=req.attachment_url,
         created_at=now
@@ -417,7 +479,7 @@ async def update_customer_ticket_status(
     if not ticket:
         raise HTTPException(status_code=404, detail="Support ticket not found")
 
-    if ticket.user_id != user_id and role != "admin":
+    if ticket.user_id != user_id and str(role or "").lower() not in ("admin", "super_admin", "hub_manager"):
         raise HTTPException(status_code=403, detail="Not authorized to modify this ticket")
 
     now = datetime.now(timezone.utc)
@@ -457,13 +519,16 @@ async def get_refund_and_replacement_status(
     seen_orders = set()
     for r in refunds:
         seen_orders.add(r.order_id)
+        timeline = getattr(r, "timeline_note", None) or (
+            "Manual Admin COD Settlement" if (getattr(r, "refund_method", "") or "").startswith("COD") else "3-5 business days (UPI usually within 24h)"
+        )
         results.append(RefundStatusItem(
             order_id=r.order_id,
             status=r.status,
             refund_amount=r.amount,
             reason=r.reason or "Order refund processed",
             created_at=r.created_at.isoformat() if r.created_at else datetime.now(timezone.utc).isoformat(),
-            expected_credit_days="Instant for COD, 3-5 days for Online (Gateway: " + (r.gateway_refund_id or "N/A") + ")"
+            expected_credit_days=f"{timeline} | Ref: {r.gateway_refund_id or 'Pending'}"
         ))
 
     # 2. Fetch from Replacement table
@@ -483,7 +548,7 @@ async def get_refund_and_replacement_status(
             expected_credit_days="Free Replacement Delivery (OTP: " + (rep.delivery_otp or "Pending") + ")"
         ))
 
-    # 3. Fallback to cancelled orders not yet in Refund table
+    # 3. Fallback to paid/refund-flagged cancelled or returned orders not yet in Refund table (NEVER fake refunds for unpaid COD)
     res_orders = await db.execute(
         select(Order)
         .where(Order.customer_id == user_id, Order.status.in_(["CANCELLED", "REFUNDED", "RETURNED"]))
@@ -491,14 +556,29 @@ async def get_refund_and_replacement_status(
     )
     orders = res_orders.scalars().all()
     for o in orders:
-        if o.id not in seen_orders:
+        if o.id in seen_orders:
+            continue
+        p_stat = str(o.payment_status or "").upper()
+        p_meth = str(o.payment_method or "").upper()
+        r_stat = str(getattr(o, "refund_status", "") or "").upper()
+        if p_meth == "COD" and p_stat not in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED"):
             results.append(RefundStatusItem(
                 order_id=o.id,
-                status="REFUNDED" if o.payment_status == "REFUNDED" else ("PROCESSING" if o.payment_method == "ONLINE" else "CASH_REFUND_COMPLETED"),
-                refund_amount=o.total_amount,
-                reason="Customer cancellation within 180s window" if o.status == "CANCELLED" else "Damaged/Missing item reported",
+                status="NO_REFUND_NEEDED_UNPAID_COD",
+                refund_amount=0.0,
+                reason="Order cancelled before payment (Unpaid COD)",
                 created_at=o.placed_at.isoformat() if o.placed_at else datetime.now(timezone.utc).isoformat(),
-                expected_credit_days="Instant for COD, 3-5 days for Online"
+                expected_credit_days="No monetary charge was collected"
+            ))
+            continue
+        if p_stat in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED") or r_stat in ("PENDING", "PROCESSING", "FAILED", "PROCESSED"):
+            results.append(RefundStatusItem(
+                order_id=o.id,
+                status="REFUNDED" if p_stat == "REFUNDED" else (r_stat or "PROCESSING"),
+                refund_amount=float(getattr(o, "refund_amount", None) or o.total_amount or 0.0),
+                reason="Customer cancellation within 120s window" if o.status == "CANCELLED" else "Refund approved / queued",
+                created_at=o.placed_at.isoformat() if o.placed_at else datetime.now(timezone.utc).isoformat(),
+                expected_credit_days="3-5 business days via Razorpay" if p_meth == "ONLINE" else "Admin Manual COD Settlement"
             ))
 
     return results
@@ -597,11 +677,23 @@ async def ai_support_chat(
 
     nearby_online_count = None
     if lat is not None and lng is not None:
+        v_rev = is_reviewer_payload(payload)
+        v_pilot = is_pilot_payload(payload)
         st_res = await db.execute(select(Store).where(Store.is_approved == True, Store.is_online == True))
         nearby_online_count = sum(
             1
             for s in st_res.scalars().all()
-            if s.latitude is not None and s.longitude is not None and is_within_service_radius(s.latitude, s.longitude, lat, lng)[0]
+            if s.latitude is not None
+            and s.longitude is not None
+            and can_viewer_access_cohort(
+                viewer_is_rev=v_rev,
+                viewer_is_pilot=v_pilot,
+                target_is_rev=is_reviewer_store_id(s.id),
+                target_is_pilot=is_pilot_record(s),
+            )
+            and is_within_service_radius(
+                s.latitude, s.longitude, lat, lng, max_radius_km=resolve_store_delivery_radius_km(s)
+            )[0]
         )
 
     rep_res = await db.execute(select(Replacement).where(Replacement.customer_id == user_id).order_by(Replacement.created_at.desc()).limit(3))
@@ -617,7 +709,7 @@ async def ai_support_chat(
                 "payment_status": o.payment_status,
                 "total_amount": o.total_amount,
                 "store_name": o.store.shop_name if o.store else None,
-                "can_cancel_within_180s": o.status in ("PLACED", "ACCEPTED") and o.cancel_until is not None and (o.cancel_until if o.cancel_until.tzinfo else o.cancel_until.replace(tzinfo=timezone.utc)) > now,
+                "can_cancel_within_120s": o.status in ("PLACED", "ACCEPTED", "CONFIRMED") and o.cancel_until is not None and (o.cancel_until if o.cancel_until.tzinfo else o.cancel_until.replace(tzinfo=timezone.utc)) > now,
                 "refunds": [
                     {"amount": rf.amount, "status": rf.status, "reason": rf.reason}
                     for rf in (o.refunds or [])
@@ -770,8 +862,8 @@ async def ai_support_chat(
             ai_provider="deterministic",
         )
 
-    # 4. Cancellation (180s live check) / Real Refund status
-    if any(k in q for k in ["cancel", "refund", "180", "वापस", "रिफ़ंड", "रिफंड", "रद्द"]):
+    # 4. Cancellation (120s live check) / Real Refund status
+    if any(k in q for k in ["cancel", "refund", "120", "वापस", "रिफ़ंड", "रिफंड", "रद्द", "कैंसिल"]):
         real_refunds = []
         for o in recent_orders:
             for rf in (o.refunds or []):
@@ -782,13 +874,13 @@ async def ai_support_chat(
                 ord_ref, latest_rf = real_refunds[0]
                 oid_short = (ord_ref.order_id or ord_ref.id)[-6:]
                 reply = (
-                    f"ऑर्डर #{oid_short} पर ₹{latest_rf.amount:.2f} का रिफ़ंड रिकॉर्ड मिला है (स्थिति: {latest_rf.status})।"
+                    f"ऑर्डर #{oid_short} पर ₹{latest_rf.amount:.2f} का रिफंड रिकॉर्ड मिला है (स्थिति: {latest_rf.status})।"
                     if is_hi else
                     f"Refund for order #{oid_short} of Rs {latest_rf.amount:.2f} is currently {latest_rf.status}."
                 )
             else:
                 reply = (
-                    "आपके हाल के ऑर्डर्स पर अभी कोई रिफ़ंड अनुरोध दर्ज नहीं है। खराब या कम सामान के लिए 'समस्या दर्ज करें' से टिकट बना सकते हैं।"
+                    "आपके हाल के ऑर्डर पर अभी कोई रिफंड की अर्जी नहीं है। खराब या कम सामान के लिए 'समस्या दर्ज करें' में जाकर शिकायत लिख सकते हैं।"
                     if is_hi else
                     "No refund record exists on your recent orders yet. If an item was missing or damaged, please report an issue with the order."
                 )
@@ -796,22 +888,22 @@ async def ai_support_chat(
                 reply=reply,
                 intent="REFUND_STATUS",
                 order_id=latest_order.id if latest_order else None,
-                suggested_actions=["रिफ़ंड स्थिति देखें", "समस्या दर्ज करें"] if is_hi else ["Refund Status", "Report Issue"],
+                suggested_actions=["रिफंड स्थिति देखें", "समस्या दर्ज करें"] if is_hi else ["Refund Status", "Report Issue"],
                 ai_provider="deterministic",
             )
 
-        if latest_order and latest_order.status in ("PLACED", "ACCEPTED") and cancel_secs_left > 0:
+        if latest_order and latest_order.status in ("PLACED", "ACCEPTED", "CONFIRMED") and cancel_secs_left > 0:
             oid_short = (latest_order.order_id or latest_order.id)[-6:]
             reply = (
-                f"ऑर्डर #{oid_short} अभी 180-सेकंड रद्दीकरण विंडो में है ({cancel_secs_left} सेकंड शेष)। आप ऑर्डर ट्रैकिंग स्क्रीन से तुरंत शून्य शुल्क पर रद्द कर सकते हैं।"
+                f"ऑर्डर #{oid_short} अभी 2 मिनट (120 सेकंड) के अंदर बिना किसी चार्ज के कैंसिल हो सकता है ({cancel_secs_left} सेकंड बाकी हैं)। आप ऑर्डर ट्रैकिंग स्क्रीन से तुरंत ऑर्डर कैंसिल कर सकते हैं।"
                 if is_hi else
-                f"Order #{oid_short} is still inside the 180-second free cancellation window ({cancel_secs_left}s remaining). You can cancel it immediately from Order Tracking."
+                f"Order #{oid_short} is still inside the 120-second (2-minute) free cancellation window ({cancel_secs_left}s remaining). You can cancel it immediately from Order Tracking."
             )
         else:
             reply = (
-                "गाँव बाज़ार में ऑर्डर देने के 180 सेकंड के भीतर शून्य शुल्क पर रद्दीकरण उपलब्ध है। 180 सेकंड के बाद रद्दीकरण बंद हो जाता है।"
+                "गाँव बाज़ार में ऑर्डर देने के 2 मिनट (120 सेकंड) के अंदर बिना किसी चार्ज के ऑर्डर कैंसिल कर सकते हैं। 120 सेकंड के बाद कैंसिल करना बंद हो जाता है।"
                 if is_hi else
-                "Orders can be cancelled with zero fee strictly within 180 seconds of placement. Once 180 seconds pass or packing starts, automatic cancellation is closed."
+                "Orders can be cancelled with zero fee strictly within 120 seconds (2 minutes) of placement. Once 120 seconds pass or packing starts, automatic cancellation is closed."
             )
         return SupportChatResponse(
             reply=reply,
@@ -825,13 +917,13 @@ async def ai_support_chat(
     if any(k in q for k in ["address", "area", "deliver", "radius", "पता", "डिलीवरी क्षेत्र", "दुकान"]):
         if nearby_online_count is not None:
             reply = (
-                f"आपके चुने गए पते पर अभी {nearby_online_count} सक्रिय दुकान(ें) डिलीवरी के लिए उपलब्ध हैं।"
+                f"आपके चुने गए पते पर अभी {nearby_online_count} खुली दुकान(ें) डिलीवरी के लिए तैयार हैं।"
                 if is_hi else
                 f"There are currently {nearby_online_count} active approved store(s) available for your selected delivery address."
             )
         else:
             reply = (
-                "कृपया अपना डिलीवरी पता जोड़ें या चुनें ताकि हम आपके पते पर उपलब्ध दुकानें दिखा सकें।"
+                "कृपया अपना डिलीवरी पता जोड़ें या चुनें ताकि हम आपके पते पर खुली दुकानें दिखा सकें।"
                 if is_hi else
                 "Please add or select a delivery address so we can check active stores delivering there."
             )
@@ -844,9 +936,9 @@ async def ai_support_chat(
 
     # Default general guidance
     reply = (
-        "नमस्ते! मैं अपना गाँव बाज़ार सहायता सहायक हूँ। ऑर्डर स्थिति, 180-सेकंड रद्दीकरण, विफल भुगतान, कम/खराब सामान, या रिफ़ंड के बारे में पूछें, या contact@apnagaonbazaar.in पर लिखें।"
+        "नमस्ते! मैं अपना गाँव बाज़ार मदद चैट हूँ। ऑर्डर का हाल, 2 मिनट में ऑर्डर कैंसिल करना, फेल पेमेंट, कम/खराब सामान, या रिफंड के बारे में पूछें, या contact@apnagaonbazaar.in पर लिखें।"
         if is_hi else
-        "Hello! I am your Apna GaonBazaar Support Assistant. Ask about order status, 180s cancellation, failed payments, missing/damaged items, or refunds, or email contact@apnagaonbazaar.in."
+        "Hello! I am your Apna GaonBazaar Support Assistant. Ask about order status, 120s (2-minute) cancellation, failed payments, missing/damaged items, or refunds, or email contact@apnagaonbazaar.in."
     )
     return SupportChatResponse(
         reply=reply,

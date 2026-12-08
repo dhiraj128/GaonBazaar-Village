@@ -1,7 +1,7 @@
 name: customer
 description: "GaonBazaar Customer Android Application"
 publish_to: 'none'
-version: 1.0.2+5001
+version: 1.0.4+5004
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -12,6 +12,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   shared_preferences: ^2.3.2
+  flutter_secure_storage: ^11.2.0
   design_system:
     path: ../../packages/design_system
   localization:

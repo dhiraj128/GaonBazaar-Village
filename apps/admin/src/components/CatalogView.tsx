@@ -4,6 +4,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { adminApi } from '../api';
 import type { CatalogItem } from '../types';
 
 interface CatalogViewProps {
@@ -24,7 +25,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({ catalog, onAddItem }) 
     category: 'Grocery & Ration',
     standard_unit: '1 kg',
     suggested_price: 50.0,
-    image_url: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?w=500&q=80',
+    image_url: '/product-images/cat_rice.jpg',
   });
 
   const categories = [
@@ -63,7 +64,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({ catalog, onAddItem }) 
         category: 'Grocery & Ration',
         standard_unit: '1 kg',
         suggested_price: 50.0,
-        image_url: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?w=500&q=80',
+        image_url: '/product-images/cat_rice.jpg',
       });
     } finally {
       setIsSubmitting(false);
@@ -119,16 +120,20 @@ export const CatalogView: React.FC<CatalogViewProps> = ({ catalog, onAddItem }) 
             key={item.id || idx}
             className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition flex flex-col"
           >
-            <div className="h-40 bg-slate-100 relative overflow-hidden">
-              <img
-                src={item.image_url}
-                alt={item.name_en}
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src =
-                    'https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&q=80';
-                }}
-              />
+            <div className="h-40 bg-slate-100 relative overflow-hidden flex items-center justify-center">
+              {adminApi.resolveMediaUrl(item.image_url) ? (
+                <img
+                  src={adminApi.resolveMediaUrl(item.image_url)}
+                  alt={item.name_en}
+                  className="w-full h-full object-contain bg-white p-2"
+                  onError={(e) => {
+                    const img = e.currentTarget as HTMLImageElement;
+                    img.style.display = 'none';
+                  }}
+                />
+              ) : (
+                <span className="text-[11px] font-bold text-slate-400">No Image</span>
+              )}
               <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-900/80 text-white backdrop-blur-sm">
                 {item.standard_unit}
               </span>

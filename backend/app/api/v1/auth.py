@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Optional, Tuple
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, Header, status
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, update
 from sqlalchemy.future import select
@@ -15,6 +15,7 @@ from sqlalchemy.future import select
 logger = logging.getLogger("gaonbazaar.auth")
 
 from app.core.config import settings
+from app.services.pilot_isolation import is_pilot_phone, is_pilot_record
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -41,6 +42,7 @@ from app.models.base import (
     PayoutAccount,
     PrivacyGrievance,
     Runner,
+    SavedCardToken,
     Store,
     User,
 )
@@ -111,10 +113,31 @@ def is_whitelisted_test_phone(phone: str) -> bool:
     return is_isolated_test_harness() and phone in TEST_PHONE_WHITELIST
 
 
-# In-memory cache used for rate-limit hints and isolated pytest fixture compatibility
+# In-memory cache used for rate-limit hints, idempotent retries, and isolated pytest fixture compatibility
 OTP_STORAGE = {}
 _OTP_SEND_LOCKS: Dict[str, asyncio.Lock] = {}
 _IN_FLIGHT_OTP_SENDS: Dict[str, asyncio.Future] = {}
+_CLIENT_OTP_REQUEST_CACHE: Dict[Tuple[str, str], Dict[str, object]] = {}
+
+
+def _prune_otp_caches(now_ts: float) -> None:
+    if len(OTP_STORAGE) > 500:
+        stale_keys = [k for k, v in OTP_STORAGE.items() if float(v.get("expires_at", 0) or 0) <= now_ts]
+        for k in stale_keys:
+            OTP_STORAGE.pop(k, None)
+    if len(_CLIENT_OTP_REQUEST_CACHE) > 500:
+        stale_req = [k for k, v in _CLIENT_OTP_REQUEST_CACHE.items() if float(v.get("expires_at", 0) or 0) <= now_ts]
+        for k in stale_req:
+            _CLIENT_OTP_REQUEST_CACHE.pop(k, None)
+
+
+async def _is_client_disconnected(request: Optional[Request]) -> bool:
+    if request is None:
+        return False
+    try:
+        return bool(await request.is_disconnected())
+    except Exception:
+        return False
 
 
 def _get_otp_send_lock(clean_phone: str) -> asyncio.Lock:
@@ -145,7 +168,8 @@ async def _enforce_send_cooldown(clean_phone: str, now: datetime, now_ts: float,
         wait_sec = max(1, int(30 - (now_ts - stored["last_sent_at"])))
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"कृपया पुनः प्रयास करने से पहले {wait_sec} सेकंड प्रतीक्षा करें (Please wait {wait_sec} seconds before requesting another OTP)",
+            detail=f"कृपया नया ओटीपी मँगवाने से पहले {wait_sec} सेकंड रुकें (Please wait {wait_sec} seconds before requesting another OTP)",
+            headers={"Retry-After": str(wait_sec)},
         )
     stmt = (
         select(OtpChallenge)
@@ -164,7 +188,8 @@ async def _enforce_send_cooldown(clean_phone: str, now: datetime, now_ts: float,
             wait_sec = max(1, int(30 - elapsed_sec))
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"कृपया पुनः प्रयास करने से पहले {wait_sec} सेकंड प्रतीक्षा करें (Please wait {wait_sec} seconds before requesting another OTP)",
+                detail=f"कृपया नया ओटीपी मँगवाने से पहले {wait_sec} सेकंड रुकें (Please wait {wait_sec} seconds before requesting another OTP)",
+                headers={"Retry-After": str(wait_sec)},
             )
 
 
@@ -398,13 +423,20 @@ async def get_sms_gateway_diagnostic(
 @router.post("/send-otp", response_model=SendOTPResponse)
 async def send_otp(
     payload: SendOTPRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     clean_phone = normalize_indian_phone(payload.phone)
     masked_phone = mask_indian_phone(clean_phone)
     requested_role = (payload.role or "customer").strip().lower()
+    client_req_id = (payload.client_request_id or "").strip()
     is_reviewer_session = is_active_play_reviewer_login(clean_phone, requested_role)
     inflight_key = f"rev:{requested_role}:{clean_phone}" if is_reviewer_session else clean_phone
+
+    # Abort early if the client already timed out/disconnected before reaching this worker
+    if await _is_client_disconnected(request):
+        logger.info("[Send OTP] Aborted before dispatch because client already disconnected for %s", masked_phone)
+        raise HTTPException(status_code=499, detail="Client disconnected before OTP dispatch.")
 
     # Coalesce simultaneous double-taps / weak-network bursts onto a single dispatch.
     # Register inflight_future synchronously BEFORE any `await` so concurrent coroutines
@@ -424,6 +456,7 @@ async def send_otp(
         async with lock:
             now = datetime.now(timezone.utc)
             now_ts = now.timestamp()
+            _prune_otp_caches(now_ts)
 
             if not is_reviewer_session and is_any_play_reviewer_phone(clean_phone):
                 reviewer_role_owner = find_play_reviewer_role_by_phone(clean_phone)
@@ -436,6 +469,36 @@ async def send_otp(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=detail_msg,
                 )
+
+            # Safe retry idempotency: if a retrying client replays the exact same client_request_id
+            # whose OTP challenge is still active and unused in DB, return it without double-charging 2Factor.in.
+            if client_req_id:
+                cached_req = _CLIENT_OTP_REQUEST_CACHE.get((inflight_key, client_req_id))
+                if cached_req and float(cached_req.get("expires_at", 0) or 0) > now_ts:
+                    cached_resp = cached_req.get("response")
+                    cached_sid = str(cached_req.get("session_id") or "").strip()
+                    if isinstance(cached_resp, SendOTPResponse) and cached_sid:
+                        ch_row = (
+                            await db.execute(
+                                select(OtpChallenge.id, OtpChallenge.expires_at).where(
+                                    OtpChallenge.phone == clean_phone,
+                                    OtpChallenge.session_id == cached_sid,
+                                    OtpChallenge.is_used == False,
+                                )
+                            )
+                        ).first()
+                        if ch_row:
+                            remaining_exp = max(1, int(float(cached_req["expires_at"]) - now_ts))
+                            replay_resp = cached_resp.model_copy(
+                                update={"expires_in": remaining_exp, "idempotent_replay": True}
+                            )
+                            logger.info(
+                                "[Send OTP] Returned idempotent active OTP session for %s (no duplicate SMS charge)",
+                                masked_phone,
+                            )
+                            if not inflight_future.done():
+                                inflight_future.set_result(replay_resp)
+                            return replay_resp
 
             if is_reviewer_session:
                 await _enforce_reviewer_send_rate_limit(clean_phone, requested_role, now, db)
@@ -454,6 +517,9 @@ async def send_otp(
                 stored_code = None
                 expires_at = now + timedelta(seconds=300)
             elif use_provider:
+                if await _is_client_disconnected(request):
+                    logger.info("[Send OTP] Client disconnected before calling 2Factor.in for %s", masked_phone)
+                    raise HTTPException(status_code=499, detail="Client disconnected before SMS dispatch.")
                 # Must succeed synchronously with 2Factor.in BEFORE recording challenge or returning 200
                 sms_res = await send_sms_otp(clean_phone, role=payload.role)
                 session_id = str(sms_res.get("session_id") or "").strip()
@@ -543,10 +609,18 @@ async def send_otp(
                 message=msg_text,
                 session_id=session_id,
                 expires_in=300,
+                cooldown_seconds=30,
+                idempotent_replay=False,
                 delivery_status="dispatched" if is_reviewer_session else delivery_status,
                 delivery_channel=delivery_channel,
                 mock_otp=None,
             )
+            if client_req_id:
+                _CLIENT_OTP_REQUEST_CACHE[(inflight_key, client_req_id)] = {
+                    "session_id": session_id,
+                    "expires_at": now_ts + 300,
+                    "response": resp,
+                }
             if not inflight_future.done():
                 inflight_future.set_result(resp)
             return resp
@@ -594,11 +668,14 @@ async def verify_otp(
 
     if not user:
         init_lang = payload.preferred_language if payload.preferred_language in ("hi", "en") else "hi"
+        is_pilot_acct = (not is_reviewer_login) and is_pilot_phone(clean_phone, role=matched_role)
         user = User(
             phone=clean_phone,
             name=payload.name or f"User {clean_phone[-4:]}",
             role=matched_role,
             preferred_language=init_lang,
+            is_pilot=is_pilot_acct,
+            pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
         )
         db.add(user)
         await db.commit()
@@ -616,6 +693,9 @@ async def verify_otp(
                 is_approved=True,
                 onboarding_submitted=True,
                 is_online=True,
+                is_pilot=is_pilot_acct,
+                pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
+                delivery_radius_km=float(getattr(settings, "DEFAULT_DELIVERY_RADIUS_KM", 8.0)),
             )
             db.add(store)
             await db.commit()
@@ -628,6 +708,8 @@ async def verify_otp(
                 is_approved=is_approved,
                 onboarding_submitted=is_approved,
                 is_online=is_approved,
+                is_pilot=is_pilot_acct,
+                pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
                 current_latitude=26.2230 if is_approved else None,
                 current_longitude=85.3520 if is_approved else None,
                 service_area_latitude=26.2230 if is_approved else None,
@@ -636,7 +718,7 @@ async def verify_otp(
                 service_area_block="Minapur" if is_approved else None,
                 service_area_district="Muzaffarpur" if is_approved else None,
                 service_area_state="Bihar" if is_approved else None,
-                service_radius_km=8.0,
+                service_radius_km=float(getattr(settings, "MAX_DELIVERY_RADIUS_KM", 8.0)),
             )
             db.add(runner)
             await db.commit()
@@ -688,6 +770,14 @@ async def verify_otp(
                         await db.commit()
 
     is_rev_account = is_reviewer_login or is_reviewer_user_id(user.id)
+    is_pilot_acct = (not is_rev_account) and (
+        is_pilot_record(user) or is_pilot_phone(user.phone, role=user.role)
+    )
+    if is_pilot_acct and not getattr(user, "is_pilot", False):
+        user.is_pilot = True
+        user.pilot_tag = getattr(user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
+        await db.commit()
+        await db.refresh(user)
     token_data = {
         "sub": user.id,
         "phone": public_reviewer_phone_for_user(user) if is_rev_account else user.phone,
@@ -696,6 +786,9 @@ async def verify_otp(
     if is_rev_account:
         token_data["is_reviewer"] = True
         token_data["reviewer_role"] = user.role
+    if is_pilot_acct:
+        token_data["is_pilot"] = True
+        token_data["pilot_tag"] = getattr(user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
     access_token = create_access_token(token_data)
     refresh_token = create_refresh_token(token_data)
 
@@ -752,6 +845,9 @@ async def refresh_auth_session(
     await persist_revoked_token(db, raw_refresh, payload)
 
     is_rev_account = bool(payload.get("is_reviewer") or is_reviewer_user_id(user.id))
+    is_pilot_acct = (not is_rev_account) and (
+        bool(payload.get("is_pilot")) or is_pilot_record(user) or is_pilot_phone(user.phone, role=user.role)
+    )
     token_data = {
         "sub": user.id,
         "phone": public_reviewer_phone_for_user(user) if is_rev_account else user.phone,
@@ -760,6 +856,9 @@ async def refresh_auth_session(
     if is_rev_account:
         token_data["is_reviewer"] = True
         token_data["reviewer_role"] = user.role
+    if is_pilot_acct:
+        token_data["is_pilot"] = True
+        token_data["pilot_tag"] = getattr(user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
     new_access_token = create_access_token(token_data)
     new_refresh_token = create_refresh_token(token_data)
     return TokenResponse(
@@ -780,6 +879,11 @@ async def get_current_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    from app.services.fraud_service import expire_old_cancel_warnings
+    if await expire_old_cancel_warnings(db, user):
+        await db.commit()
+        await db.refresh(user)
+
     return _build_user_info(user)
 
 _UPI_VPA_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$")
@@ -789,6 +893,12 @@ _ALLOWED_PREF_METHODS = {
     "UPI_PAYTM",
     "UPI_OTHER",
     "UPI_STANDARD",
+    "CARD",
+    "DEBIT_CARD",
+    "CREDIT_CARD",
+    "NETBANKING",
+    "EMI",
+    "CARDLESS_EMI",
     "COD",
 }
 
@@ -930,6 +1040,7 @@ def _build_user_info(user: User) -> UserInfo:
         primary_village=getattr(user, "primary_village", None),
         primary_panchayat=getattr(user, "primary_panchayat", None),
         preferred_payment_method=getattr(user, "preferred_payment_method", None),
+        preferred_netbanking_bank=getattr(user, "preferred_netbanking_bank", None),
         saved_upi_id=getattr(user, "saved_upi_id", None),
         saved_upi_ids=parse_saved_upi_ids(user),
         is_active=user.is_active,
@@ -939,6 +1050,17 @@ def _build_user_info(user: User) -> UserInfo:
         aadhaar_dob=kyc_info["dob"],
         verified_identity_name=kyc_info["verified_identity_name"],
         payout_account_verified=bool(getattr(user, "payout_account_verified", False)),
+        consecutive_abusive_cancels=int(getattr(user, "consecutive_abusive_cancels", 0) or 0),
+        cod_disabled=bool(getattr(user, "cod_disabled", False)),
+        cod_disabled_reason=getattr(user, "cod_disabled_reason", None),
+        cod_disabled_at=getattr(user, "cod_disabled_at", None),
+        ordering_restricted=bool(getattr(user, "ordering_restricted", False)),
+        ordering_restriction_type=getattr(user, "ordering_restriction_type", "NONE") or "NONE",
+        ordering_restriction_reason=getattr(user, "ordering_restriction_reason", None),
+        ordering_restricted_until=getattr(user, "ordering_restricted_until", None),
+        warnings_count=int(getattr(user, "warnings_count", 0) or 0),
+        is_pilot=bool(getattr(user, "is_pilot", False)),
+        pilot_tag=getattr(user, "pilot_tag", None),
     )
 
 
@@ -977,7 +1099,17 @@ async def update_current_user(
             user.preferred_payment_method = pref
         else:
             raise HTTPException(status_code=400, detail="Unsupported payment preference")
-    if req.saved_upi_id is not None:
+    if req.preferred_netbanking_bank is not None:
+        clean_bank = req.preferred_netbanking_bank.strip().upper()
+        user.preferred_netbanking_bank = clean_bank[:32] if clean_bank else None
+    if req.saved_upi_ids is not None:
+        normalized_list, primary_masked = normalize_saved_upi_entries(
+            [dict(item) for item in req.saved_upi_ids if isinstance(item, dict)],
+            parse_saved_upi_ids(user),
+        )
+        user.saved_upi_ids = json.dumps(normalized_list)
+        user.saved_upi_id = primary_masked
+    elif req.saved_upi_id is not None:
         raw_upi = req.saved_upi_id.strip().lower()
         if raw_upi == "":
             user.saved_upi_id = None
@@ -1155,7 +1287,7 @@ async def delete_user_account(
             if active_orders_res.scalars().first():
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="सक्रिय ऑर्डर्स लंबित होने के कारण विक्रेता खाता नहीं हटाया जा सकता। कृपया पहले सभी ऑर्डर पूरे करें। (Cannot delete vendor account while you have active orders in progress. Please complete all pending orders first.)"
+                    detail="अभी कुछ ऑर्डर चल रहे हैं, इसलिए दुकानदार का खाता नहीं हटा सकते। पहले सारे ऑर्डर पूरे करें। (Cannot delete vendor account while you have active orders in progress. Please complete all pending orders first.)"
                 )
             # Mark store permanently closed, offline, and strip owner/payout PII
             store.is_online = False
@@ -1182,7 +1314,7 @@ async def delete_user_account(
             if active_jobs_res.scalars().first():
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="सक्रिय डिलीवरी असाइन होने के कारण राइडर खाता नहीं हटाया जा सकता। (Cannot delete delivery partner account while an active delivery is in progress.)"
+                    detail="अभी डिलीवरी चल रही है, इसलिए डिलीवरी साथी का खाता नहीं हटाया जा सकता। (Cannot delete delivery partner account while an active delivery is in progress.)"
                 )
             runner.is_online = False
             runner.is_approved = False
@@ -1206,7 +1338,7 @@ async def delete_user_account(
     if active_cust_res.scalars().first():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="सक्रिय ऑर्डर ट्रांज़िट में होने के कारण खाता नहीं हटाया जा सकता। (Cannot delete account while you have an active order in delivery.)"
+            detail="आपका ऑर्डर अभी रास्ते में है, इसलिए अभी खाता नहीं हटाया जा सकता। (Cannot delete account while you have an active order in delivery.)"
         )
 
     # 5. Anonymize PII & KYC/Payout records in database
@@ -1226,6 +1358,7 @@ async def delete_user_account(
     user.kyc_photo_url = None
     user.payout_account_verified = False
     user.preferred_payment_method = None
+    user.preferred_netbanking_bank = None
     user.saved_upi_id = None
     user.saved_upi_ids = None
     user.saved_bank_accounts = None
@@ -1234,6 +1367,8 @@ async def delete_user_account(
     user.data_export_requested_at = None
     user.razorpay_customer_id = None
     user.is_active = False
+
+    await db.execute(delete(SavedCardToken).where(SavedCardToken.user_id == user_id))
 
     # 5b. Clear partner payout account PII rows
     await db.execute(
@@ -1308,7 +1443,7 @@ async def delete_user_account(
 
     return {
         "status": "SUCCESS",
-        "message": "खाता और व्यक्तिगत डेटा सफलतापूर्वक हटा दिया गया है (Your account and personal data have been permanently deleted per privacy compliance)"
+        "message": "आपका खाता और निजी जानकारी हमेशा के लिए हटा दी गई है (Your account and personal data have been permanently deleted per privacy compliance)"
     }
 
 
@@ -1331,7 +1466,7 @@ async def public_deletion_request(
     if not clean_phone or len(clean_phone) != 10:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="कृपया एक मान्य 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (Please enter a valid 10-digit Indian mobile number)"
+            detail="कृपया सही 10 अंकों का मोबाइल नंबर लिखें (Please enter a valid 10-digit Indian mobile number)"
         )
 
     # Check if user exists

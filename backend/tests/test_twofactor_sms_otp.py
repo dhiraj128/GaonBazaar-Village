@@ -472,3 +472,108 @@ async def test_twofactor_sms_otp_verify_expired(monkeypatch):
 
         assert exc_info.value.status_code == 400
         assert "expired" in exc_info.value.detail.lower()
+
+
+@pytest.mark.asyncio
+async def test_client_request_id_prevents_duplicate_sms_charge_and_retry_after_header(monkeypatch):
+    """Verify retrying with same client_request_id returns existing session without double-charging 2Factor.in."""
+    test_key = "2factor-idempotent-retry-key"
+    monkeypatch.setenv("TWOFACTOR_API_KEY", test_key)
+
+    orig_env, orig_testing = settings.ENVIRONMENT, settings.TESTING
+    settings.ENVIRONMENT = "production"
+    settings.TESTING = False
+    try:
+        call_num = {"n": 0}
+
+        def _gw(url, *args, **kwargs):
+            call_num["n"] += 1
+            return httpx.Response(200, json={"Status": "Success", "Details": f"2f-idem-{call_num['n']}"}, request=httpx.Request("GET", url))
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            with patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=_gw):
+                r1 = await client.post("/api/v1/auth/otp/send", json={
+                    "phone": "9866112233",
+                    "role": "customer",
+                    "client_request_id": "attempt-abc-123",
+                })
+                assert r1.status_code == 200
+                body1 = r1.json()
+                assert body1["session_id"] == "2f-idem-1"
+                assert body1["idempotent_replay"] is False
+                assert call_num["n"] == 1
+
+                # Retry after cooldown simulated (>35s) using SAME client_request_id -> ZERO new 2Factor call
+                from app.api.v1.auth import OTP_STORAGE
+                OTP_STORAGE.pop("9866112233", None)
+                async with AsyncSessionLocal() as session:
+                    ch = (await session.execute(select(OtpChallenge).where(OtpChallenge.session_id == "2f-idem-1"))).scalars().first()
+                    ch.created_at = datetime.now(timezone.utc) - timedelta(seconds=36)
+                    await session.commit()
+
+                r_retry = await client.post("/api/v1/auth/otp/send", json={
+                    "phone": "9866112233",
+                    "role": "customer",
+                    "client_request_id": "attempt-abc-123",
+                })
+                assert r_retry.status_code == 200
+                assert r_retry.json()["session_id"] == "2f-idem-1"
+                assert r_retry.json()["idempotent_replay"] is True
+                assert call_num["n"] == 1
+
+                # New client_request_id inside 30s of fresh challenge enforces 429 with Retry-After header
+                r_fresh = await client.post("/api/v1/auth/otp/send", json={
+                    "phone": "9866112233",
+                    "role": "customer",
+                    "client_request_id": "attempt-fresh-456",
+                })
+                assert r_fresh.status_code == 200
+                assert call_num["n"] == 2
+
+                r_cool = await client.post("/api/v1/auth/otp/send", json={
+                    "phone": "9866112233",
+                    "role": "customer",
+                    "client_request_id": "attempt-fresh-789",
+                })
+                assert r_cool.status_code == 429
+                assert int(r_cool.headers.get("retry-after", "0")) >= 1
+                assert call_num["n"] == 2
+    finally:
+        settings.ENVIRONMENT = orig_env
+        settings.TESTING = orig_testing
+
+
+@pytest.mark.asyncio
+async def test_disconnected_client_aborts_before_2factor_sms_dispatch(monkeypatch):
+    """Verify an already-disconnected request never triggers a billable 2Factor.in SMS call."""
+    test_key = "2factor-disconnect-guard-key"
+    monkeypatch.setenv("TWOFACTOR_API_KEY", test_key)
+
+    orig_env, orig_testing = settings.ENVIRONMENT, settings.TESTING
+    settings.ENVIRONMENT = "production"
+    settings.TESTING = False
+    try:
+        with patch("app.api.v1.auth._is_client_disconnected", new_callable=AsyncMock, return_value=True), \
+             patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                res = await client.post("/api/v1/auth/otp/send", json={
+                    "phone": "9866998877",
+                    "role": "vendor",
+                })
+                assert res.status_code == 499
+                mock_get.assert_not_called()
+    finally:
+        settings.ENVIRONMENT = orig_env
+        settings.TESTING = orig_testing
+
+
+def test_sms_gateway_client_timeout_configuration():
+    """Verify granular connect/read timeouts are configured for 2Factor.in HTTP client."""
+    from app.services.sms import get_sms_http_client
+    client = get_sms_http_client()
+    assert client.timeout.connect == 3.0
+    assert client.timeout.read == 7.0
+    assert client.timeout.write == 3.0
+    assert client.timeout.pool == 3.0

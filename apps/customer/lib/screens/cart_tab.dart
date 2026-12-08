@@ -63,7 +63,11 @@ class _CartTabState extends State<CartTab> {
 
     final bool hasConfirmedAddr = state.hasConfirmedAddress;
     final bool hasFee = hasConfirmedAddr && state.hasValidCartDistance;
-    final bool isOutOfRange = hasFee && (state.cartDistanceKm ?? 0.0) > 8.0;
+    final double storeMaxRadiusKm = state.activeCartDeliveryRadiusKm;
+    final String radiusLabel = storeMaxRadiusKm == storeMaxRadiusKm.roundToDouble()
+        ? storeMaxRadiusKm.toStringAsFixed(0)
+        : storeMaxRadiusKm.toStringAsFixed(1);
+    final bool isOutOfRange = hasFee && (state.cartDistanceKm ?? 0.0) > storeMaxRadiusKm;
     final bool canProceed = state.canCheckoutWithCalculatedFee;
     final String deliveryFeeText = hasFee
         ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
@@ -172,15 +176,24 @@ class _CartTabState extends State<CartTab> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  p.unit,
+                                  item.selectedVariant != null
+                                      ? '${p.unit} • ${item.selectedVariant!.label}'
+                                      : p.unit,
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
                                   ),
                                 ),
+                                if (item.selectedAddons.isNotEmpty)
+                                  Text(
+                                    '+ ${item.selectedAddons.map((a) => a['name'] ?? '').where((s) => s.toString().isNotEmpty).join(', ')}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                  ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  '₹${p.price.toStringAsFixed(0)}',
+                                  '₹${item.effectiveUnitPrice.toStringAsFixed(0)}',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 14,
@@ -192,9 +205,9 @@ class _CartTabState extends State<CartTab> {
                           ),
                           GBAddToCartButton(
                             quantity: item.quantity,
-                            onAdd: () => state.incrementItem(p.id),
-                            onIncrement: () => state.incrementItem(p.id),
-                            onDecrement: () => state.decrementItem(p.id),
+                            onAdd: () => state.incrementItem(item.uniqueKey),
+                            onIncrement: () => state.incrementItem(item.uniqueKey),
+                            onDecrement: () => state.decrementItem(item.uniqueKey),
                           ),
                         ],
                       ),
@@ -331,7 +344,7 @@ class _CartTabState extends State<CartTab> {
                                 Expanded(
                                   child: Text(
                                     loc.isHindi
-                                        ? 'डिलीवरी शुल्क की गणना के लिए दुकान का स्थान अभी उपलब्ध नहीं है।'
+                                        ? 'डिलीवरी चार्ज जोड़ने के लिए अभी दुकान की लोकेशन नहीं मिल पा रही।'
                                         : 'Store coordinates unavailable to calculate delivery fee.',
                                     style: const TextStyle(fontSize: 10.5, color: GBColors.warning),
                                   ),
@@ -344,7 +357,7 @@ class _CartTabState extends State<CartTab> {
                                   ),
                                   onPressed: () => state.resolveCartStoreCoordinates(forceRefresh: true),
                                   child: Text(
-                                    loc.isHindi ? 'पुनः प्रयास करें' : 'Retry',
+                                    loc.isHindi ? 'दोबारा कोशिश करें' : 'Retry',
                                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                                   ),
                                 ),
@@ -353,7 +366,7 @@ class _CartTabState extends State<CartTab> {
                           ),
                         const SizedBox(height: 8),
                         _buildBillRow(
-                          loc.isHindi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee',
+                          loc.isHindi ? 'प्लेटफ़ॉर्म चार्ज' : 'Platform Fee',
                           '₹${state.cartPlatformFee.toStringAsFixed(0)}', // Strict ₹3.00
                         ),
                         const Divider(height: 24),
@@ -409,7 +422,7 @@ class _CartTabState extends State<CartTab> {
                         style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
                       ),
                       Text(
-                        loc.isHindi ? 'कुल राशि' : 'Total Bill',
+                        loc.isHindi ? 'कुल बिल' : 'Total Bill',
                         style: TextStyle(
                           fontSize: 11,
                           color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
@@ -424,7 +437,7 @@ class _CartTabState extends State<CartTab> {
                       label: !hasConfirmedAddr
                           ? (loc.isHindi ? 'डिलीवरी पता जोड़ें' : 'Add Delivery Address')
                           : (isOutOfRange
-                              ? (loc.isHindi ? '8 किमी डिलीवरी सीमा से बाहर' : 'Out of 8 km Area')
+                              ? (loc.isHindi ? '$radiusLabel किमी डिलीवरी सीमा से बाहर' : 'Out of $radiusLabel km Area')
                               : (!hasFee
                                   ? (state.isResolvingStoreLocation
                                       ? (loc.isHindi ? 'शुल्क गणना जारी...' : 'Calculating Fee...')

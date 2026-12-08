@@ -45,20 +45,6 @@ export function App() {
     return () => window.removeEventListener('popstate', handleLocationChange);
   }, []);
 
-  const isLocalDev =
-    typeof window !== 'undefined' &&
-    !window.location.search.includes('nodev=1') &&
-    (window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1' ||
-      window.location.hostname.endsWith('.local'));
-
-  const switchApp = (app: AppTarget) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('app', app);
-    window.history.pushState({}, '', url.toString());
-    setTarget(app);
-  };
-
   const isCustomerRoute =
     target === 'splash' || target === 'language' || target === 'login' || target === 'customer';
 
@@ -91,40 +77,6 @@ export function App() {
           <CustomerPortal key={target} initialStage={customerInitialStage} />
         )}
       </ErrorBoundary>
-
-      {/* Local Development Quick Switcher — only visible on localhost/127.0.0.1 */}
-      {isLocalDev && (
-        <aside
-          aria-label="Local Development Subdomain Switcher"
-          className="fixed bottom-16 md:bottom-3 right-3 z-[9999] bg-slate-900/95 border border-slate-700/80 rounded-xl px-3 py-2 text-xs shadow-2xl backdrop-blur-md text-slate-300 flex flex-wrap items-center gap-1.5 max-w-[95vw]"
-        >
-          <span className="font-mono text-emerald-400 font-semibold uppercase tracking-wider text-[10px]">
-            Dev:
-          </span>
-          {(
-            [
-              ['splash', 'Auto (/)', 'bg-[#0F9D58]'],
-              ['language', 'Language', 'bg-purple-600'],
-              ['login', 'Login', 'bg-blue-600'],
-              ['customer', 'Customer', 'bg-emerald-600'],
-              ['dukaan', 'Vendor', 'bg-amber-600'],
-              ['mitra', 'Runner', 'bg-cyan-600'],
-              ['admin', 'Admin', 'bg-red-600'],
-            ] as const
-          ).map(([id, label, activeCls]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => switchApp(id)}
-              className={`px-2 py-1 rounded transition-colors font-medium ${
-                target === id ? `${activeCls} text-white font-semibold` : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </aside>
-      )}
     </PullToRefresh>
   );
 }

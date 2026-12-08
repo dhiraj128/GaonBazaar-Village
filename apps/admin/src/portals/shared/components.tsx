@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -23,12 +23,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ApiError,
   deactivateAccount,
   deleteAccountPermanently,
   isValidIndianMobile,
   resolveMediaUrl,
   sendPhoneOtp,
   verifyPhoneOtp,
+  warmUpPortalBackend,
   type PortalLang,
   type PortalRole,
   type PortalUser,
@@ -157,21 +159,91 @@ export const ProductThumbnail: React.FC<{
   );
 };
 
-export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
+export const StatusBadge: React.FC<{ status: string; lang?: PortalLang }> = ({ status, lang }) => {
   const upper = (status || '').toUpperCase();
+  const isHi = lang === 'hi';
   let cls = 'bg-slate-100 text-slate-700 border-slate-200';
-  if (['DELIVERED', 'APPROVED', 'PAID', 'ONLINE', 'VERIFIED', 'AADHAAR_QR_VERIFIED'].includes(upper)) {
+  if (
+    [
+      'DELIVERED',
+      'APPROVED',
+      'PAID',
+      'ONLINE',
+      'VERIFIED',
+      'AADHAAR_QR_VERIFIED',
+      'COMPLETED',
+      'FULLY_PAID',
+      'APPROVED_FOR_REFUND',
+      'REFUNDED',
+      'EXCHANGE_DELIVERED',
+      'SETTLED',
+      'RELEASED',
+    ].includes(upper)
+  ) {
     cls = 'bg-[#D1FAE5] text-[#065F46] border-emerald-200';
-  } else if (['CANCELLED', 'REJECTED', 'SUSPENDED', 'FAILED', 'OFFLINE'].includes(upper)) {
+  } else if (
+    ['CANCELLED', 'REJECTED', 'SUSPENDED', 'FAILED', 'OFFLINE', 'VENDOR_FLAGGED', 'DISPUTED', 'PERMANENT_ADMIN', 'TEMPORARY_REVIEW', 'RECOVERY_PENDING'].includes(upper)
+  ) {
     cls = 'bg-[#FEE2E2] text-[#991B1B] border-red-200';
-  } else if (['OUT_FOR_DELIVERY', 'PICKED_UP', 'RUNNER_ASSIGNED', 'PACKED', 'READY_FOR_PICKUP'].includes(upper)) {
+  } else if (
+    [
+      'OUT_FOR_DELIVERY',
+      'PICKED_UP',
+      'RUNNER_ASSIGNED',
+      'PACKED',
+      'READY_FOR_PICKUP',
+      'PICKUP_ASSIGNED',
+      'EXCHANGE_OUT_FOR_DELIVERY',
+      'PROCESSING',
+    ].includes(upper)
+  ) {
     cls = 'bg-[#DCFCE7] text-[#166534] border-emerald-200';
-  } else if (['PENDING', 'PLACED', 'CONFIRMED', 'ACCEPTED', 'PENDING_APPROVAL', 'MANUAL_REVIEW_PENDING'].includes(upper)) {
+  } else if (
+    [
+      'PENDING',
+      'PLACED',
+      'CONFIRMED',
+      'ACCEPTED',
+      'PENDING_APPROVAL',
+      'MANUAL_REVIEW_PENDING',
+      'REQUESTED',
+      'PARTIALLY_PAID',
+      'PARTIALLY_REFUNDED',
+      'REFUND_PENDING',
+      'UNPAID',
+    ].includes(upper)
+  ) {
     cls = 'bg-[#FEF3C7] text-[#92400E] border-amber-200';
   }
+  const hiLabels: Record<string, string> = {
+    PLACED: 'ऑर्डर हुआ',
+    CONFIRMED: 'पक्का हुआ',
+    ACCEPTED: 'स्वीकृत',
+    PACKED: 'पैक तैयार',
+    READY_FOR_PICKUP: 'पिकअप तैयार',
+    RUNNER_ASSIGNED: 'राइडर तय',
+    PICKED_UP: 'राइडर ने लिया',
+    OUT_FOR_DELIVERY: 'रास्ते में',
+    DELIVERED: 'डिलीवर हुआ',
+    CANCELLED: 'रद्द',
+    PAID: 'भुगतान सफल',
+    PENDING: 'बाकी',
+    FAILED: 'विफल',
+    REFUNDED: 'पूरा रिफंड',
+    PARTIALLY_REFUNDED: 'आंशिक रिफंड',
+    PROCESSING: 'प्रक्रिया में',
+    COMPLETED: 'पूरा हुआ',
+    APPROVED: 'मंज़ूर',
+    REJECTED: 'अस्वीकृत',
+    APPROVED_FOR_REFUND: 'रिफंड मंज़ूर',
+    RECOVERY_PENDING: 'रिकवरी बाकी',
+    TEMPORARY_REVIEW: 'अस्थायी समीक्षा',
+    PERMANENT_ADMIN: 'स्थायी रोक',
+  };
+  const label = isHi && hiLabels[upper] ? hiLabels[upper] : status.replace(/_/g, ' ');
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${cls}`}>
-      {status.replace(/_/g, ' ')}
+    <span className={`inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${cls}`}>
+      {label}
     </span>
   );
 };
@@ -198,10 +270,15 @@ export const NotificationBellButton: React.FC<{
 export interface NotificationItemData {
   id: string;
   title: string;
+  title_hi?: string | null;
   body: string;
+  body_hi?: string | null;
   created_at?: string;
+  timestamp?: string;
   is_read?: boolean;
   type?: string;
+  reference_type?: string | null;
+  reference_id?: string | null;
 }
 
 export const NotificationSheetModal: React.FC<{
@@ -210,7 +287,8 @@ export const NotificationSheetModal: React.FC<{
   notifications: NotificationItemData[];
   onClose: () => void;
   onMarkAllRead: () => void;
-}> = ({ open, lang, notifications, onClose, onMarkAllRead }) => {
+  onMarkOneRead?: (id: string, item?: NotificationItemData) => void;
+}> = ({ open, lang, notifications, onClose, onMarkAllRead, onMarkOneRead }) => {
   if (!open) return null;
   const isHi = lang === 'hi';
   return (
@@ -220,7 +298,7 @@ export const NotificationSheetModal: React.FC<{
           <div className="flex items-center gap-2">
             <Bell className="w-5 h-5 text-[#0C8346]" />
             <h3 className="text-base font-extrabold text-[#111827]">
-              {isHi ? 'सूचनाएँ' : 'Notifications'}
+              {isHi ? 'नोटिफिकेशन' : 'Notifications'}
             </h3>
           </div>
           <div className="flex items-center gap-2">
@@ -230,7 +308,7 @@ export const NotificationSheetModal: React.FC<{
                 onClick={onMarkAllRead}
                 className="text-xs font-bold text-[#0C8346] hover:underline"
               >
-                {isHi ? 'सभी पढ़ा चिह्नित करें' : 'Mark all read'}
+                {isHi ? 'सब पढ़ा हुआ दिखाएं' : 'Mark all read'}
               </button>
             )}
             <button
@@ -245,27 +323,34 @@ export const NotificationSheetModal: React.FC<{
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#F8F9FA]">
           {notifications.length === 0 ? (
             <div className="text-center py-10 text-xs text-[#4B5563]">
-              {isHi ? 'अभी कोई नई सूचना नहीं है।' : 'No notifications yet.'}
+              {isHi ? 'अभी कोई नया नोटिफिकेशन नहीं है।' : 'No notifications yet.'}
             </div>
           ) : (
-            notifications.map((n) => (
-              <div
-                key={n.id}
-                className={`p-3.5 rounded-xl border ${
-                  n.is_read ? 'bg-white border-[#E5E7EB]' : 'bg-[#0C8346]/5 border-[#0C8346]/30'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="text-xs font-extrabold text-[#111827]">{n.title}</div>
-                  {n.created_at && (
-                    <span className="text-[10px] text-[#9CA3AF] shrink-0">
-                      {new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">{n.body}</p>
-              </div>
-            ))
+            notifications.map((n) => {
+              const titleTxt = isHi ? (n.title_hi || n.title) : n.title;
+              const bodyTxt = isHi ? (n.body_hi || n.body) : n.body;
+              const timeVal = n.timestamp || n.created_at;
+              return (
+                <button
+                  type="button"
+                  key={n.id}
+                  onClick={() => onMarkOneRead?.(n.id, n)}
+                  className={`w-full text-left p-3.5 rounded-xl border transition ${
+                    n.is_read ? 'bg-white border-[#E5E7EB]' : 'bg-[#0C8346]/5 border-[#0C8346]/30 hover:bg-[#0C8346]/10'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-xs font-extrabold text-[#111827]">{titleTxt}</div>
+                    {timeVal && (
+                      <span className="text-[10px] text-[#9CA3AF] shrink-0">
+                        {new Date(timeVal).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">{bodyTxt}</p>
+                </button>
+              );
+            })
           )}
         </div>
       </div>
@@ -280,7 +365,7 @@ export const LegalFooter: React.FC<{ lang: PortalLang; className?: string }> = (
     <div className={`text-center py-3 px-2 ${className}`}>
       <p className="text-[11.5px] text-[#4B5563]">
         {isHi
-          ? 'आगे बढ़कर आप हमारी सेवा शर्तों व गोपनीयता नीति से सहमत होते हैं।'
+          ? 'आगे बढ़कर आप हमारी नियम-शर्तें और प्राइवेसी पॉलिसी मानते हैं।'
           : 'By continuing, you agree to GaonBazaar Terms of Service & Privacy Policy.'}
       </p>
       <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs font-bold text-[#0C8346]">
@@ -290,7 +375,7 @@ export const LegalFooter: React.FC<{ lang: PortalLang; className?: string }> = (
           rel="noopener noreferrer"
           className="underline hover:text-[#065F36]"
         >
-          {isHi ? 'गोपनीयता नीति' : 'Privacy Policy'}
+          {isHi ? 'प्राइवेसी पॉलिसी' : 'Privacy Policy'}
         </a>
         <span className="text-[#4B5563] font-normal">•</span>
         <a
@@ -299,7 +384,7 @@ export const LegalFooter: React.FC<{ lang: PortalLang; className?: string }> = (
           rel="noopener noreferrer"
           className="underline hover:text-[#065F36]"
         >
-          {isHi ? 'सेवा शर्तें' : 'Terms'}
+          {isHi ? 'नियम और शर्तें' : 'Terms'}
         </a>
         <span className="text-[#4B5563] font-normal">•</span>
         <a
@@ -341,53 +426,53 @@ const PortalAuthSplitShell: React.FC<{
       ? [
           {
             icon: <Store className="w-5 h-5 shrink-0" />,
-            title: isHi ? '0% प्लेटफ़ॉर्म कमीशन' : '0% Platform Commission',
-            desc: isHi ? 'हर बिक्री की 100% राशि सीधे आपकी दुकान को मिलती है।' : 'Keep 100% of your product earnings with transparent payouts.',
+            title: isHi ? '0% प्लेटफॉर्म कमीशन' : '0% Platform Commission',
+            desc: isHi ? 'हर बिक्री की 100% रकम सीधे आपकी दुकान को मिलती है।' : 'Keep 100% of your product earnings with transparent payouts.',
           },
           {
             icon: <ShieldCheck className="w-5 h-5 shrink-0" />,
-            title: isHi ? 'आधार सत्यापित ऑनबोर्डिंग' : 'Aadhaar-Verified Storefront',
-            desc: isHi ? 'सुरक्षित केवाईसी, तुरंत इन्वेंट्री और लाइव ऑर्डर अलर्ट।' : 'Verified identity, catalog stock control & instant order alerts.',
+            title: isHi ? 'आधार जाँच के साथ दुकान जोड़ें' : 'Aadhaar-Verified Storefront',
+            desc: isHi ? 'पक्की पहचान, तुरंत स्टॉक कंट्रोल और नए ऑर्डर की सूचना।' : 'Verified identity, catalog stock control & instant order alerts.',
           },
           {
             icon: <Wallet className="w-5 h-5 shrink-0" />,
-            title: isHi ? 'सीधा UPI व बैंक निपटान' : 'Direct Bank & UPI Settlements',
-            desc: isHi ? 'पूरी बही-खाता पारदर्शिता और तेज़ सेटलमेंट।' : 'Track daily earnings, ledger balances & verified settlements.',
+            title: isHi ? 'सीधा UPI और बैंक पेमेंट' : 'Direct Bank & UPI Settlements',
+            desc: isHi ? 'साफ़ हिसाब-किताब और 2 दिन में बैंक/UPI पेआउट।' : 'Track daily earnings, ledger balances & verified settlements.',
           },
         ]
       : role === 'runner'
       ? [
           {
             icon: <Truck className="w-5 h-5 shrink-0" />,
-            title: isHi ? 'डिलीवरी शुल्क का 80% आपका' : 'Keep 80% of Delivery Fees',
-            desc: isHi ? 'हर पूरी डिलीवरी पर सीधी कमाई व ग्राहक टिप।' : 'Earn per completed trip within your chosen local radius.',
+            title: isHi ? 'डिलीवरी चार्ज का 80% आपका' : 'Keep 80% of Delivery Fees',
+            desc: isHi ? 'हर पूरी डिलीवरी पर सीधी कमाई और ग्राहक टिप।' : 'Earn per completed trip within your chosen local radius.',
           },
           {
             icon: <MapPin className="w-5 h-5 shrink-0" />,
-            title: isHi ? '8 किमी स्थानीय डिलीवरी ज़ोन' : '8 km Hyperlocal Delivery Zone',
-            desc: isHi ? 'सिर्फ अपने गाँव व पास के बाज़ार में सुविधाजनक काम।' : 'Work close to home with clear pickup and drop OTP safety.',
+            title: isHi ? '8 किमी अपने इलाके में काम' : '8 km Hyperlocal Delivery Zone',
+            desc: isHi ? 'सिर्फ़ अपने गाँव और पास के बाज़ार में सुविधा से काम करें।' : 'Work close to home with clear pickup and drop OTP safety.',
           },
           {
             icon: <Wallet className="w-5 h-5 shrink-0" />,
-            title: isHi ? 'तुरंत बही-खाता व भुगतान' : 'Transparent Ledger & Payouts',
-            desc: isHi ? 'लाइव मिशन, कैश कलेक्शन और बैंक/UPI निकासी।' : 'Monitor COD cash balances, online settlements & daily income.',
+            title: isHi ? 'साफ़ हिसाब और बैंक पेमेंट' : 'Transparent Ledger & Payouts',
+            desc: isHi ? 'लाइव डिलीवरी, कैश कलेक्शन और बैंक/UPI पेमेंट।' : 'Monitor COD cash balances, online settlements & daily income.',
           },
         ]
       : [
           {
             icon: <MapPin className="w-5 h-5 shrink-0" />,
-            title: isHi ? '8 किमी के अंदर विश्वसनीय दुकानें' : 'Trusted Local Stores Within 8 km',
-            desc: isHi ? 'पास की किराना, सब्ज़ी, डेयरी व रोज़मर्रा के सामान।' : 'Fresh groceries, ration, dairy & daily essentials from nearby shops.',
+            title: isHi ? '8 किमी के अंदर भरोसेमंद दुकानें' : 'Trusted Local Stores Within 8 km',
+            desc: isHi ? 'पास की किराना, सब्ज़ी, डेयरी और रोज़मर्रा का सामान।' : 'Fresh groceries, ration, dairy & daily essentials from nearby shops.',
           },
           {
             icon: <ShieldCheck className="w-5 h-5 shrink-0" />,
-            title: isHi ? 'लाइव ट्रैकिंग व डिलीवरी OTP' : 'Live Tracking & Delivery OTP',
-            desc: isHi ? 'सुरक्षित डिलीवरी पिन, चैट व 2 घंटे में बदलाव सुविधा।' : 'Track your runner live on map with verified delivery PIN protection.',
+            title: isHi ? 'लाइव ट्रैकिंग और डिलीवरी OTP' : 'Live Tracking & Delivery OTP',
+            desc: isHi ? 'पक्के डिलीवरी पिन, चैट और 2 घंटे में बदलाव की सुविधा।' : 'Track your runner live on map with verified delivery PIN protection.',
           },
           {
             icon: <Wallet className="w-5 h-5 shrink-0" />,
-            title: isHi ? 'ऑनलाइन UPI व कैश ऑन डिलीवरी' : 'Flexible UPI & Cash on Delivery',
-            desc: isHi ? 'ऑनलाइन UPI पर ₹0 हैंडलिंग शुल्क या नकद भुगतान।' : 'Save ₹10 COD handling fee with instant UPI or pay cash at doorstep.',
+            title: isHi ? 'ऑनलाइन पेमेंट और कैश ऑन डिलीवरी' : 'Flexible UPI & Cash on Delivery',
+            desc: isHi ? 'ऑनलाइन पेमेंट (UPI/कार्ड) पर ₹0 हैंडलिंग फीस या नकद दें।' : 'Save ₹10 COD handling fee with instant UPI or pay cash at doorstep.',
           },
         ];
 
@@ -479,7 +564,7 @@ export const LanguageSelectionView: React.FC<{
       ? {
           titleHi: 'दुकानदार भाषा चुनें',
           titleEn: 'Select Shop Language',
-          subHi: 'गाँव बाज़ार विक्रेता पोर्टल में आपका स्वागत है। अपनी कार्य भाषा चुनें:',
+          subHi: 'गाँव बाज़ार दुकानदार पोर्टल में आपका स्वागत है। अपनी भाषा चुनें:',
           subEn: 'Welcome to GaonBazaar Vendor Portal. Choose your working language:',
           hiDesc: 'दुकानदार पोर्टल और इन्वेंट्री हिंदी में प्रबंधित करें',
           enDesc: 'Manage store orders & inventory in English',
@@ -578,6 +663,13 @@ export const LanguageSelectionView: React.FC<{
 // Exact Flutter Two-Screen Phone Auth + OTP Verification (Matches customer_phone.png & runner_phone.png)
 // ---------------------------------------------------------------------------
 
+function createClientOtpRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `otp_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export const PhoneOtpAuthView: React.FC<{
   role: PortalRole;
   lang: PortalLang;
@@ -591,8 +683,15 @@ export const PhoneOtpAuthView: React.FC<{
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [step, setStep] = useState<'PHONE' | 'OTP'>('PHONE');
   const [loading, setLoading] = useState(false);
+  const [slowNotice, setSlowNotice] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
+  const pendingSendRequestIdRef = useRef<{ phone: string; id: string } | null>(null);
+
+  useEffect(() => {
+    void warmUpPortalBackend();
+  }, []);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -600,9 +699,11 @@ export const PhoneOtpAuthView: React.FC<{
     return () => window.clearTimeout(t);
   }, [cooldown]);
 
-  const handleSendOtp = async (e?: React.FormEvent) => {
+  const handleSendOtp = async (e?: React.FormEvent, options?: { isResend?: boolean }) => {
     e?.preventDefault();
+    if (inFlightRef.current || loading) return;
     setError(null);
+    setSlowNotice(null);
     const clean = isValidIndianMobile(phone);
     if (!clean) {
       setError(
@@ -612,23 +713,55 @@ export const PhoneOtpAuthView: React.FC<{
       );
       return;
     }
+
+    if (
+      options?.isResend ||
+      !pendingSendRequestIdRef.current ||
+      pendingSendRequestIdRef.current.phone !== clean
+    ) {
+      pendingSendRequestIdRef.current = { phone: clean, id: createClientOtpRequestId() };
+    }
+    const clientRequestId = pendingSendRequestIdRef.current.id;
+
+    inFlightRef.current = true;
     setLoading(true);
+    const slowTimer = window.setTimeout(() => {
+      setSlowNotice(
+        isHi ? 'सर्वर तैयार हो रहा है, कृपया प्रतीक्षा करें…' : 'Waking up server, please wait…'
+      );
+    }, 4000);
+
     try {
-      const res = await sendPhoneOtp(role, clean);
+      const res = await sendPhoneOtp(role, clean, { clientRequestId });
+      pendingSendRequestIdRef.current = null;
       setPhone(clean);
       setSessionId(res.session_id);
       setStep('OTP');
-      setCooldown(role === 'customer' ? 60 : 30);
+      setCooldown(role === 'customer' ? 60 : (res.cooldown_seconds || 30));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send OTP');
+      if (err instanceof ApiError && err.status === 429 && err.retryAfterSeconds) {
+        setCooldown(err.retryAfterSeconds);
+      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : isHi
+          ? 'ओटीपी भेजने में समस्या आई। कृपया पुनः प्रयास करें।'
+          : 'Failed to send OTP'
+      );
     } finally {
+      window.clearTimeout(slowTimer);
+      setSlowNotice(null);
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlightRef.current || loading) return;
     setError(null);
+    setSlowNotice(null);
     const clean = isValidIndianMobile(phone);
     if (!clean) {
       setStep('PHONE');
@@ -638,12 +771,18 @@ export const PhoneOtpAuthView: React.FC<{
     if (!/^\d{6}$/.test(cleanOtp)) {
       setError(
         isHi
-          ? 'अमान्य ओटीपी कोड। कृपया सही 6 अंकों का पिन दर्ज करें'
+          ? 'गलत OTP कोड। कृपया सही 6 अंकों का पिन लिखें'
           : 'Invalid OTP code. Please enter the correct 6-digit PIN'
       );
       return;
     }
+    inFlightRef.current = true;
     setLoading(true);
+    const slowTimer = window.setTimeout(() => {
+      setSlowNotice(
+        isHi ? 'ओटीपी सत्यापित हो रहा है, कृपया प्रतीक्षा करें…' : 'Verifying OTP, please wait…'
+      );
+    }, 4000);
     try {
       const res = await verifyPhoneOtp(role, {
         phone: clean,
@@ -655,6 +794,9 @@ export const PhoneOtpAuthView: React.FC<{
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid OTP code');
     } finally {
+      window.clearTimeout(slowTimer);
+      setSlowNotice(null);
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -662,7 +804,7 @@ export const PhoneOtpAuthView: React.FC<{
   const appBarTitle =
     role === 'vendor'
       ? isHi
-        ? 'विक्रेता लॉगिन'
+        ? 'दुकानदार लॉगिन'
         : 'Vendor Login'
       : role === 'runner'
       ? isHi
@@ -673,23 +815,23 @@ export const PhoneOtpAuthView: React.FC<{
   const phoneTitle =
     role === 'customer'
       ? isHi
-        ? 'मोबाइल नंबर दर्ज करें'
+        ? 'मोबाइल नंबर लिखें'
         : 'Enter Mobile Number'
       : isHi
-      ? 'मोबाइल नंबर सत्यापन'
+      ? 'मोबाइल नंबर की जाँच'
       : 'Mobile Number Verification';
 
   const phoneSub =
     role === 'customer'
       ? isHi
-        ? 'ओटीपी सत्यापन के लिए 10 अंकों का मोबाइल नंबर दर्ज करें'
+        ? 'OTP जाँच के लिए अपना 10 अंकों का मोबाइल नंबर लिखें'
         : 'Enter your 10-digit mobile number for OTP verification'
       : role === 'vendor'
       ? isHi
-        ? 'अपने 10-अंकीय मोबाइल नंबर से लॉगिन करें या अपनी दुकान पंजीकृत करें।'
+        ? 'अपने 10 अंकों के मोबाइल नंबर से लॉगिन करें या दुकान जोड़ें।'
         : 'Sign in or register your store with your 10-digit mobile number.'
       : isHi
-      ? 'अपने 10-अंकीय मोबाइल नंबर से लॉगिन करें या डिलीवरी पार्टनर के रूप में जुड़ें।'
+      ? 'अपने 10 अंकों के मोबाइल नंबर से लॉगिन करें या डिलीवरी पार्टनर बनें।'
       : 'Sign in or register as a delivery partner with your 10-digit mobile number.';
 
   return (
@@ -771,10 +913,13 @@ export const PhoneOtpAuthView: React.FC<{
               </div>
 
               {error && <p className="mt-2.5 text-[13px] font-medium text-[#DC2626]">{error}</p>}
+              {loading && slowNotice && (
+                <p className="mt-2.5 text-[12px] font-medium text-[#4B5563]">{slowNotice}</p>
+              )}
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || cooldown > 0}
                 className="mt-6 w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-[16px] font-bold flex items-center justify-center gap-2 transition disabled:opacity-70"
               >
                 {loading && <Loader2 className="w-5 h-5 animate-spin" />}
@@ -825,6 +970,9 @@ export const PhoneOtpAuthView: React.FC<{
               </div>
 
               {error && <p className="mt-2.5 text-[13px] font-medium text-[#DC2626]">{error}</p>}
+              {loading && slowNotice && (
+                <p className="mt-2.5 text-[12px] font-medium text-[#4B5563]">{slowNotice}</p>
+              )}
 
               <div className="mt-5 flex items-center justify-between text-xs">
                 <span className="text-[#4B5563]">
@@ -839,7 +987,7 @@ export const PhoneOtpAuthView: React.FC<{
                 <button
                   type="button"
                   disabled={cooldown > 0 || loading}
-                  onClick={() => handleSendOtp()}
+                  onClick={() => handleSendOtp(undefined, { isResend: true })}
                   className={`font-bold ${cooldown > 0 ? 'text-slate-400' : 'text-[#0C8346]'}`}
                 >
                   {isHi ? 'ओटीपी दोबारा भेजें' : 'Resend OTP'}
@@ -886,8 +1034,8 @@ export const PartnerPendingApprovalView: React.FC<{
   onToggleLang: () => void;
   onRefresh: () => Promise<void>;
   onEditResubmit?: () => void;
-  onSignOut: () => Promise<void>;
   onOpenDeleteAccount: () => void;
+  onSignOut?: () => Promise<void> | void;
 }> = ({
   role,
   lang,
@@ -899,42 +1047,42 @@ export const PartnerPendingApprovalView: React.FC<{
   onToggleLang,
   onRefresh,
   onEditResubmit,
-  onSignOut,
   onOpenDeleteAccount,
+  onSignOut,
 }) => {
   const isHi = lang === 'hi';
   const [checking, setChecking] = useState(false);
 
   const heading = isSuspended
     ? isHi
-      ? 'खाता प्रतिबंधित / निलंबित'
+      ? 'अकाउंट बंद किया गया / रोका गया'
       : 'Account Restricted'
     : isRejected
     ? isHi
-      ? 'आवेदन अस्वीकृत — सुधार आवश्यक'
+      ? 'फॉर्म नामंज़ूर — सुधार की ज़रूरत'
       : 'Correction Needed'
     : isHi
-    ? 'पंजीकरण सफलतापूर्वक सबमिट हुआ'
+    ? 'आपका फॉर्म सफलतापूर्वक भेज दिया गया'
     : 'Registration Submitted Successfully';
 
   const subtitle = isSuspended
     ? isHi
-      ? 'प्रशासन द्वारा इस खाते को अस्थायी रूप से निलंबित किया गया है। अधिक जानकारी के लिए सहायता से संपर्क करें।'
+      ? 'एडमिन द्वारा यह अकाउंट अभी रोका गया है। ज़्यादा जानकारी के लिए मदद टीम से बात करें।'
       : 'This account has been suspended by administration. Please contact support for details.'
     : isRejected
     ? rejectionReason?.trim()
       ? isHi
-        ? `अस्वीकृति कारण: ${rejectionReason}`
+        ? `वजह: ${rejectionReason}`
         : `Admin Note: ${rejectionReason}`
       : isHi
-      ? 'सुपर एडमिन द्वारा आपके आवेदन में सुधार की आवश्यकता पाई गई है। कृपया विवरण ठीक कर पुनः जमा करें।'
+      ? 'सुपर एडमिन ने आपके फॉर्म में सुधार करने को कहा है। कृपया जानकारी ठीक करके दोबारा भेजें।'
       : 'Super Admin requested corrections in your application. Please edit and resubmit.'
     : role === 'vendor'
     ? isHi
-      ? 'आपकी दुकान का विवरण और आधार पहचान जानकारी सफलतापूर्वक सबमिट हो चुकी है। सुपर एडमिन समीक्षा में आमतौर पर 1–2 कार्य दिवस लगते हैं।'
+      ? 'आपकी दुकान और आधार की जानकारी सफलतापूर्वक जमा हो गई है। एडमिन जाँच में आमतौर पर 1–2 दिन लगते हैं।'
       : 'Your store registration and KYC details have been submitted for Pending Admin Review. Verification typically takes 1–2 working days.'
     : isHi
-    ? 'आपका डिलीवरी पार्टनर विवरण और आधार पहचान जानकारी सफलतापूर्वक सबमिट हो चुकी है। सत्यापन में आमतौर पर 1–2 कार्य दिवस लगते हैं।'
+    ? 'आपकी डिलीवरी पार्टनर और आधार की जानकारी सफलतापूर्वक जमा हो गई है। जाँच में आमतौर पर 1–2 दिन लगते हैं।'
     : 'Your delivery partner registration and KYC details have been submitted for Pending Admin Review. Verification typically takes 1–2 working days.';
 
   const accentCls = isSuspended || isRejected ? 'text-[#DC2626]' : 'text-[#D97706]';
@@ -947,23 +1095,30 @@ export const PartnerPendingApprovalView: React.FC<{
           <h1 className="text-[16px] md:text-lg font-extrabold text-[#111827]">
             {isSuspended
               ? isHi
-                ? 'खाता स्थिति'
+                ? 'अकाउंट की स्थिति'
                 : 'Account Status'
               : role === 'vendor'
               ? isHi
-                ? 'दुकान सत्यापन स्थिति'
+                ? 'दुकान जाँच की स्थिति'
                 : 'Store Verification Status'
               : isHi
-              ? 'साथी सत्यापन स्थिति'
+              ? 'साथी जाँच की स्थिति'
               : 'Partner Verification Status'}
           </h1>
           <div className="flex items-center gap-1.5">
             <button type="button" onClick={onToggleLang} className="p-2 rounded-full text-[#111827] hover:bg-slate-100" title="Change Language">
               <Globe className="w-5 h-5" />
             </button>
-            <button type="button" onClick={() => void onSignOut()} className="p-2 rounded-full text-[#111827] hover:bg-slate-100" title="Sign Out">
-              <LogOut className="w-5 h-5" />
-            </button>
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-xs font-bold text-[#374151] hover:bg-slate-100"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                {isHi ? 'लॉग आउट' : 'Sign Out'}
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -986,7 +1141,7 @@ export const PartnerPendingApprovalView: React.FC<{
                   onClick={onEditResubmit}
                   className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-[15px] font-bold flex items-center justify-center gap-2"
                 >
-                  {isHi ? 'सुधार कर पुनः सबमिट करें' : 'Edit & Resubmit Application'}
+                  {isHi ? 'सुधार करके दोबारा भेजें' : 'Edit & Resubmit Application'}
                 </button>
               )}
 
@@ -1004,16 +1159,7 @@ export const PartnerPendingApprovalView: React.FC<{
                 className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-[16px] font-bold flex items-center justify-center gap-2 disabled:opacity-60"
               >
                 {checking ? <Loader2 className="w-5 h-5 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-                {isHi ? 'अनुमोदन स्थिति जांचें' : 'Check Approval Status'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void onSignOut()}
-                className="w-full py-3 rounded-[10px] border-[1.5px] border-[#0C8346] bg-white hover:bg-[#0C8346]/5 text-[#0C8346] text-[15px] font-bold flex items-center justify-center gap-2"
-              >
-                <LogOut className="w-4 h-4" />
-                {isHi ? 'साइन आउट' : 'Sign Out'}
+                {isHi ? 'मंज़ूरी की स्थिति देखें' : 'Check Approval Status'}
               </button>
             </div>
 
@@ -1022,7 +1168,7 @@ export const PartnerPendingApprovalView: React.FC<{
               onClick={onOpenDeleteAccount}
               className="mt-4 text-xs font-bold text-[#DC2626] underline"
             >
-              {isHi ? 'खाता निष्क्रिय / हटाएँ' : 'Deactivate / Delete Account'}
+              {isHi ? 'अकाउंट बंद करें / डिलीट करें' : 'Deactivate / Delete Account'}
             </button>
 
             <LegalFooter lang={lang} className="mt-4" />
@@ -1107,10 +1253,10 @@ export const DeleteAccountModal: React.FC<{
             </div>
             <div>
               <h3 className="text-base font-extrabold text-[#111827]">
-                {isHi ? 'खाता निष्क्रिय / स्थायी रूप से हटाएँ' : 'Deactivate or Delete Account'}
+                {isHi ? 'अकाउंट बंद करें या हमेशा के लिए डिलीट करें' : 'Deactivate or Delete Account'}
               </h3>
               <p className="text-xs text-[#4B5563]">
-                {isHi ? 'स्व-सेवा गोपनीयता नियंत्रण' : 'Self-service account control'}
+                {isHi ? 'अपने अकाउंट और प्राइवेसी का कंट्रोल' : 'Self-service account control'}
               </p>
             </div>
           </div>
@@ -1127,9 +1273,9 @@ export const DeleteAccountModal: React.FC<{
               mode === 'deactivate' ? 'border-[#D97706] bg-amber-50 text-amber-900' : 'border-[#E5E7EB] text-[#4B5563]'
             }`}
           >
-            <div>{isHi ? 'अस्थायी निष्क्रिय' : 'Deactivate'}</div>
+            <div>{isHi ? 'कुछ दिन के लिए बंद करें' : 'Deactivate'}</div>
             <div className="text-[11px] font-normal mt-0.5">
-              {isHi ? 'OTP लॉगिन से पुनः सक्रिय' : 'Restore anytime via OTP'}
+              {isHi ? 'OTP से लॉगिन करके फिर चालू कर सकते हैं' : 'Restore anytime via OTP'}
             </div>
           </button>
           <button
@@ -1139,22 +1285,22 @@ export const DeleteAccountModal: React.FC<{
               mode === 'delete' ? 'border-[#DC2626] bg-red-50 text-red-900' : 'border-[#E5E7EB] text-[#4B5563]'
             }`}
           >
-            <div>{isHi ? 'स्थायी रूप से हटाएँ' : 'Delete Permanently'}</div>
+            <div>{isHi ? 'हमेशा के लिए डिलीट करें' : 'Delete Permanently'}</div>
             <div className="text-[11px] font-normal mt-0.5">
-              {isHi ? 'डेटा हटाया जाएगा' : 'Erases personal profile'}
+              {isHi ? 'पर्सनल प्रोफ़ाइल हट जाएगी' : 'Erases personal profile'}
             </div>
           </button>
         </div>
 
         <div>
           <label className="block text-xs font-bold text-[#111827] mb-1">
-            {isHi ? 'कारण (वैकल्पिक)' : 'Reason (optional)'}
+            {isHi ? 'वजह (जरूरी नहीं)' : 'Reason (optional)'}
           </label>
           <textarea
             rows={2}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder={isHi ? 'हमें सुधारने के लिए बताएं...' : 'Let us know why you are leaving...'}
+            placeholder={isHi ? 'हम अपनी सेवा कैसे बेहतर बनाएं? बताएं...' : 'Let us know why you are leaving...'}
             className="w-full rounded-xl border border-[#E5E7EB] px-3 py-2 text-xs outline-none focus:border-[#DC2626]"
           />
         </div>
@@ -1169,10 +1315,10 @@ export const DeleteAccountModal: React.FC<{
           <span>
             {mode === 'delete'
               ? isHi
-                ? 'मैं समझता हूँ कि मेरा खाता स्थायी रूप से हटा दिया जाएगा और वैधानिक चालान रिकॉर्ड के अलावा व्यक्तिगत जानकारी हटा दी जाएगी।'
+                ? 'मैं समझता हूँ कि मेरा अकाउंट हमेशा के लिए डिलीट हो जाएगा और कानूनी बिल/टैक्स रिकॉर्ड छोड़कर बाकी निजी जानकारी हटा दी जाएगी।'
                 : 'I understand my account will be permanently deleted and personal data removed (statutory order/tax records excepted).'
               : isHi
-              ? 'मैं अपना खाता अस्थायी रूप से निष्क्रिय करना चाहता हूँ।'
+              ? 'मैं अपना अकाउंट कुछ समय के लिए बंद करना चाहता हूँ।'
               : 'I want to temporarily deactivate my account.'}
           </span>
         </label>
@@ -1194,7 +1340,7 @@ export const DeleteAccountModal: React.FC<{
             className="flex-1 py-2.5 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : mode === 'delete' ? <Trash2 className="w-4 h-4" /> : <LogOut className="w-4 h-4" />}
-            {mode === 'delete' ? (isHi ? 'स्थायी हटाएँ' : 'Delete Forever') : isHi ? 'निष्क्रिय करें' : 'Deactivate'}
+            {mode === 'delete' ? (isHi ? 'हमेशा के लिए हटाएँ' : 'Delete Forever') : isHi ? 'बंद करें' : 'Deactivate'}
           </button>
         </div>
       </div>

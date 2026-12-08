@@ -338,7 +338,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_wrapVendor(state, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     // Never asked for OTP; rotated tokens saved securely & legacy SharedPreferences token cleared
@@ -374,7 +374,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_wrapVendor(state, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(VendorAuthScreen), findsNothing);
@@ -432,7 +432,7 @@ void main() {
     final relaunched = VendorAppState(apiClient: api, skipHostProbe: true);
     relaunched.init();
     await tester.pumpWidget(_wrapVendor(relaunched, const VendorSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(VendorAuthScreen), findsNothing);

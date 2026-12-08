@@ -193,7 +193,7 @@ void main() {
         }
       }
 
-      // 9. Order Tracking Screen & 180s Cancellation
+      // 9. Order Tracking Screen & 120s Cancellation
       if (find.byType(OrderTrackingScreen).evaluate().isNotEmpty) {
         // Verify 4-digit Delivery PIN is shown to the customer
         expect(find.byIcon(Icons.timer_outlined), findsWidgets);

@@ -130,7 +130,7 @@ void main() {
   });
 
   testWidgets(
-      'Runner splash branding uses royal-blue color, Gaon Mitra title, centered logo, and ~2.2s duration',
+      'Runner splash branding uses royal-blue color, Gaon Mitra title, centered logo, and >=2.5s duration',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = RunnerAppState(apiClient: _FakeRunnerApiClient(), skipHostProbe: true);
@@ -144,10 +144,10 @@ void main() {
     expect(find.text('Gaon Mitra'), findsOneWidget);
     expect(find.byIcon(Icons.two_wheeler_rounded), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 2000));
+    await tester.pump(const Duration(milliseconds: 2400));
     expect(find.byType(RunnerSplashScreen), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
     expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
   });
@@ -159,7 +159,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);
@@ -192,7 +192,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);
@@ -215,7 +215,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);
@@ -241,7 +241,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);
@@ -266,7 +266,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
@@ -295,7 +295,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
@@ -325,7 +325,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerDashboardScreen), findsNothing);
@@ -381,7 +381,7 @@ void main() {
     state.init();
 
     await tester.pumpWidget(_buildRunnerHarness(state, const RunnerSplashScreen()));
-    await tester.pump(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(milliseconds: 2600));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerLanguageSelectionScreen), findsNothing);

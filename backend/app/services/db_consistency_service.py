@@ -131,6 +131,8 @@ async def ensure_20261204_migration_and_constraints(async_engine: AsyncEngine) -
 
     for stmt in (
         "CREATE INDEX IF NOT EXISTS idx_revoked_tokens_user_id ON revoked_tokens (user_id);",
+        "CREATE INDEX IF NOT EXISTS idx_otp_challenges_phone_created ON otp_challenges (phone, created_at DESC);",
+        "CREATE INDEX IF NOT EXISTS idx_otp_challenges_phone_used_created ON otp_challenges (phone, is_used, created_at DESC);",
     ):
         try:
             async with async_engine.begin() as conn:
@@ -160,7 +162,7 @@ async def ensure_20261204_migration_and_constraints(async_engine: AsyncEngine) -
                         text(
                             "SELECT count(*) FROM public.runners "
                             "WHERE service_radius_km IS NOT NULL "
-                            "AND (service_radius_km <= 0 OR service_radius_km > 8.0);"
+                            "AND (service_radius_km <= 0 OR service_radius_km > 50.0);"
                         )
                     )
                 ).scalar() or 0
@@ -171,14 +173,15 @@ async def ensure_20261204_migration_and_constraints(async_engine: AsyncEngine) -
                             """
                             DO $$
                             BEGIN
+                              ALTER TABLE public.runners DROP CONSTRAINT IF EXISTS chk_runners_service_radius_max_8km;
                               IF NOT EXISTS (
                                 SELECT 1 FROM pg_constraint
-                                WHERE conname = 'chk_runners_service_radius_max_8km'
+                                WHERE conname = 'chk_runners_service_radius_valid'
                                   AND conrelid = 'public.runners'::regclass
                               ) THEN
                                 ALTER TABLE public.runners
-                                  ADD CONSTRAINT chk_runners_service_radius_max_8km
-                                  CHECK (service_radius_km IS NULL OR (service_radius_km > 0 AND service_radius_km <= 8.0));
+                                  ADD CONSTRAINT chk_runners_service_radius_valid
+                                  CHECK (service_radius_km IS NULL OR (service_radius_km > 0 AND service_radius_km <= 50.0));
                               END IF;
                             END $$;
                             """
@@ -274,142 +277,120 @@ async def ensure_20261204_migration_and_constraints(async_engine: AsyncEngine) -
 
 
 async def run_db_consistency_audit(async_engine: AsyncEngine) -> Dict[str, Any]:
-    """Run read-only non-PII schema and cross-table referential integrity checks."""
+    """Run read-only non-PII schema and cross-table referential integrity checks in a single roundtrip."""
     is_pg = async_engine.dialect.name == "postgresql"
     target = describe_sanitized_db_target(settings.ASYNC_DATABASE_URL)
 
+    pg_extra_selects = """
+        , to_regclass('public.revoked_tokens') IS NOT NULL AS revoked_tokens_exists
+        , EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='revoked_tokens' AND indexname='idx_revoked_tokens_user_id') AS revoked_tokens_idx_exists
+        , EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='payout_accounts' AND indexname='uq_active_payout_account_per_user') AS uq_active_payout_idx_exists
+        , EXISTS(SELECT 1 FROM pg_constraint WHERE conname IN ('chk_runners_service_radius_max_8km', 'chk_runners_service_radius_valid') AND conrelid='public.runners'::regclass) AS chk_service_radius_8km_exists
+        , (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='stores' AND column_name IN ('onboarding_submitted','panchayat','state','pin_code','fssai_license','gst_number')) AS stores_cols_cnt
+        , (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='runners' AND column_name IN ('onboarding_submitted','service_area_latitude','service_area_longitude','service_radius_km','upi_id','bank_account_info')) AS runners_cols_cnt
+        , to_regclass('public.return_requests') IS NOT NULL AS return_requests_exists
+        , to_regclass('public.saved_card_tokens') IS NOT NULL AS saved_card_tokens_exists
+        , to_regclass('public.cancellation_abuse_logs') IS NOT NULL AS cancellation_abuse_logs_exists
+        , to_regclass('public.partner_ledger_adjustments') IS NOT NULL AS partner_ledger_adjustments_exists
+        , (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='refunds' AND column_name IN ('return_request_id','refund_method','gateway_refund_id')) AS refunds_cols_cnt
+        , (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='return_requests' AND column_name IN ('responsibility','complaint_subtype')) AS return_requests_cols_cnt
+        , (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name IN ('ordering_restricted','consecutive_abusive_cancels','cod_disabled')) AS users_fraud_cols_cnt
+    """
+    sqlite_extra_selects = """
+        , EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='revoked_tokens') AS revoked_tokens_exists
+        , EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_revoked_tokens_user_id') AS revoked_tokens_idx_exists
+        , EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='uq_active_payout_account_per_user') AS uq_active_payout_idx_exists
+        , 1 AS chk_service_radius_8km_exists
+        , 6 AS stores_cols_cnt
+        , 6 AS runners_cols_cnt
+        , EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='return_requests') AS return_requests_exists
+        , EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='saved_card_tokens') AS saved_card_tokens_exists
+        , EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='cancellation_abuse_logs') AS cancellation_abuse_logs_exists
+        , EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='partner_ledger_adjustments') AS partner_ledger_adjustments_exists
+        , (SELECT count(*) FROM pragma_table_info('refunds') WHERE name IN ('return_request_id','refund_method','gateway_refund_id')) AS refunds_cols_cnt
+        , (SELECT count(*) FROM pragma_table_info('return_requests') WHERE name IN ('responsibility','complaint_subtype')) AS return_requests_cols_cnt
+        , (SELECT count(*) FROM pragma_table_info('users') WHERE name IN ('ordering_restricted','consecutive_abusive_cancels','cod_disabled')) AS users_fraud_cols_cnt
+    """
+    audit_sql = f"""
+        SELECT
+            (SELECT count(*) FROM users) AS users_total,
+            (SELECT count(*) FROM users WHERE role = 'customer') AS customers_total,
+            (SELECT count(*) FROM users WHERE role = 'vendor') AS vendors_users_total,
+            (SELECT count(*) FROM users WHERE role = 'runner') AS runners_users_total,
+            (SELECT count(*) FROM stores) AS stores_total,
+            (SELECT count(*) FROM stores WHERE is_approved = TRUE) AS stores_approved,
+            (SELECT count(*) FROM stores WHERE onboarding_submitted = TRUE) AS stores_onboarding_submitted,
+            (SELECT count(*) FROM stores s LEFT JOIN users u ON u.id = s.owner_id WHERE u.id IS NULL) AS stores_missing_owner,
+            (SELECT count(*) FROM stores WHERE is_approved = TRUE AND (onboarding_submitted IS NULL OR onboarding_submitted = FALSE)) AS stores_approved_not_submitted,
+            (SELECT count(*) FROM runners) AS runners_total,
+            (SELECT count(*) FROM runners WHERE is_approved = TRUE) AS runners_approved,
+            (SELECT count(*) FROM runners WHERE onboarding_submitted = TRUE) AS runners_onboarding_submitted,
+            (SELECT count(*) FROM runners WHERE service_area_latitude IS NOT NULL AND service_area_longitude IS NOT NULL) AS runners_with_service_area,
+            (SELECT count(*) FROM runners WHERE service_radius_km IS NOT NULL AND (service_radius_km <= 0 OR service_radius_km > 50.0)) AS runners_exceeding_8km,
+            (SELECT count(*) FROM runners r LEFT JOIN users u ON u.id = r.user_id WHERE u.id IS NULL) AS runners_missing_user,
+            (SELECT count(*) FROM runners WHERE is_approved = TRUE AND (onboarding_submitted IS NULL OR onboarding_submitted = FALSE)) AS runners_approved_not_submitted,
+            (SELECT count(*) FROM orders) AS orders_total,
+            (SELECT count(*) FROM orders o LEFT JOIN users u ON u.id = o.customer_id WHERE u.id IS NULL) AS orders_missing_customer,
+            (SELECT count(*) FROM orders o LEFT JOIN stores s ON s.id = o.store_id WHERE s.id IS NULL) AS orders_missing_store,
+            (SELECT count(*) FROM orders o LEFT JOIN runners r ON r.id = o.runner_id WHERE o.runner_id IS NOT NULL AND r.id IS NULL) AS orders_invalid_runner,
+            (SELECT count(*) FROM payout_accounts) AS payout_total,
+            (SELECT count(*) FROM payout_accounts WHERE is_active = TRUE) AS payout_active,
+            (SELECT count(*) FROM (SELECT user_id FROM payout_accounts WHERE is_active = TRUE GROUP BY user_id HAVING count(*) > 1) d) AS payout_dup_active_users,
+            (SELECT count(*) FROM payout_accounts p LEFT JOIN users u ON u.id = p.user_id WHERE u.id IS NULL) AS payout_missing_user
+            {pg_extra_selects if is_pg else sqlite_extra_selects}
+    """
+
     async with async_engine.connect() as conn:
-        async def _scalar_int(sql: str) -> int:
-            val = (await conn.execute(text(sql))).scalar()
-            return int(val or 0)
+        row = (await conn.execute(text(audit_sql))).mappings().one()
 
-        users_total = await _scalar_int("SELECT count(*) FROM users")
-        customers_total = await _scalar_int("SELECT count(*) FROM users WHERE role = 'customer'")
-        vendors_users_total = await _scalar_int("SELECT count(*) FROM users WHERE role = 'vendor'")
-        runners_users_total = await _scalar_int("SELECT count(*) FROM users WHERE role = 'runner'")
+    users_total = int(row["users_total"] or 0)
+    customers_total = int(row["customers_total"] or 0)
+    vendors_users_total = int(row["vendors_users_total"] or 0)
+    runners_users_total = int(row["runners_users_total"] or 0)
+    stores_total = int(row["stores_total"] or 0)
+    stores_approved = int(row["stores_approved"] or 0)
+    stores_onboarding_submitted = int(row["stores_onboarding_submitted"] or 0)
+    stores_missing_owner = int(row["stores_missing_owner"] or 0)
+    stores_approved_not_submitted = int(row["stores_approved_not_submitted"] or 0)
+    runners_total = int(row["runners_total"] or 0)
+    runners_approved = int(row["runners_approved"] or 0)
+    runners_onboarding_submitted = int(row["runners_onboarding_submitted"] or 0)
+    runners_with_service_area = int(row["runners_with_service_area"] or 0)
+    runners_exceeding_8km = int(row["runners_exceeding_8km"] or 0)
+    runners_missing_user = int(row["runners_missing_user"] or 0)
+    runners_approved_not_submitted = int(row["runners_approved_not_submitted"] or 0)
+    orders_total = int(row["orders_total"] or 0)
+    orders_missing_customer = int(row["orders_missing_customer"] or 0)
+    orders_missing_store = int(row["orders_missing_store"] or 0)
+    orders_invalid_runner = int(row["orders_invalid_runner"] or 0)
+    payout_total = int(row["payout_total"] or 0)
+    payout_active = int(row["payout_active"] or 0)
+    payout_dup_active_users = int(row["payout_dup_active_users"] or 0)
+    payout_missing_user = int(row["payout_missing_user"] or 0)
 
-        stores_total = await _scalar_int("SELECT count(*) FROM stores")
-        stores_approved = await _scalar_int("SELECT count(*) FROM stores WHERE is_approved = TRUE")
-        stores_onboarding_submitted = await _scalar_int("SELECT count(*) FROM stores WHERE onboarding_submitted = TRUE")
-        stores_missing_owner = await _scalar_int(
-            "SELECT count(*) FROM stores s LEFT JOIN users u ON u.id = s.owner_id WHERE u.id IS NULL"
-        )
-        stores_approved_not_submitted = await _scalar_int(
-            "SELECT count(*) FROM stores WHERE is_approved = TRUE AND (onboarding_submitted IS NULL OR onboarding_submitted = FALSE)"
-        )
+    revoked_tokens_exists = bool(row["revoked_tokens_exists"])
+    revoked_tokens_idx_exists = bool(row["revoked_tokens_idx_exists"])
+    uq_active_payout_idx_exists = bool(row["uq_active_payout_idx_exists"])
+    chk_service_radius_8km_exists = bool(row["chk_service_radius_8km_exists"])
+    stores_cols_ok = int(row["stores_cols_cnt"] or 0) == 6
+    runners_cols_ok = int(row["runners_cols_cnt"] or 0) == 6
+    return_requests_exists = bool(row["return_requests_exists"])
+    saved_card_tokens_exists = bool(row["saved_card_tokens_exists"])
+    cancellation_abuse_logs_exists = bool(row["cancellation_abuse_logs_exists"])
+    partner_ledger_adjustments_exists = bool(row["partner_ledger_adjustments_exists"])
+    refunds_cols_ok = int(row["refunds_cols_cnt"] or 0) == 3
+    return_requests_cols_ok = int(row["return_requests_cols_cnt"] or 0) == 2
+    users_fraud_cols_ok = int(row["users_fraud_cols_cnt"] or 0) == 3
 
-        runners_total = await _scalar_int("SELECT count(*) FROM runners")
-        runners_approved = await _scalar_int("SELECT count(*) FROM runners WHERE is_approved = TRUE")
-        runners_onboarding_submitted = await _scalar_int(
-            "SELECT count(*) FROM runners WHERE onboarding_submitted = TRUE"
-        )
-        runners_with_service_area = await _scalar_int(
-            "SELECT count(*) FROM runners WHERE service_area_latitude IS NOT NULL AND service_area_longitude IS NOT NULL"
-        )
-        runners_exceeding_8km = await _scalar_int(
-            "SELECT count(*) FROM runners WHERE service_radius_km IS NOT NULL AND (service_radius_km <= 0 OR service_radius_km > 8.0)"
-        )
-        runners_missing_user = await _scalar_int(
-            "SELECT count(*) FROM runners r LEFT JOIN users u ON u.id = r.user_id WHERE u.id IS NULL"
-        )
-        runners_approved_not_submitted = await _scalar_int(
-            "SELECT count(*) FROM runners WHERE is_approved = TRUE AND (onboarding_submitted IS NULL OR onboarding_submitted = FALSE)"
-        )
-
-        orders_total = await _scalar_int("SELECT count(*) FROM orders")
-        orders_missing_customer = await _scalar_int(
-            "SELECT count(*) FROM orders o LEFT JOIN users u ON u.id = o.customer_id WHERE u.id IS NULL"
-        )
-        orders_missing_store = await _scalar_int(
-            "SELECT count(*) FROM orders o LEFT JOIN stores s ON s.id = o.store_id WHERE s.id IS NULL"
-        )
-        orders_invalid_runner = await _scalar_int(
-            "SELECT count(*) FROM orders o LEFT JOIN runners r ON r.id = o.runner_id "
-            "WHERE o.runner_id IS NOT NULL AND r.id IS NULL"
-        )
-
-        payout_total = await _scalar_int("SELECT count(*) FROM payout_accounts")
-        payout_active = await _scalar_int("SELECT count(*) FROM payout_accounts WHERE is_active = TRUE")
-        payout_dup_active_users = await _scalar_int(
-            "SELECT count(*) FROM (SELECT user_id FROM payout_accounts WHERE is_active = TRUE GROUP BY user_id HAVING count(*) > 1) d"
-        )
-        payout_missing_user = await _scalar_int(
-            "SELECT count(*) FROM payout_accounts p LEFT JOIN users u ON u.id = p.user_id WHERE u.id IS NULL"
-        )
-
-        if is_pg:
-            revoked_tokens_exists = bool(
-                (await conn.execute(text("SELECT to_regclass('public.revoked_tokens') IS NOT NULL"))).scalar()
-            )
-            revoked_tokens_idx_exists = bool(
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='public' "
-                            "AND tablename='revoked_tokens' AND indexname='idx_revoked_tokens_user_id')"
-                        )
-                    )
-                ).scalar()
-            )
-            uq_active_payout_idx_exists = bool(
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='public' "
-                            "AND tablename='payout_accounts' AND indexname='uq_active_payout_account_per_user')"
-                        )
-                    )
-                ).scalar()
-            )
-            chk_service_radius_8km_exists = bool(
-                (
-                    await conn.execute(
-                        text(
-                            "SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='chk_runners_service_radius_max_8km' "
-                            "AND conrelid='public.runners'::regclass)"
-                        )
-                    )
-                ).scalar()
-            )
-            stores_cols_ok = (
-                await _scalar_int(
-                    "SELECT count(*) FROM information_schema.columns "
-                    "WHERE table_schema='public' AND table_name='stores' "
-                    "AND column_name IN ('onboarding_submitted','panchayat','state','pin_code','fssai_license','gst_number')"
-                )
-            ) == 6
-            runners_cols_ok = (
-                await _scalar_int(
-                    "SELECT count(*) FROM information_schema.columns "
-                    "WHERE table_schema='public' AND table_name='runners' "
-                    "AND column_name IN ('onboarding_submitted','service_area_latitude','service_area_longitude','service_radius_km','upi_id','bank_account_info')"
-                )
-            ) == 6
-        else:
-            revoked_tokens_exists = bool(
-                (
-                    await conn.execute(
-                        text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='revoked_tokens'")
-                    )
-                ).first()
-            )
-            revoked_tokens_idx_exists = bool(
-                (
-                    await conn.execute(
-                        text("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_revoked_tokens_user_id'")
-                    )
-                ).first()
-            )
-            uq_active_payout_idx_exists = bool(
-                (
-                    await conn.execute(
-                        text("SELECT 1 FROM sqlite_master WHERE type='index' AND name='uq_active_payout_account_per_user'")
-                    )
-                ).first()
-            )
-            chk_service_radius_8km_exists = True
-            stores_cols_ok = True
-            runners_cols_ok = True
+    refund_fraud_settlement_schema_ready = bool(
+        return_requests_exists
+        and saved_card_tokens_exists
+        and cancellation_abuse_logs_exists
+        and partner_ledger_adjustments_exists
+        and refunds_cols_ok
+        and return_requests_cols_ok
+        and users_fraud_cols_ok
+    )
 
     migration_20261204_ready = bool(
         stores_cols_ok
@@ -441,6 +422,12 @@ async def run_db_consistency_audit(async_engine: AsyncEngine) -> Dict[str, Any]:
             "revoked_tokens_ready": revoked_tokens_exists and revoked_tokens_idx_exists,
             "payout_unique_index_ready": uq_active_payout_idx_exists,
             "runner_radius_constraint_ready": chk_service_radius_8km_exists,
+            "return_requests_ready": return_requests_exists and return_requests_cols_ok,
+            "saved_card_tokens_ready": saved_card_tokens_exists,
+            "cancellation_abuse_logs_ready": cancellation_abuse_logs_exists and users_fraud_cols_ok,
+            "partner_ledger_adjustments_ready": partner_ledger_adjustments_exists,
+            "refunds_tracking_cols_ready": refunds_cols_ok,
+            "refund_fraud_settlement_schema_ready": refund_fraud_settlement_schema_ready,
             "referential_consistency_ok": referential_consistency_ok,
         },
         "counts": {

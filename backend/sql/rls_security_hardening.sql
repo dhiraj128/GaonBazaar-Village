@@ -83,19 +83,18 @@ CREATE POLICY "store_products_public_read" ON public.store_products
     TO anon, authenticated
     USING (in_stock = true);
 
--- 7. Verification OTP Challenges
--- Bound to session_id for non-replay verification
+-- 7. Verification OTP Challenges & Users (Strictly service_role; FastAPI owns OTP/Auth endpoints)
 DROP POLICY IF EXISTS "otp_challenges_locked" ON public.otp_challenges;
 CREATE POLICY "otp_challenges_locked" ON public.otp_challenges
     FOR ALL
-    TO anon, authenticated, service_role
+    TO service_role
     USING (true)
     WITH CHECK (true);
 
--- 8. Customer Profile Synchronizer (Auth Session Issuance)
+-- 8. Users Table (Service Role Only — client access goes through FastAPI JWT auth, never raw PostgREST anon)
 DROP POLICY IF EXISTS "users_service_and_auth_sync" ON public.users;
 CREATE POLICY "users_service_and_auth_sync" ON public.users
     FOR ALL
-    TO anon, authenticated, service_role
+    TO service_role
     USING (true)
     WITH CHECK (true);

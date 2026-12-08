@@ -26,6 +26,7 @@ import zipfile
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Dict, Any, List, Tuple
 from pathlib import Path
+import importlib.util
 
 from cryptography import x509
 from cryptography.x509.oid import NameOID
@@ -34,44 +35,139 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.exceptions import InvalidSignature
-try:
-    from PIL import Image, ImageOps
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
 
-try:
-    import cv2
-    import numpy as np
-    HAS_OPENCV = True
-except ImportError:
-    HAS_OPENCV = False
+Image = None
+ImageOps = None
+cv2 = None
+np = None
+zxingcpp = None
+pypdf = None
+pypdfium2 = None
+LET = None
+XMLVerifier = None
+SignatureConfiguration = None
+SignatureMethod = None
+DigestAlgorithm = None
 
-try:
-    import zxingcpp
-    HAS_ZXING = True
-except ImportError:
-    HAS_ZXING = False
+HAS_PIL = importlib.util.find_spec("PIL") is not None
+HAS_OPENCV = importlib.util.find_spec("cv2") is not None and importlib.util.find_spec("numpy") is not None
+HAS_ZXING = importlib.util.find_spec("zxingcpp") is not None
+HAS_PYPDF = importlib.util.find_spec("pypdf") is not None
+HAS_PYPDFIUM2 = importlib.util.find_spec("pypdfium2") is not None and importlib.util.find_spec("numpy") is not None
+HAS_SIGNXML = importlib.util.find_spec("signxml") is not None and importlib.util.find_spec("lxml") is not None
 
-try:
-    import pypdf
-    HAS_PYPDF = True
-except ImportError:
-    HAS_PYPDF = False
 
-try:
-    import pypdfium2
-    HAS_PYPDFIUM2 = True
-except ImportError:
-    HAS_PYPDFIUM2 = False
+def _ensure_pil() -> bool:
+    global Image, ImageOps, HAS_PIL
+    if Image is not None:
+        return True
+    if not HAS_PIL:
+        return False
+    try:
+        from PIL import Image as _Image, ImageOps as _ImageOps
+        Image = _Image
+        ImageOps = _ImageOps
+        return True
+    except ImportError:
+        HAS_PIL = False
+        return False
 
-try:
-    import lxml.etree as LET
-    from signxml import XMLVerifier, SignatureConfiguration
-    from signxml.algorithms import SignatureMethod, DigestAlgorithm
-    HAS_SIGNXML = True
-except ImportError:
-    HAS_SIGNXML = False
+
+def _ensure_cv2() -> bool:
+    global cv2, np, HAS_OPENCV
+    if cv2 is not None and np is not None:
+        return True
+    if not HAS_OPENCV:
+        return False
+    try:
+        import cv2 as _cv2
+        import numpy as _np
+        cv2 = _cv2
+        np = _np
+        return True
+    except ImportError:
+        HAS_OPENCV = False
+        return False
+
+
+def _ensure_numpy() -> bool:
+    global np
+    if np is not None:
+        return True
+    try:
+        import numpy as _np
+        np = _np
+        return True
+    except ImportError:
+        return False
+
+
+def _ensure_zxing() -> bool:
+    global zxingcpp, HAS_ZXING
+    if zxingcpp is not None:
+        return True
+    if not HAS_ZXING:
+        return False
+    try:
+        import zxingcpp as _zx
+        zxingcpp = _zx
+        return True
+    except ImportError:
+        HAS_ZXING = False
+        return False
+
+
+def _ensure_pypdf() -> bool:
+    global pypdf, HAS_PYPDF
+    if pypdf is not None:
+        return True
+    if not HAS_PYPDF:
+        return False
+    try:
+        import pypdf as _pypdf
+        pypdf = _pypdf
+        return True
+    except ImportError:
+        HAS_PYPDF = False
+        return False
+
+
+def _ensure_pypdfium2() -> bool:
+    global pypdfium2, HAS_PYPDFIUM2
+    if pypdfium2 is not None and _ensure_numpy():
+        return True
+    if not HAS_PYPDFIUM2:
+        return False
+    try:
+        import pypdfium2 as _pypdfium2
+        if not _ensure_numpy():
+            return False
+        pypdfium2 = _pypdfium2
+        return True
+    except ImportError:
+        HAS_PYPDFIUM2 = False
+        return False
+
+
+def _ensure_signxml() -> bool:
+    global LET, XMLVerifier, SignatureConfiguration, SignatureMethod, DigestAlgorithm, HAS_SIGNXML
+    if XMLVerifier is not None:
+        return True
+    if not HAS_SIGNXML:
+        return False
+    try:
+        import lxml.etree as _LET
+        from signxml import XMLVerifier as _XMLVerifier, SignatureConfiguration as _SignatureConfiguration
+        from signxml.algorithms import SignatureMethod as _SignatureMethod, DigestAlgorithm as _DigestAlgorithm
+        LET = _LET
+        XMLVerifier = _XMLVerifier
+        SignatureConfiguration = _SignatureConfiguration
+        SignatureMethod = _SignatureMethod
+        DigestAlgorithm = _DigestAlgorithm
+        return True
+    except ImportError:
+        HAS_SIGNXML = False
+        return False
 
 logger = logging.getLogger("gaonbazaar.aadhaar_qr")
 
@@ -962,7 +1058,7 @@ class AadhaarSecureQrParser:
                 return f"data:image/jpeg;base64,{b64}"
 
             # Open with Pillow if available (handles JPEG, JPEG2000, PNG)
-            if HAS_PIL:
+            if _ensure_pil():
                 img = Image.open(io.BytesIO(photo_bytes))
                 buf = io.BytesIO()
                 img.save(buf, format="JPEG", quality=85)
@@ -984,7 +1080,7 @@ class AadhaarSecureQrParser:
         against trusted non-expired UIDAI X.509 certificates using W3C XMLDSig.
         Extracts demographic fields strictly from the verified signed_xml subtree.
         """
-        if not HAS_SIGNXML:
+        if not _ensure_signxml():
             raise NoCertificateConfiguredError(
                 "Offline e-KYC XML verification libraries are not installed on this server."
             )
@@ -1309,7 +1405,7 @@ MAX_QR_ROI_UPSCALED_DIM = 1600
 
 def _ensure_bounded_grayscale(img, max_dim_cap: int = MAX_QR_WORK_DIM) -> Any:
     """Convert any BGR/BGRA/Gray numpy image into a memory-bounded uint8 2D grayscale array."""
-    if img is None or getattr(img, "size", 0) == 0:
+    if not _ensure_cv2() or img is None or getattr(img, "size", 0) == 0:
         return img
     h, w = img.shape[:2]
     max_dim = max(h, w)
@@ -1359,7 +1455,7 @@ def _scan_zxing(
     use_global: bool = False,
 ) -> Tuple[Optional[str], List[Any], List[str]]:
     """Run zxing-cpp QR scanner, returning (best_secure_match, error_positions, candidates)."""
-    if not HAS_ZXING or gray_mat is None or getattr(gray_mat, "size", 0) == 0:
+    if not _ensure_zxing() or gray_mat is None or getattr(gray_mat, "size", 0) == 0:
         return None, [], []
     candidates: List[str] = []
     error_positions: List[Any] = []
@@ -1455,6 +1551,8 @@ def _crop_and_rectify_corners(
     if x2 - x1 >= 32 and y2 - y1 >= 32:
         outputs.append(gray_arr[y1:y2, x1:x2])
 
+    if not _ensure_cv2():
+        return outputs
     try:
         margin = int(target_rect_size * 0.10)
         inner = target_rect_size - margin
@@ -1483,7 +1581,7 @@ def _decode_local_qr_crop(crop_gray: Any) -> Tuple[Optional[str], List[str]]:
     - Gaussian illumination division (for lamination glare and flash hotspots)
     - CLAHE local contrast + Otsu/adaptive thresholds
     """
-    if crop_gray is None or getattr(crop_gray, "size", 0) == 0:
+    if not _ensure_cv2() or crop_gray is None or getattr(crop_gray, "size", 0) == 0:
         return None, []
     work = _ensure_bounded_grayscale(crop_gray, max_dim_cap=1600)
     detector = cv2.QRCodeDetector()
@@ -1612,8 +1710,10 @@ def _decode_qr_variants(img, *, skip_roi: bool = False) -> Optional[str]:
     return _pick_best_qr_candidate(found)
 
 
-def _apply_exif_orientation_lightweight(gray_pil: "Image.Image", orientation: int) -> "Image.Image":
+def _apply_exif_orientation_lightweight(gray_pil: Any, orientation: int) -> Any:
     """Apply EXIF orientation on an already grayscale-converted PIL image to avoid RGB transpose copies."""
+    if not _ensure_pil():
+        return gray_pil
     if orientation == 3:
         return gray_pil.transpose(Image.Transpose.ROTATE_180)
     if orientation == 6:
@@ -1633,7 +1733,7 @@ def _apply_exif_orientation_lightweight(gray_pil: "Image.Image", orientation: in
 
 def _apply_exif_orientation_gray_array(arr: Any, orientation: int) -> Any:
     """Apply EXIF orientation directly on a 2D grayscale numpy array without PIL copies."""
-    if arr is None or orientation == 1:
+    if arr is None or orientation == 1 or not _ensure_cv2():
         return arr
     if orientation == 3:
         return cv2.rotate(arr, cv2.ROTATE_180)
@@ -1663,6 +1763,8 @@ def _open_jpeg_reduced_gray_array(
     preserving full native sharpness up to ~24 MP (only reducing >24 MP phone photos to fit 512 MiB RAM)
     and applying EXIF orientation upright before QR localization.
     """
+    if not _ensure_cv2():
+        return None
     total_px = orig_w * orig_h
     max_side = max(orig_w, orig_h)
     if total_px > 70_000_000 or max_side > 11000:
@@ -1697,6 +1799,8 @@ def _find_dense_qr_boxes(gray_arr: Any, max_boxes: int = 8) -> List[Tuple[int, i
     using a <=1200px preview (<1.5 MB) with both BlackHat and Laplacian gradient energy so tilted,
     glared, or faint QRs localize cleanly before high-res crop decoding.
     """
+    if not _ensure_cv2():
+        return []
     mh, mw = gray_arr.shape[:2]
     max_dim = max(mh, mw)
     if max_dim < 180:
@@ -1802,6 +1906,8 @@ def _decode_gray_master_with_tiles(gray_arr: Any) -> Optional[str]:
                     return c_best
 
     # Pass B: Bounded full-frame enhanced pass (handles glare & global finder detection)
+    if not _ensure_cv2():
+        return _pick_best_qr_candidate(candidates)
     work_scale = min(1.0, 2200.0 / float(max(max_dim, 1)))
     if work_scale < 0.99:
         full_work = cv2.resize(gray_arr, None, fx=work_scale, fy=work_scale, interpolation=cv2.INTER_AREA)
@@ -1894,13 +2000,13 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
     using a strict memory-bounded grayscale + ZXing + local perspective/glare pipeline
     safe for 512 MiB containers.
     """
-    if not HAS_OPENCV and not HAS_ZXING:
+    if not _ensure_cv2() and not _ensure_zxing():
         logger.warning("Neither OpenCV nor zxing-cpp is available for server-side QR decoding.")
         return None
 
     try:
         exif_orient = 1
-        if HAS_PIL:
+        if _ensure_pil() and _ensure_numpy():
             pil_img = None
             bg = None
             try:
@@ -1915,7 +2021,7 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
                 except Exception:
                     exif_orient = 1
 
-                if fmt == "JPEG" and not has_alpha and HAS_OPENCV:
+                if fmt == "JPEG" and not has_alpha and _ensure_cv2():
                     pil_img.close()
                     pil_img = None
                     gray_arr = _open_jpeg_reduced_gray_array(
@@ -1975,7 +2081,7 @@ def extract_qr_from_image_bytes(image_bytes: bytes) -> Optional[str]:
                         pass
 
         # Fallback to OpenCV bounded grayscale decode if PIL could not parse header
-        if HAS_OPENCV:
+        if _ensure_cv2():
             nparr = np.frombuffer(image_bytes, np.uint8)
             fb_flag = cv2.IMREAD_REDUCED_GRAYSCALE_2 if len(image_bytes) > 6_000_000 else cv2.IMREAD_GRAYSCALE
             img = cv2.imdecode(nparr, fb_flag)
@@ -2002,7 +2108,9 @@ def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = No
     Extracts the highest-priority QR code from embedded images AND vector-rendered pages
     (via pypdfium2 at 300 DPI bounded grayscale) in an e-Aadhaar PDF.
     """
-    if not HAS_PYPDF and not HAS_PYPDFIUM2:
+    has_pdf_reader = _ensure_pypdf()
+    has_pdf_raster = _ensure_pypdfium2()
+    if not has_pdf_reader and not has_pdf_raster:
         logger.warning("Neither pypdf nor pypdfium2 is available for server-side PDF extraction.")
         return None
 
@@ -2010,7 +2118,7 @@ def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = No
     working_password: Optional[str] = None
 
     # Pass 1: pypdf decryption check + embedded raster image extraction (zero raster overhead when bitmap exists)
-    if HAS_PYPDF:
+    if has_pdf_reader:
         try:
             reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
             if reader.is_encrypted:
@@ -2050,7 +2158,7 @@ def extract_qr_from_pdf_bytes(pdf_bytes: bytes, pdf_password: Optional[str] = No
             logger.warning("PDF pypdf pass stage=pdf_extract error=%s", type(exc).__name__)
 
     # Pass 2: pypdfium2 bounded-grayscale rendering (handles vector QRs & nested Form XObjects in official e-Aadhaar PDFs)
-    if HAS_PYPDFIUM2:
+    if has_pdf_raster:
         pdf_doc = None
         try:
             pwd_arg = working_password if working_password is not None else (
@@ -2214,7 +2322,7 @@ def sanitize_kyc_document_to_jpeg_data_url(
     bitmap = None
     try:
         if is_pdf:
-            if not HAS_PYPDFIUM2:
+            if not _ensure_pypdfium2() or not _ensure_pil():
                 raise ValueError("INVALID_KYC_DOCUMENT: PDF preview renderer unavailable. Please upload a JPG or PNG photo.")
             try:
                 pdf_doc = pypdfium2.PdfDocument(raw_bytes)
@@ -2235,7 +2343,7 @@ def sanitize_kyc_document_to_jpeg_data_url(
                     ) from exc
                 raise ValueError("INVALID_KYC_DOCUMENT: Could not read uploaded PDF document.") from exc
         else:
-            if not HAS_PIL:
+            if not _ensure_pil():
                 raise ValueError("INVALID_KYC_DOCUMENT: Image processing library unavailable.")
             try:
                 opened = Image.open(io.BytesIO(raw_bytes))

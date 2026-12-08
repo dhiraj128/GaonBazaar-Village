@@ -78,5 +78,44 @@ void main() {
       expect(attempts, 2);
       expect(res.isSuccess, isTrue);
     });
+
+    test('sendOtp forwards clientRequestId, parses 429 Retry-After, and formats timeout cleanly', () async {
+      Map<String, dynamic>? capturedBody;
+      var mode = 'ok';
+      final mockHttp = MockClient((request) async {
+        capturedBody = jsonDecode(request.body) as Map<String, dynamic>;
+        if (mode == '429') {
+          return http.Response(
+            jsonEncode({'detail': 'Please wait 22 seconds before requesting another OTP'}),
+            429,
+            headers: {'retry-after': '22'},
+          );
+        }
+        if (mode == 'timeout') {
+          throw TimeoutException('Exceeded 40s');
+        }
+        return http.Response(jsonEncode({'status': 'sent', 'session_id': 'sess_1'}), 200);
+      });
+
+      final client = GBApiClient(
+        customBaseUrl: 'https://gaonbazaar-village.onrender.com/api/v1',
+        httpClient: mockHttp,
+      );
+
+      final okRes = await client.sendOtp(phone: '9876543210', role: 'customer', clientRequestId: 'req-retry-1');
+      expect(okRes.isSuccess, isTrue);
+      expect(capturedBody?['client_request_id'], 'req-retry-1');
+
+      mode = '429';
+      final coolRes = await client.sendOtp(phone: '9876543210', role: 'customer', clientRequestId: 'req-retry-2');
+      expect(coolRes.isSuccess, isFalse);
+      expect(coolRes.statusCode, 429);
+      expect(coolRes.retryAfterSeconds, 22);
+
+      mode = 'timeout';
+      final timeoutRes = await client.sendOtp(phone: '9876543210', role: 'customer', clientRequestId: 'req-retry-3');
+      expect(timeoutRes.isSuccess, isFalse);
+      expect(timeoutRes.errorMessage, 'Server response timeout. Please try again.');
+    });
   });
 }

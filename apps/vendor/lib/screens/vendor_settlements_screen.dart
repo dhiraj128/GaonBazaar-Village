@@ -44,9 +44,17 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
         (finances?['total_sales'] as num?)?.toDouble() ??
         0.0;
     final totalPaid = (finances?['total_paid'] as num?)?.toDouble() ?? 0.0;
+    final heldAmount = (finances?['held_amount'] as num?)?.toDouble() ??
+        (finances?['held_vendor_amount'] as num?)?.toDouble() ??
+        0.0;
+    final recoveryPendingAmount = (finances?['recovery_pending_amount'] as num?)?.toDouble() ?? 0.0;
+    final adjustmentsNet = (finances?['adjustments_net'] as num?)?.toDouble() ?? 0.0;
+    final maturingAmount = (finances?['maturing_amount'] as num?)?.toDouble() ?? 0.0;
     final unpaidBalance = (finances?['unpaid_balance'] as num?)?.toDouble() ??
         (finances?['net_payout_due'] as num?)?.toDouble() ??
         totalEligible;
+    final availableForPayout = (finances?['available_for_payout'] as num?)?.toDouble() ??
+        (unpaidBalance - heldAmount - maturingAmount).clamp(0.0, double.infinity);
     final payoutStatus = (finances?['payout_status'] as String?) ??
         (unpaidBalance == 0.0 && totalPaid > 0.0
             ? 'FULLY_PAID'
@@ -174,18 +182,38 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                isHi ? 'बकाया देय राशि' : 'Unpaid Balance',
+                                isHi ? 'उपलब्ध पेआउट' : 'Available Payout',
                                 style: const TextStyle(color: Colors.white70, fontSize: 11),
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '₹${unpaidBalance.toStringAsFixed(2)}',
+                                '₹${availableForPayout.toStringAsFixed(2)}',
                                 style: TextStyle(
-                                  color: unpaidBalance > 0 ? Colors.amberAccent : Colors.white,
+                                  color: availableForPayout > 0 ? Colors.amberAccent : Colors.white,
                                   fontSize: 16,
                                   fontWeight: FontWeight.w900,
                                 ),
                               ),
+                              if (heldAmount > 0)
+                                Text(
+                                  isHi ? 'होल्ड (रिटर्न जाँच): ₹${heldAmount.toStringAsFixed(0)}' : 'Held (Under Review): ₹${heldAmount.toStringAsFixed(0)}',
+                                  style: const TextStyle(color: Colors.orangeAccent, fontSize: 10.5, fontWeight: FontWeight.w700),
+                                ),
+                              if (recoveryPendingAmount > 0)
+                                Text(
+                                  isHi ? 'बाकी रिफंड एडजस्टमेंट: ₹${recoveryPendingAmount.toStringAsFixed(2)}' : 'Recovery Offset Due: ₹${recoveryPendingAmount.toStringAsFixed(2)}',
+                                  style: const TextStyle(color: Colors.redAccent, fontSize: 10.5, fontWeight: FontWeight.w800),
+                                ),
+                              if (adjustmentsNet != 0)
+                                Text(
+                                  '${isHi ? "अन्य समायोजन" : "Ledger Adjustments"}: ${adjustmentsNet >= 0 ? "+" : ""}₹${adjustmentsNet.toStringAsFixed(2)}',
+                                  style: const TextStyle(color: Colors.white70, fontSize: 10.5, fontWeight: FontWeight.w700),
+                                ),
+                              if (maturingAmount > 0)
+                                Text(
+                                  isHi ? '48 घंटे में तैयार: ₹${maturingAmount.toStringAsFixed(0)}' : 'Clearing (<48h): ₹${maturingAmount.toStringAsFixed(0)}',
+                                  style: const TextStyle(color: Colors.white70, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                ),
                             ],
                           ),
                         ),
@@ -235,7 +263,7 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                       children: [
                         Expanded(
                           child: Text(
-                            isHi ? 'बिक्री और ऑनलाइन शुल्क विवरण' : 'Earnings & Online Processing Breakdown',
+                            isHi ? 'बिक्री और ऑनलाइन फीस का हिसाब' : 'Earnings & Online Processing Breakdown',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
@@ -249,7 +277,7 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            isHi ? 'COD पर ₹0 शुल्क' : '₹0 Fee on COD',
+                            isHi ? 'COD पर ₹0 फीस' : '₹0 Fee on COD',
                             style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: GBColors.primary),
                           ),
                         ),
@@ -257,24 +285,24 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                     ),
                     const SizedBox(height: 10),
                     _breakdownRow(
-                      isHi ? 'सकल वस्तु बिक्री (मूल विक्रेता मूल्य)' : 'Gross Item Sales (Original Vendor Price)',
+                      isHi ? 'कुल सामान बिक्री (दुकान का दाम)' : 'Gross Item Sales (Original Vendor Price)',
                       '₹${grossSales.toStringAsFixed(2)}',
                     ),
                     const SizedBox(height: 4),
                     _breakdownRow(
-                      isHi ? 'ऑनलाइन प्रोसेसिंग कटौती (2% - केवल Razorpay)' : 'Online Processing Deduction (2% - Online Only)',
+                      isHi ? 'पेमेंट गेटवे फीस (सिर्फ़ सफल ऑनलाइन)' : 'Gateway Processing Fee (Online Only)',
                       onlineDeduction > 0 ? '- ₹${onlineDeduction.toStringAsFixed(2)}' : '₹0.00',
                       valueColor: onlineDeduction > 0 ? Colors.orange.shade800 : null,
                     ),
                     const SizedBox(height: 4),
                     _breakdownRow(
-                      isHi ? 'कटौती पर GST (18% GST on 2%)' : 'GST on Processing Fee (18% on 2%)',
+                      isHi ? 'गेटवे फीस पर 18% GST' : 'GST on Processing Fee (18%)',
                       onlineGst > 0 ? '- ₹${onlineGst.toStringAsFixed(2)}' : '₹0.00',
                       valueColor: onlineGst > 0 ? Colors.orange.shade800 : null,
                     ),
                     const Divider(height: 14),
                     _breakdownRow(
-                      isHi ? 'शुद्ध देय कमाई (Net Eligible)' : 'Net Eligible Earnings',
+                      isHi ? 'शुद्ध पक्की कमाई (Net Eligible)' : 'Net Eligible Earnings',
                       '₹${totalEligible.toStringAsFixed(2)}',
                       bold: true,
                       valueColor: GBColors.primary,
@@ -325,8 +353,8 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                     const SizedBox(height: 10),
                     Text(
                       isHi
-                          ? 'गाँवबाज़ार 0% प्लेटफॉर्म कमीशन लेता है और एडमिन द्वारा आपके बैंक / यूपीआई पर मैनुअल भुगतान भेजा जाता है। COD ऑर्डर पर ₹0 ऑनलाइन कटौती है; केवल सफल Razorpay ऑनलाइन ऑर्डर पर मूल कीमत का 2% + 18% GST प्रोसेसिंग शुल्क लागू होता है।'
-                          : 'GaonBazaar charges 0% platform commission and disburses payouts manually to your bank / UPI. COD orders carry ₹0 online deduction; successful Razorpay online orders incur only 2% processing + 18% GST on your original product price.',
+                          ? 'गाँवबाज़ार 0% प्लेटफॉर्म कमीशन लेता है। डिलीवरी के 2 दिन (48 घंटे) बाद एडमिन आपके बैंक या UPI में पैसे भेजते हैं। COD ऑर्डर पर ₹0 ऑनलाइन कटौती होती है; UPI पर 2% + 18% GST तथा कार्ड/नेट बैंकिंग/EMI पर वास्तविक Razorpay शुल्क + 18% GST लागू होता है। रनर या प्लेटफ़ॉर्म की गलती से हुए रिफंड पर दुकानदार की कमाई सुरक्षित रहती है।'
+                          : 'GaonBazaar charges 0% platform commission and settles payouts to your bank / UPI 2 days (48h) after delivery. COD carries ₹0 online deduction; successful online orders incur 2% + 18% GST on UPI or actual Razorpay gateway fee + 18% GST on Cards/NetBanking/EMI. Vendor earnings remain protected when refund fault is Runner/Platform.',
                       style: TextStyle(fontSize: 11, color: Colors.grey.shade600, height: 1.4),
                     ),
                   ],
@@ -476,9 +504,15 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                               final s = recentSettlements[idx] as Map<String, dynamic>;
                               final amt = s['amount'] as String? ?? '₹0.00';
                               final date = s['date'] as String? ?? 'Today';
-                              final status = s['status'] as String? ?? 'Customer Paid';
-                              final adminStatus = s['admin_payout_status'] as String? ?? 'Awaiting Admin Weekly Payout';
-                              final isOnline = status.contains('Online');
+                              final payMethod = (s['payment_method'] as String? ?? 'COD').toUpperCase();
+                              final isOnline = payMethod != 'COD';
+                              final customerPayStatus = s['customer_payment_status'] as String? ??
+                                  (isOnline ? 'Paid Online' : 'Cash on Delivery (COD)');
+                              final payoutStage = s['status'] as String? ?? 'Awaiting Admin Payout';
+                              final isMatured = s['matured'] == true;
+                              final adminStatus = (!isMatured && payoutStage == 'Awaiting Admin Payout')
+                                  ? (isHi ? '2-दिन (48h) क्लियरेंस जारी' : 'Clearing (48h T+2 window)')
+                                  : payoutStage;
 
                               return Container(
                                 padding: const EdgeInsets.all(12),
@@ -507,7 +541,7 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                                                   borderRadius: BorderRadius.circular(4),
                                                 ),
                                                 child: Text(
-                                                  isOnline ? 'Online UPI' : 'COD',
+                                                  isOnline ? (s['payment_submethod']?.toString() ?? 'Online') : 'COD',
                                                   style: TextStyle(
                                                     fontSize: 10,
                                                     fontWeight: FontWeight.w800,
@@ -519,7 +553,7 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                                           ),
                                           const SizedBox(height: 4),
                                           Text(
-                                            status,
+                                            customerPayStatus,
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(color: Colors.grey.shade700, fontSize: 11, fontWeight: FontWeight.w600),
@@ -529,7 +563,13 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                                             adminStatus,
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(color: Colors.amber.shade900, fontSize: 10, fontWeight: FontWeight.w700),
+                                            style: TextStyle(
+                                              color: payoutStage.contains('Settled by Admin')
+                                                  ? Colors.green.shade800
+                                                  : Colors.amber.shade900,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                           ),
                                         ],
                                       ),

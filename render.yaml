@@ -36,7 +36,7 @@ services:
       - key: PLATFORM_FEE
         value: "3.0"
       - key: CUSTOMER_CANCEL_WINDOW_SECONDS
-        value: "180"
+        value: "120"
       - key: DEFAULT_VENDOR_COMMISSION_PCT
         value: "0.0"
       - key: SECRET_KEY

@@ -1,10 +1,16 @@
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 
 class OrderItemInput(BaseModel):
     product_id: str
     quantity: int = Field(..., ge=1)
+    variant_id: Optional[str] = None
+    selected_variant_id: Optional[str] = None
+    selected_variant_label: Optional[str] = None
+    selected_size: Optional[str] = None
+    selected_colour: Optional[str] = None
+    selected_addons: List[Dict[str, Any]] = Field(default_factory=list)
 
 class CartSyncRequest(BaseModel):
     store_id: str
@@ -28,7 +34,9 @@ class CartPriceBreakdown(BaseModel):
 class CreateOrderRequest(BaseModel):
     store_id: str
     delivery_address_id: str
-    payment_method: str = "COD" # COD or ONLINE
+    payment_method: str = "COD" # COD or ONLINE (or submethod alias)
+    payment_submethod: Optional[str] = None
+    preferred_netbanking_bank: Optional[str] = None
     items: List[OrderItemInput] = Field(..., min_length=1, description="Order items cannot be empty")
     customer_notes: Optional[str] = None
     idempotency_key: Optional[str] = Field(default=None, max_length=128)
@@ -47,6 +55,15 @@ class OrderItemDetail(BaseModel):
     customer_price: Optional[float] = None
     item_margin: Optional[float] = None
     image_url: Optional[str] = None
+    category: Optional[str] = None
+    selected_variant_id: Optional[str] = None
+    selected_variant_label: Optional[str] = None
+    selected_size: Optional[str] = None
+    selected_colour: Optional[str] = None
+    selected_addons: List[Dict[str, Any]] = Field(default_factory=list)
+    return_window_hours: int = 24
+    device_serial_masked: Optional[str] = None
+    device_serial_or_imei: Optional[str] = None
 
 class OrderTimelineDetail(BaseModel):
     status: str
@@ -83,8 +100,13 @@ class OrderResponse(BaseModel):
     cod_fee: float = 0.0
     total_amount: float
     payment_method: str
+    payment_submethod: Optional[str] = None
     payment_status: str
     collection_mode: Optional[str] = None
+    food_prep_status: Optional[str] = None
+    estimated_prep_minutes: Optional[int] = None
+    active_return_status: Optional[str] = None
+    held_vendor_amount: Optional[float] = 0.0
     payment_order_id: Optional[str] = None
     transaction_id: Optional[str] = None
     vendor_processing_deduction: Optional[float] = 0.0
@@ -95,9 +117,17 @@ class OrderResponse(BaseModel):
     refund_status: Optional[str] = None
     refund_amount: Optional[float] = None
     razorpay_refund_id: Optional[str] = None
+    refund_method: Optional[str] = None
+    refund_timeline: Optional[str] = None
+    responsibility: Optional[str] = None
+    cancel_reason_code: Optional[str] = None
+    is_abusive_cancel: bool = False
+    runner_cancel_compensation: float = 0.0
+    handover_code: Optional[str] = None
     delivery_otp: Optional[str] = None
     runner_payout: Optional[float] = None
     placed_at: datetime
+    delivered_at: Optional[datetime] = None
     cancel_until: datetime
     can_cancel: bool
     cancel_seconds_remaining: int
@@ -105,13 +135,65 @@ class OrderResponse(BaseModel):
     timeline: List[OrderTimelineDetail]
 
 class OrderActionRequest(BaseModel):
-    action: str # ACCEPT, REJECT, PACKED, PICKUP, DELIVER, HANDOFF
+    action: str # ACCEPT, REJECT, PACKED, PICKUP, DELIVER, HANDOFF, FOOD_READY
     delivery_otp: Optional[str] = None
     handover_code: Optional[str] = None
     runner_payout: Optional[float] = None
     cash_collected: Optional[bool] = None
     collection_mode: Optional[str] = "CASH" # CASH, ADMIN_QR
     reason: Optional[str] = None
+    food_prep_status: Optional[str] = None
+    estimated_prep_minutes: Optional[int] = None
+    item_serials: Optional[Dict[str, str]] = None
+
+
+class CreateReturnRequestSchema(BaseModel):
+    order_item_id: Optional[str] = None
+    product_id: Optional[str] = None
+    quantity: int = Field(1, ge=1)
+    request_type: str = "REFUND"  # REFUND, REPLACEMENT, EXCHANGE
+    complaint_subtype: Optional[str] = None
+    reason: str = Field(..., min_length=3, max_length=255)
+    notes: Optional[str] = Field(default=None, max_length=1000)
+    evidence_urls: List[str] = Field(default_factory=list)
+    requested_variant_id: Optional[str] = None
+    requested_variant_label: Optional[str] = None
+    requested_size: Optional[str] = None
+    requested_colour: Optional[str] = None
+    statutory_exception: bool = False
+
+
+class VendorReturnReviewSchema(BaseModel):
+    status: str  # APPROVED or FLAGGED
+    vendor_notes: Optional[str] = None
+
+
+class AdminReturnDecisionSchema(BaseModel):
+    decision: str  # APPROVED or REJECTED
+    admin_notes: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    runner_id: Optional[str] = None
+    auto_execute_refund: bool = False
+    responsibility: Optional[str] = None
+    responsibility_notes: Optional[str] = None
+    runner_compensation_amount: Optional[float] = None
+
+
+class ExecuteReturnRefundSchema(BaseModel):
+    amount: Optional[float] = None
+    reason: Optional[str] = None
+    manual_refund_reference: Optional[str] = None
+    manual_refund_method: Optional[str] = None  # UPI, BANK_TRANSFER, CASH
+    admin_notes: Optional[str] = None
+    responsibility: Optional[str] = None
+    responsibility_notes: Optional[str] = None
+
+
+class RunnerReturnActionSchema(BaseModel):
+    action: str  # ACCEPT_PICKUP, PICKUP_COMPLETE, EXCHANGE_OUT_FOR_DELIVERY, EXCHANGE_DELIVERED
+    otp: Optional[str] = None
+    restock_item: bool = True
+    notes: Optional[str] = None
 
 class SendOrderMessageRequest(BaseModel):
     message_type: str = "TEXT" # TEXT, LOCATION_PIN, LIVE_LOCATION_START, LIVE_LOCATION_STOP

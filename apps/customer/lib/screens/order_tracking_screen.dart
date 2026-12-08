@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -6,8 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
+import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'order_chat_screen.dart';
+import 'support_hub_screen.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
 import '../services/razorpay_checkout_helper.dart';
@@ -48,6 +51,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   bool _isBuyingAgain = false;
   bool _isSharingLiveLocation = false;
   bool _isStartingLiveLocation = false;
+  List<GBReturnRequest> _orderReturns = [];
+  List<Map<String, dynamic>> _orderRefunds = [];
   final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
 
   bool get _isOrderClosed =>
@@ -93,7 +98,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
 
   Future<void> _initManifestMapsKey() async {
     try {
-      final hasKey = await _trackingMapsConfigChannel.invokeMethod<bool>('hasGoogleMapsApiKey');
+      final hasKey = await _trackingMapsConfigChannel.invokeMethod<bool>('hasManifestApiKey');
       if (mounted && hasKey == true && !_hasManifestMapsKey) {
         setState(() => _hasManifestMapsKey = true);
       }
@@ -120,16 +125,30 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     final state = AppStateProvider.of(context);
     if (state.authToken == null) return;
     final orderFuture = state.apiClient.getOrderDetails(_order.id);
+    final returnsFuture = state.apiClient.getOrderReturns(_order.id);
+    final refundsFuture = state.apiClient.getOrderRefunds(_order.id);
     final trackRes = _isConfirmedPayment ? await state.apiClient.getOrderTracking(_order.id) : null;
     final res = await orderFuture;
+    final returnsRes = await returnsFuture;
+    final refundsRes = await refundsFuture;
     if (!mounted) return;
 
     GBOrder nextOrder = _order;
     GBOrderTracking? nextTracking = _tracking;
+    List<GBReturnRequest> nextReturns = _orderReturns;
+    List<Map<String, dynamic>> nextRefunds = _orderRefunds;
     bool updatedAny = false;
 
     if (res.isSuccess && res.data != null) {
       nextOrder = res.data!;
+      updatedAny = true;
+    }
+    if (returnsRes.isSuccess && returnsRes.data != null) {
+      nextReturns = returnsRes.data!;
+      updatedAny = true;
+    }
+    if (refundsRes.isSuccess && refundsRes.data != null) {
+      nextRefunds = refundsRes.data!;
       updatedAny = true;
     }
     if (trackRes != null && trackRes.isSuccess && trackRes.data != null && trackRes.data!.orderId.isNotEmpty) {
@@ -141,6 +160,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       setState(() {
         _order = nextOrder;
         _tracking = nextTracking;
+        _orderReturns = nextReturns;
+        _orderRefunds = nextRefunds;
       });
       if (res.isSuccess && res.data != null) {
         state.upsertOrder(_order);
@@ -300,7 +321,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     final state = AppStateProvider.of(context);
     final response = await state.apiClient.cancelOrder(
       _order.id,
-      'Customer cancelled within 180s',
+      'Customer cancelled within 120s',
     );
     setState(() => _isCancelling = false);
 
@@ -575,9 +596,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
 
     final isPaidReceipt = ps == 'PAID' || ps == 'REFUNDED' || ps == 'PARTIALLY_REFUNDED';
     final receiptBadgeText = isPaidReceipt
-        ? (loc.isHindi ? 'आधिकारिक भुगतान रसीद' : 'OFFICIAL PAID RECEIPT')
+        ? (loc.isHindi ? 'पक्की पेमेंट रसीद' : 'OFFICIAL PAID RECEIPT')
         : (loc.isHindi
-            ? 'कैश ऑन डिलीवरी सारांश — भुगतान शेष'
+            ? 'कैश ऑन डिलीवरी बिल — पैसे देना बाकी'
             : 'CASH ON DELIVERY — PAYMENT PENDING UPON DELIVERY');
 
     showModalBottomSheet(
@@ -610,7 +631,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      loc.isHindi ? 'वाणिज्यिक रसीद' : 'Commercial Receipt',
+                      loc.isHindi ? 'पक्का बिल / रसीद' : 'Commercial Receipt',
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                     ),
                     Row(
@@ -1471,6 +1492,362 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     );
   }
 
+  Future<void> _openReturnExchangeSheet() async {
+    final loc = GBLocalizations.of(context);
+    final isHi = loc.isHindi;
+    final state = AppStateProvider.of(context);
+    if (_order.items.isEmpty) return;
+
+    GBOrderItem selectedItem = _order.items.first;
+    String reqType = 'REFUND';
+    String complaintSubtype = 'DAMAGED_ITEM';
+    int reqQty = 1;
+    bool statutoryOverride = false;
+    bool submitting = false;
+    bool uploadingEvidence = false;
+    final List<String> evidenceUrls = [];
+    String? errMsg;
+    final notesCtrl = TextEditingController();
+    final sizeCtrl = TextEditingController();
+    final colourCtrl = TextEditingController();
+
+    String mapSubtypeToReason(String sub) {
+      switch (sub) {
+        case 'MISSING_ITEM':
+        case 'QUANTITY_MISMATCH':
+          return 'MISSING_ITEM';
+        case 'WRONG_ITEM':
+          return 'WRONG_ITEM';
+        case 'EXPIRED_ITEM':
+          return 'SPOILED';
+        case 'SIZE_MISMATCH':
+          return 'SIZE_MISMATCH';
+        case 'DELIVERY_ISSUE':
+        case 'QUALITY_ISSUE':
+          return 'DEFECTIVE';
+        case 'DAMAGED_ITEM':
+        default:
+          return 'DAMAGED';
+      }
+    }
+
+    final subtypeOptions = [
+      {'id': 'MISSING_ITEM', 'label': loc.tr('complaint_missing_item')},
+      {'id': 'QUANTITY_MISMATCH', 'label': loc.tr('complaint_quantity_mismatch')},
+      {'id': 'WRONG_ITEM', 'label': loc.tr('complaint_wrong_item')},
+      {'id': 'DAMAGED_ITEM', 'label': loc.tr('complaint_damaged_item')},
+      {'id': 'EXPIRED_ITEM', 'label': loc.tr('complaint_expired_item')},
+      {'id': 'DELIVERY_ISSUE', 'label': loc.tr('complaint_delivery_issue')},
+      {'id': 'SIZE_MISMATCH', 'label': loc.tr('complaint_size_mismatch')},
+      {'id': 'QUALITY_ISSUE', 'label': loc.tr('complaint_quality_issue')},
+    ];
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final isFashionFootwear = ['fashion', 'footwear']
+              .contains((selectedItem.category ?? '').trim().toLowerCase());
+          return Padding(
+            padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(ctx).viewInsets.bottom + 18),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    loc.tr('request_return_exchange'),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<GBOrderItem>(
+                    initialValue: selectedItem,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: isHi ? 'सामान चुनें' : 'Select Item',
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: _order.items.map((it) {
+                      return DropdownMenuItem(
+                        value: it,
+                        child: Text(
+                          '${isHi ? it.nameHi : it.nameEn} (${it.returnWindowHours}h)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setSheetState(() {
+                        selectedItem = v;
+                        if (reqQty > v.quantity) reqQty = v.quantity;
+                        if (!['fashion', 'footwear'].contains((v.category ?? '').toLowerCase()) && reqType == 'EXCHANGE') {
+                          reqType = 'REFUND';
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: Text(isHi ? 'सामान लौटाना व पैसे वापसी' : 'Return & Refund'),
+                        selected: reqType == 'REFUND',
+                        onSelected: (_) => setSheetState(() => reqType = 'REFUND'),
+                      ),
+                      if (isFashionFootwear)
+                        ChoiceChip(
+                          label: Text(loc.tr('exchange_size')),
+                          selected: reqType == 'EXCHANGE',
+                          onSelected: (_) => setSheetState(() {
+                            reqType = 'EXCHANGE';
+                            complaintSubtype = 'SIZE_MISMATCH';
+                          }),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: complaintSubtype,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: loc.tr('complaint_subtype_label'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: subtypeOptions
+                        .map((opt) => DropdownMenuItem(
+                              value: opt['id'],
+                              child: Text(opt['label']!, overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: (v) => setSheetState(() => complaintSubtype = v ?? 'DAMAGED_ITEM'),
+                  ),
+                  if (selectedItem.quantity > 1) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          isHi ? 'प्रभावित मात्रा' : 'Affected Quantity',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                        ),
+                        Row(
+                          children: [
+                            IconButton(
+                              onPressed: reqQty > 1 ? () => setSheetState(() => reqQty--) : null,
+                              icon: const Icon(Icons.remove_circle_outline),
+                            ),
+                            Text('$reqQty / ${selectedItem.quantity}',
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                            IconButton(
+                              onPressed: reqQty < selectedItem.quantity
+                                  ? () => setSheetState(() => reqQty++)
+                                  : null,
+                              icon: const Icon(Icons.add_circle_outline),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (reqType == 'EXCHANGE' && isFashionFootwear) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: sizeCtrl,
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'नया साइज' : 'New Size',
+                              border: const OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: colourCtrl,
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'रंग (जरूरी नहीं)' : 'Colour (opt)',
+                              border: const OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: notesCtrl,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: isHi ? 'दिक्कत विस्तार से लिखें' : 'Describe the issue',
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: uploadingEvidence || evidenceUrls.length >= 4
+                              ? null
+                              : () async {
+                                  final picker = ImagePicker();
+                                  final picked = await picker.pickImage(
+                                    source: ImageSource.gallery,
+                                    maxWidth: 1024,
+                                    imageQuality: 80,
+                                  );
+                                  if (picked == null) return;
+                                  setSheetState(() => uploadingEvidence = true);
+                                  try {
+                                    final bytes = await picked.readAsBytes();
+                                    final b64 = base64Encode(bytes);
+                                    final uploadRes = await state.apiClient.uploadSupportEvidence(
+                                      dataUrl: 'data:image/jpeg;base64,$b64',
+                                      fileName: picked.name,
+                                      orderId: _order.id,
+                                    );
+                                    if (!ctx.mounted) return;
+                                    if (uploadRes.isSuccess && uploadRes.data?['url'] != null) {
+                                      setSheetState(() {
+                                        evidenceUrls.add(uploadRes.data!['url'].toString());
+                                      });
+                                    } else {
+                                      setSheetState(() {
+                                        errMsg = uploadRes.errorMessage ??
+                                            (isHi ? 'फ़ोटो अपलोड नहीं हो सका।' : 'Photo upload failed.');
+                                      });
+                                    }
+                                  } catch (_) {
+                                    if (ctx.mounted) {
+                                      setSheetState(() {
+                                        errMsg = isHi ? 'फ़ोटो अपलोड में त्रुटि।' : 'Failed to read photo.';
+                                      });
+                                    }
+                                  } finally {
+                                    if (ctx.mounted) {
+                                      setSheetState(() => uploadingEvidence = false);
+                                    }
+                                  }
+                                },
+                          icon: uploadingEvidence
+                              ? const SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.add_a_photo_outlined, size: 17),
+                          label: Text(
+                            isHi
+                                ? 'फ़ोटो जोड़ें (${evidenceUrls.length}/4)'
+                                : 'Add Photo Evidence (${evidenceUrls.length}/4)',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (evidenceUrls.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: evidenceUrls
+                          .asMap()
+                          .entries
+                          .map(
+                            (e) => Chip(
+                              label: Text('${isHi ? "फ़ोटो" : "Photo"} #${e.key + 1}', style: const TextStyle(fontSize: 11)),
+                              onDeleted: () => setSheetState(() => evidenceUrls.removeAt(e.key)),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: statutoryOverride,
+                    onChanged: (v) => setSheetState(() => statutoryOverride = v ?? false),
+                    title: Text(
+                      isHi
+                          ? 'खराब, नकली या गलत सामान की खास शिकायत (कानूनी हक)'
+                          : 'Statutory exception (defective / counterfeit / wrong item)',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  if (errMsg != null) ...[
+                    Text(errMsg!, style: const TextStyle(color: GBColors.error, fontSize: 12)),
+                    const SizedBox(height: 8),
+                  ],
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+                    onPressed: submitting || uploadingEvidence
+                        ? null
+                        : () async {
+                            setSheetState(() {
+                              submitting = true;
+                              errMsg = null;
+                            });
+                            final res = await state.apiClient.createOrderReturn(
+                              orderId: _order.id,
+                              orderItemId: selectedItem.id,
+                              productId: selectedItem.productId,
+                              quantity: reqQty,
+                              requestType: reqType,
+                              complaintSubtype: complaintSubtype,
+                              reason: mapSubtypeToReason(complaintSubtype),
+                              notes: notesCtrl.text,
+                              evidenceUrls: evidenceUrls,
+                              requestedSize: sizeCtrl.text.trim().isEmpty ? null : sizeCtrl.text.trim(),
+                              requestedColour: colourCtrl.text.trim().isEmpty ? null : colourCtrl.text.trim(),
+                              statutoryException: statutoryOverride,
+                            );
+                            if (!ctx.mounted) return;
+                            if (res.isSuccess) {
+                              Navigator.of(ctx).pop();
+                              await _refreshOrderDetails();
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(isHi ? 'रिटर्न/शिकायत अनुरोध दर्ज हो गया।' : 'Complaint / Return request submitted.'),
+                                    backgroundColor: GBColors.success,
+                                  ),
+                                );
+                              }
+                            } else {
+                              setSheetState(() {
+                                submitting = false;
+                                errMsg = res.errorMessage ?? (isHi ? 'अनुरोध विफल रहा।' : 'Request failed.');
+                              });
+                            }
+                          },
+                    child: Text(submitting ? (isHi ? 'सबमिट हो रहा...' : 'Submitting...') : (isHi ? 'अनुरोध सबमिट करें' : 'Submit Request')),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    notesCtrl.dispose();
+    sizeCtrl.dispose();
+    colourCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = GBLocalizations.of(context);
@@ -1561,6 +1938,21 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                       color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
                     ),
                   ),
+                  if (_order.foodPrepStatus != null && _order.foodPrepStatus!.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '${loc.isHindi ? "रसोई स्थिति" : "Kitchen"}: ${_order.foodPrepStatus!}'
+                        '${_order.estimatedPrepMinutes != null ? " (~${_order.estimatedPrepMinutes} min)" : ""}',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Colors.orange.shade900),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2043,6 +2435,21 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                                     '${item.unit} • ₹${item.unitPrice.toStringAsFixed(0)}',
                                     style: const TextStyle(fontSize: 11, color: Colors.grey),
                                   ),
+                                  if (item.selectedVariantLabel != null && item.selectedVariantLabel!.isNotEmpty)
+                                    Text(
+                                      'Option: ${item.selectedVariantLabel!}',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.teal.shade700),
+                                    ),
+                                  if (item.selectedAddons.isNotEmpty)
+                                    Text(
+                                      '+ ${item.selectedAddons.map((a) => a['name'] ?? '').where((s) => s.toString().isNotEmpty).join(', ')}',
+                                      style: const TextStyle(fontSize: 10.5, color: Colors.grey),
+                                    ),
+                                  if ((item.deviceSerialOrImei ?? item.deviceSerialMasked ?? '').isNotEmpty)
+                                    Text(
+                                      'Serial / IMEI: ${item.deviceSerialOrImei ?? item.deviceSerialMasked}',
+                                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.blueGrey),
+                                    ),
                                 ],
                               ),
                             ),
@@ -2113,7 +2520,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          '${loc.isHindi ? "भुगतान विधि" : "Payment"}: ${_order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी (COD)" : "Cash on Delivery (COD)") : "Razorpay Online UPI"}',
+                          '${loc.isHindi ? "भुगतान विधि" : "Payment"}: ${_order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी (COD)" : "Cash on Delivery (COD)") : "Razorpay ${_order.paymentSubmethod ?? 'Online'}"}',
                           style: const TextStyle(fontSize: 12, color: Colors.grey),
                         ),
                       ),
@@ -2215,7 +2622,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
 
             const SizedBox(height: 16),
 
-            // 180s Cancellation Section
+            // 120s Cancellation Section + Post-120s Support CTA
             if ((_order.status.toUpperCase() == 'PLACED' || _order.status.toUpperCase() == 'CONFIRMED') && _secondsRemaining > 0)
               Container(
                 padding: const EdgeInsets.all(14),
@@ -2258,7 +2665,140 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     ),
                   ],
                 ),
+              )
+            else if (const {'PLACED', 'CONFIRMED', 'PACKED', 'RUNNER_ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'}
+                .contains(_order.status.toUpperCase()))
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? GBColors.cardDark : Colors.grey.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      loc.tr('cancel_window_closed'),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      loc.isHindi
+                          ? 'आपातकालीन बदलाव या सहायता के लिए हमारी सपोर्ट टीम से संपर्क करें।'
+                          : 'For urgent order assistance or verified issues, contact Customer Support.',
+                      style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const SupportHubScreen()),
+                        );
+                      },
+                      icon: const Icon(Icons.support_agent_outlined, size: 17),
+                      label: Text(
+                        loc.tr('cancel_window_support_cta'),
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+
+            if (_orderRefunds.isNotEmpty ||
+                _order.paymentStatus.toUpperCase() == 'REFUNDED' ||
+                _order.paymentStatus.toUpperCase() == 'PARTIALLY_REFUNDED') ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: GBColors.success.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: GBColors.success.withValues(alpha: 0.35)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.currency_rupee_rounded, size: 18, color: GBColors.success),
+                        const SizedBox(width: 6),
+                        Text(
+                          loc.tr('refund_details_title'),
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (_orderRefunds.isEmpty) ...[
+                      Text(
+                        '${loc.tr('refund_status_label')}: ${_order.paymentStatus}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      if (_order.refundMethod != null)
+                        Text(
+                          '${loc.tr('refund_source_label')}: ${_order.refundMethod}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      if (_order.refundTimeline != null)
+                        Text(
+                          '${loc.tr('refund_timeline_label')}: ${_order.refundTimeline}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                    ] else
+                      for (final rf in _orderRefunds) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: isDark ? GBColors.cardDark : Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: GBColors.success.withValues(alpha: 0.2)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    '₹${rf['refund_amount'] ?? rf['amount'] ?? 0}',
+                                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: GBColors.success),
+                                  ),
+                                  Text(
+                                    (rf['refund_status'] ?? rf['status'] ?? 'INITIATED').toString(),
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: GBColors.primary),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${loc.tr('refund_source_label')}: ${rf['refund_method_label'] ?? rf['refund_method'] ?? _order.paymentMethod}',
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                              ),
+                              if ((rf['gateway_refund_id'] ?? '').toString().isNotEmpty)
+                                Text(
+                                  '${loc.tr('refund_ref_label')}: ${rf['gateway_refund_id']}',
+                                  style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                                ),
+                              if ((rf['expected_timeline'] ?? rf['timeline_note'] ?? _order.refundTimeline ?? '').toString().isNotEmpty)
+                                Text(
+                                  '${loc.tr('refund_timeline_label')}: ${rf['expected_timeline'] ?? rf['timeline_note'] ?? _order.refundTimeline}',
+                                  style: TextStyle(fontSize: 11, color: Colors.blue.shade700),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    Text(
+                      loc.tr('refund_zero_fee_note'),
+                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             const SizedBox(height: 24),
 
@@ -2267,6 +2807,105 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
               key: const Key('section_order_bottom_actions'),
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (_orderReturns.isNotEmpty) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: isDark ? GBColors.cardDark : Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          loc.isHindi ? 'रिटर्न व एक्सचेंज स्थिति' : 'Return / Exchange Requests',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                        ),
+                        const SizedBox(height: 8),
+                        for (final rr in _orderReturns) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: GBColors.primary.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${rr.requestType} • ${rr.complaintSubtype ?? rr.reason} (x${rr.quantity})',
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                      ),
+                                    ),
+                                    Text(rr.status, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: GBColors.primary)),
+                                  ],
+                                ),
+                                if (rr.requestedSize != null || rr.requestedColour != null)
+                                  Text(
+                                    'Requested: ${[rr.requestedSize, rr.requestedColour].where((e) => e != null && e.isNotEmpty).join(' / ')}',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                if (rr.pickupOtp != null && rr.pickupOtp!.isNotEmpty)
+                                  Text(
+                                    '${loc.isHindi ? "पिकअप OTP" : "Return Pickup PIN"}: ${rr.pickupOtp}',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: GBColors.primary),
+                                  ),
+                                if (rr.exchangeDeliveryOtp != null && rr.exchangeDeliveryOtp!.isNotEmpty)
+                                  Text(
+                                    '${loc.isHindi ? "एक्सचेंज डिलीवरी OTP" : "Exchange Delivery PIN"}: ${rr.exchangeDeliveryOtp}',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.teal),
+                                  ),
+                                if (rr.refundAmount > 0)
+                                  Text(
+                                    'Refund: ₹${rr.refundAmount.toStringAsFixed(0)}${rr.refundStatus != null ? " • ${rr.refundStatus}" : ""}',
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: GBColors.success),
+                                  ),
+                                if (rr.refundMethod != null && rr.refundMethod!.isNotEmpty)
+                                  Text(
+                                    '${loc.tr('refund_source_label')}: ${rr.refundMethod}',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                if (rr.gatewayRefundId != null && rr.gatewayRefundId!.isNotEmpty)
+                                  Text(
+                                    '${loc.tr('refund_ref_label')}: ${rr.gatewayRefundId}',
+                                    style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+                if (_order.status.toUpperCase() == 'DELIVERED' && _order.items.isNotEmpty) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const Key('btn_order_return_exchange'),
+                      onPressed: _openReturnExchangeSheet,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.orange.shade800,
+                        side: BorderSide(color: Colors.orange.shade700, width: 1.4),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      icon: const Icon(Icons.assignment_return_outlined, size: 19),
+                      label: Text(
+                        loc.tr('request_return_exchange'),
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(

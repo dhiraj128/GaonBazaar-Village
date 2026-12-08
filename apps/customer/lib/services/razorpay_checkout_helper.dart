@@ -6,6 +6,7 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:razorpay_flutter_customui/razorpay_flutter_customui.dart' as rzp_custom;
 import 'package:api_client/api_client.dart';
 import 'package:shared_models/shared_models.dart';
+import '../widgets/payment_logos.dart';
 
 class DetectedUpiApp {
   final String packageName;
@@ -54,91 +55,7 @@ class UpiAppLogoBadge extends StatelessWidget {
   }
 
   Widget _buildBrandFallback() {
-    switch (optionKey) {
-      case 'UPI_GPAY':
-        return Container(
-          width: size,
-          height: size,
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Colors.grey.shade300),
-          ),
-          alignment: Alignment.center,
-          child: const FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('G', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF4285F4))),
-                Text('Pay', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFF3C4043))),
-              ],
-            ),
-          ),
-        );
-      case 'UPI_PHONEPE':
-        return Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: const Color(0xFF5F259F),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          alignment: Alignment.center,
-          child: const FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              'पे',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Colors.white),
-            ),
-          ),
-        );
-      case 'UPI_PAYTM':
-        return Container(
-          width: size,
-          height: size,
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          decoration: BoxDecoration(
-            color: const Color(0xFF002970),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          alignment: Alignment.center,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: RichText(
-              text: const TextSpan(
-                children: [
-                  TextSpan(text: 'Pay', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white)),
-                  TextSpan(text: 'tm', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF00BAF2))),
-                ],
-              ),
-            ),
-          ),
-        );
-      default:
-        return Container(
-          width: size,
-          height: size,
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFFFF9933), Color(0xFF138808)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          alignment: Alignment.center,
-          child: const FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              'UPI',
-              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 0.4),
-            ),
-          ),
-        );
-    }
+    return UpiBrandLogo(optionKey: optionKey, size: size);
   }
 }
 
@@ -169,6 +86,7 @@ class UpiAppAvailability {
     'UPI_GPAY': 'com.google.android.apps.nbu.paisa.user',
     'UPI_PHONEPE': 'com.phonepe.app',
     'UPI_PAYTM': 'net.one97.paytm',
+    'UPI_BHIM': 'in.org.npci.upiapp',
   };
 
   static const Map<String, String> knownNames = {
@@ -329,6 +247,7 @@ class RazorpayCheckoutHelper {
     required String customerPhone,
     String? customerEmail,
     String? preferredMethod,
+    String? preferredBankCode,
     String? targetUpiPackageName,
     bool forceStandardFallback = false,
   }) async {
@@ -427,7 +346,7 @@ class RazorpayCheckoutHelper {
       return completer.future;
     }
 
-    // Standard Razorpay Checkout strictly scoped to UPI fallback (no Cards/NetBanking)
+    // Standard Razorpay Checkout supporting UPI fallback, Cards, Net Banking, and EMI
     _usedCustomUi = false;
     final rzp = Razorpay();
     _standardRazorpay = rzp;
@@ -435,35 +354,67 @@ class RazorpayCheckoutHelper {
     rzp.on(Razorpay.EVENT_PAYMENT_ERROR, _onStandardError);
     rzp.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
 
+    final normMethod = (preferredMethod ?? 'UPI').trim().toUpperCase();
+    String rzpPrefillMethod = 'upi';
+    String blockKey = 'upi_block';
+    String blockTitle = 'Pay via UPI';
+    String instrumentMethod = 'upi';
+
+    if (normMethod == 'CARD' || normMethod == 'DEBIT_CARD' || normMethod == 'CREDIT_CARD') {
+      rzpPrefillMethod = 'card';
+      blockKey = 'card_block';
+      blockTitle = 'Debit / Credit Card';
+      instrumentMethod = 'card';
+    } else if (normMethod == 'NETBANKING') {
+      rzpPrefillMethod = 'netbanking';
+      blockKey = 'nb_block';
+      blockTitle = 'Net Banking';
+      instrumentMethod = 'netbanking';
+    } else if (normMethod == 'EMI' || normMethod == 'CARDLESS_EMI') {
+      rzpPrefillMethod = normMethod == 'CARDLESS_EMI' ? 'cardless_emi' : 'emi';
+      blockKey = 'emi_block';
+      blockTitle = 'Easy EMI';
+      instrumentMethod = rzpPrefillMethod;
+    }
+
+    final prefillMap = <String, dynamic>{
+      'contact': cleanPhone,
+      if (customerName.isNotEmpty) 'name': customerName,
+      'method': rzpPrefillMethod,
+      if (rzpPrefillMethod == 'netbanking' && preferredBankCode != null && preferredBankCode.trim().isNotEmpty)
+        'bank': preferredBankCode.trim().toUpperCase(),
+    };
+
     final options = <String, dynamic>{
       'key': keyId,
       'amount': amountPaise,
       'currency': currency,
       'order_id': rzpOrderId,
-      if (rzpCustomerId.isNotEmpty) 'customer_id': rzpCustomerId,
+      if (rzpCustomerId.isNotEmpty && (rzpPrefillMethod == 'upi' || rzpPrefillMethod == 'card'))
+        'customer_id': rzpCustomerId,
       'name': 'Apna GaonBazaar',
       'description': description,
       'timeout': 300,
       'retry': {'enabled': true, 'max_count': 2},
-      'prefill': {
-        'contact': cleanPhone,
-        if (customerName.isNotEmpty) 'name': customerName,
-        'method': 'upi',
-      },
+      'prefill': prefillMap,
       'theme': {'color': '#1B5E20'},
       'config': {
         'display': {
           'blocks': {
-            'upi_block': {
-              'name': 'Pay via UPI',
+            blockKey: {
+              'name': blockTitle,
               'instruments': [
                 {
-                  'method': 'upi',
+                  'method': instrumentMethod,
+                  if (instrumentMethod == 'upi' &&
+                      !kIsWeb &&
+                      defaultTargetPlatform == TargetPlatform.android)
+                    'flows': ['intent'],
                 }
               ],
             }
           },
-          'sequence': ['block.upi_block'],
+          'sequence': ['block.$blockKey'],
           'preferences': {'show_default_blocks': false},
         }
       },
@@ -688,6 +639,118 @@ class RazorpayCheckoutHelper {
   }
 
   void _onExternalWallet(ExternalWalletResponse response) {}
+
+  /// Launches Razorpay's official RBI COFT tokenization flow without collecting raw PAN/CVV locally.
+  Future<RazorpayFlowOutcome> enrollSavedCard({
+    required GBApiClient apiClient,
+    required String customerName,
+    required String customerPhone,
+    String? customerEmail,
+  }) async {
+    dispose();
+    final enrollRes = await apiClient.createCardEnrollment(consentGiven: true);
+    if (!enrollRes.isSuccess || enrollRes.data == null) {
+      return RazorpayFlowOutcome(
+        paid: false,
+        cancelledOrFailed: true,
+        message: enrollRes.errorMessage ?? 'Unable to start Razorpay card tokenization.',
+      );
+    }
+    final data = enrollRes.data!;
+    final keyId = (data['key_id'] ?? '').toString();
+    final customerId = (data['customer_id'] ?? '').toString();
+    if (keyId.isEmpty || customerId.isEmpty) {
+      return const RazorpayFlowOutcome(
+        paid: false,
+        cancelledOrFailed: true,
+        message: 'Razorpay Vault configuration missing.',
+      );
+    }
+
+    final digits = customerPhone.replaceAll(RegExp(r'[^0-9]'), '');
+    final cleanPhone = digits.length >= 10 ? digits.substring(digits.length - 10) : '9999999999';
+    final completer = Completer<RazorpayFlowOutcome>();
+    final rzp = Razorpay();
+    _standardRazorpay = rzp;
+
+    rzp.on(Razorpay.EVENT_PAYMENT_SUCCESS, (PaymentSuccessResponse response) async {
+      final verifyRes = await apiClient.verifyCardEnrollment(
+        razorpayOrderId: response.orderId ?? '',
+        razorpayPaymentId: response.paymentId ?? '',
+        razorpaySignature: response.signature ?? '',
+        consentGiven: true,
+      );
+      dispose();
+      if (!completer.isCompleted) {
+        completer.complete(
+          RazorpayFlowOutcome(
+            paid: verifyRes.isSuccess,
+            cancelledOrFailed: !verifyRes.isSuccess,
+            paymentId: response.paymentId,
+            message: verifyRes.isSuccess
+                ? 'Card saved securely via Razorpay tokenization.'
+                : (verifyRes.errorMessage ?? 'Card tokenization could not be verified.'),
+          ),
+        );
+      }
+    });
+
+    rzp.on(Razorpay.EVENT_PAYMENT_ERROR, (PaymentFailureResponse response) {
+      dispose();
+      if (!completer.isCompleted) {
+        completer.complete(
+          RazorpayFlowOutcome(
+            paid: false,
+            cancelledOrFailed: true,
+            message: response.code == Razorpay.PAYMENT_CANCELLED
+                ? 'Card saving cancelled.'
+                : (response.message ?? 'Card enrollment failed.'),
+          ),
+        );
+      }
+    });
+
+    try {
+      rzp.open({
+        'key': keyId,
+        'amount': data['amount'] ?? 100,
+        'currency': data['currency'] ?? 'INR',
+        'customer_id': customerId,
+        'save': 1,
+        'name': 'Apna GaonBazaar',
+        'description': (data['description'] ?? 'Save Card Securely (RBI COFT)').toString(),
+        'prefill': {
+          'contact': cleanPhone,
+          if (customerName.isNotEmpty) 'name': customerName,
+          if (customerEmail != null && customerEmail.isNotEmpty) 'email': customerEmail,
+          'method': 'card',
+        },
+        'config': {
+          'display': {
+            'blocks': {
+              'card_only': {
+                'name': 'Save Debit / Credit Card',
+                'instruments': [
+                  {'method': 'card'}
+                ],
+              }
+            },
+            'sequence': ['block.card_only'],
+            'preferences': {'show_default_blocks': false},
+          }
+        },
+        'theme': {'color': '#0C8346'},
+      });
+    } catch (e) {
+      dispose();
+      return RazorpayFlowOutcome(
+        paid: false,
+        cancelledOrFailed: true,
+        message: 'Could not launch Razorpay Card Vault: $e',
+      );
+    }
+    return completer.future;
+  }
 
   void dispose() {
     try {

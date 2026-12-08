@@ -2,7 +2,11 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 
-from app.services.catalog_service import LEGACY_BROKEN_OR_WRONG_IMAGE_MARKERS, MASTER_CATALOG_SEED
+from app.services.catalog_service import (
+    EXTRA_VERIFIED_CATALOG_ITEMS,
+    LEGACY_BROKEN_OR_WRONG_IMAGE_MARKERS,
+    MASTER_CATALOG_SEED,
+)
 
 # Prohibited broken or visually wrong legacy image identifiers
 PROHIBITED_IMAGE_FRAGMENTS = list(LEGACY_BROKEN_OR_WRONG_IMAGE_MARKERS) + [
@@ -13,7 +17,7 @@ PROHIBITED_IMAGE_FRAGMENTS = list(LEGACY_BROKEN_OR_WRONG_IMAGE_MARKERS) + [
 # Authoritative curated catalog asset filenames in Supabase product-images bucket
 VERIFIED_IMAGE_STANDARDS = {
     item["id"]: f"/product-images/{item['id']}.jpg"
-    for item in MASTER_CATALOG_SEED
+    for item in (*MASTER_CATALOG_SEED, *EXTRA_VERIFIED_CATALOG_ITEMS)
 }
 
 @pytest.mark.asyncio

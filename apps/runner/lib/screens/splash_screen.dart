@@ -9,22 +9,25 @@ import 'runner_pending_approval_screen.dart';
 
 /// Determines the exact startup destination after the Runner splash screen.
 Widget resolveRunnerStartScreen(RunnerAppState state) {
+  final hasSession = state.currentUser != null &&
+      ((state.authToken ?? '').trim().isNotEmpty ||
+          (state.refreshToken ?? '').trim().isNotEmpty);
+  if (hasSession) {
+    if (state.isSuspended) {
+      return const RunnerPendingApprovalScreen();
+    }
+    if (state.runnerProfile == null || !state.hasCompletedOnboarding) {
+      return const RunnerOnboardingWizard();
+    }
+    if (state.isApproved && !state.isRejected) {
+      return const RunnerDashboardScreen();
+    }
+    return const RunnerPendingApprovalScreen();
+  }
   if (!state.hasSavedLocale) {
     return const RunnerLanguageSelectionScreen();
   }
-  if (state.currentUser == null || state.authToken == null || state.authToken!.isEmpty) {
-    return const RunnerAuthScreen();
-  }
-  if (state.isSuspended) {
-    return const RunnerPendingApprovalScreen();
-  }
-  if (state.runnerProfile == null || !state.hasCompletedOnboarding) {
-    return const RunnerOnboardingWizard();
-  }
-  if (state.isApproved && !state.isRejected) {
-    return const RunnerDashboardScreen();
-  }
-  return const RunnerPendingApprovalScreen();
+  return const RunnerAuthScreen();
 }
 
 class RunnerSplashScreen extends StatefulWidget {
@@ -36,24 +39,39 @@ class RunnerSplashScreen extends StatefulWidget {
 
 class _RunnerSplashScreenState extends State<RunnerSplashScreen> {
   static const Color _runnerSplashColor = Color(0xFF1E3A8A); // Deep Royal Blue (Gaon Mitra)
+  static const Duration _minSplashDuration = Duration(milliseconds: 2500);
+  static const int _maxInitWaitMs = 5000;
+  late final Future<void> _minDelay;
+  bool _hasStartedNavigation = false;
   bool _hasNavigated = false;
 
   @override
   void initState() {
     super.initState();
-    _navigateAfterInit();
+    _minDelay = Future<void>.delayed(_minSplashDuration);
   }
 
-  Future<void> _navigateAfterInit() async {
-    await Future.delayed(const Duration(milliseconds: 350));
-    if (!mounted || _hasNavigated) return;
-    final state = RunnerStateProvider.of(context);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_hasStartedNavigation) {
+      _hasStartedNavigation = true;
+      _navigateAfterInit();
+    }
+  }
+
+  Future<void> _waitForInit(RunnerAppState state) async {
     var waitedMs = 0;
-    while (!state.isInitialized && waitedMs < 3500) {
+    while (!state.isInitialized && waitedMs < _maxInitWaitMs) {
       await Future.delayed(const Duration(milliseconds: 50));
       if (!mounted || _hasNavigated) return;
       waitedMs += 50;
     }
+  }
+
+  Future<void> _navigateAfterInit() async {
+    final state = RunnerStateProvider.of(context);
+    await Future.wait([_minDelay, _waitForInit(state)]);
 
     if (!mounted || _hasNavigated) return;
     _hasNavigated = true;

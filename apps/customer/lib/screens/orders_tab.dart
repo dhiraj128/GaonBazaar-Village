@@ -40,6 +40,27 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     return norm != 'DELIVERED' && norm != 'CANCELLED' && norm != 'REJECTED' && norm != 'RETURNED';
   }
 
+  String _orderPaymentLabel(GBOrder order, bool isHi) {
+    final pm = order.paymentMethod.trim().toUpperCase();
+    final sub = (order.paymentSubmethod ?? '').trim().toUpperCase();
+    if (pm == 'COD') {
+      return isHi ? 'कैश ऑन डिलीवरी' : 'Cash on Delivery';
+    }
+    if (sub == 'CARD' || sub == 'DEBIT_CARD' || sub == 'CREDIT_CARD') {
+      return isHi ? 'ऑनलाइन कार्ड (Card)' : 'Online Card';
+    }
+    if (sub == 'NETBANKING') {
+      return isHi ? 'नेट बैंकिंग' : 'Net Banking';
+    }
+    if (sub == 'EMI' || sub == 'CARDLESS_EMI') {
+      return isHi ? 'आसान EMI' : 'EMI';
+    }
+    if (sub.startsWith('UPI_')) {
+      return isHi ? 'ऑनलाइन UPI' : 'Online UPI';
+    }
+    return isHi ? 'ऑनलाइन पेमेंट' : 'Online Payment';
+  }
+
   String _formatOrderDateTime(DateTime dt, bool isHi) {
     final local = dt.toLocal();
     const enMonths = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -116,16 +137,73 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
+      body: Column(
         children: [
-          state.isLoadingOrders
-              ? const Center(child: GBLoadingState())
-              : _buildOrderList(activeOrders, isActive: true, loc: loc, isDark: isDark, state: state),
-          state.isLoadingOrders
-              ? const Center(child: GBLoadingState())
-              : _buildOrderList(pastOrders, isActive: false, loc: loc, isDark: isDark, state: state),
-          MonthlyRationScreen(onNavigateTab: widget.onTabChange, embedded: true),
+          if (state.currentUser?.orderingRestricted == true ||
+              state.currentUser?.codDisabled == true ||
+              (state.currentUser?.consecutiveAbusiveCancels ?? 0) > 0)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: state.currentUser?.orderingRestricted == true
+                    ? GBColors.error.withValues(alpha: 0.08)
+                    : Colors.amber.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: state.currentUser?.orderingRestricted == true
+                      ? GBColors.error.withValues(alpha: 0.35)
+                      : Colors.amber.shade400,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    state.currentUser?.orderingRestricted == true
+                        ? loc.tr('ordering_restricted_title')
+                        : state.currentUser?.codDisabled == true
+                            ? loc.tr('cod_disabled_title')
+                            : (loc.isHindi
+                                ? 'ऑर्डर कैंसिलेशन चेतावनी (${state.currentUser?.consecutiveAbusiveCancels ?? 0}/3)'
+                                : 'Cancellation Warning (${state.currentUser?.consecutiveAbusiveCancels ?? 0}/3)'),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: state.currentUser?.orderingRestricted == true
+                          ? GBColors.error
+                          : Colors.amber.shade900,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    state.currentUser?.orderingRestricted == true
+                        ? loc.tr('ordering_restricted_desc')
+                        : state.currentUser?.codDisabled == true
+                            ? loc.tr('cod_disabled_desc')
+                            : (loc.isHindi
+                                ? '120 सेकंड के बाद बार-बार ऑर्डर कैंसिल करने से COD बंद हो सकती है।'
+                                : 'Avoid repeated cancellations after the 120s window to keep COD enabled.'),
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                state.isLoadingOrders
+                    ? const Center(child: GBLoadingState())
+                    : _buildOrderList(activeOrders, isActive: true, loc: loc, isDark: isDark, state: state),
+                state.isLoadingOrders
+                    ? const Center(child: GBLoadingState())
+                    : _buildOrderList(pastOrders, isActive: false, loc: loc, isDark: isDark, state: state),
+                MonthlyRationScreen(onNavigateTab: widget.onTabChange, embedded: true),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -143,11 +221,11 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     if (orders.isEmpty && pendingList.isEmpty) {
       return GBEmptyState(
         title: isActive
-            ? (loc.isHindi ? 'कोई सक्रिय ऑर्डर नहीं है' : 'No Active Orders')
+            ? (loc.isHindi ? 'अभी कोई चालू ऑर्डर नहीं है' : 'No Active Orders')
             : (loc.isHindi ? 'कोई पुराना ऑर्डर नहीं है' : 'No Past Orders'),
         message: isActive
-            ? (loc.isHindi ? 'आपके द्वारा दिए गए नए ऑर्डर यहाँ दिखाई देंगे।' : 'New orders will appear here while in progress.')
-            : (loc.isHindi ? 'डिलीवर हुए और पहले के सभी ऑर्डर यहाँ सहेजे जाते हैं।' : 'Completed and past delivery records appear here.'),
+            ? (loc.isHindi ? 'आपके नए ऑर्डर यहाँ दिखाई देंगे।' : 'New orders will appear here while in progress.')
+            : (loc.isHindi ? 'डिलीवर हुए और पुराने ऑर्डर यहाँ दिखते हैं।' : 'Completed and past delivery records appear here.'),
         actionLabel: loc.isHindi ? 'खरीदारी शुरू करें' : 'Start Shopping',
         onAction: () => widget.onTabChange(0),
       );
@@ -194,7 +272,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                   const SizedBox(height: 6),
                   Text(
                     loc.isHindi
-                        ? 'प्रयास #$shortPendingId • ₹${amt.toStringAsFixed(0)} — बैंक/UPI पुष्टि की प्रतीक्षा है। पुष्टि होने तक ऑर्डर सक्रिय नहीं होगा।'
+                        ? 'कोशिश #$shortPendingId • ₹${amt.toStringAsFixed(0)} — बैंक/पेमेंट पक्का होने का इंतज़ार है। पेमेंट पूरा होने पर ही ऑर्डर चालू होगा।'
                         : 'Attempt #$shortPendingId • ₹${amt.toStringAsFixed(0)} — awaiting bank/Razorpay confirmation. Order activates only after verified payment.',
                     style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
                   ),
@@ -262,7 +340,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '₹${order.totalAmount.toStringAsFixed(0)} • ${order.paymentMethod == "COD" ? (loc.isHindi ? "कैश ऑन डिलीवरी" : "Cash on Delivery") : (loc.isHindi ? "ऑनलाइन UPI" : "Online UPI")}',
+                      '₹${order.totalAmount.toStringAsFixed(0)} • ${_orderPaymentLabel(order, loc.isHindi)}',
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 14,

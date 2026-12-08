@@ -7,6 +7,7 @@ import 'ai_assistant_tab.dart';
 import 'cart_tab.dart';
 import 'orders_tab.dart';
 import 'account_tab.dart';
+import 'phone_auth_screen.dart';
 
 class MainNavScreen extends StatefulWidget {
   const MainNavScreen({super.key});
@@ -17,6 +18,7 @@ class MainNavScreen extends StatefulWidget {
 
 class _MainNavScreenState extends State<MainNavScreen> {
   int _currentIndex = 0;
+  bool _redirectingToAuth = false;
 
   void _onTabChange(int index) {
     setState(() {
@@ -27,6 +29,20 @@ class _MainNavScreenState extends State<MainNavScreen> {
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
+    if (state.isInitialized &&
+        state.currentUser == null &&
+        (state.authToken ?? '').trim().isEmpty &&
+        (state.refreshToken ?? '').trim().isEmpty &&
+        !_redirectingToAuth) {
+      _redirectingToAuth = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const PhoneAuthScreen()),
+          (_) => false,
+        );
+      });
+    }
     final loc = GBLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 

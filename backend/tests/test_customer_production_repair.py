@@ -416,5 +416,6 @@ async def test_retired_card_endpoints_return_410_and_preserve_upi_cod():
         supported = set(prefs_res.json()["supported_methods"])
         assert "COD" in supported
         assert "UPI_GPAY" in supported
-        assert "CARD" not in supported
-        assert "NETBANKING" not in supported
+        assert "CARD" in supported
+        assert "NETBANKING" in supported
+        assert prefs_res.json()["saved_cards_enabled"] is False

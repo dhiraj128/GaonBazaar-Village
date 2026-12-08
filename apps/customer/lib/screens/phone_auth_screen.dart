@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
@@ -16,9 +17,50 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   final TextEditingController _phoneController = TextEditingController();
   bool _isLoading = false;
   String? _errorMessage;
+  String? _slowNotice;
+  Timer? _slowTimer;
+  Timer? _cooldownTimer;
+  int _cooldownSeconds = 0;
+  String? _pendingRequestPhone;
+  String? _pendingRequestId;
+  int _requestCounter = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(AppStateProvider.of(context).apiClient.probeAndSelectHost());
+    });
+  }
+
+  @override
+  void dispose() {
+    _slowTimer?.cancel();
+    _cooldownTimer?.cancel();
+    _phoneController.dispose();
+    super.dispose();
+  }
+
+  void _startCooldown([int seconds = 30]) {
+    _cooldownTimer?.cancel();
+    setState(() => _cooldownSeconds = seconds);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_cooldownSeconds <= 1) {
+        timer.cancel();
+        setState(() => _cooldownSeconds = 0);
+      } else {
+        setState(() => _cooldownSeconds -= 1);
+      }
+    });
+  }
 
   Future<void> _handleGetOtp() async {
-    if (_isLoading) return;
+    if (_isLoading || _cooldownSeconds > 0) return;
     final loc = GBLocalizations.of(context);
     final phone = _phoneController.text.trim();
     if (phone.length != 10 || !RegExp(r'^[6-9]\d{9}$').hasMatch(phone)) {
@@ -28,33 +70,66 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
       return;
     }
 
+    if (_pendingRequestPhone != phone || _pendingRequestId == null) {
+      _requestCounter += 1;
+      _pendingRequestPhone = phone;
+      _pendingRequestId = 'cust_${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}_$_requestCounter';
+    }
+    final clientRequestId = _pendingRequestId!;
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _slowNotice = null;
     });
 
-    final state = AppStateProvider.of(context);
-    final response = await state.apiClient.sendOtp(phone: phone, role: 'customer');
-
-    if (!mounted) return;
-    setState(() {
-      _isLoading = false;
-    });
-
-    if (response.isSuccess && mounted) {
-      final sessionId = response.data?['session_id'] as String?;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => OtpVerificationScreen(
-            phone: phone,
-            sessionId: sessionId,
-          ),
-        ),
-      );
-    } else if (mounted) {
+    _slowTimer?.cancel();
+    _slowTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || !_isLoading) return;
       setState(() {
-        _errorMessage = response.errorMessage ?? loc.tr('network_error');
+        _slowNotice = loc.isHindi
+            ? 'सर्वर तैयार हो रहा है, कृपया प्रतीक्षा करें...'
+            : 'Waking up server, please wait...';
       });
+    });
+
+    try {
+      final state = AppStateProvider.of(context);
+      final response = await state.apiClient.sendOtp(
+        phone: phone,
+        role: 'customer',
+        clientRequestId: clientRequestId,
+      );
+
+      if (!mounted) return;
+      if (response.isSuccess) {
+        _pendingRequestId = null;
+        _pendingRequestPhone = null;
+        final sessionId = response.data?['session_id'] as String?;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => OtpVerificationScreen(
+              phone: phone,
+              sessionId: sessionId,
+            ),
+          ),
+        );
+      } else {
+        if (response.statusCode == 429 && response.retryAfterSeconds != null) {
+          _startCooldown(response.retryAfterSeconds!);
+        }
+        setState(() {
+          _errorMessage = response.errorMessage ?? loc.tr('network_error');
+        });
+      }
+    } finally {
+      _slowTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _slowNotice = null;
+        });
+      }
     }
   }
 
@@ -63,12 +138,16 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     final loc = GBLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final canPop = Navigator.of(context).canPop();
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
+        automaticallyImplyLeading: false,
+        leading: canPop
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                onPressed: () => Navigator.of(context).pop(),
+              )
+            : null,
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -146,11 +225,18 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                     style: const TextStyle(color: GBColors.error, fontSize: 13, fontWeight: FontWeight.w500),
                   ),
                 ],
+                if (_isLoading && _slowNotice != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _slowNotice!,
+                    style: TextStyle(color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight, fontSize: 12, fontWeight: FontWeight.w500),
+                  ),
+                ],
                 const SizedBox(height: 24),
                 GBPrimaryButton(
-                  label: loc.tr('get_otp'),
+                  label: _cooldownSeconds > 0 ? '${loc.tr('get_otp')} (${_cooldownSeconds}s)' : loc.tr('get_otp'),
                   isLoading: _isLoading,
-                  onPressed: _handleGetOtp,
+                  onPressed: (_isLoading || _cooldownSeconds > 0) ? null : _handleGetOtp,
                 ),
                 const SizedBox(height: 36),
                 GBLegalAuthFooter(

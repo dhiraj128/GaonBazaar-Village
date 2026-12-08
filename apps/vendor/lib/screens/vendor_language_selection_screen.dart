@@ -87,7 +87,7 @@ class _VendorLanguageSelectionScreenState extends State<VendorLanguageSelectionS
                       const SizedBox(height: 8),
                       Text(
                         selected == 'hi'
-                            ? 'गाँव बाज़ार विक्रेता पोर्टल में आपका स्वागत है। अपनी कार्य भाषा चुनें:'
+                            ? 'गाँव बाज़ार दुकानदार ऐप में आपका स्वागत है। अपनी भाषा चुनें:'
                             : 'Welcome to GaonBazaar Vendor Portal. Choose your working language:',
                         style: GBTypography.bodyMedium(context),
                       ),
@@ -95,7 +95,7 @@ class _VendorLanguageSelectionScreenState extends State<VendorLanguageSelectionS
                       _buildLangCard(
                         langCode: 'hi',
                         title: 'हिंदी',
-                        subtitle: 'दुकानदार पोर्टल और इन्वेंट्री हिंदी में प्रबंधित करें',
+                        subtitle: 'दुकान के ऑर्डर और सामान हिंदी में संभालें',
                         isSelected: selected == 'hi',
                         isDark: isDark,
                       ),

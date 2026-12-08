@@ -81,8 +81,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Search Product Catalog'), findsOneWidget);
-    expect(find.text('Not in catalog? Add New Product'), findsOneWidget);
+    expect(find.text('Add Product to Store'), findsOneWidget);
+    expect(find.text('Search Catalog'), findsOneWidget);
+    expect(find.text('Scan Barcode'), findsOneWidget);
+    expect(find.text('Voice Search'), findsOneWidget);
+    expect(find.text('Add Manually'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

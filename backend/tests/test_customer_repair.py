@@ -120,13 +120,21 @@ async def test_customer_payment_preferences_and_masked_upi_isolation():
         h1 = await issue_and_verify_test_token(client, f"93{secrets.randbelow(90000000) + 10000000}", "customer")
         h2 = await issue_and_verify_test_token(client, f"94{secrets.randbelow(90000000) + 10000000}", "customer")
 
-        # Card preference is rejected now that Debit/Credit Card features are retired
-        card_rej = await client.put(
+        # Unsupported payment preference is rejected; Card preference succeeds
+        bad_rej = await client.put(
+            "/api/v1/payments/customer-preferences",
+            headers=h1,
+            json={"preferred_payment_method": "CRYPTO_WALLET"},
+        )
+        assert bad_rej.status_code == 400
+
+        card_pref = await client.put(
             "/api/v1/payments/customer-preferences",
             headers=h1,
             json={"preferred_payment_method": "CARD"},
         )
-        assert card_rej.status_code == 400
+        assert card_pref.status_code == 200
+        assert card_pref.json()["preferred_payment_method"] == "CARD"
 
         # Save preference & UPI ID for customer 1
         upd = await client.put(
@@ -503,7 +511,7 @@ async def test_ai_pack_size_math_and_razorpay_tokenization_honesty(monkeypatch):
             async def get(self, url, auth=None):
                 return _MockRzpResp(403, {"error": {"description": "Tokenization not enabled on account"}})
 
-        # Retired card listing endpoint consistently returns 410 Gone
+        # Gated saved-card listing endpoint returns 410 Gone until COFT tokenization is enabled
         cards_res = await client.get("/api/v1/payments/saved-cards", headers=headers)
         assert cards_res.status_code == 410
         prefs_res = await client.get("/api/v1/payments/customer-preferences", headers=headers)
@@ -511,8 +519,8 @@ async def test_ai_pack_size_math_and_razorpay_tokenization_honesty(monkeypatch):
         supported = set(prefs_res.json()["supported_methods"])
         assert "COD" in supported
         assert "UPI_GPAY" in supported
-        assert "CARD" not in supported
-        assert "NETBANKING" not in supported
+        assert "CARD" in supported
+        assert "NETBANKING" in supported
 
 
 @pytest.mark.asyncio
@@ -548,7 +556,7 @@ async def test_cod_handling_fee_lifecycle_and_saved_bank_accounts(monkeypatch):
     unavail = parse_ai_shopping_query("Add dragonfruit", [{"id": "p1", "store_id": "s1", "name_en": "Milk", "name_hi": "दूध", "unit": "500ml", "price": 30.0, "in_stock": True, "stock_quantity": 5, "keywords": ["milk"]}])
     assert unavail["intent"] == "UNAVAILABLE_ITEM"
     assert unavail["reply_en"] == "Sorry, this product is currently unavailable."
-    assert unavail["reply_hi"] == "माफ़ कीजिए, यह प्रोडक्ट अभी उपलब्ध नहीं है।"
+    assert unavail["reply_hi"] == "माफ़ कीजिए, यह सामान अभी स्टॉक में नहीं है।"
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         cust_a = await issue_and_verify_test_token(client, f"98{secrets.randbelow(90000000) + 10000000}", "customer")

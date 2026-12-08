@@ -24,29 +24,28 @@ export const ZonesView: React.FC<ZonesViewProps> = ({ settings }) => {
           <div>
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 mb-2">
               <Compass className="w-3.5 h-3.5" />
-              Pilot Launch Geo-Fence
+              Pan-India Dynamic Store Coverage
             </div>
             <h3 className="text-xl font-black text-slate-900">
-              {settings.pilot_block}, {settings.pilot_district} ({settings.pilot_state})
+              Store-Centric Delivery Zones ({settings.max_delivery_radius_km} km Default)
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Active operating boundary for village quick delivery. Orders beyond{' '}
-              <b className="text-slate-800">8.0 km</b> from fulfilling kirana GPS are blocked.
+              Registration &amp; onboarding are open Pan-India. Each approved store delivers within its configurable radius (default <b className="text-slate-800">{settings.max_delivery_radius_km} km</b>, up to {settings.max_configurable_delivery_radius_km || 50} km), with live road-route verification at checkout.
             </p>
           </div>
 
           <div className="text-right">
-            <span className="text-xs font-semibold text-slate-400 block uppercase">Max Radius</span>
+            <span className="text-xs font-semibold text-slate-400 block uppercase">Default Radius</span>
             <span className="text-2xl font-black text-emerald-600">
               {settings.max_delivery_radius_km} km
             </span>
           </div>
         </div>
 
-        {/* Pilot Localities Table */}
+        {/* Pilot Localities Reference */}
         <div className="mt-6">
           <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
-            Verified Pilot Localities & GPS Coordinates
+            Reference Quick-Select Localities &amp; GPS Coordinates
           </h4>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {settings.pilot_localities.map((loc, idx) => (
@@ -64,7 +63,7 @@ export const ZonesView: React.FC<ZonesViewProps> = ({ settings }) => {
                   Lng: <span className="font-semibold">{loc.lng.toFixed(4)}</span>
                 </div>
                 <div className="mt-2 text-[10px] text-slate-400">
-                  Muzaffarpur Operations • 30–60 Min SLA
+                  Configurable Hub Reference • Dynamic Store Coverage
                 </div>
               </div>
             ))}
@@ -111,8 +110,7 @@ export const ZonesView: React.FC<ZonesViewProps> = ({ settings }) => {
             {settings.cancel_window_seconds}s
           </div>
           <p className="text-xs text-slate-500 mt-2">
-            Customers may cancel free of penalty within 180 seconds of placement before kirana
-            initiates packaging.
+            Customers may cancel free of penalty within {settings.cancel_window_seconds} seconds (2 minutes) of placement before store initiates packaging.
           </p>
         </div>
       </div>
@@ -146,16 +144,16 @@ export const ZonesView: React.FC<ZonesViewProps> = ({ settings }) => {
                 <td className="py-3 px-4 text-emerald-600 font-bold">Active</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-medium">5.1 km – 8.0 km (Maximum Radius Limit)</td>
+                <td className="py-3 px-4 font-medium">5.1 km – {settings.max_delivery_radius_km} km (Outer Store Tier)</td>
                 <td className="py-3 px-4 font-bold">₹35.00</td>
                 <td className="py-3 px-4 text-emerald-700 font-bold">100% (₹35.00)</td>
                 <td className="py-3 px-4 text-emerald-600 font-bold">Active</td>
               </tr>
               <tr className="bg-rose-50/50">
-                <td className="py-3 px-4 font-bold text-rose-800">&gt; 8.0 km (Out of Pilot Area)</td>
+                <td className="py-3 px-4 font-bold text-rose-800">&gt; Store Delivery Radius (Default {settings.max_delivery_radius_km} km)</td>
                 <td className="py-3 px-4 text-rose-700 font-bold">BLOCKED</td>
                 <td className="py-3 px-4 text-rose-700 font-medium">N/A</td>
-                <td className="py-3 px-4 text-rose-700 font-bold">Outside Service Radius</td>
+                <td className="py-3 px-4 text-rose-700 font-bold">Outside Store Coverage</td>
               </tr>
             </tbody>
           </table>

@@ -18,6 +18,9 @@ class MatchedProductInfo(BaseModel):
     unit: str
     price: float
     image_url: str
+    category: Optional[str] = None
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
     store_id: Optional[str] = None
     store_name: Optional[str] = None
     in_stock: bool = True

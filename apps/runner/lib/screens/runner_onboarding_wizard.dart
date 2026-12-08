@@ -1187,7 +1187,18 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       return isHi ? 'आगे बढ़ें' : 'Next Step';
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: _currentPage == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _currentPage <= 0) return;
+        _pageController.previousPage(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOut,
+        );
+        setState(() => _currentPage -= 1);
+        _persistDraft();
+      },
+      child: Scaffold(
       appBar: AppBar(
         leading: _currentPage > 0
             ? IconButton(
@@ -1328,6 +1339,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -1910,7 +1922,7 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
                       ? 'मैनुअल दस्तावेज़ जमा (डिजिटल हस्ताक्षर सत्यापित नहीं) • सुपर एडमिन समीक्षा लंबित'
                       : 'Manual Documents Submitted (Signature Not Verified) • Pending Admin Review')
                   : (isHi
-                      ? 'यूआईडीएआई डिजिटल हस्ताक्षर सत्यापित • सुपर एडमिन अनुमोदन लंबित'
+                      ? 'आधार क्यूआर सत्यापित • एडमिन मंज़ूरी बाकी'
                       : 'UIDAI Signature Verified • Pending Admin Approval'),
             ),
           ],

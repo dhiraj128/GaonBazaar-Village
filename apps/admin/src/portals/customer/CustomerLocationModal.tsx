@@ -77,7 +77,7 @@ export const CustomerLocationModal: React.FC<Props> = ({
     landmark: '',
     block: activeLocation.block || '',
     district: activeLocation.district || '',
-    state: activeLocation.state || 'Bihar',
+    state: activeLocation.state || '',
     pin_code: activeLocation.pin_code || '',
     is_default: true,
   });
@@ -119,7 +119,7 @@ export const CustomerLocationModal: React.FC<Props> = ({
   const handleUseGps = () => {
     setError(null);
     if (!navigator.geolocation) {
-      setError(isHi ? 'इस ब्राउज़र में GPS उपलब्ध नहीं है।' : 'Geolocation is not supported in this browser.');
+      setError(isHi ? 'इस ब्राउज़र में GPS लोकेशन काम नहीं कर रही।' : 'Geolocation is not supported in this browser.');
       return;
     }
     setDetecting(true);
@@ -214,11 +214,11 @@ export const CustomerLocationModal: React.FC<Props> = ({
     }
     const cleanPhone = form.phone.replace(/\D/g, '');
     if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
-      setError(isHi ? 'मान्य 10-अंकीय प्राप्तकर्ता फोन नंबर दर्ज करें।' : 'Enter a valid 10-digit recipient phone number.');
+      setError(isHi ? 'कृपया सही 10-अंकीय सामान लेने वाले का फ़ोन नंबर लिखें।' : 'Enter a valid 10-digit recipient phone number.');
       return;
     }
     if (!form.recipient_name.trim() || !form.village.trim()) {
-      setError(isHi ? 'नाम और गाँव का नाम अनिवार्य है।' : 'Recipient name and village are required.');
+      setError(isHi ? 'नाम और गाँव का नाम लिखना ज़रूरी है।' : 'Recipient name and village are required.');
       return;
     }
 
@@ -236,9 +236,9 @@ export const CustomerLocationModal: React.FC<Props> = ({
           tola: form.tola.trim() || undefined,
           panchayat: form.panchayat.trim() || undefined,
           landmark: form.landmark.trim() || undefined,
-          block: form.block.trim() || 'Minapur',
-          district: form.district.trim() || 'Muzaffarpur',
-          state: form.state.trim() || 'Bihar',
+          block: form.block.trim(),
+          district: form.district.trim(),
+          state: form.state.trim(),
           pin_code: form.pin_code.trim() || undefined,
           is_default: form.is_default,
         }),
@@ -305,7 +305,7 @@ export const CustomerLocationModal: React.FC<Props> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold transition disabled:opacity-50"
           >
             {detecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crosshair className="w-4 h-4" />}
-            {isHi ? 'वर्तमान GPS लोकेशन उपयोग करें' : 'Use Current GPS Location'}
+            {isHi ? 'अभी की GPS लोकेशन इस्तेमाल करें' : 'Use Current GPS Location'}
           </button>
           <button
             type="button"
@@ -506,7 +506,7 @@ export const CustomerLocationModal: React.FC<Props> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">{isHi ? 'प्राप्तकर्ता का नाम *' : 'Recipient Name *'}</label>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">{isHi ? 'सामान लेने वाले का नाम *' : 'Recipient Name *'}</label>
                 <input
                   type="text"
                   required
@@ -593,7 +593,7 @@ export const CustomerLocationModal: React.FC<Props> = ({
               className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              {isHi ? 'पता सहेजें और चुनें' : 'Save & Use Address'}
+              {isHi ? 'पता सेव करें और चुनें' : 'Save & Use Address'}
             </button>
           </form>
         )}

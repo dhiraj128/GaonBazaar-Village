@@ -319,9 +319,10 @@ class GBOrderStatusBadge extends StatelessWidget {
 
     switch (status.toUpperCase()) {
       case 'PLACED':
+      case 'REQUESTED':
         bg = GBColors.placed;
         fg = GBColors.placedText;
-        label = 'Placed (पुष्टि हुई)';
+        label = status.toUpperCase() == 'REQUESTED' ? 'Requested (अनुरोध)' : 'Placed (पुष्टि हुई)';
         break;
       case 'CONFIRMED':
         bg = GBColors.placed;
@@ -330,9 +331,13 @@ class GBOrderStatusBadge extends StatelessWidget {
         break;
       case 'ACCEPTED':
       case 'PACKED':
+      case 'VENDOR_APPROVED':
+      case 'APPROVED_FOR_REFUND':
         bg = GBColors.packing;
         fg = GBColors.packingText;
-        label = 'Packing (तैयार हो रहा)';
+        label = status.toUpperCase() == 'APPROVED_FOR_REFUND'
+            ? 'Refund Approved (मंज़ूर)'
+            : 'Packing (तैयार हो रहा)';
         break;
       case 'READY_FOR_PICKUP':
         bg = GBColors.packing;
@@ -340,22 +345,46 @@ class GBOrderStatusBadge extends StatelessWidget {
         label = 'Ready for Pickup (पिकअप तैयार)';
         break;
       case 'RUNNER_ASSIGNED':
+      case 'PICKUP_ASSIGNED':
       case 'PICKED_UP':
       case 'OUT_FOR_DELIVERY':
+      case 'EXCHANGE_OUT_FOR_DELIVERY':
         bg = GBColors.outForDelivery;
         fg = GBColors.outForDeliveryText;
-        label = 'Out for Delivery (रास्ते में)';
+        label = status.toUpperCase().contains('EXCHANGE') || status.toUpperCase().contains('PICKUP_ASSIGNED')
+            ? status.replaceAll('_', ' ')
+            : 'Out for Delivery (रास्ते में)';
+        break;
+      case 'VENDOR_FLAGGED':
+      case 'PARTIALLY_PAID':
+      case 'PARTIALLY_REFUNDED':
+      case 'REFUND_PENDING':
+        bg = GBColors.packing;
+        fg = GBColors.packingText;
+        label = status.replaceAll('_', ' ');
         break;
       case 'DELIVERED':
+      case 'COMPLETED':
+      case 'APPROVED':
+      case 'FULLY_PAID':
+      case 'REFUNDED':
         bg = GBColors.delivered;
         fg = GBColors.deliveredText;
-        label = 'Delivered (पहुँचा दिया)';
+        label = status.toUpperCase() == 'DELIVERED' ? 'Delivered (पहुँचा दिया)' : status.replaceAll('_', ' ');
         break;
       case 'CANCELLED':
-      default:
+      case 'REJECTED':
+      case 'FAILED':
         bg = GBColors.cancelled;
         fg = GBColors.cancelledText;
-        label = 'Cancelled (रद्द)';
+        label = status.toUpperCase() == 'CANCELLED'
+            ? 'Cancelled (रद्द)'
+            : (status.toUpperCase() == 'REJECTED' ? 'Rejected (अस्वीकृत)' : status.replaceAll('_', ' '));
+        break;
+      default:
+        bg = GBColors.placed;
+        fg = GBColors.placedText;
+        label = status.replaceAll('_', ' ');
         break;
     }
 

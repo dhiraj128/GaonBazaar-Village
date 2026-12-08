@@ -27,6 +27,7 @@ import {
 import {
   apiFetch,
   DEFAULT_COORDS,
+  fetchDeliveryConfig,
   formatInr,
   getRoleLang,
   getRoleUser,
@@ -41,6 +42,7 @@ import {
   type OrderRecord,
   type PortalLang,
   type PortalUser,
+  type ReturnRequestRecord,
   type RunnerFinances,
   type RunnerProfile,
   type SupportTicketItem,
@@ -96,8 +98,18 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
   const [profile, setProfile] = useState<RunnerProfile | null>(null);
   const [profileMissing, setProfileMissing] = useState(false);
   const [editingRejected, setEditingRejected] = useState(false);
+  const [liveRadiusKm, setLiveRadiusKm] = useState<number>(MAX_DELIVERY_RADIUS_KM);
+
+  useEffect(() => {
+    fetchDeliveryConfig('runner')
+      .then((cfg) => {
+        if (cfg?.default_delivery_radius_km) setLiveRadiusKm(cfg.default_delivery_radius_km);
+      })
+      .catch(() => null);
+  }, []);
 
   const [jobs, setJobs] = useState<OrderRecord[]>([]);
+  const [runnerReturns, setRunnerReturns] = useState<ReturnRequestRecord[]>([]);
   const [finances, setFinances] = useState<RunnerFinances | null>(null);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItemData[]>([]);
@@ -105,8 +117,10 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
 
   // Active delivery state
   const [deliveryOtp, setDeliveryOtp] = useState('');
-  const [cashCollected, setCashCollected] = useState(true);
+  const [collectionMode, setCollectionMode] = useState<'CASH' | 'ADMIN_QR'>('CASH');
   const [actionBusy, setActionBusy] = useState(false);
+  const [returnOtpModal, setReturnOtpModal] = useState<{ ret: ReturnRequestRecord; action: 'PICKUP_COMPLETE' | 'EXCHANGE_DELIVERED' } | null>(null);
+  const [returnOtpInput, setReturnOtpInput] = useState('');
   const [chatOrder, setChatOrder] = useState<OrderRecord | null>(null);
   const [chatMessages, setChatMessages] = useState<OrderMessage[]>([]);
   const [chatText, setChatText] = useState('');
@@ -205,12 +219,14 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
         }));
 
         if (rp.is_approved) {
-          const [jobList, fin, tks] = await Promise.all([
+          const [jobList, retList, fin, tks] = await Promise.all([
             apiFetch<OrderRecord[]>('runner', '/runner/jobs').catch(() => []),
+            apiFetch<ReturnRequestRecord[]>('runner', '/runner/returns').catch(() => []),
             apiFetch<RunnerFinances>('runner', '/runner/finances').catch(() => null),
             apiFetch<SupportTicketItem[]>('runner', '/support/tickets').catch(() => []),
           ]);
           setJobs(Array.isArray(jobList) ? jobList : []);
+          setRunnerReturns(Array.isArray(retList) ? retList : []);
           if (fin) setFinances(fin);
           setTickets(Array.isArray(tks) ? tks : []);
         }
@@ -272,6 +288,15 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
     }
   };
 
+  const markSingleNotificationRead = async (id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    try {
+      await apiFetch('runner', `/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' });
+    } catch {
+      // non-fatal
+    }
+  };
+
   const activeMission = jobs.find(
     (o) => ['RUNNER_ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'].includes((o.status || '').toUpperCase())
   ) || null;
@@ -295,10 +320,32 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
     }
   };
 
+  const handleReturnAction = async (
+    returnId: string,
+    action: 'ACCEPT_PICKUP' | 'PICKUP_COMPLETE' | 'EXCHANGE_OUT_FOR_DELIVERY' | 'EXCHANGE_DELIVERED',
+    otp?: string
+  ) => {
+    setActionBusy(true);
+    try {
+      await apiFetch('runner', `/runner/returns/${returnId}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action, ...(otp ? { otp } : {}) }),
+      });
+      setReturnOtpModal(null);
+      setReturnOtpInput('');
+      showToast(isHi ? `रिटर्न स्थिति अपडेट (${action}) ✓` : `Return mission updated (${action}) ✓`);
+      await refreshRunnerState();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Return action failed');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const handleJobAction = async (
     orderId: string,
     action: 'ACCEPT' | 'PICKUP' | 'OUT_FOR_DELIVERY' | 'DELIVER',
-    extra?: { delivery_otp?: string; cash_collected?: boolean }
+    extra?: { delivery_otp?: string; cash_collected?: boolean; collection_mode?: 'CASH' | 'ADMIN_QR' }
   ) => {
     setActionBusy(true);
     try {
@@ -307,7 +354,10 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
         body: JSON.stringify({ action, ...extra }),
       });
       if (action === 'ACCEPT') setTab('active');
-      if (action === 'DELIVER') setDeliveryOtp('');
+      if (action === 'DELIVER') {
+        setDeliveryOtp('');
+        setCollectionMode('CASH');
+      }
       showToast(isHi ? `डिलीवरी चरण अपडेट (${action}) ✓` : `Mission updated (${action}) ✓`);
       await refreshRunnerState();
     } catch (e) {
@@ -431,14 +481,14 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
 
     const statusText = isSuspended
       ? isHi
-        ? 'खाता निलंबित'
+        ? 'अकाउंट रोका गया'
         : 'Account Suspended'
       : isRejected
       ? isHi
-        ? 'सुधार आवश्यक'
+        ? 'सुधार की ज़रूरत'
         : 'Revision Required'
       : isHi
-      ? 'एडमिन समीक्षा लंबित'
+      ? 'एडमिन जाँच बाकी है'
       : 'Pending Admin Review';
 
     return (
@@ -449,24 +499,24 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
           isSuspended={isSuspended}
           isRejected={isRejected}
           rejectionReason={profile.rejection_reason}
-          summaryTitle={isHi ? 'सबमिट की गई पार्टनर सारांश:' : 'Submitted Partner Summary:'}
+          summaryTitle={isHi ? 'भेजी गई जानकारी:' : 'Submitted Partner Summary:'}
           summaryRows={[
-            { label: isHi ? 'सत्यापित नाम' : 'Partner Name', value: profile.verified_identity_name || profile.full_name || user.name || '-' },
-            { label: isHi ? 'वाहन प्रकार' : 'Vehicle Type', value: `${profile.vehicle_type}${profile.vehicle_number ? ` (${profile.vehicle_number})` : ''}` },
-            { label: isHi ? 'डिलीवरी क्षेत्र' : 'Delivery Zone', value: `${profile.service_area_village || 'Local Hub'} (${profile.service_radius_km || 8} km)` },
-            { label: isHi ? 'पहचान स्थिति' : 'Identity Status', value: identityText },
+            { label: isHi ? 'पक्का नाम' : 'Partner Name', value: profile.verified_identity_name || profile.full_name || user.name || '-' },
+            { label: isHi ? 'गाड़ी का प्रकार' : 'Vehicle Type', value: `${profile.vehicle_type}${profile.vehicle_number ? ` (${profile.vehicle_number})` : ''}` },
+            { label: isHi ? 'डिलीवरी इलाका' : 'Delivery Zone', value: `${profile.service_area_village || 'Local Hub'} (${profile.service_radius_km || 8} km)` },
+            { label: isHi ? 'पहचान जाँच' : 'Identity Status', value: identityText },
             { label: isHi ? 'पेआउट खाता' : 'Payout Account', value: profile.payout_account_summary || profile.upi_id || 'Configured' },
-            { label: isHi ? 'अनुमोदन स्थिति' : 'Approval Status', value: statusText, highlight: true },
+            { label: isHi ? 'मंज़ूरी की स्थिति' : 'Approval Status', value: statusText, highlight: true },
           ]}
           onToggleLang={toggleLanguage}
           onRefresh={refreshRunnerState}
           onEditResubmit={isRejected ? () => setEditingRejected(true) : undefined}
+          onOpenDeleteAccount={() => setDeleteOpen(true)}
           onSignOut={async () => {
             await logoutRoleSession('runner');
             setUser(null);
             setStage('login');
           }}
-          onOpenDeleteAccount={() => setDeleteOpen(true)}
         />
         <DeleteAccountModal
           open={deleteOpen}
@@ -536,7 +586,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
               {profile.service_area_village
                 ? `${profile.service_area_village}${profile.service_area_district ? `, ${profile.service_area_district}` : ''}`
                 : isHi
-                ? 'सक्रिय डिलीवरी ज़ोन'
+                ? 'चालू डिलीवरी इलाका'
                 : '8 km Delivery Zone'}
             </div>
           </div>
@@ -546,18 +596,18 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
           {[
             {
               id: 'missions' as const,
-              label: isHi ? 'उपलब्ध मिशन' : 'Missions',
+              label: isHi ? 'नए डिलीवरी काम' : 'Missions',
               Icon: Compass,
               badge: availableJobs.length,
             },
             {
               id: 'active' as const,
-              label: isHi ? 'सक्रिय डिलीवरी' : 'Active Run',
+              label: isHi ? 'चलती डिलीवरी' : 'Active Run',
               Icon: Navigation,
               badge: activeMission ? 1 : 0,
             },
-            { id: 'ledger' as const, label: isHi ? 'बहीखाता व आय' : 'Earnings Ledger', Icon: Wallet },
-            { id: 'profile' as const, label: isHi ? 'पार्टनर प्रोफ़ाइल' : 'Partner Profile', Icon: User },
+            { id: 'ledger' as const, label: isHi ? 'कमाई और हिसाब' : 'Earnings Ledger', Icon: Wallet },
+            { id: 'profile' as const, label: isHi ? 'मेरी प्रोफ़ाइल' : 'Partner Profile', Icon: User },
           ].map((item) => {
             const active = tab === item.id;
             return (
@@ -631,7 +681,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                 : 'Delivery Missions Dashboard'
               : tab === 'active'
               ? isHi
-                ? 'सक्रिय डिलीवरी और लाइव रूट'
+                ? 'चलती डिलीवरी और रास्ता'
                 : 'Active Delivery & Route'
               : tab === 'ledger'
               ? isHi
@@ -684,7 +734,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                 {profile.service_area_village
                   ? `${profile.service_area_village}, ${profile.service_area_district || ''}`
                   : isHi
-                  ? 'सक्रिय डिलीवरी ज़ोन'
+                  ? 'चालू डिलीवरी इलाका'
                   : 'Active Delivery Zone'}
               </p>
             </div>
@@ -727,7 +777,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                       <div className="text-xs text-white/75 truncate">
                         {profile.is_online
                           ? isHi
-                            ? '10s लाइव जीपीएस ट्रैकिंग सक्रिय (टैब खुला रखें)'
+                            ? '10s लाइव GPS लोकेशन चालू है (टैब खुला रखें)'
                             : '10s Live GPS Active (keep browser tab open)'
                           : isHi
                           ? 'ऑर्डर प्राप्त करने के लिए चालू करें'
@@ -827,6 +877,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                   {availableJobs.map((job) => {
                     const runnerPay = job.runner_payout ?? Math.round((job.delivery_fee || 15) * 0.8);
+                    const hasSerial = (job.items || []).some((it) => Boolean(it.device_serial_masked));
                     return (
                       <div key={job.id} className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-3">
                         <div className="flex items-start justify-between gap-2">
@@ -842,6 +893,17 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                         </div>
                         <div className="flex flex-wrap gap-2 text-[11px] font-bold text-[#4B5563]">
                           <StatusBadge status={job.status} />
+                          {job.food_prep_status && (
+                            <span className="px-2 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200">
+                              Kitchen: {job.food_prep_status}
+                              {job.estimated_prep_minutes ? ` (~${job.estimated_prep_minutes}m)` : ''}
+                            </span>
+                          )}
+                          {hasSerial && (
+                            <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              {isHi ? 'सीरियल बॉक्स — सील जांचें' : 'Serial Item — Verify Seal'}
+                            </span>
+                          )}
                           {job.distance_km != null && <span className="px-2 py-0.5 rounded bg-[#F8F9FA]">{job.distance_km.toFixed(1)} km</span>}
                           <span className="px-2 py-0.5 rounded bg-[#F8F9FA]">
                             {job.payment_method === 'COD' ? `Collect COD ${formatInr(job.total_amount)}` : 'Prepaid Online ✓'}
@@ -858,7 +920,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                               ? 'पहले ड्यूटी चालू करें'
                               : 'Turn DUTY ON to Accept'
                             : isHi
-                            ? 'डिलीवरी स्वीकार करें'
+                            ? 'डिलीवरी ऑर्डर लें'
                             : 'Accept Delivery Mission'}
                         </button>
                       </div>
@@ -867,6 +929,94 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                 </div>
               )}
             </div>
+
+            {/* Return Pickups & Exchanges Section */}
+            {runnerReturns.length > 0 && (
+              <div className="space-y-3 pt-2">
+                <h2 className="text-[15px] font-extrabold text-[#111827]">
+                  {isHi ? `रिटर्न पिकअप व एक्सचेंज (${runnerReturns.length})` : `Return Pickups & Exchanges (${runnerReturns.length})`}
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                  {runnerReturns.map((ret) => {
+                    const st = (ret.status || '').toUpperCase();
+                    const isEx = (ret.request_type || '').toUpperCase() === 'EXCHANGE' || (ret.request_type || '').toUpperCase() === 'REPLACEMENT';
+                    const needsAccept = st === 'PICKUP_ASSIGNED' && !ret.runner_id && !ret.no_pickup_required;
+                    const canPickupOtp = st === 'PICKUP_ASSIGNED' && !ret.no_pickup_required;
+                    const canStartEx = isEx && st === 'PICKED_UP';
+                    const canDeliverEx = isEx && st === 'EXCHANGE_OUT_FOR_DELIVERY';
+                    return (
+                      <div key={ret.id} className="bg-white rounded-[12px] border border-amber-300 p-4 space-y-2.5 shadow-2xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-extrabold text-[#111827]">
+                              {ret.request_type} • #{ret.order_id.slice(0, 8)}
+                            </div>
+                            <div className="text-xs text-[#4B5563]">
+                              {ret.store_name || 'Partner Store'} • {ret.reason}
+                              {ret.requested_size ? ` (${ret.requested_size})` : ''}
+                            </div>
+                          </div>
+                          <StatusBadge status={ret.status} lang={lang} />
+                        </div>
+                        {(ret.runner_compensation_amount || 0) > 0 && (
+                          <div className="text-[11px] font-bold text-[#0C8346]">
+                            {isHi ? `रिवर्स/एक्सचेंज शुल्क: +${formatInr(ret.runner_compensation_amount)}` : `Return/Exchange Fee: +${formatInr(ret.runner_compensation_amount)}`}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          {needsAccept && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => void handleReturnAction(ret.id, 'ACCEPT_PICKUP')}
+                              className="flex-1 py-2 px-3 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
+                            >
+                              {isHi ? 'पिकअप स्वीकार करें' : 'Accept Return Pickup'}
+                            </button>
+                          )}
+                          {canPickupOtp && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => {
+                                setReturnOtpInput('');
+                                setReturnOtpModal({ ret, action: 'PICKUP_COMPLETE' });
+                              }}
+                              className="flex-1 py-2 px-3 rounded-[10px] bg-amber-600 text-white text-xs font-bold"
+                            >
+                              {isHi ? 'रिटर्न पिकअप OTP दर्ज करें' : 'Complete Pickup (OTP)'}
+                            </button>
+                          )}
+                          {canStartEx && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => void handleReturnAction(ret.id, 'EXCHANGE_OUT_FOR_DELIVERY')}
+                              className="flex-1 py-2 px-3 rounded-[10px] bg-indigo-700 text-white text-xs font-bold"
+                            >
+                              {isHi ? 'एक्सचेंज डिलीवरी शुरू करें' : 'Start Exchange Delivery'}
+                            </button>
+                          )}
+                          {canDeliverEx && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => {
+                                setReturnOtpInput('');
+                                setReturnOtpModal({ ret, action: 'EXCHANGE_DELIVERED' });
+                              }}
+                              className="flex-1 py-2 px-3 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
+                            >
+                              {isHi ? 'एक्सचेंज डिलीवरी OTP' : 'Complete Exchange (OTP)'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -908,19 +1058,19 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                       <div className={`text-sm font-bold ${isPickupPhase ? 'text-indigo-900' : 'text-teal-900'}`}>
                         {isPickupPhase
                           ? isHi
-                            ? 'चरण 1: दुकान से पिकअप'
+                            ? 'पहला काम: दुकान से सामान उठाएं'
                             : 'Phase 1: Pickup from Store'
                           : isHi
-                          ? 'चरण 2: ग्राहक तक डिलीवरी'
+                          ? 'दूसरा काम: ग्राहक को डिलीवरी करें'
                           : 'Phase 2: Customer Delivery'}
                       </div>
                       <div className="text-[11px] text-[#4B5563]">
                         {isPickupPhase
                           ? isHi
-                            ? 'दुकानदार से सामान प्राप्त कर 4-अंकीय हैंडओवर कोड बताएं'
+                            ? 'दुकानदार से सामान लेकर 4 अंकों का हैंडओवर कोड बताएं'
                             : 'Reach vendor and provide 4-digit handover code'
                           : isHi
-                          ? 'ग्राहक पते पर पहुँचकर 4-अंकीय ओटीपी लें'
+                          ? 'ग्राहक के घर पहुँचकर उनसे 4 अंकों का OTP पूछें'
                           : 'Reach customer coordinates and verify delivery OTP'}
                       </div>
                     </div>
@@ -943,9 +1093,21 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                   {/* Store Pickup & Customer Dropoff Cards */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-1.5 text-xs">
-                      <div className="font-bold text-[#4B5563]">{isHi ? 'दुकान विवरण (Pickup):' : 'Pickup Store Details:'}</div>
+                      <div className="font-bold text-[#4B5563]">{isHi ? 'दुकान की जानकारी (Pickup):' : 'Pickup Store Details:'}</div>
                       <div className="text-sm font-extrabold text-[#111827]">{activeMission.store_name}</div>
                       <div className="text-[#4B5563]">{activeMission.store_address || 'Local Store'}</div>
+                      {activeMission.food_prep_status && (
+                        <div className="text-[11px] font-bold text-orange-800 bg-orange-50 px-2 py-0.5 rounded inline-block">
+                          Kitchen: {activeMission.food_prep_status}
+                          {activeMission.estimated_prep_minutes ? ` (~${activeMission.estimated_prep_minutes}m)` : ''}
+                        </div>
+                      )}
+                      {(activeMission.items || []).some((it) => Boolean(it.device_serial_masked)) && (
+                        <div className="text-[11px] font-bold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded">
+                          {isHi ? 'सीरियल-ट्रैक्ड बॉक्स (सील जांचें):' : 'Serial Items:'}{' '}
+                          {(activeMission.items || []).map((i) => i.device_serial_masked).filter(Boolean).join(', ')}
+                        </div>
+                      )}
                       {activeMission.store_phone && (
                         <a href={`tel:${activeMission.store_phone}`} className="inline-flex items-center gap-1 font-bold text-[#0C8346]">
                           <Phone className="w-3.5 h-3.5" /> {activeMission.store_phone}
@@ -953,12 +1115,12 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                       )}
                     </div>
 
-                    <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-1.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-[#4B5563]">{isHi ? 'ग्राहक विवरण (Dropoff):' : 'Customer Dropoff:'}</span>
+                    <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold text-[#4B5563]">{isHi ? 'ग्राहक का पता (Dropoff):' : 'Customer Dropoff:'}</span>
                         <span
                           id="order-payment-badge"
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold break-words whitespace-normal text-right ${
                             activeMission.payment_method === 'COD'
                               ? 'bg-amber-100 text-amber-900'
                               : 'bg-emerald-100 text-emerald-900'
@@ -968,25 +1130,8 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                         </span>
                       </div>
                       <div className="text-sm font-extrabold text-[#111827]">{activeMission.customer_name || 'Customer'}</div>
-                      <div className="text-[#4B5563]">{activeMission.delivery_address}</div>
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {activeMission.customer_phone && (
-                          <a href={`tel:${activeMission.customer_phone}`} className="inline-flex items-center gap-1 font-bold text-[#0C8346]">
-                            <Phone className="w-3.5 h-3.5" /> {activeMission.customer_phone}
-                          </a>
-                        )}
-                        {activeMission.delivery_latitude != null && activeMission.delivery_longitude != null && (
-                          <a
-                            id="btn-navigate-customer"
-                            href={`https://www.google.com/maps/dir/?api=1&destination=${activeMission.delivery_latitude},${activeMission.delivery_longitude}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-bold text-[#1E3A8A] hover:underline"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            {isHi ? 'नेविगेट करें' : 'Navigate'}
-                          </a>
-                        )}
+                      <div id="order-customer-address" className="text-[#4B5563] break-words">
+                        {activeMission.delivery_address}
                       </div>
                     </div>
                   </div>
@@ -996,10 +1141,11 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                 <div className="lg:col-span-5 bg-white rounded-[12px] border border-[#E5E7EB] p-4 sm:p-5 space-y-3 lg:sticky lg:top-20 shadow-2xs">
                   {activeMission.status === 'RUNNER_ASSIGNED' && (
                     <button
+                      id="btn-confirm-pickup"
                       type="button"
                       disabled={actionBusy}
                       onClick={() => void handleJobAction(activeMission.id, 'PICKUP')}
-                      className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold"
+                      className="w-full min-h-[48px] py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold"
                     >
                       {isHi ? 'दुकान से सामान उठाया (Mark Picked Up)' : 'Confirm Store Pickup'}
                     </button>
@@ -1010,7 +1156,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                       type="button"
                       disabled={actionBusy}
                       onClick={() => void handleJobAction(activeMission.id, 'OUT_FOR_DELIVERY')}
-                      className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold"
+                      className="w-full min-h-[48px] py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold"
                     >
                       {isHi ? 'डिलीवरी के लिए निकलें (Out for Delivery)' : 'Start Delivery Ride'}
                     </button>
@@ -1019,24 +1165,56 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                   {activeMission.status === 'OUT_FOR_DELIVERY' && (
                     <div className="space-y-3">
                       {activeMission.payment_method === 'COD' && (
-                        <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={cashCollected}
-                            onChange={(e) => setCashCollected(e.target.checked)}
-                            className="mt-0.5 accent-amber-600"
-                          />
-                          <span>
-                            {isHi
-                              ? `ग्राहक से नकद ${formatInr(activeMission.total_amount)} (COD) प्राप्त किए`
-                              : `Collected Cash ${formatInr(activeMission.total_amount)} from Customer (COD)`}
-                          </span>
-                        </label>
+                        <div className="space-y-2">
+                          <div className="text-xs font-bold text-[#111827]">
+                            {isHi ? 'COD भुगतान संग्रह माध्यम चुनें:' : 'Select COD collection mode:'}
+                          </div>
+                          <label
+                            className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                              collectionMode === 'CASH'
+                                ? 'bg-amber-50 border-amber-400 text-amber-950'
+                                : 'bg-white border-gray-200 text-gray-700'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="runner-cod-collection-mode"
+                              checked={collectionMode === 'CASH'}
+                              onChange={() => setCollectionMode('CASH')}
+                              className="mt-0.5 accent-amber-600"
+                            />
+                            <span>
+                              {isHi
+                                ? `ग्राहक से नकद ${formatInr(activeMission.total_amount)} (Cash COD) लिया`
+                                : `Collected Cash ${formatInr(activeMission.total_amount)} from Customer (COD)`}
+                            </span>
+                          </label>
+                          <label
+                            className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                              collectionMode === 'ADMIN_QR'
+                                ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                                : 'bg-white border-gray-200 text-gray-700'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="runner-cod-collection-mode"
+                              checked={collectionMode === 'ADMIN_QR'}
+                              onChange={() => setCollectionMode('ADMIN_QR')}
+                              className="mt-0.5 accent-emerald-600"
+                            />
+                            <span>
+                              {isHi
+                                ? `ग्राहक ने Admin QR / UPI से ${formatInr(activeMission.total_amount)} भुगतान किया (डिजिटल COD)`
+                                : `Customer Paid via Admin QR ${formatInr(activeMission.total_amount)} (Digital COD — ₹0 cash in hand)`}
+                            </span>
+                          </label>
+                        </div>
                       )}
 
                       <div>
                         <label className="block text-xs font-bold text-[#111827] mb-1">
-                          {isHi ? 'ग्राहक से 4-अंकों का डिलीवरी OTP दर्ज करें *' : 'Enter 4-Digit Customer Delivery OTP *'}
+                          {isHi ? 'ग्राहक से 4 अंकों का डिलीवरी OTP पूछें *' : 'Enter 4-Digit Customer Delivery OTP *'}
                         </label>
                         <input
                           id="cust-delivery-otp"
@@ -1046,34 +1224,60 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                           value={deliveryOtp}
                           onChange={(e) => setDeliveryOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
                           placeholder="4-digit OTP"
-                          className="w-full px-4 py-2.5 rounded-[10px] border border-[#E5E7EB] text-center text-lg font-black tracking-[0.3em] outline-none focus:border-[#0C8346]"
+                          className="w-full min-h-[52px] px-4 py-2.5 rounded-[10px] border border-[#E5E7EB] text-center text-lg font-black tracking-[0.3em] outline-none focus:border-[#0C8346]"
                         />
                       </div>
 
                       <button
+                        id="btn-complete-delivery"
                         type="button"
                         disabled={actionBusy || deliveryOtp.length < 4}
                         onClick={() =>
                           void handleJobAction(activeMission.id, 'DELIVER', {
                             delivery_otp: deliveryOtp,
-                            cash_collected: activeMission.payment_method === 'COD' ? cashCollected : undefined,
+                            cash_collected: activeMission.payment_method === 'COD' ? collectionMode === 'CASH' : undefined,
+                            collection_mode: activeMission.payment_method === 'COD' ? collectionMode : undefined,
                           })
                         }
-                        className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] disabled:opacity-50 text-white text-sm font-bold"
+                        className="w-full min-h-[48px] py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] disabled:opacity-50 text-white text-sm font-bold"
                       >
-                        {isHi ? 'OTP सत्यापित करें और डिलीवरी पूर्ण करें' : 'Verify OTP & Complete Delivery'}
+                        {isHi ? 'OTP जाँचें और डिलीवरी पूरी करें' : 'Verify OTP & Complete Delivery'}
                       </button>
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => void openOrderChat(activeMission)}
-                    className="w-full py-2.5 rounded-[10px] border border-[#E5E7EB] text-xs font-bold text-[#111827] flex items-center justify-center gap-1.5 hover:bg-slate-50"
-                  >
-                    <MessageSquare className="w-4 h-4 text-[#0C8346]" />
-                    {isHi ? 'ग्राहक / दुकान से चैट करें' : 'Open Order Chat'}
-                  </button>
+                  <div className="flex flex-col gap-y-3 w-full pt-1">
+                    {activeMission.delivery_latitude != null && activeMission.delivery_longitude != null && (
+                      <a
+                        id="btn-navigate-customer"
+                        href={`https://www.google.com/maps/dir/?api=1&destination=${activeMission.delivery_latitude},${activeMission.delivery_longitude}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full min-h-[48px] py-2.5 rounded-[10px] border border-blue-200 bg-blue-50 text-xs font-bold text-[#1E3A8A] flex items-center justify-center gap-1.5 hover:bg-blue-100"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        {isHi ? 'ग्राहक के पते पर नेविगेट करें' : 'Navigate to Customer'}
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void openOrderChat(activeMission)}
+                      className="w-full min-h-[48px] py-2.5 rounded-[10px] border border-[#E5E7EB] text-xs font-bold text-[#111827] flex items-center justify-center gap-1.5 hover:bg-slate-50"
+                    >
+                      <MessageSquare className="w-4 h-4 text-[#0C8346]" />
+                      {isHi ? 'ग्राहक / दुकानदार से चैट करें' : 'Open Order Chat'}
+                    </button>
+                    {activeMission.customer_phone && (
+                      <a
+                        id="cust-phone-link"
+                        href={`tel:${activeMission.customer_phone}`}
+                        className="w-full min-h-[48px] py-2.5 rounded-[10px] border border-emerald-200 bg-emerald-50 text-xs font-bold text-[#0C8346] flex items-center justify-center gap-1.5 hover:bg-emerald-100"
+                      >
+                        <Phone className="w-4 h-4" />
+                        {isHi ? `ग्राहक को कॉल करें (${activeMission.customer_phone})` : `Call Customer (${activeMission.customer_phone})`}
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -1085,11 +1289,11 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
           <div className="max-w-6xl mx-auto p-4 md:p-0 space-y-5">
             <div className="md:hidden">
               <h2 className="text-[18px] font-black text-[#111827]">
-                {isHi ? 'डिलीवरी साथी बहीखाता' : 'Delivery Partner Ledger'}
+                {isHi ? 'कमाई और हिसाब-किताब' : 'Delivery Partner Ledger'}
               </h2>
               <p className="text-xs text-[#4B5563]">
                 {isHi
-                  ? '80% डिलीवरी शुल्क शेयर, एडमिन भुगतान स्थिति एवं हब नकद जमा।'
+                  ? 'डिलीवरी चार्ज का 80% हिस्सा, एडमिन पेमेंट और हब पर कैश जमा हिसाब।'
                   : '80% delivery fee share, admin disbursements, and hub COD remittance.'}
               </p>
             </div>
@@ -1103,21 +1307,44 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-white/80">
-                      {isHi ? 'कुल अर्जित डिलीवरी शुल्क (80%)' : 'Eligible Delivery Earnings (80%)'}
+                      {isHi ? 'कुल डिलीवरी कमाई (80% हिस्सा)' : 'Eligible Delivery Earnings (80%)'}
                     </span>
                     <span className="px-2.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold text-white">
-                      {isHi ? '0% प्लेटफॉर्म कटौती' : '0% Platform Deduction'}
+                      {isHi ? '0% कटौती' : '0% Platform Deduction'}
                     </span>
                   </div>
                   <div className="text-3xl font-black">{formatInr(finances?.total_delivery_earnings)}</div>
+                  {(finances?.compensation_earnings ?? 0) > 0 && (
+                    <div className="text-[11px] text-blue-100 font-semibold">
+                      {isHi
+                        ? `डिलीवरी: ${formatInr(finances?.base_delivery_earnings)} • रिवर्स पिकअप / कैंसिलेशन मुआवजा: +${formatInr(finances?.compensation_earnings)}`
+                        : `Deliveries: ${formatInr(finances?.base_delivery_earnings)} • Reverse Pickup / Cancel Comp: +${formatInr(finances?.compensation_earnings)}`}
+                    </div>
+                  )}
+                  {(finances?.verified_responsibility_incidents ?? 0) > 0 && (
+                    <div className="text-[11px] bg-amber-400/20 border border-amber-200/40 rounded-lg px-2.5 py-1 text-amber-100 font-semibold">
+                      {isHi
+                        ? `सत्यापित डिलीवरी जिम्मेदारी रिकॉर्ड: ${finances?.verified_responsibility_incidents}${(finances?.verified_damage_deductions ?? 0) > 0 ? ` • समायोजन: -${formatInr(finances?.verified_damage_deductions)}` : ''}`
+                        : `Verified Responsibility Records: ${finances?.verified_responsibility_incidents}${(finances?.verified_damage_deductions ?? 0) > 0 ? ` • Deduction: -${formatInr(finances?.verified_damage_deductions)}` : ''}`}
+                    </div>
+                  )}
                   <div className="border-t border-white/20 pt-3 grid grid-cols-2 gap-3 text-xs">
                     <div>
-                      <div className="text-white/75 text-[11px]">{isHi ? 'एडमिन द्वारा भुगतान' : 'Paid to Date'}</div>
+                      <div className="text-white/75 text-[11px]">{isHi ? 'बैंक में मिला पैसा' : 'Paid to Date'}</div>
                       <div className="text-base font-extrabold">{formatInr(finances?.total_paid)}</div>
                     </div>
                     <div>
-                      <div className="text-white/75 text-[11px]">{isHi ? 'शेष बकाया' : 'Balance Due'}</div>
-                      <div className="text-base font-extrabold">{formatInr(finances?.unpaid_balance)}</div>
+                      <div className="text-white/75 text-[11px]">{isHi ? 'बकाया पैसा' : 'Balance Due'}</div>
+                      <div className="text-base font-extrabold">
+                        {formatInr(finances?.available_for_payout ?? finances?.unpaid_balance)}
+                      </div>
+                      {(finances?.maturing_amount ?? 0) > 0 && (
+                        <div className="text-[11px] font-semibold text-blue-100 mt-0.5">
+                          {isHi
+                            ? `2 दिन (48h) में तैयार: ${formatInr(finances?.maturing_amount)}`
+                            : `Clearing (<48h): ${formatInr(finances?.maturing_amount)}`}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1153,16 +1380,34 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                 {(finances?.trips || []).length === 0 ? (
                   <p className="text-xs text-[#4B5563] py-6 text-center">{isHi ? 'अभी कोई ट्रिप पूरी नहीं हुई।' : 'No completed deliveries yet.'}</p>
                 ) : (
-                  <div className="divide-y divide-[#E5E7EB]">
-                    {finances!.trips.map((tr) => (
-                      <div key={tr.order_id} className="py-2.5 flex items-center justify-between text-xs">
-                        <div>
-                          <div className="font-bold text-[#111827]">{tr.store_name} → {tr.customer_village}</div>
-                          <div className="text-[11px] text-[#4B5563]">
-                            #{tr.order_id.slice(0, 8)} {tr.distance_km != null ? `• ${tr.distance_km.toFixed(1)} km` : ''}
+                    <div className="divide-y divide-[#E5E7EB]">
+                      {finances!.trips.map((tr) => (
+                        <div key={tr.order_id} className="py-2.5 flex items-center justify-between text-xs">
+                          <div>
+                            <div className="font-bold text-[#111827]">{tr.store_name} → {tr.customer_village}</div>
+                            <div className="text-[11px] text-[#4B5563]">
+                              #{tr.order_id.slice(0, 8)} {tr.distance_km != null ? `• ${tr.distance_km.toFixed(1)} km` : ''}
+                            </div>
                           </div>
+                          <span className="font-extrabold text-[#0C8346]">+{formatInr(tr.runner_payout)}</span>
                         </div>
-                        <span className="font-extrabold text-[#0C8346]">+{formatInr(tr.runner_payout)}</span>
+                      ))}
+                    </div>
+                  )}
+                {(finances?.adjustments || []).length > 0 && (
+                  <div className="pt-3 border-t border-[#E5E7EB] space-y-1.5">
+                    <div className="text-xs font-extrabold text-[#111827]">
+                      {isHi ? 'मुआवजा व खाता समायोजन' : 'Compensations & Adjustments'}
+                    </div>
+                    {finances!.adjustments!.map((adj: any) => (
+                      <div key={adj.id} className="flex items-center justify-between text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg">
+                        <div className="min-w-0 pr-2">
+                          <div className="font-bold text-[#111827]">{String(adj.adjustment_type || '').replace(/_/g, ' ')}</div>
+                          {adj.reason && <div className="text-[#4B5563] truncate">{adj.reason}</div>}
+                        </div>
+                        <span className={`font-extrabold shrink-0 ${Number(adj.amount) < 0 ? 'text-[#DC2626]' : 'text-[#0C8346]'}`}>
+                          {Number(adj.amount) >= 0 ? `+${formatInr(adj.amount)}` : formatInr(adj.amount)}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1192,7 +1437,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                     </div>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-400 text-amber-900 text-xs font-black shrink-0">
-                    4.9 ★
+                    {(profile.rating ?? 5.0).toFixed(1)} ★
                   </span>
                 </div>
 
@@ -1230,7 +1475,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                   onClick={() => setDeleteOpen(true)}
                   className="w-full py-2 text-xs font-bold text-[#DC2626] underline"
                 >
-                  {isHi ? 'खाता निष्क्रिय / हटाएँ' : 'Deactivate / Delete Account'}
+                  {isHi ? 'अकाउंट बंद / डिलीट करें' : 'Deactivate / Delete Account'}
                 </button>
               </div>
 
@@ -1244,14 +1489,14 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                   <div className="flex items-center gap-3 min-w-0">
                     <Radar className="w-5 h-5 text-[#1E3A8A] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'डिलीवरी क्षेत्र (8 किमी)' : 'Delivery Area (8 km Zone)'}</div>
+                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'डिलीवरी इलाका (8 किमी)' : 'Delivery Area (8 km Zone)'}</div>
                       <div className="text-xs text-[#4B5563] truncate">
                         {profile.service_area_village
                           ? isHi
                             ? `${profile.service_area_village} के 8 किमी दायरे में`
                             : `Deliver within 8 km of ${profile.service_area_village}`
                           : isHi
-                          ? 'अपना क्षेत्र चुनें'
+                          ? 'अपना इलाका चुनें'
                           : 'Choose preferred delivery area'}
                       </div>
                     </div>
@@ -1267,7 +1512,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                   <div className="flex items-center gap-3 min-w-0">
                     <Bike className="w-5 h-5 text-[#1E3A8A] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'वाहन विवरण अपडेट करें' : 'Vehicle Information'}</div>
+                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'गाड़ी की जानकारी बदलें' : 'Vehicle Information'}</div>
                       <div className="text-xs text-[#4B5563]">
                         {profile.vehicle_type} {profile.vehicle_number ? `• ${profile.vehicle_number}` : ''}
                       </div>
@@ -1284,7 +1529,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                   <div className="flex items-center gap-3 min-w-0">
                     <Landmark className="w-5 h-5 text-[#1E3A8A] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'बैंक / UPI पेआउट विवरण' : 'Bank & Payout Details'}</div>
+                      <div className="text-sm font-bold text-[#111827]">{isHi ? 'बैंक / UPI पेआउट खाता' : 'Bank & Payout Details'}</div>
                       <div className="text-xs text-[#4B5563] truncate">
                         {profile.payout_account_summary || profile.upi_id || 'Configured'}
                       </div>
@@ -1349,6 +1594,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
         notifications={notifications}
         onClose={() => setNotifOpen(false)}
         onMarkAllRead={() => void markAllNotificationsRead()}
+        onMarkOneRead={(id) => void markSingleNotificationRead(id)}
       />
 
       {/* Delivery Area Modal */}
@@ -1356,12 +1602,16 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3">
             <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
-              <h3 className="text-base font-extrabold text-[#111827]">{isHi ? '8 किमी डिलीवरी क्षेत्र केंद्र' : 'Update 8 km Service Area Center'}</h3>
+              <h3 className="text-base font-extrabold text-[#111827]">
+                {isHi
+                  ? `${profile.service_radius_km || liveRadiusKm} किमी डिलीवरी क्षेत्र केंद्र`
+                  : `Update ${profile.service_radius_km || liveRadiusKm} km Service Area Center`}
+              </h3>
               <button type="button" onClick={() => setAreaModalOpen(false)} className="p-1 text-[#4B5563]"><X className="w-5 h-5" /></button>
             </div>
             <LeafletMap
               center={serviceCoords}
-              radiusKm={MAX_DELIVERY_RADIUS_KM}
+              radiusKm={profile.service_radius_km || liveRadiusKm}
               interactive
               onSelectPosition={(lat, lng) => setServiceCoords([lat, lng])}
               className="h-56 w-full rounded-xl overflow-hidden border border-[#E5E7EB]"
@@ -1390,7 +1640,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
               }}
               className="w-full py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
             >
-              {isHi ? 'सेवा क्षेत्र सहेजें' : 'Save 8 km Service Area'}
+              {isHi ? 'काम का इलाका सेव करें' : 'Save 8 km Service Area'}
             </button>
           </div>
         </div>
@@ -1401,7 +1651,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3">
             <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
-              <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'वाहन विवरण अपडेट करें' : 'Vehicle Information'}</h3>
+              <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'गाड़ी की जानकारी बदलें' : 'Vehicle Information'}</h3>
               <button type="button" onClick={() => setVehicleModalOpen(false)} className="p-1 text-[#4B5563]"><X className="w-5 h-5" /></button>
             </div>
             <select value={editVehicleType} onChange={(e) => setEditVehicleType(e.target.value)} className="w-full px-3 py-2.5 rounded-[10px] border border-[#E5E7EB] text-xs font-bold bg-white">
@@ -1430,7 +1680,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                     }),
                   });
                   setVehicleModalOpen(false);
-                  showToast(isHi ? 'वाहन विवरण अपडेट हुआ ✓' : 'Vehicle details updated ✓');
+                  showToast(isHi ? 'गाड़ी की जानकारी सेव हो गई ✓' : 'Vehicle details updated ✓');
                   void refreshRunnerState();
                 } catch (e) {
                   showToast(e instanceof Error ? e.message : 'Vehicle update failed');
@@ -1438,7 +1688,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
               }}
               className="w-full py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
             >
-              {isHi ? 'वाहन सहेजें' : 'Save Vehicle'}
+              {isHi ? 'गाड़ी सेव करें' : 'Save Vehicle'}
             </button>
           </div>
         </div>
@@ -1473,7 +1723,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
-              <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'रनर सहायता टिकट' : 'Runner Support'}</h3>
+              <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'राइडर मदद टिकट' : 'Runner Support'}</h3>
               <button type="button" onClick={() => setSupportModalOpen(false)} className="p-1 text-[#4B5563]"><X className="w-5 h-5" /></button>
             </div>
             <form
@@ -1488,7 +1738,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                   setTickets((p) => [t, ...p]);
                   setTicketSub('');
                   setTicketMsg('');
-                  showToast(isHi ? 'सहायता टिकट भेजा गया ✓' : 'Ticket submitted ✓');
+                  showToast(isHi ? 'मदद टिकट भेज दिया गया ✓' : 'Ticket submitted ✓');
                 } catch (err) {
                   showToast(err instanceof Error ? err.message : 'Ticket failed');
                 }
@@ -1498,7 +1748,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
               <input type="text" required value={ticketSub} onChange={(e) => setTicketSub(e.target.value)} placeholder="Subject" className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold" />
               <textarea rows={2} required value={ticketMsg} onChange={(e) => setTicketMsg(e.target.value)} placeholder="Describe issue..." className="w-full px-3 py-2 rounded-[10px] border border-[#E5E7EB] text-xs" />
               <button type="submit" className="w-full py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold">
-                {isHi ? 'टिकट सबमिट करें' : 'Submit Ticket'}
+                {isHi ? 'शिकायत भेजें' : 'Submit Ticket'}
               </button>
               {tickets.slice(0, 3).map((t) => (
                 <div key={t.id} className="p-2.5 rounded-xl bg-[#F8F9FA] border border-[#E5E7EB] flex justify-between text-xs">
@@ -1515,8 +1765,8 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
       {logoutConfirmOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4">
-            <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'लॉगआउट की पुष्टि' : 'Confirm Logout'}</h3>
-            <p className="text-xs text-[#4B5563]">{isHi ? 'क्या आप वाकई ऐप से बाहर निकलना चाहते हैं?' : 'Are you sure you want to logout?'}</p>
+            <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'लॉगआउट पक्का करें' : 'Confirm Logout'}</h3>
+            <p className="text-xs text-[#4B5563]">{isHi ? 'क्या आप सच में ऐप से लॉगआउट करना चाहते हैं?' : 'Are you sure you want to logout?'}</p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setLogoutConfirmOpen(false)} className="px-4 py-2 text-xs font-bold text-[#4B5563]">
                 {isHi ? 'रद्द करें' : 'Cancel'}
@@ -1532,6 +1782,49 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                 className="px-4 py-2 rounded-lg bg-[#DC2626] text-white text-xs font-bold"
               >
                 {isHi ? 'लॉगआउट' : 'Logout'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Return Pickup / Exchange Delivery OTP Modal */}
+      {returnOtpModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3 shadow-2xl">
+            <h3 className="text-base font-extrabold text-[#111827]">
+              {returnOtpModal.action === 'PICKUP_COMPLETE'
+                ? (isHi ? 'रिटर्न पिकअप OTP जाँचें' : 'Verify Return Pickup OTP')
+                : (isHi ? 'बदलाव सामान डिलीवरी OTP जाँचें' : 'Verify Exchange Delivery OTP')}
+            </h3>
+            <p className="text-xs text-[#4B5563]">
+              Order #{returnOtpModal.ret.order_id.slice(0, 8)} •{' '}
+              {isHi ? 'ग्राहक के फ़ोन पर दिख रहा 4 अंकों का कोड लिखें:' : 'Enter 4-digit OTP shown on customer screen:'}
+            </p>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={returnOtpInput}
+              onChange={(e) => setReturnOtpInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="4-digit OTP"
+              className="w-full px-3 py-2.5 rounded-[10px] border border-[#E5E7EB] text-center text-base font-black tracking-widest"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setReturnOtpModal(null)}
+                className="flex-1 py-2.5 rounded-[10px] border border-[#E5E7EB] text-xs font-bold"
+              >
+                {isHi ? 'रद्द करें' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy || returnOtpInput.length < 4}
+                onClick={() => void handleReturnAction(returnOtpModal.ret.id, returnOtpModal.action, returnOtpInput)}
+                className="flex-1 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold disabled:opacity-50"
+              >
+                {isHi ? 'सत्यापित करें' : 'Verify & Complete'}
               </button>
             </div>
           </div>

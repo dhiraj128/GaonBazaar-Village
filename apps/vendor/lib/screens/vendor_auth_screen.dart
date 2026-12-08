@@ -23,19 +23,34 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
   bool _isLoading = false;
   int _resendSecondsRemaining = 0;
   Timer? _resendTimer;
+  Timer? _slowTimer;
   String? _errorMessage;
+  String? _slowNotice;
+  String? _pendingRequestPhone;
+  String? _pendingRequestId;
+  int _requestCounter = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(VendorStateProvider.of(context).apiClient.probeAndSelectHost());
+    });
+  }
 
   @override
   void dispose() {
     _resendTimer?.cancel();
+    _slowTimer?.cancel();
     _phoneController.dispose();
     _otpController.dispose();
     super.dispose();
   }
 
-  void _startResendCooldown() {
+  void _startResendCooldown([int seconds = 30]) {
     _resendTimer?.cancel();
-    setState(() => _resendSecondsRemaining = 30);
+    setState(() => _resendSecondsRemaining = seconds);
     _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
         timer.cancel();
@@ -50,7 +65,7 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
     });
   }
 
-  Future<void> _handleSendOtp() async {
+  Future<void> _handleSendOtp({bool isResend = false}) async {
     if (_isLoading) return;
     final state = VendorStateProvider.of(context);
     final phone = _phoneController.text.trim();
@@ -62,22 +77,56 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
       return;
     }
 
+    if (isResend || _pendingRequestPhone != phone || _pendingRequestId == null) {
+      _requestCounter += 1;
+      _pendingRequestPhone = phone;
+      _pendingRequestId = 'vnd_${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}_$_requestCounter';
+    }
+    final clientRequestId = _pendingRequestId!;
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _slowNotice = null;
+    });
+    _slowTimer?.cancel();
+    _slowTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || !_isLoading) return;
+      setState(() {
+        _slowNotice = loc.isHindi
+            ? 'सर्वर तैयार हो रहा है, कृपया प्रतीक्षा करें...'
+            : 'Waking up server, please wait...';
+      });
     });
 
-    final res = await state.apiClient.sendOtp(phone: phone, role: 'vendor');
+    try {
+      final res = await state.apiClient.sendOtp(
+        phone: phone,
+        role: 'vendor',
+        clientRequestId: clientRequestId,
+      );
 
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    if (res.isSuccess) {
-      _sessionId = res.data?['session_id'] as String?;
-      setState(() => _otpSent = true);
-      _startResendCooldown();
-    } else {
-      setState(() => _errorMessage = res.errorMessage ?? (loc.isHindi ? 'ओटीपी भेजने में विफल' : 'Failed to send OTP'));
+      if (!mounted) return;
+      if (res.isSuccess) {
+        _pendingRequestId = null;
+        _pendingRequestPhone = null;
+        _sessionId = res.data?['session_id'] as String?;
+        setState(() => _otpSent = true);
+        _startResendCooldown();
+      } else {
+        if (res.statusCode == 429 && res.retryAfterSeconds != null) {
+          _startResendCooldown(res.retryAfterSeconds!);
+        }
+        setState(() => _errorMessage = res.errorMessage ?? (loc.isHindi ? 'ओटीपी भेजने में विफल' : 'Failed to send OTP'));
+      }
+    } finally {
+      _slowTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _slowNotice = null;
+        });
+      }
     }
   }
 
@@ -96,34 +145,52 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _slowNotice = null;
+    });
+    _slowTimer?.cancel();
+    _slowTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || !_isLoading) return;
+      setState(() {
+        _slowNotice = loc.isHindi
+            ? 'ओटीपी सत्यापित हो रहा है, कृपया प्रतीक्षा करें...'
+            : 'Verifying OTP, please wait...';
+      });
     });
 
-    final res = await state.apiClient.verifyOtp(
-      phone: phone,
-      otp: otp,
-      sessionId: _sessionId,
-      role: 'vendor',
-      preferredLanguage: state.currentLocale,
-    );
-
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    if (res.isSuccess && mounted) {
-      final data = res.data!;
-      final user = GBUser.fromJson(data['user'] as Map<String, dynamic>);
-      final token = data['access_token'] as String;
-      final refreshToken = data['refresh_token'] as String?;
-
-      await state.setAuth(user, token, refreshToken: refreshToken);
-      if (!mounted) return;
-
-      final target = resolveVendorStartScreen(state);
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => target),
+    try {
+      final res = await state.apiClient.verifyOtp(
+        phone: phone,
+        otp: otp,
+        sessionId: _sessionId,
+        role: 'vendor',
+        preferredLanguage: state.currentLocale,
       );
-    } else if (mounted) {
-      setState(() => _errorMessage = res.errorMessage ?? (loc.isHindi ? 'ओटीपी सत्यापन विफल' : 'OTP verification failed'));
+
+      if (!mounted) return;
+      if (res.isSuccess) {
+        final data = res.data!;
+        final user = GBUser.fromJson(data['user'] as Map<String, dynamic>);
+        final token = data['access_token'] as String;
+        final refreshToken = data['refresh_token'] as String?;
+
+        await state.setAuth(user, token, refreshToken: refreshToken);
+        if (!mounted) return;
+
+        final target = resolveVendorStartScreen(state);
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => target),
+        );
+      } else {
+        setState(() => _errorMessage = res.errorMessage ?? (loc.isHindi ? 'ओटीपी सत्यापन विफल' : 'OTP verification failed'));
+      }
+    } finally {
+      _slowTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _slowNotice = null;
+        });
+      }
     }
   }
 
@@ -152,8 +219,8 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
         automaticallyImplyLeading: false,
         title: Text(
           _otpSent
-              ? (isHi ? 'ओटीपी सत्यापन' : 'OTP Verification')
-              : (isHi ? 'विक्रेता लॉगिन' : 'Vendor Login'),
+              ? (isHi ? 'OTP जाँच' : 'OTP Verification')
+              : (isHi ? 'दुकानदार लॉगिन' : 'Vendor Login'),
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
         actions: [
@@ -179,18 +246,18 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
             children: [
               Text(
                 _otpSent
-                    ? (isHi ? 'मोबाइल नंबर सत्यापित करें' : 'Verify Mobile Number')
-                    : (isHi ? 'मोबाइल नंबर सत्यापन' : 'Mobile Number Verification'),
+                    ? (isHi ? 'मोबाइल नंबर की जाँच करें' : 'Verify Mobile Number')
+                    : (isHi ? 'मोबाइल नंबर लिखें' : 'Mobile Number Verification'),
                 style: GBTypography.displayLarge(context),
               ),
               const SizedBox(height: 8),
               Text(
                 _otpSent
                     ? (isHi
-                        ? '+91 ${_phoneController.text} पर भेजा गया 6-अंकीय ओटीपी दर्ज करें'
+                        ? '+91 ${_phoneController.text} पर भेजा गया 6 अंकों का OTP लिखें'
                         : 'Enter the 6-digit OTP sent to +91 ${_phoneController.text}')
                     : (isHi
-                        ? 'अपने 10-अंकीय मोबाइल नंबर से लॉगिन करें या अपनी दुकान पंजीकृत करें।'
+                        ? 'अपने 10 अंकों के मोबाइल नंबर से लॉगिन करें या अपनी दुकान जोड़ें।'
                         : 'Sign in or register your store with your 10-digit mobile number.'),
                 style: GBTypography.bodyMedium(context),
               ),
@@ -233,7 +300,7 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
                 GBPrimaryButton(
                   label: isHi ? 'ओटीपी भेजें' : 'Send OTP',
                   isLoading: _isLoading,
-                  onPressed: _handleSendOtp,
+                  onPressed: (_isLoading || _resendSecondsRemaining > 0) ? null : _handleSendOtp,
                 ),
               ] else ...[
                 Container(
@@ -274,7 +341,7 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
                     spacing: 4,
                     children: [
                       TextButton(
-                        onPressed: (_isLoading || _resendSecondsRemaining > 0) ? null : _handleSendOtp,
+                        onPressed: (_isLoading || _resendSecondsRemaining > 0) ? null : () => _handleSendOtp(isResend: true),
                         child: Text(
                           _resendSecondsRemaining > 0
                               ? (isHi
@@ -302,6 +369,13 @@ class _VendorAuthScreenState extends State<VendorAuthScreen> {
                       ),
                     ],
                   ),
+                ),
+              ],
+              if (_isLoading && _slowNotice != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _slowNotice!,
+                  style: TextStyle(color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight, fontSize: 12, fontWeight: FontWeight.w500),
                 ),
               ],
               if (_errorMessage != null) ...[

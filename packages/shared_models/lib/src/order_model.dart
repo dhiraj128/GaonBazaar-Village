@@ -17,6 +17,15 @@ class GBOrderItem {
   final int quantity;
   final double totalPrice;
   final String? imageUrl;
+  final String? category;
+  final String? selectedVariantId;
+  final String? selectedVariantLabel;
+  final String? selectedSize;
+  final String? selectedColour;
+  final List<Map<String, dynamic>> selectedAddons;
+  final int returnWindowHours;
+  final String? deviceSerialMasked;
+  final String? deviceSerialOrImei;
 
   GBOrderItem({
     required this.id,
@@ -28,9 +37,22 @@ class GBOrderItem {
     required this.quantity,
     required this.totalPrice,
     this.imageUrl,
+    this.category,
+    this.selectedVariantId,
+    this.selectedVariantLabel,
+    this.selectedSize,
+    this.selectedColour,
+    this.selectedAddons = const [],
+    this.returnWindowHours = 24,
+    this.deviceSerialMasked,
+    this.deviceSerialOrImei,
   });
 
   factory GBOrderItem.fromJson(Map<String, dynamic> json) {
+    final rawAddons = json['selected_addons'];
+    final parsedAddons = rawAddons is List
+        ? rawAddons.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
     return GBOrderItem(
       id: json['id'] as String,
       productId: json['product_id'] as String,
@@ -41,6 +63,15 @@ class GBOrderItem {
       quantity: (json['quantity'] as num).toInt(),
       totalPrice: (json['total_price'] as num).toDouble(),
       imageUrl: json['image_url'] as String?,
+      category: json['category'] as String?,
+      selectedVariantId: json['selected_variant_id'] as String?,
+      selectedVariantLabel: json['selected_variant_label'] as String?,
+      selectedSize: json['selected_size'] as String?,
+      selectedColour: json['selected_colour'] as String?,
+      selectedAddons: parsedAddons,
+      returnWindowHours: (json['return_window_hours'] as num?)?.toInt() ?? 24,
+      deviceSerialMasked: json['device_serial_masked'] as String?,
+      deviceSerialOrImei: json['device_serial_or_imei'] as String?,
     );
   }
 }
@@ -94,8 +125,13 @@ class GBOrder {
   final double codFee;
   final double totalAmount;
   final String paymentMethod;
+  final String? paymentSubmethod;
   final String paymentStatus;
   final String? collectionMode;
+  final String? foodPrepStatus;
+  final int? estimatedPrepMinutes;
+  final String? activeReturnStatus;
+  final double heldVendorAmount;
   final String? paymentOrderId;
   final String? transactionId;
   final double? vendorProcessingDeduction;
@@ -103,7 +139,15 @@ class GBOrder {
   final String? deductionPolicyVersion;
   final String deliveryOtp;
   final double? runnerPayout;
+  final String? cancelReasonCode;
+  final bool isAbusiveCancel;
+  final String? responsibility;
+  final double runnerCancelCompensation;
+  final String? handoverCode;
+  final String? refundMethod;
+  final String? refundTimeline;
   final DateTime placedAt;
+  final DateTime? deliveredAt;
   final DateTime cancelUntil;
   final bool canCancel;
   final int cancelSecondsRemaining;
@@ -136,8 +180,13 @@ class GBOrder {
     this.codFee = 0.0,
     required this.totalAmount,
     required this.paymentMethod,
+    this.paymentSubmethod,
     required this.paymentStatus,
     this.collectionMode,
+    this.foodPrepStatus,
+    this.estimatedPrepMinutes,
+    this.activeReturnStatus,
+    this.heldVendorAmount = 0.0,
     this.paymentOrderId,
     this.transactionId,
     this.vendorProcessingDeduction,
@@ -145,7 +194,15 @@ class GBOrder {
     this.deductionPolicyVersion,
     required this.deliveryOtp,
     this.runnerPayout,
+    this.cancelReasonCode,
+    this.isAbusiveCancel = false,
+    this.responsibility,
+    this.runnerCancelCompensation = 0.0,
+    this.handoverCode,
+    this.refundMethod,
+    this.refundTimeline,
     required this.placedAt,
+    this.deliveredAt,
     required this.cancelUntil,
     required this.canCancel,
     required this.cancelSecondsRemaining,
@@ -180,8 +237,13 @@ class GBOrder {
       codFee: (json['cod_fee'] as num?)?.toDouble() ?? 0.0,
       totalAmount: (json['total_amount'] as num).toDouble(),
       paymentMethod: json['payment_method'] as String,
+      paymentSubmethod: json['payment_submethod'] as String?,
       paymentStatus: json['payment_status'] as String,
       collectionMode: json['collection_mode'] as String?,
+      foodPrepStatus: json['food_prep_status'] as String?,
+      estimatedPrepMinutes: (json['estimated_prep_minutes'] as num?)?.toInt(),
+      activeReturnStatus: json['active_return_status'] as String?,
+      heldVendorAmount: (json['held_vendor_amount'] as num?)?.toDouble() ?? 0.0,
       paymentOrderId: json['payment_order_id'] as String?,
       transactionId: json['transaction_id'] as String?,
       vendorProcessingDeduction: (json['vendor_processing_deduction'] as num?)?.toDouble(),
@@ -189,7 +251,15 @@ class GBOrder {
       deductionPolicyVersion: json['deduction_policy_version'] as String?,
       deliveryOtp: json['delivery_otp'] as String? ?? '',
       runnerPayout: (json['runner_payout'] as num?)?.toDouble() ?? _deriveRunnerPayout((json['delivery_fee'] as num).toDouble()),
+      cancelReasonCode: json['cancel_reason_code'] as String?,
+      isAbusiveCancel: json['is_abusive_cancel'] == true,
+      responsibility: json['responsibility'] as String?,
+      runnerCancelCompensation: (json['runner_cancel_compensation'] as num?)?.toDouble() ?? 0.0,
+      handoverCode: json['handover_code'] as String?,
+      refundMethod: json['refund_method'] as String?,
+      refundTimeline: json['refund_timeline'] as String?,
       placedAt: parseApiDateTimeToLocal(json['placed_at']),
+      deliveredAt: json['delivered_at'] != null ? parseApiDateTimeToLocal(json['delivered_at']) : null,
       cancelUntil: parseApiDateTimeToLocal(json['cancel_until']),
       canCancel: json['can_cancel'] as bool? ?? false,
       cancelSecondsRemaining: (json['cancel_seconds_remaining'] as num?)?.toInt() ?? 0,
@@ -209,10 +279,22 @@ class GBOrder {
     double? codFee,
     double? totalAmount,
     String? paymentMethod,
+    String? paymentSubmethod,
     String? paymentStatus,
     String? collectionMode,
+    String? foodPrepStatus,
+    int? estimatedPrepMinutes,
+    String? activeReturnStatus,
+    double? heldVendorAmount,
     String? paymentOrderId,
     String? transactionId,
+    String? cancelReasonCode,
+    bool? isAbusiveCancel,
+    String? responsibility,
+    double? runnerCancelCompensation,
+    String? handoverCode,
+    String? refundMethod,
+    String? refundTimeline,
   }) {
     return GBOrder(
       id: id,
@@ -240,8 +322,13 @@ class GBOrder {
       codFee: codFee ?? this.codFee,
       totalAmount: totalAmount ?? this.totalAmount,
       paymentMethod: paymentMethod ?? this.paymentMethod,
+      paymentSubmethod: paymentSubmethod ?? this.paymentSubmethod,
       paymentStatus: paymentStatus ?? this.paymentStatus,
       collectionMode: collectionMode ?? this.collectionMode,
+      foodPrepStatus: foodPrepStatus ?? this.foodPrepStatus,
+      estimatedPrepMinutes: estimatedPrepMinutes ?? this.estimatedPrepMinutes,
+      activeReturnStatus: activeReturnStatus ?? this.activeReturnStatus,
+      heldVendorAmount: heldVendorAmount ?? this.heldVendorAmount,
       paymentOrderId: paymentOrderId ?? this.paymentOrderId,
       transactionId: transactionId ?? this.transactionId,
       vendorProcessingDeduction: vendorProcessingDeduction,
@@ -249,7 +336,15 @@ class GBOrder {
       deductionPolicyVersion: deductionPolicyVersion,
       deliveryOtp: deliveryOtp,
       runnerPayout: runnerPayout,
+      cancelReasonCode: cancelReasonCode ?? this.cancelReasonCode,
+      isAbusiveCancel: isAbusiveCancel ?? this.isAbusiveCancel,
+      responsibility: responsibility ?? this.responsibility,
+      runnerCancelCompensation: runnerCancelCompensation ?? this.runnerCancelCompensation,
+      handoverCode: handoverCode ?? this.handoverCode,
+      refundMethod: refundMethod ?? this.refundMethod,
+      refundTimeline: refundTimeline ?? this.refundTimeline,
       placedAt: placedAt,
+      deliveredAt: deliveredAt,
       cancelUntil: cancelUntil,
       canCancel: canCancel,
       cancelSecondsRemaining: cancelSecondsRemaining,
@@ -419,5 +514,299 @@ class GBOrderMessage {
       'location_title': locationTitle,
       'created_at': createdAt.toIso8601String(),
     };
+  }
+}
+
+class GBReturnRequest {
+  final String id;
+  final String orderId;
+  final String? orderItemId;
+  final String? productId;
+  final String? productNameEn;
+  final String? productNameHi;
+  final String customerId;
+  final String? customerName;
+  final String storeId;
+  final String? storeName;
+  final String? runnerId;
+  final String? runnerName;
+  final String? category;
+  final int quantity;
+  final String requestType;
+  final String? complaintSubtype;
+  final String reason;
+  final String? notes;
+  final List<String> evidenceUrls;
+  final String? requestedVariantId;
+  final String? requestedVariantLabel;
+  final String? requestedSize;
+  final String? requestedColour;
+  final bool noPickupRequired;
+  final bool statutoryException;
+  final int returnWindowHours;
+  final String status;
+  final String vendorStatus;
+  final String? vendorNotes;
+  final String adminStatus;
+  final String? adminNotes;
+  final String? responsibility;
+  final String? responsibilityNotes;
+  final double runnerCompensationAmount;
+  final String? rejectionReason;
+  final String? pickupOtp;
+  final String? exchangeDeliveryOtp;
+  final double refundAmount;
+  final double heldVendorAmount;
+  final String? refundStatus;
+  final String? gatewayRefundId;
+  final String? refundMethod;
+  final String? refundTimeline;
+  final bool refundProcessed;
+  final bool restockApplied;
+  final String? orderPaymentMethod;
+  final String? orderPaymentStatus;
+  final DateTime? createdAt;
+
+  GBReturnRequest({
+    required this.id,
+    required this.orderId,
+    this.orderItemId,
+    this.productId,
+    this.productNameEn,
+    this.productNameHi,
+    required this.customerId,
+    this.customerName,
+    required this.storeId,
+    this.storeName,
+    this.runnerId,
+    this.runnerName,
+    this.category,
+    this.quantity = 1,
+    this.requestType = 'RETURN',
+    this.complaintSubtype,
+    required this.reason,
+    this.notes,
+    this.evidenceUrls = const [],
+    this.requestedVariantId,
+    this.requestedVariantLabel,
+    this.requestedSize,
+    this.requestedColour,
+    this.noPickupRequired = false,
+    this.statutoryException = false,
+    this.returnWindowHours = 24,
+    required this.status,
+    this.vendorStatus = 'PENDING',
+    this.vendorNotes,
+    this.adminStatus = 'PENDING',
+    this.adminNotes,
+    this.responsibility,
+    this.responsibilityNotes,
+    this.runnerCompensationAmount = 0.0,
+    this.rejectionReason,
+    this.pickupOtp,
+    this.exchangeDeliveryOtp,
+    this.refundAmount = 0.0,
+    this.heldVendorAmount = 0.0,
+    this.refundStatus,
+    this.gatewayRefundId,
+    this.refundMethod,
+    this.refundTimeline,
+    this.refundProcessed = false,
+    this.restockApplied = false,
+    this.orderPaymentMethod,
+    this.orderPaymentStatus,
+    this.createdAt,
+  });
+
+  factory GBReturnRequest.fromJson(Map<String, dynamic> json) {
+    final rawEv = json['evidence_urls'];
+    return GBReturnRequest(
+      id: (json['id'] ?? '').toString(),
+      orderId: (json['order_id'] ?? '').toString(),
+      orderItemId: json['order_item_id']?.toString(),
+      productId: json['product_id']?.toString(),
+      productNameEn: json['product_name_en']?.toString(),
+      productNameHi: json['product_name_hi']?.toString(),
+      customerId: (json['customer_id'] ?? '').toString(),
+      customerName: json['customer_name']?.toString(),
+      storeId: (json['store_id'] ?? '').toString(),
+      storeName: json['store_name']?.toString(),
+      runnerId: json['runner_id']?.toString(),
+      runnerName: json['runner_name']?.toString(),
+      category: json['category']?.toString(),
+      quantity: (json['quantity'] as num?)?.toInt() ?? 1,
+      requestType: (json['request_type'] ?? 'RETURN').toString(),
+      complaintSubtype: json['complaint_subtype']?.toString(),
+      reason: (json['reason'] ?? '').toString(),
+      notes: json['notes']?.toString(),
+      evidenceUrls: rawEv is List ? rawEv.map((e) => e.toString()).toList() : const [],
+      requestedVariantId: json['requested_variant_id']?.toString(),
+      requestedVariantLabel: json['requested_variant_label']?.toString(),
+      requestedSize: json['requested_size']?.toString(),
+      requestedColour: json['requested_colour']?.toString(),
+      noPickupRequired: json['no_pickup_required'] == true,
+      statutoryException: json['statutory_exception'] == true,
+      returnWindowHours: (json['return_window_hours'] as num?)?.toInt() ?? 24,
+      status: (json['status'] ?? 'REQUESTED').toString(),
+      vendorStatus: (json['vendor_status'] ?? 'PENDING').toString(),
+      vendorNotes: json['vendor_notes']?.toString(),
+      adminStatus: (json['admin_status'] ?? 'PENDING').toString(),
+      adminNotes: json['admin_notes']?.toString(),
+      responsibility: json['responsibility']?.toString(),
+      responsibilityNotes: json['responsibility_notes']?.toString(),
+      runnerCompensationAmount: (json['runner_compensation_amount'] as num?)?.toDouble() ?? 0.0,
+      rejectionReason: json['rejection_reason']?.toString(),
+      pickupOtp: json['pickup_otp']?.toString(),
+      exchangeDeliveryOtp: json['exchange_delivery_otp']?.toString(),
+      refundAmount: (json['refund_amount'] as num?)?.toDouble() ?? 0.0,
+      heldVendorAmount: (json['held_vendor_amount'] as num?)?.toDouble() ?? 0.0,
+      refundStatus: json['refund_status']?.toString(),
+      gatewayRefundId: json['gateway_refund_id']?.toString(),
+      refundMethod: json['refund_method']?.toString(),
+      refundTimeline: json['refund_timeline']?.toString(),
+      refundProcessed: json['refund_processed'] == true,
+      restockApplied: json['restock_applied'] == true,
+      orderPaymentMethod: json['order_payment_method']?.toString(),
+      orderPaymentStatus: json['order_payment_status']?.toString(),
+      createdAt: json['created_at'] != null ? parseApiDateTimeToLocal(json['created_at']) : null,
+    );
+  }
+}
+
+class GBPaymentCapabilities {
+  final bool onlineEnabled;
+  final bool codEnabled;
+  final String mode;
+  final bool upiIntentEnabled;
+  final bool cardsEnabled;
+  final bool debitCardEnabled;
+  final bool creditCardEnabled;
+  final bool netbankingEnabled;
+  final List<Map<String, String>> netbankingBanks;
+  final bool emiEnabled;
+  final bool creditCardEmiEnabled;
+  final bool debitCardEmiEnabled;
+  final int emiMinAmountInr;
+  final List<String> emiProviders;
+  final bool cardlessEmiEnabled;
+  final List<String> cardlessEmiProviders;
+  final bool savedCardsEnabled;
+  final String savedCardsStatus;
+  final bool noCostEmiEnabled;
+  final bool splitPaymentsEnabled;
+  final List<String> supportedMethods;
+
+  const GBPaymentCapabilities({
+    this.onlineEnabled = true,
+    this.codEnabled = true,
+    this.mode = 'live',
+    this.upiIntentEnabled = true,
+    this.cardsEnabled = true,
+    this.debitCardEnabled = true,
+    this.creditCardEnabled = true,
+    this.netbankingEnabled = true,
+    this.netbankingBanks = const [],
+    this.emiEnabled = false,
+    this.creditCardEmiEnabled = false,
+    this.debitCardEmiEnabled = false,
+    this.emiMinAmountInr = 3000,
+    this.emiProviders = const [],
+    this.cardlessEmiEnabled = false,
+    this.cardlessEmiProviders = const [],
+    this.savedCardsEnabled = false,
+    this.savedCardsStatus = 'PENDING_PROVIDER_ACTIVATION',
+    this.noCostEmiEnabled = false,
+    this.splitPaymentsEnabled = false,
+    this.supportedMethods = const ['UPI_GPAY', 'UPI_PHONEPE', 'UPI_PAYTM', 'UPI_OTHER', 'CARD', 'NETBANKING', 'COD'],
+  });
+
+  factory GBPaymentCapabilities.fromJson(Map<String, dynamic> json) {
+    final hasExplicitCaps = json.containsKey('cards_enabled') || json.containsKey('supported_methods');
+    if (!hasExplicitCaps) {
+      return const GBPaymentCapabilities();
+    }
+    final rawBanks = json['netbanking_banks'];
+    final banks = rawBanks is List
+        ? rawBanks.whereType<Map>().map((b) => {
+              'code': (b['code'] ?? '').toString(),
+              'name': (b['name'] ?? b['code'] ?? '').toString(),
+            }).toList()
+        : <Map<String, String>>[];
+    final emiOn = json['emi_enabled'] == true;
+    final creditOn = json['credit_card_enabled'] == true;
+    final debitOn = json['debit_card_enabled'] == true;
+    return GBPaymentCapabilities(
+      onlineEnabled: json['online_enabled'] != false,
+      codEnabled: json['cod_enabled'] != false,
+      mode: (json['mode'] ?? 'live').toString(),
+      upiIntentEnabled: json['upi_intent_enabled'] != false,
+      cardsEnabled: json['cards_enabled'] == true,
+      debitCardEnabled: debitOn,
+      creditCardEnabled: creditOn,
+      netbankingEnabled: json['netbanking_enabled'] == true,
+      netbankingBanks: banks,
+      emiEnabled: emiOn,
+      creditCardEmiEnabled: json['credit_card_emi_enabled'] != null
+          ? json['credit_card_emi_enabled'] == true
+          : (emiOn && creditOn),
+      debitCardEmiEnabled: json['debit_card_emi_enabled'] != null
+          ? json['debit_card_emi_enabled'] == true
+          : (emiOn && debitOn),
+      emiMinAmountInr: (json['emi_min_amount_inr'] as num?)?.toInt() ?? 3000,
+      emiProviders: (json['emi_providers'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      cardlessEmiEnabled: json['cardless_emi_enabled'] == true,
+      cardlessEmiProviders: (json['cardless_emi_providers'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      savedCardsEnabled: json['saved_cards_enabled'] == true,
+      savedCardsStatus: (json['saved_cards_status'] ?? 'PENDING_PROVIDER_ACTIVATION').toString(),
+      noCostEmiEnabled: json['no_cost_emi_enabled'] == true,
+      splitPaymentsEnabled: json['split_payments_enabled'] == true,
+      supportedMethods: (json['supported_methods'] as List?)?.map((e) => e.toString()).toList() ?? const ['COD'],
+    );
+  }
+}
+
+class GBSavedCard {
+  final String id;
+  final String tokenId;
+  final String network;
+  final String cardType;
+  final String? issuer;
+  final String last4;
+  final String? expiryMonth;
+  final String? expiryYear;
+
+  const GBSavedCard({
+    required this.id,
+    required this.tokenId,
+    required this.network,
+    this.cardType = 'card',
+    this.issuer,
+    required this.last4,
+    this.expiryMonth,
+    this.expiryYear,
+  });
+
+  factory GBSavedCard.fromJson(Map<String, dynamic> json) {
+    return GBSavedCard(
+      id: (json['id'] ?? json['token_id'] ?? '').toString(),
+      tokenId: (json['token_id'] ?? json['id'] ?? '').toString(),
+      network: (json['network'] ?? 'CARD').toString(),
+      cardType: (json['card_type'] ?? 'card').toString(),
+      issuer: json['issuer']?.toString(),
+      last4: (json['last4'] ?? '0000').toString(),
+      expiryMonth: json['expiry_month']?.toString(),
+      expiryYear: json['expiry_year']?.toString(),
+    );
+  }
+
+  String get maskedDisplay => '•••• $last4';
+
+  String get expiryLabel {
+    if (expiryMonth == null || expiryMonth!.isEmpty || expiryYear == null || expiryYear!.isEmpty) {
+      return '';
+    }
+    final m = expiryMonth!.padLeft(2, '0');
+    final y = expiryYear!.length > 2 ? expiryYear!.substring(expiryYear!.length - 2) : expiryYear!;
+    return '$m/$y';
   }
 }

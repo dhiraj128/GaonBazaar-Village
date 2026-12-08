@@ -23,7 +23,9 @@ from app.services.gemini_service import (
     generate_structured_shopping_response,
     get_gemini_diagnostic,
 )
-from app.services.geo_service import has_valid_coordinates, is_within_service_radius
+from app.services.geo_service import has_valid_coordinates, is_within_service_radius, resolve_store_delivery_radius_km
+from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
+from app.services.pilot_isolation import can_viewer_access_cohort, is_pilot_payload, is_pilot_record
 
 router = APIRouter(prefix="/ai", tags=["AI Voice Assistant"])
 
@@ -38,7 +40,7 @@ async def gemini_ai_diagnostic(
         is_authorized = True
     elif credentials and credentials.credentials:
         payload = decode_access_token(credentials.credentials)
-        if payload and payload.get("role") == "admin":
+        if payload and str(payload.get("role") or "").lower() in ("admin", "super_admin", "hub_manager"):
             is_authorized = True
     if not is_authorized:
         raise HTTPException(
@@ -50,17 +52,38 @@ async def gemini_ai_diagnostic(
 
 def _tokenize_product_keywords(p: StoreProduct) -> List[str]:
     parts: List[str] = []
+    var_bits: List[Optional[str]] = []
+    raw_vjson = getattr(p, "variants_json", None)
+    if raw_vjson:
+        try:
+            parsed_v = json.loads(raw_vjson) if isinstance(raw_vjson, str) else raw_vjson
+            if isinstance(parsed_v, list):
+                for v in parsed_v:
+                    if isinstance(v, dict):
+                        var_bits.extend([
+                            v.get("label"), v.get("colour"), v.get("size"),
+                            v.get("ram"), v.get("storage"), v.get("portion"),
+                        ])
+        except Exception:
+            pass
     for raw in [
         p.custom_name_en,
         p.custom_name_hi,
+        getattr(p, "brand", None),
+        getattr(p, "subcategory", None),
+        getattr(p, "variant", None),
         p.global_item.name_en if p.global_item else None,
         p.global_item.name_hi if p.global_item else None,
+        getattr(p.global_item, "brand", None) if p.global_item else None,
+        getattr(p.global_item, "aliases", None) if p.global_item else None,
         p.global_item.tags if p.global_item else None,
         p.category,
+        *var_bits,
     ]:
         if raw:
-            parts.append(raw.lower())
-            parts.extend(tok for tok in re.split(r"[,;/|\s()]+", raw.lower()) if len(tok) >= 2)
+            low = str(raw).lower()
+            parts.append(low)
+            parts.extend(tok for tok in re.split(r"[,;/|\s()]+", low) if len(tok) >= 2)
     return list(dict.fromkeys(parts))
 
 
@@ -86,6 +109,9 @@ def _serialize_store_product(
         "store_longitude": coords[1] if coords else None,
         "name_en": p.custom_name_en or (p.global_item.name_en if p.global_item else "Product"),
         "name_hi": p.custom_name_hi or (p.global_item.name_hi if p.global_item else "उत्पाद"),
+        "category": p.category or (p.global_item.category if p.global_item else "Grocery"),
+        "subcategory": getattr(p, "subcategory", None) or (getattr(p.global_item, "subcategory", None) if p.global_item else None),
+        "brand": getattr(p, "brand", None) or (getattr(p.global_item, "brand", None) if p.global_item else None),
         "unit": p.unit or (p.global_item.default_unit if p.global_item else "1 unit"),
         "price": cust_price,
         "mrp": float(p.mrp or cust_price),
@@ -104,6 +130,9 @@ def _to_matched_info(m: Dict[str, Any]) -> MatchedProductInfo:
         unit=str(m.get("unit") or ""),
         price=float(m.get("price") or 0.0),
         image_url=str(m.get("image_url") or ""),
+        category=m.get("category"),
+        subcategory=m.get("subcategory"),
+        brand=m.get("brand"),
         store_id=m.get("store_id"),
         store_name=m.get("store_name"),
         in_stock=bool(m.get("in_stock", True)),
@@ -125,9 +154,11 @@ async def process_ai_query(
     is_hi = lang == "hi"
 
     user_id: Optional[str] = None
+    viewer_payload: Optional[Dict[str, Any]] = None
     if credentials and credentials.credentials:
         payload = decode_access_token(credentials.credentials)
         if payload:
+            viewer_payload = payload
             user_id = payload.get("sub")
 
     lat = data.latitude
@@ -193,20 +224,31 @@ async def process_ai_query(
         for rl in rl_res.scalars().all():
             ration_summary.append({"id": rl.id, "name": rl.name, "item_count": len(rl.items)})
 
-    # Determine serviceable online stores strictly within MAX_DELIVERY_RADIUS_KM (8.0 km)
-    store_query = select(Store).where(Store.is_approved == True)
-    all_stores = (await db.execute(store_query)).scalars().all()
+    # Determine serviceable online stores strictly within store/platform delivery radius & cohort isolation
+    viewer_rev = is_reviewer_payload(viewer_payload)
+    viewer_pilot = is_pilot_payload(viewer_payload)
+    store_query = select(Store).options(selectinload(Store.owner)).where(Store.is_approved == True)
+    all_stores = [
+        s for s in (await db.execute(store_query)).scalars().all()
+        if (s.owner is None or s.owner.is_active)
+        and can_viewer_access_cohort(
+            viewer_is_rev=viewer_rev,
+            viewer_is_pilot=viewer_pilot,
+            target_is_rev=is_reviewer_store_id(s.id),
+            target_is_pilot=is_pilot_record(s),
+        )
+    ]
     nearby_stores: List[Dict[str, Any]] = []
     store_name_map: Dict[str, str] = {s.id: s.shop_name for s in all_stores}
     store_coords_map: Dict[str, Any] = {s.id: (s.latitude, s.longitude) for s in all_stores}
     candidate_store_ids: List[str] = []
 
     if data.store_id:
-        candidate_store_ids = [data.store_id]
         for s in all_stores:
             if s.id == data.store_id:
+                candidate_store_ids = [s.id]
                 dist = (
-                    is_within_service_radius(s.latitude, s.longitude, lat, lng)[1]
+                    is_within_service_radius(s.latitude, s.longitude, lat, lng, max_radius_km=resolve_store_delivery_radius_km(s))[1]
                     if has_valid_coordinates(s.latitude, s.longitude) and has_valid_coordinates(lat, lng)
                     else None
                 )
@@ -216,7 +258,9 @@ async def process_ai_query(
         for s in all_stores:
             if not s.is_online or not has_valid_coordinates(s.latitude, s.longitude):
                 continue
-            ok, dist = is_within_service_radius(s.latitude, s.longitude, lat, lng)
+            ok, dist = is_within_service_radius(
+                s.latitude, s.longitude, lat, lng, max_radius_km=resolve_store_delivery_radius_km(s)
+            )
             if ok:
                 ranked.append((dist, s))
         ranked.sort(key=lambda pair: pair[0])
@@ -257,8 +301,8 @@ async def process_ai_query(
             "please open Account → Help & Support → Support Chat."
         )
         reply_hi = (
-            "मैं आपका स्मार्ट शॉपिंग सहायक हूँ और केवल सामान खोजने व कार्ट में जोड़ने में मदद कर सकता हूँ। "
-            "ऑर्डर, भुगतान, रिफंड, लॉगिन या अन्य सहायता के लिए कृपया अकाउंट → सहायता और समर्थन → सपोर्ट चैट खोलें।"
+            "मैं आपका शॉपिंग साथी हूँ — सिर्फ़ सामान ढूँढने और कार्ट में डालने में मदद करता हूँ। "
+            "ऑर्डर, पेमेंट, रिफंड, लॉगिन या किसी और मदद के लिए अकाउंट → मदद और सहायता → सपोर्ट चैट खोलें।"
         )
         return AIQueryResponse(
             intent="REDIRECT_SUPPORT",
@@ -307,8 +351,8 @@ async def process_ai_query(
                     "Please open Account → Help & Support → Support Chat for order or payment support."
                 )
                 reply_hi = (
-                    "मैं केवल सामान खोजने और कार्ट प्रबंधन में मदद करता हूँ। "
-                    "ऑर्डर या भुगतान सहायता के लिए कृपया अकाउंट → सहायता और समर्थन → सपोर्ट चैट खोलें।"
+                    "मैं सिर्फ़ सामान ढूँढने और कार्ट बनाने में मदद करता हूँ। "
+                    "ऑर्डर या पेमेंट से जुड़ी मदद के लिए अकाउंट → मदद और सहायता → सपोर्ट चैट खोलें।"
                 )
                 return AIQueryResponse(
                     intent="REDIRECT_SUPPORT",
@@ -345,7 +389,7 @@ async def process_ai_query(
 
             if gem_intent in ("ADD_TO_CART", "UPDATE_QUANTITY") and not valid_items:
                 reply_en = "Sorry, this product is currently unavailable."
-                reply_hi = "माफ़ कीजिए, यह प्रोडक्ट अभी उपलब्ध नहीं है।"
+                reply_hi = "माफ़ कीजिए, यह सामान अभी स्टॉक में नहीं है।"
                 gem_intent = "UNAVAILABLE_ITEM"
             else:
                 reply_en = str(gem_res.get("reply_en") or "").strip()
@@ -369,7 +413,7 @@ async def process_ai_query(
     # Grounded deterministic resolver fallback
     if lat is not None and lng is not None and not candidate_store_ids:
         reply_en = "No active stores are currently delivering to your selected address. Please choose another address."
-        reply_hi = "आपके चुने गए पते पर अभी कोई सक्रिय दुकान डिलीवरी के लिए उपलब्ध नहीं है। कृपया दूसरा पता चुनें।"
+        reply_hi = "आपके चुने पते पर अभी कोई खुली दुकान डिलीवरी के लिए नहीं मिली। कृपया दूसरा पता चुनें।"
         return AIQueryResponse(
             intent="UNAVAILABLE_ITEM",
             query=raw_query,
@@ -419,7 +463,7 @@ async def process_ai_query(
         result["intent"] = "UNAVAILABLE_ITEM"
         result["matched_product"] = None
         result["reply_en"] = "Sorry, this product is currently unavailable."
-        result["reply_hi"] = "माफ़ कीजिए, यह प्रोडक्ट अभी उपलब्ध नहीं है।"
+        result["reply_hi"] = "माफ़ कीजिए, यह सामान अभी स्टॉक में नहीं है।"
         result["quantity"] = 0
     elif final_items:
         result["matched_product"] = final_items[0]["product"]

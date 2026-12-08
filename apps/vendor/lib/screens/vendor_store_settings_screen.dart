@@ -104,7 +104,7 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isHi ? 'दुकान प्रबंधन व सेटिंग्स' : 'Store Profile & Settings',
+          isHi ? 'दुकान की सेटिंग्स' : 'Store Profile & Settings',
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
         ),
         elevation: 1,
@@ -144,8 +144,8 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
                         children: [
                           Text(
                             state.isStoreApproved
-                                ? (isHi ? 'सत्यापित गाँव बाज़ार स्टोर' : 'Verified GaonBazaar Store')
-                                : (isHi ? 'सत्यापन समीक्षाधीन' : 'Verification Under Review'),
+                                ? (isHi ? 'जाँचा गया गाँव बाज़ार स्टोर' : 'Verified GaonBazaar Store')
+                                : (isHi ? 'जाँच चल रही है' : 'Verification Under Review'),
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 14,
@@ -155,8 +155,8 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
                           const SizedBox(height: 2),
                           Text(
                             state.isStoreApproved
-                                ? (isHi ? '0% कमीशन पर ग्रामीण बिक्री हेतु अधिकृत' : 'Authorized for 0% commission local commerce')
-                                : (isHi ? 'सुपर एडमिन द्वारा अनुमोदन के बाद पूर्ण बिक्री शुरू होगी' : 'Full operations unlock after Admin verification'),
+                                ? (isHi ? '0% कमीशन के साथ स्थानीय बिक्री के लिए चालू ✓' : 'Authorized for 0% commission local commerce')
+                                : (isHi ? 'सुपर एडमिन की मंज़ूरी मिलने के बाद पूरी बिक्री शुरू होगी' : 'Full operations unlock after Admin verification'),
                             style: const TextStyle(fontSize: 12, color: Colors.grey),
                           ),
                         ],
@@ -168,7 +168,7 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
 
               const SizedBox(height: 20),
               Text(
-                isHi ? 'दुकान का विवरण' : 'Store Information',
+                isHi ? 'दुकान की जानकारी' : 'Store Information',
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
               ),
               const SizedBox(height: 12),
@@ -179,7 +179,7 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
                   labelText: isHi ? 'दुकान का नाम *' : 'Shop Name *',
                   prefixIcon: const Icon(Icons.storefront_outlined),
                 ),
-                validator: (v) => v == null || v.trim().isEmpty ? (isHi ? 'नाम आवश्यक है' : 'Required') : null,
+                validator: (v) => v == null || v.trim().isEmpty ? (isHi ? 'नाम ज़रूरी है' : 'Required') : null,
               ),
               const SizedBox(height: 14),
 
@@ -189,7 +189,7 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
                   labelText: isHi ? 'दुकानदार का नाम *' : 'Owner Name *',
                   prefixIcon: const Icon(Icons.person_outline),
                 ),
-                validator: (v) => v == null || v.trim().isEmpty ? (isHi ? 'नाम आवश्यक है' : 'Required') : null,
+                validator: (v) => v == null || v.trim().isEmpty ? (isHi ? 'नाम ज़रूरी है' : 'Required') : null,
               ),
               const SizedBox(height: 14),
 
@@ -197,7 +197,7 @@ class _VendorStoreSettingsScreenState extends State<VendorStoreSettingsScreen> {
                 initialValue: _category,
                 isExpanded: true,
                 decoration: InputDecoration(
-                  labelText: isHi ? 'व्यापार श्रेणी' : 'Business Category',
+                  labelText: isHi ? 'दुकान की कैटेगरी' : 'Business Category',
                   prefixIcon: const Icon(Icons.category_outlined),
                 ),
                 items: const [

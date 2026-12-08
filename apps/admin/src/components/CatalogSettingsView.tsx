@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Package,
   Plus,
@@ -70,6 +70,171 @@ const DEFAULT_ICON_KEYS = [
   'menu_book',
 ];
 
+const CategoryPricingRulesCard: React.FC = () => {
+  const [rules, setRules] = useState<CategoryRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    adminApi
+      .getCategoryPricingRules()
+      .then((res) => setRules(Array.isArray(res) ? res : []))
+      .catch(() => setRules([]))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleSaveRule = async (r: CategoryRecord) => {
+    setSavingId(r.id);
+    setMsg(null);
+    try {
+      const updated = await adminApi.updateCategoryPricingRule(r.id, {
+        markup_pct: Number((r as any).markup_pct ?? 0),
+        max_markup_amount:
+          (r as any).max_markup_amount === '' || (r as any).max_markup_amount == null
+            ? null
+            : Number((r as any).max_markup_amount),
+        uses_existing_grocery_rules: Boolean((r as any).uses_existing_grocery_rules),
+        return_window_hours: Math.max(1, Math.floor(Number((r as any).return_window_hours ?? 24))),
+        return_resolution: String((r as any).return_resolution || 'REFUND_OR_REPLACEMENT'),
+      });
+      setRules((prev) => prev.map((x) => (x.id === r.id ? updated : x)));
+      setMsg(`Saved category rule for ${r.id} (live immediately without app rebuild).`);
+    } catch (e: any) {
+      setMsg(`Error saving ${r.id}: ${e?.message || 'Failed'}`);
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900">
+            Live Category Markup % Caps & Return Windows
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Adjust percentage markup caps and customer return/exchange windows per department without rebuilding apps.
+          </p>
+        </div>
+        {loading && <span className="text-xs text-slate-400">Loading...</span>}
+      </div>
+      {msg && (
+        <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
+          {msg}
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
+            <tr>
+              <th className="px-3 py-2">Category</th>
+              <th className="px-3 py-2">Grocery Rules?</th>
+              <th className="px-3 py-2">Markup %</th>
+              <th className="px-3 py-2">Max Cap (₹)</th>
+              <th className="px-3 py-2">Return Window (h)</th>
+              <th className="px-3 py-2">Resolution Policy</th>
+              <th className="px-3 py-2 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rules.map((r: any) => (
+              <tr key={r.id} className="hover:bg-slate-50/70">
+                <td className="px-3 py-2 font-bold text-slate-900">
+                  {r.name_en} <span className="text-[10px] text-slate-400 font-mono">({r.id})</span>
+                </td>
+                <td className="px-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(r.uses_existing_grocery_rules)}
+                    onChange={(e) =>
+                      setRules((prev) =>
+                        prev.map((x: any) => (x.id === r.id ? { ...x, uses_existing_grocery_rules: e.target.checked } : x))
+                      )
+                    }
+                  />
+                </td>
+                <td className="px-3 py-2">
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    disabled={Boolean(r.uses_existing_grocery_rules)}
+                    value={r.markup_pct ?? 0}
+                    onChange={(e) =>
+                      setRules((prev) =>
+                        prev.map((x: any) => (x.id === r.id ? { ...x, markup_pct: e.target.value } : x))
+                      )
+                    }
+                    className="w-16 p-1.5 border border-slate-200 rounded-lg text-xs font-bold disabled:bg-slate-100"
+                  />
+                </td>
+                <td className="px-3 py-2">
+                  <input
+                    type="number"
+                    step="5"
+                    min="0"
+                    disabled={Boolean(r.uses_existing_grocery_rules)}
+                    value={r.max_markup_amount ?? ''}
+                    placeholder="None"
+                    onChange={(e) =>
+                      setRules((prev) =>
+                        prev.map((x: any) => (x.id === r.id ? { ...x, max_markup_amount: e.target.value } : x))
+                      )
+                    }
+                    className="w-20 p-1.5 border border-slate-200 rounded-lg text-xs font-bold disabled:bg-slate-100"
+                  />
+                </td>
+                <td className="px-3 py-2">
+                  <input
+                    type="number"
+                    min="1"
+                    value={r.return_window_hours ?? 24}
+                    onChange={(e) =>
+                      setRules((prev) =>
+                        prev.map((x: any) => (x.id === r.id ? { ...x, return_window_hours: e.target.value } : x))
+                      )
+                    }
+                    className="w-16 p-1.5 border border-slate-200 rounded-lg text-xs font-bold"
+                  />
+                </td>
+                <td className="px-3 py-2">
+                  <select
+                    value={r.return_resolution || 'REFUND_OR_REPLACEMENT'}
+                    onChange={(e) =>
+                      setRules((prev) =>
+                        prev.map((x: any) => (x.id === r.id ? { ...x, return_resolution: e.target.value } : x))
+                      )
+                    }
+                    className="p-1.5 border border-slate-200 rounded-lg text-[11px] font-bold bg-white"
+                  >
+                    <option value="REFUND_OR_REPLACEMENT">Refund or Replacement</option>
+                    <option value="RETURN_OR_EXCHANGE">Return or Exchange</option>
+                    <option value="REFUND_OR_REDELIVERY">Refund or Redelivery (Food)</option>
+                    <option value="DEFECT_REPLACEMENT_OR_REFUND">Defect Replacement or Refund</option>
+                    <option value="DEFECT_REPLACEMENT">Defect Replacement</option>
+                  </select>
+                </td>
+                <td className="px-3 py-2 text-right">
+                  <button
+                    type="button"
+                    disabled={savingId === r.id}
+                    onClick={() => void handleSaveRule(r)}
+                    className="px-3 py-1 bg-slate-900 text-white rounded-lg text-[11px] font-bold disabled:opacity-50"
+                  >
+                    {savingId === r.id ? 'Saving...' : 'Save Rule'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
 export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
   catalog,
   categories,
@@ -133,6 +298,16 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
   const [commissionInput, setCommissionInput] = useState<number>(settings?.vendor_commission_pct || 0);
   const [maxRadiusInput, setMaxRadiusInput] = useState<number>(settings?.max_delivery_radius_km || 8);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+
+  useEffect(() => {
+    if (!settings) return;
+    setMovInput(settings.min_order_value ?? 99);
+    setBaseDeliveryInput(settings.base_delivery_fee ?? 15);
+    setPerKmFeeInput(settings.per_km_fee ?? 5);
+    setPlatformFeeInput(settings.platform_fee ?? 3);
+    setCommissionInput(settings.vendor_commission_pct ?? 0);
+    setMaxRadiusInput(settings.max_delivery_radius_km ?? 8);
+  }, [settings]);
 
   // Promo Code Form State
   const [promoCodeInput, setPromoCodeInput] = useState('');
@@ -900,9 +1075,14 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="font-bold text-slate-700 block">Maximum Service Radius (KM):</label>
+              <label className="font-bold text-slate-700 block">
+                Default Service Radius (KM, 0.5–{settings?.max_configurable_delivery_radius_km || 50}):
+              </label>
               <input
                 type="number"
+                step="0.5"
+                min={0.5}
+                max={settings?.max_configurable_delivery_radius_km || 50}
                 value={maxRadiusInput}
                 onChange={(e) => setMaxRadiusInput(parseFloat(e.target.value) || 8)}
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none"
@@ -919,6 +1099,9 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
               <Save className="w-4 h-4 text-emerald-400" />
               <span>Save Pricing Engine Rules</span>
             </button>
+          </div>
+          <div className="pt-4">
+            <CategoryPricingRulesCard />
           </div>
         </div>
       )}
@@ -1168,13 +1351,12 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">MRP (₹) *:</label>
+                  <label className="font-bold text-slate-700 block mb-1">Suggested MRP (₹ - optional):</label>
                   <input
                     type="number"
                     value={itemMrp}
                     onChange={(e) => setItemMrp(parseFloat(e.target.value) || 0)}
                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold"
-                    required
                   />
                 </div>
               </div>

@@ -20,43 +20,38 @@ async def seed_test_database():
         cat_check = await session.execute(select(GlobalCatalogItem))
         existing_item_ids = {c.id for c in cat_check.scalars().all()}
         items = [
-            GlobalCatalogItem(id="cat_atta", name_en="Chakki Fresh Atta", name_hi="ताज़ा चक्की आटा", category="Grocery", default_unit="1 kg", suggested_mrp=45.0, image_url="https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500&q=80", tags="atta,aata,wheat,flour,आटा"),
-            GlobalCatalogItem(id="cat_rice", name_en="Basmati Rice (Special Premium)", name_hi="बासमती चावल", category="Grocery", default_unit="1 kg", suggested_mrp=65.0, image_url="https://images.unsplash.com/photo-1586201375761-83865001e31c?w=400", tags="rice,chawal,चावल"),
-            GlobalCatalogItem(id="cat_mustard_oil", name_en="Kachhi Ghani Mustard Oil", name_hi="कच्ची घानी सरसों तेल", category="Grocery", default_unit="1 L", suggested_mrp=155.0, image_url="https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500&q=80", tags="oil,mustard,tel,sarson,सरसों तेल"),
-            GlobalCatalogItem(id="cat_milk", name_en="Fresh Cow Milk", name_hi="ताज़ा गाय का दूध", category="Dairy", default_unit="1 L", suggested_mrp=60.0, image_url="https://images.unsplash.com/photo-1550583724-b2692b85b150?w=400", tags="milk,doodh,dairy,दूध"),
-            GlobalCatalogItem(id="cat_potato", name_en="Fresh Local Potato (Aloo)", name_hi="ताज़ा देशी आलू", category="Vegetables", default_unit="1 kg", suggested_mrp=30.0, image_url="https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=400", tags="potato,aloo,आलू"),
-            GlobalCatalogItem(id="cat_onion", name_en="Red Onion (Pyaz)", name_hi="लाल प्याज़", category="Vegetables", default_unit="1 kg", suggested_mrp=40.0, image_url="https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?w=400", tags="onion,pyaz,प्याज"),
-            GlobalCatalogItem(id="cat_tomato", name_en="Desi Tomato (Tamatar)", name_hi="देशी लाल टमाटर", category="Vegetables", default_unit="1 kg", suggested_mrp=35.0, image_url="https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500&q=80", tags="tomato,tamatar,टमाटर"),
-            GlobalCatalogItem(id="cat_pooja_agarbatti", name_en="Chandan Agarbatti Incense", name_hi="चंदन अगरबत्ती", category="Pooja", default_unit="1 pack", suggested_mrp=25.0, image_url="https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?w=400", tags="agarbatti,pooja,अगरबत्ती"),
-            GlobalCatalogItem(id="cat_led_bulb", name_en="9W LED Energy Saver Bulb", name_hi="९ वॉट एलईडी बल्ब", category="Electrical", default_unit="1 piece", suggested_mrp=99.0, image_url="https://images.unsplash.com/photo-1550985543-f47f38aeee65?w=500&q=80", tags="bulb,led,light,बल्ब"),
-            GlobalCatalogItem(id="cat_sugar", name_en="Pure Refined Sugar (Cheeni)", name_hi="सफ़ेद चीनी (शक्कर)", category="Grocery", default_unit="1 kg", suggested_mrp=46.0, image_url="https://images.unsplash.com/photo-1622484212850-eb596d769edc?w=400", tags="sugar,cheeni,shakkar,चीनी"),
-            GlobalCatalogItem(id="cat_salt", name_en="Tata Iodized Salt (Namak)", name_hi="आयोडीन युक्त नमक", category="Grocery", default_unit="1 kg", suggested_mrp=28.0, image_url="https://images.unsplash.com/photo-1518110903415-32e5b77c1d76?w=500&q=80", tags="salt,namak,नमक"),
-            GlobalCatalogItem(id="cat_biscuits", name_en="Parle-G Glucose Biscuits", name_hi="पारले-जी ग्लूकोज बिस्कुट", category="Snacks", default_unit="1 pack (250g)", suggested_mrp=25.0, image_url="https://images.unsplash.com/photo-1558961363-fa8fdf82db35?w=400", tags="biscuit,parle,snacks,बिस्कुट"),
-            GlobalCatalogItem(id="cat_green_chili", name_en="Fresh Green Chili & Coriander Combo", name_hi="ताज़ा हरी मिर्च और धनिया", category="Vegetables", default_unit="250 g", suggested_mrp=20.0, image_url="https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=400", tags="chili,coriander,mirchi,dhaniya,मिर्च"),
-            GlobalCatalogItem(id="cat_toor_dal", name_en="Desi Toor / Arhar Dal", name_hi="देशी अरहर (तुअर) दाल", category="Grocery", default_unit="1 kg", suggested_mrp=145.0, image_url="https://images.unsplash.com/photo-1585994192701-f1a505c817ea?w=500&q=80", tags="dal,toor,arhar,दाल"),
-            GlobalCatalogItem(id="cat_chana_dal", name_en="Desi Chana Dal", name_hi="देशी चना दाल", category="Grocery", default_unit="1 kg", suggested_mrp=95.0, image_url="https://images.unsplash.com/photo-1585994192701-f1a505c817ea?w=500&q=80", tags="chana,dal,चना दाल"),
-            GlobalCatalogItem(id="cat_moong_dal", name_en="Dhuli Moong Dal", name_hi="धुली मूंग दाल", category="Grocery", default_unit="1 kg", suggested_mrp=120.0, image_url="https://images.unsplash.com/photo-1585994192701-f1a505c817ea?w=500&q=80", tags="moong,dal,मूंग दाल"),
-            GlobalCatalogItem(id="cat_soy_oil", name_en="Fortune Refined Soyabean Oil", name_hi="रिफाइंड सोयाबीन तेल", category="Grocery", default_unit="1 L", suggested_mrp=135.0, image_url="https://images.unsplash.com/photo-1589301760014-d929f3979dbc?w=400", tags="oil,soyabean,refined,तेल"),
-            GlobalCatalogItem(id="cat_haldi", name_en="Pure Turmeric Powder (Haldi)", name_hi="शुद्ध हल्दी पाउडर", category="Grocery", default_unit="200 g", suggested_mrp=45.0, image_url="https://images.unsplash.com/photo-1615485290382-441e4d049cb5?w=400", tags="haldi,turmeric,masala,हल्दी"),
-            GlobalCatalogItem(id="cat_mirch_powder", name_en="Lal Mirch Powder", name_hi="लाल मिर्च पाउडर", category="Grocery", default_unit="200 g", suggested_mrp=55.0, image_url="https://images.unsplash.com/photo-1596040033229-a9821ebd058d?w=400", tags="mirch,chili,masala,मिर्च पाउडर"),
-            GlobalCatalogItem(id="cat_buff_milk", name_en="Fresh Buffalo Milk (Bhains Doodh)", name_hi="ताज़ा भैंस का गाढ़ा दूध", category="Dairy", default_unit="1 L", suggested_mrp=75.0, image_url="https://images.unsplash.com/photo-1550583724-b2692b85b150?w=400", tags="milk,buffalo,doodh,भैंस दूध"),
-            GlobalCatalogItem(id="cat_paneer", name_en="Fresh Malai Paneer", name_hi="ताज़ा मलाई पनीर", category="Dairy", default_unit="250 g", suggested_mrp=95.0, image_url="https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=400", tags="paneer,dairy,पनीर"),
-            GlobalCatalogItem(id="cat_dahi", name_en="Fresh Village Curd (Mitha Dahi)", name_hi="ताज़ा देशी दही", category="Dairy", default_unit="500 g", suggested_mrp=45.0, image_url="https://images.unsplash.com/photo-1488477181946-6428a0291777?w=400", tags="dahi,curd,दही"),
-            GlobalCatalogItem(id="cat_ghee", name_en="Pure Desi Danedar Ghee", name_hi="शुद्ध देशी दानेदार घी", category="Dairy", default_unit="500 g", suggested_mrp=380.0, image_url="https://images.unsplash.com/photo-1589985270826-4b7bb135bc9d?w=400", tags="ghee,desi,घी"),
-            GlobalCatalogItem(id="cat_cauliflower", name_en="Fresh Farm Cauliflower (Gobhi)", name_hi="ताज़ा देशी फूलगोभी", category="Vegetables", default_unit="1 piece", suggested_mrp=25.0, image_url="https://images.unsplash.com/photo-1568584711075-3d021a7c3ca3?w=400", tags="gobhi,cauliflower,गोभी"),
-            GlobalCatalogItem(id="cat_ginger", name_en="Fresh Ginger (Adrak)", name_hi="ताज़ा देशी अदरक", category="Vegetables", default_unit="250 g", suggested_mrp=35.0, image_url="https://images.unsplash.com/photo-1615485290382-441e4d049cb5?w=400", tags="ginger,adrak,अदरक"),
-            GlobalCatalogItem(id="cat_garlic", name_en="Desi Garlic (Lahsun)", name_hi="देशी लहसुन", category="Vegetables", default_unit="250 g", suggested_mrp=65.0, image_url="https://images.unsplash.com/photo-1540148426945-6cf22a6b2383?w=400", tags="garlic,lahsun,लहसुन"),
-            GlobalCatalogItem(id="cat_pooja_kapur", name_en="Pure Bhimseni Camphor (Kapur)", name_hi="शुद्ध भीमसेनी कपूर", category="Pooja", default_unit="50 g", suggested_mrp=50.0, image_url="https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?w=400", tags="kapur,camphor,pooja,कपूर"),
-            GlobalCatalogItem(id="cat_pooja_batti", name_en="Round Cotton Wicks (Diya Batti)", name_hi="पूजा रुई बत्ती", category="Pooja", default_unit="1 pack", suggested_mrp=15.0, image_url="https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?w=400", tags="batti,cotton,diya,रुई बत्ती"),
-            GlobalCatalogItem(id="cat_toast_rusk", name_en="Crispy Suji Toast Rusk", name_hi="सूजी टोस्ट रस्क", category="Snacks", default_unit="250 g", suggested_mrp=35.0, image_url="https://images.unsplash.com/photo-1558961363-fa8fdf82db35?w=400", tags="toast,rusk,snacks,टोस्ट"),
-            GlobalCatalogItem(id="cat_bath_soap", name_en="Dettol / Lifebuoy Bathing Soap", name_hi="नहाने का साबुन (लाइफबॉय/डेटॉल)", category="Household", default_unit="1 piece (100g)", suggested_mrp=35.0, image_url="https://images.unsplash.com/photo-1600857544200-b2f666a9a2ec?w=500&q=80", tags="soap,bath,साबुन"),
-            GlobalCatalogItem(id="cat_detergent", name_en="Ghadi / Surf Washing Powder", name_hi="डिटर्जेंट पाउडर (घड़ी/सर्फ)", category="Household", default_unit="1 kg", suggested_mrp=75.0, image_url="https://images.unsplash.com/photo-1585421514738-01798e348b17?w=500&q=80", tags="detergent,washing,powder,सर्फ"),
-            GlobalCatalogItem(id="cat_toothpaste", name_en="Colgate Strong Teeth Toothpaste", name_hi="कोलगेट टूथपेस्ट", category="PersonalCare", default_unit="100 g", suggested_mrp=55.0, image_url="https://images.unsplash.com/photo-1588776814546-1ffcf47267a5?w=500&q=80", tags="toothpaste,colgate,dant,मंजन,पेस्ट"),
-            GlobalCatalogItem(id="cat_hair_oil", name_en="Pure Coconut Hair Oil (Nariyal Tel)", name_hi="शुद्ध नारियल केश तेल", category="PersonalCare", default_unit="100 ml", suggested_mrp=42.0, image_url="https://images.unsplash.com/photo-1526947425960-945c6e72858f?w=500&q=80", tags="hair,oil,coconut,nariyal,केश तेल"),
-            GlobalCatalogItem(id="cat_notebook", name_en="Ruled Student Notebook (Copy/Register)", name_hi="विद्यार्थी रूल कॉपी / रजिस्टर", category="Stationery", default_unit="1 piece (120 pages)", suggested_mrp=35.0, image_url="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=500&q=80", tags="notebook,copy,register,book,कॉपी"),
-            GlobalCatalogItem(id="cat_pens", name_en="Blue Ballpoint Pens (Pack of 5)", name_hi="नीले बॉल पेन सेट (5 का पैक)", category="Stationery", default_unit="1 pack (5 pens)", suggested_mrp=25.0, image_url="https://images.unsplash.com/photo-1583485088034-697b5bc54ccd?w=500&q=80", tags="pen,ballpen,blue,पेन,कलम"),
-            GlobalCatalogItem(id="cat_steel_scrubber", name_en="Stainless Steel Kitchen Scrubber (Pack of 3)", name_hi="स्टील बर्तन जूना (3 का पैक)", category="Kitchen", default_unit="1 pack (3 pcs)", suggested_mrp=30.0, image_url="https://images.unsplash.com/photo-1584820927498-cfe5211fd8bf?w=500&q=80", tags="scrubber,bartan,steel,जूना"),
-            GlobalCatalogItem(id="cat_matches", name_en="Safety Matchbox Bundle (10 Boxes)", name_hi="सुरक्षा माचिस बंडल (10 डिब्बी)", category="General", default_unit="1 bundle (10 pcs)", suggested_mrp=20.0, image_url="https://images.unsplash.com/photo-1517420704952-d9f39e95b43e?w=500&q=80", tags="matches,matchbox,aag,माचिस")
+            GlobalCatalogItem(id="cat_atta", name_en="Chakki Fresh Atta", name_hi="ताज़ा चक्की आटा", category="Grocery", default_unit="1 kg", suggested_mrp=45.0, image_url="/product-images/cat_atta.jpg", tags="atta,aata,wheat,flour,आटा"),
+            GlobalCatalogItem(id="cat_rice", name_en="Basmati Rice (Special Premium)", name_hi="बासमती चावल", category="Grocery", default_unit="1 kg", suggested_mrp=65.0, image_url="/product-images/cat_rice.jpg", tags="rice,chawal,चावल"),
+            GlobalCatalogItem(id="cat_mustard_oil", name_en="Kachhi Ghani Mustard Oil", name_hi="कच्ची घानी सरसों तेल", category="Grocery", default_unit="1 L", suggested_mrp=155.0, image_url="/product-images/cat_mustard_oil.jpg", tags="oil,mustard,tel,sarson,सरसों तेल"),
+            GlobalCatalogItem(id="cat_milk", name_en="Fresh Cow Milk", name_hi="ताज़ा गाय का दूध", category="Dairy", default_unit="1 L", suggested_mrp=60.0, image_url="/product-images/cat_milk.jpg", tags="milk,doodh,dairy,दूध"),
+            GlobalCatalogItem(id="cat_potato", name_en="Fresh Local Potato (Aloo)", name_hi="ताज़ा देशी आलू", category="Vegetables", default_unit="1 kg", suggested_mrp=30.0, image_url="/product-images/cat_potato.jpg", tags="potato,aloo,आलू"),
+            GlobalCatalogItem(id="cat_onion", name_en="Red Onion (Pyaz)", name_hi="लाल प्याज़", category="Vegetables", default_unit="1 kg", suggested_mrp=40.0, image_url="/product-images/cat_onion.jpg", tags="onion,pyaz,प्याज"),
+            GlobalCatalogItem(id="cat_tomato", name_en="Desi Tomato (Tamatar)", name_hi="देशी लाल टमाटर", category="Vegetables", default_unit="1 kg", suggested_mrp=35.0, image_url="/product-images/cat_tomato.jpg", tags="tomato,tamatar,टमाटर"),
+            GlobalCatalogItem(id="cat_pooja_agarbatti", name_en="Chandan Agarbatti Incense", name_hi="चंदन अगरबत्ती", category="Pooja", default_unit="1 pack", suggested_mrp=25.0, image_url="/product-images/cat_pooja_agarbatti.jpg", tags="agarbatti,pooja,अगरबत्ती"),
+            GlobalCatalogItem(id="cat_led_bulb", name_en="9W LED Energy Saver Bulb", name_hi="९ वॉट एलईडी बल्ब", category="Electrical", default_unit="1 piece", suggested_mrp=99.0, image_url="/product-images/cat_led_bulb.jpg", tags="bulb,led,light,बल्ब"),
+            GlobalCatalogItem(id="cat_sugar", name_en="Pure Refined Sugar (Cheeni)", name_hi="सफ़ेद चीनी (शक्कर)", category="Grocery", default_unit="1 kg", suggested_mrp=46.0, image_url="/product-images/cat_sugar.jpg", tags="sugar,cheeni,shakkar,चीनी"),
+            GlobalCatalogItem(id="cat_salt", name_en="Tata Iodized Salt (Namak)", name_hi="आयोडीन युक्त नमक", category="Grocery", default_unit="1 kg", suggested_mrp=28.0, image_url="/product-images/cat_salt.jpg", tags="salt,namak,नमक"),
+            GlobalCatalogItem(id="cat_biscuits", name_en="Parle-G Glucose Biscuits", name_hi="पारले-जी ग्लूकोज बिस्कुट", category="Snacks", default_unit="1 pack (250g)", suggested_mrp=25.0, image_url="/product-images/cat_biscuits.jpg", tags="biscuit,parle,snacks,बिस्कुट"),
+            GlobalCatalogItem(id="cat_green_chili", name_en="Fresh Green Chili & Coriander Combo", name_hi="ताज़ा हरी मिर्च और धनिया", category="Vegetables", default_unit="250 g", suggested_mrp=20.0, image_url="/product-images/cat_green_chili.jpg", tags="chili,coriander,mirchi,dhaniya,मिर्च"),
+            GlobalCatalogItem(id="cat_toor_dal", name_en="Desi Toor / Arhar Dal", name_hi="देशी अरहर (तुअर) दाल", category="Grocery", default_unit="1 kg", suggested_mrp=145.0, image_url="/product-images/cat_toor_dal.jpg", tags="dal,toor,arhar,दाल"),
+            GlobalCatalogItem(id="cat_chana_dal", name_en="Desi Chana Dal", name_hi="देशी चना दाल", category="Grocery", default_unit="1 kg", suggested_mrp=95.0, image_url="/product-images/cat_besan.jpg", tags="chana,dal,चना दाल"),
+            GlobalCatalogItem(id="cat_moong_dal", name_en="Dhuli Moong Dal", name_hi="धुली मूंग दाल", category="Grocery", default_unit="1 kg", suggested_mrp=120.0, image_url="/product-images/cat_moong_dal.jpg", tags="moong,dal,मूंग दाल"),
+            GlobalCatalogItem(id="cat_soy_oil", name_en="Fortune Refined Soyabean Oil", name_hi="रिफाइंड सोयाबीन तेल", category="Grocery", default_unit="1 L", suggested_mrp=135.0, image_url="/product-images/cat_mustard_oil.jpg", tags="oil,soyabean,refined,तेल"),
+            GlobalCatalogItem(id="cat_turmeric", name_en="Pure Turmeric Powder (Haldi)", name_hi="शुद्ध हल्दी पाउडर", category="Grocery", default_unit="200 g", suggested_mrp=45.0, image_url="/product-images/cat_turmeric.jpg", tags="haldi,turmeric,masala,हल्दी"),
+            GlobalCatalogItem(id="cat_chilli_powder", name_en="Lal Mirch Powder", name_hi="लाल मिर्च पाउडर", category="Grocery", default_unit="200 g", suggested_mrp=55.0, image_url="/product-images/cat_chilli_powder.jpg", tags="mirch,chili,masala,मिर्च पाउडर"),
+            GlobalCatalogItem(id="cat_amul_milk", name_en="Amul Taaza Toned Milk", name_hi="अमूल ताज़ा दूध", category="Dairy", default_unit="1 L", suggested_mrp=68.0, image_url="/product-images/cat_amul_milk.jpg", tags="milk,amul,doodh,दूध"),
+            GlobalCatalogItem(id="cat_paneer", name_en="Fresh Malai Paneer", name_hi="ताज़ा मलाई पनीर", category="Dairy", default_unit="250 g", suggested_mrp=95.0, image_url="/product-images/cat_paneer.jpg", tags="paneer,dairy,पनीर"),
+            GlobalCatalogItem(id="cat_curd", name_en="Fresh Village Curd (Mitha Dahi)", name_hi="ताज़ा देशी दही", category="Dairy", default_unit="500 g", suggested_mrp=45.0, image_url="/product-images/cat_curd.jpg", tags="dahi,curd,दही"),
+            GlobalCatalogItem(id="cat_ghee", name_en="Pure Desi Danedar Ghee", name_hi="शुद्ध देशी दानेदार घी", category="Dairy", default_unit="500 g", suggested_mrp=380.0, image_url="/product-images/cat_ghee.jpg", tags="ghee,desi,घी"),
+            GlobalCatalogItem(id="cat_cauliflower", name_en="Fresh Farm Cauliflower (Gobhi)", name_hi="ताज़ा देशी फूलगोभी", category="Vegetables", default_unit="1 piece", suggested_mrp=25.0, image_url="/product-images/cat_cauliflower.jpg", tags="gobhi,cauliflower,गोभी"),
+            GlobalCatalogItem(id="cat_ginger", name_en="Fresh Ginger (Adrak)", name_hi="ताज़ा देशी अदरक", category="Vegetables", default_unit="250 g", suggested_mrp=35.0, image_url="/product-images/cat_ginger.jpg", tags="ginger,adrak,अदरक"),
+            GlobalCatalogItem(id="cat_pooja_diya", name_en="Handmade Clay Diya (Pack of 12)", name_hi="मिट्टी का दीया (12 पीस)", category="Pooja", default_unit="1 pack", suggested_mrp=40.0, image_url="/product-images/cat_pooja_diya.jpg", tags="diya,deepak,pooja,दिया"),
+            GlobalCatalogItem(id="cat_bath_soap", name_en="Dettol / Lifebuoy Bathing Soap", name_hi="नहाने का साबुन (लाइफबॉय/डेटॉल)", category="Household", default_unit="1 piece (100g)", suggested_mrp=35.0, image_url="/product-images/cat_bath_soap.jpg", tags="soap,bath,साबुन"),
+            GlobalCatalogItem(id="cat_detergent", name_en="Ghadi / Surf Washing Powder", name_hi="डिटर्जेंट पाउडर (घड़ी/सर्फ)", category="Household", default_unit="1 kg", suggested_mrp=75.0, image_url="/product-images/cat_detergent.jpg", tags="detergent,washing,powder,सर्फ"),
+            GlobalCatalogItem(id="cat_colgate", name_en="Colgate Strong Teeth Toothpaste", name_hi="कोलगेट टूथपेस्ट", category="PersonalCare", default_unit="100 g", suggested_mrp=55.0, image_url="/product-images/cat_colgate.jpg", tags="toothpaste,colgate,dant,मंजन,पेस्ट"),
+            GlobalCatalogItem(id="cat_hair_oil", name_en="Pure Coconut Hair Oil (Nariyal Tel)", name_hi="शुद्ध नारियल केश तेल", category="PersonalCare", default_unit="100 ml", suggested_mrp=42.0, image_url="/product-images/cat_hair_oil.jpg", tags="hair,oil,coconut,nariyal,केश तेल"),
+            GlobalCatalogItem(id="cat_notebook", name_en="Ruled Student Notebook (Copy/Register)", name_hi="विद्यार्थी रूल कॉपी / रजिस्टर", category="Stationery", default_unit="1 piece (120 pages)", suggested_mrp=35.0, image_url="/product-images/cat_notebook.jpg", tags="notebook,copy,register,book,कॉपी"),
+            GlobalCatalogItem(id="cat_extension_board", name_en="Anchor Spike Extension Board", name_hi="एंकर बिजली एक्सटेंशन बोर्ड", category="Electrical", default_unit="1 piece", suggested_mrp=299.0, image_url="/product-images/cat_extension_board.jpg", tags="extension,board,socket,बोर्ड"),
         ]
         for itm in items:
             if itm.id not in existing_item_ids:
@@ -88,7 +83,7 @@ async def seed_test_database():
                 is_approved=True,
                 is_featured=True,
                 rating=4.9,
-                banner_url="https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=500"
+                banner_url="/product-images/cat_atta.jpg"
             )
             session.add(st1)
             
@@ -114,34 +109,34 @@ async def seed_test_database():
                 is_approved=True,
                 is_featured=True,
                 rating=4.8,
-                banner_url="https://images.unsplash.com/photo-1578916171728-46686eac8d58?w=500"
+                banner_url="/product-images/cat_milk.jpg"
             )
             session.add(st2)
             await session.flush()
 
             # Products for Store 1
             st1_products = [
-                StoreProduct(store_id="str_01", global_product_id="cat_atta", category="Grocery", unit="1 kg", price=38.0, mrp=45.0, image_url="https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500&q=80"),
-                StoreProduct(store_id="str_01", global_product_id="cat_rice", category="Grocery", unit="1 kg", price=54.0, mrp=65.0, image_url="https://images.unsplash.com/photo-1586201375761-83865001e31c?w=400"),
-                StoreProduct(store_id="str_01", global_product_id="cat_mustard_oil", category="Grocery", unit="1 L", price=142.0, mrp=155.0, image_url="https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500&q=80"),
-                StoreProduct(store_id="str_01", global_product_id="cat_potato", category="Vegetables", unit="1 kg", price=24.0, mrp=30.0, image_url="https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=400"),
-                StoreProduct(store_id="str_01", global_product_id="cat_onion", category="Vegetables", unit="1 kg", price=32.0, mrp=40.0, image_url="https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?w=400"),
-                StoreProduct(store_id="str_01", global_product_id="cat_pooja_agarbatti", category="Pooja", unit="1 pack", price=20.0, mrp=25.0, image_url="https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?w=400"),
-                StoreProduct(store_id="str_01", global_product_id="cat_led_bulb", category="Electrical", unit="1 piece", price=85.0, mrp=99.0, image_url="https://images.unsplash.com/photo-1550985543-f47f38aeee65?w=500&q=80"),
-                StoreProduct(store_id="str_01", global_product_id="cat_bath_soap", category="Household", unit="1 piece (100g)", price=30.0, mrp=35.0, image_url="https://images.unsplash.com/photo-1600857544200-b2f666a9a2ec?w=500&q=80"),
-                StoreProduct(store_id="str_01", global_product_id="cat_toothpaste", category="PersonalCare", unit="100 g", price=48.0, mrp=55.0, image_url="https://images.unsplash.com/photo-1588776814546-1ffcf47267a5?w=500&q=80"),
-                StoreProduct(store_id="str_01", global_product_id="cat_notebook", category="Stationery", unit="1 piece (120 pages)", price=28.0, mrp=35.0, image_url="https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=500&q=80"),
-                StoreProduct(store_id="str_01", global_product_id="cat_pens", category="Stationery", unit="1 pack (5 pens)", price=20.0, mrp=25.0, image_url="https://images.unsplash.com/photo-1583485088034-697b5bc54ccd?w=500&q=80"),
-                StoreProduct(store_id="str_01", global_product_id="cat_matches", category="General", unit="1 bundle (10 pcs)", price=15.0, mrp=20.0, image_url="https://images.unsplash.com/photo-1517420704952-d9f39e95b43e?w=500&q=80"),
+                StoreProduct(store_id="str_01", global_product_id="cat_atta", category="Grocery", unit="1 kg", price=38.0, mrp=45.0, image_url="/product-images/cat_atta.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_rice", category="Grocery", unit="1 kg", price=54.0, mrp=65.0, image_url="/product-images/cat_rice.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_mustard_oil", category="Grocery", unit="1 L", price=142.0, mrp=155.0, image_url="/product-images/cat_mustard_oil.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_potato", category="Vegetables", unit="1 kg", price=24.0, mrp=30.0, image_url="/product-images/cat_potato.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_onion", category="Vegetables", unit="1 kg", price=32.0, mrp=40.0, image_url="/product-images/cat_onion.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_pooja_agarbatti", category="Pooja", unit="1 pack", price=20.0, mrp=25.0, image_url="/product-images/cat_pooja_agarbatti.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_led_bulb", category="Electrical", unit="1 piece", price=85.0, mrp=99.0, image_url="/product-images/cat_led_bulb.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_bath_soap", category="Household", unit="1 piece (100g)", price=30.0, mrp=35.0, image_url="/product-images/cat_bath_soap.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_colgate", category="PersonalCare", unit="100 g", price=48.0, mrp=55.0, image_url="/product-images/cat_colgate.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_notebook", category="Stationery", unit="1 piece (120 pages)", price=28.0, mrp=35.0, image_url="/product-images/cat_notebook.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_extension_board", category="Electrical", unit="1 piece", price=250.0, mrp=299.0, image_url="/product-images/cat_extension_board.jpg"),
+                StoreProduct(store_id="str_01", global_product_id="cat_pooja_diya", category="Pooja", unit="1 pack", price=32.0, mrp=40.0, image_url="/product-images/cat_pooja_diya.jpg"),
             ]
             session.add_all(st1_products)
             
             # Products for Store 2
             st2_products = [
-                StoreProduct(store_id="str_02", global_product_id="cat_milk", category="Dairy", unit="1 L", price=56.0, mrp=60.0, image_url="https://images.unsplash.com/photo-1550583724-b2692b85b150?w=400"),
-                StoreProduct(store_id="str_02", global_product_id="cat_potato", category="Vegetables", unit="1 kg", price=25.0, mrp=30.0, image_url="https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=400"),
-                StoreProduct(store_id="str_02", global_product_id="cat_tomato", category="Vegetables", unit="1 kg", price=28.0, mrp=35.0, image_url="https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=500&q=80"),
-                StoreProduct(store_id="str_02", global_product_id="cat_atta", category="Grocery", unit="1 kg", price=39.0, mrp=45.0, image_url="https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=500&q=80"),
+                StoreProduct(store_id="str_02", global_product_id="cat_milk", category="Dairy", unit="1 L", price=56.0, mrp=60.0, image_url="/product-images/cat_milk.jpg"),
+                StoreProduct(store_id="str_02", global_product_id="cat_potato", category="Vegetables", unit="1 kg", price=25.0, mrp=30.0, image_url="/product-images/cat_potato.jpg"),
+                StoreProduct(store_id="str_02", global_product_id="cat_tomato", category="Vegetables", unit="1 kg", price=28.0, mrp=35.0, image_url="/product-images/cat_tomato.jpg"),
+                StoreProduct(store_id="str_02", global_product_id="cat_atta", category="Grocery", unit="1 kg", price=39.0, mrp=45.0, image_url="/product-images/cat_atta.jpg"),
             ]
             session.add_all(st2_products)
             

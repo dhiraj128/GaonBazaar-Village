@@ -23,12 +23,16 @@ class ConnectionManager:
         await websocket.accept()
         user_id = None
         user_role = role
+        is_pilot = False
+        is_reviewer = False
 
         if token:
             payload = decode_access_token(token)
             if payload:
                 user_id = payload.get("sub")
                 user_role = payload.get("role", role)
+                is_pilot = bool(payload.get("is_pilot"))
+                is_reviewer = bool(payload.get("is_reviewer"))
 
         if user_role not in self.active_connections:
             self.active_connections[user_role] = set()
@@ -38,6 +42,8 @@ class ConnectionManager:
         self.connection_meta[websocket] = {
             "role": user_role,
             "user_id": user_id,
+            "is_pilot": is_pilot,
+            "is_reviewer": is_reviewer,
         }
         logger.info("WS connected: role=%s, user=%s (total active: %d)", user_role, user_id, len(self.active_connections["all"]))
 
@@ -51,14 +57,29 @@ class ConnectionManager:
 
     async def broadcast(self, message: dict, role: Optional[str] = None):
         """
-        Broadcast JSON message to all clients or a specific role group.
-        Non-blocking, resilient to individual client disconnection.
+        Broadcast JSON message to all clients or a specific role group,
+        enforcing reviewer and pilot cohort isolation for connected partner/customer sockets.
         """
         targets = self.active_connections.get(role, self.active_connections["all"]) if role else self.active_connections["all"]
         dead_sockets = []
 
+        data_obj = message.get("data") if isinstance(message.get("data"), dict) else {}
+        msg_is_pilot = message.get("is_pilot") if "is_pilot" in message else data_obj.get("is_pilot")
+        msg_is_rev = message.get("is_reviewer") if "is_reviewer" in message else data_obj.get("is_reviewer")
+        if msg_is_rev is None and data_obj:
+            oid = str(data_obj.get("id") or data_obj.get("order_id") or "")
+            if oid.startswith("rev_ord_"):
+                msg_is_rev = True
+
         payload = json.dumps(message)
         for ws in list(targets):
+            meta = self.connection_meta.get(ws, {})
+            ws_role = str(meta.get("role") or "").lower()
+            if ws_role not in ("admin", "super_admin", "hub_manager"):
+                if msg_is_pilot is not None and bool(meta.get("is_pilot")) != bool(msg_is_pilot):
+                    continue
+                if msg_is_rev is not None and bool(meta.get("is_reviewer")) != bool(msg_is_rev):
+                    continue
             try:
                 await ws.send_text(payload)
             except Exception as exc:

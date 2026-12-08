@@ -17,13 +17,16 @@ class RunnerAppState extends ChangeNotifier {
     RunnerSessionStore? sessionStore,
     this.skipHostProbe = false,
   })  : apiClient = apiClient ?? GBApiClient(),
-        sessionStore = sessionStore ?? RunnerSessionStore();
+        sessionStore = sessionStore ?? RunnerSessionStore() {
+    this.apiClient.onUnauthorizedRefresh = _handleUnauthorizedRefresh;
+  }
 
   GBUser? currentUser;
   String? authToken;
   String? refreshToken;
   Completer<bool>? _refreshCompleter;
   Future<void>? _validationInFlight;
+  bool _lastRefreshTerminallyRejected = false;
   String currentLocale = 'hi';
   ThemeMode themeMode = ThemeMode.light;
 
@@ -35,6 +38,7 @@ class RunnerAppState extends ChangeNotifier {
   bool isInitialized = false;
   bool hasSavedLocale = false;
   bool isLoadingJobs = false;
+  bool isLoadingReturns = false;
 
   Map<String, dynamic>? runnerProfile;
 
@@ -43,6 +47,7 @@ class RunnerAppState extends ChangeNotifier {
   double cashCollectedToRemit = 0.0;
 
   List<GBOrder> activeJobs = [];
+  List<GBReturnRequest> runnerReturns = [];
   Map<String, dynamic>? finances;
   List<GBNotification> notifications = [];
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
@@ -209,15 +214,24 @@ class RunnerAppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<bool> _handleUnauthorizedRefresh() async {
+    final (refreshed, terminal) = await _tryRefreshTokens();
+    if (!refreshed && terminal) {
+      await logout(notifyBackend: false);
+    }
+    return refreshed;
+  }
+
   Future<(bool refreshed, bool terminalRejected)> _tryRefreshTokens() async {
     final existing = _refreshCompleter;
     if (existing != null) {
       final ok = await existing.future;
-      return (ok, !ok && authToken == null);
+      return (ok, !ok && _lastRefreshTerminallyRejected);
     }
 
     final currentRefresh = refreshToken?.trim();
     if (currentRefresh == null || currentRefresh.isEmpty) {
+      _lastRefreshTerminallyRejected = true;
       return (false, true);
     }
 
@@ -236,6 +250,7 @@ class RunnerAppState extends ChangeNotifier {
           authToken = newAccess;
           refreshToken = newRefresh.isNotEmpty ? newRefresh : currentRefresh;
           apiClient.setAuthToken(newAccess);
+          _lastRefreshTerminallyRejected = false;
           if (data['user'] is Map<String, dynamic>) {
             currentUser = GBUser.fromJson(data['user'] as Map<String, dynamic>);
             isAccountSuspended = !currentUser!.isActive;
@@ -250,6 +265,7 @@ class RunnerAppState extends ChangeNotifier {
           ok = true;
         }
       } else if (res.statusCode == 401 || res.statusCode == 404) {
+        _lastRefreshTerminallyRejected = true;
         terminal = true;
       } else if (res.statusCode == 403) {
         isAccountSuspended = true;
@@ -269,8 +285,11 @@ class RunnerAppState extends ChangeNotifier {
 
   Future<void> _validateAndHydrateSession() {
     if (_validationInFlight != null) return _validationInFlight!;
-    final future = _performValidateAndHydrateSession().whenComplete(() {
-      _validationInFlight = null;
+    late final Future<void> future;
+    future = _performValidateAndHydrateSession().whenComplete(() {
+      if (identical(_validationInFlight, future)) {
+        _validationInFlight = null;
+      }
     });
     _validationInFlight = future;
     return future;
@@ -281,16 +300,24 @@ class RunnerAppState extends ChangeNotifier {
       return;
     }
 
+    _lastRefreshTerminallyRejected = false;
+
     if ((authToken == null || authToken!.isEmpty) && refreshToken != null && refreshToken!.isNotEmpty) {
       final (refreshed, terminal) = await _tryRefreshTokens();
-      if (!refreshed && terminal) {
-        await logout(notifyBackend: false);
+      if (!refreshed) {
+        if (terminal) {
+          await logout(notifyBackend: false);
+        }
         return;
       }
     }
 
     var meRes = await apiClient.getCurrentUser();
     if (meRes.statusCode == 401) {
+      if (_lastRefreshTerminallyRejected) {
+        await logout(notifyBackend: false);
+        return;
+      }
       final (refreshed, terminal) = await _tryRefreshTokens();
       if (refreshed) {
         meRes = await apiClient.getCurrentUser();
@@ -329,6 +356,7 @@ class RunnerAppState extends ChangeNotifier {
     await fetchProfile();
     if (authToken != null && currentUser != null && !isSuspended) {
       fetchJobs();
+      fetchRunnerReturns();
       fetchFinances();
       fetchNotifications();
     }
@@ -477,6 +505,7 @@ class RunnerAppState extends ChangeNotifier {
     isAccountSuspended = false;
     suspensionReason = null;
     activeJobs = [];
+    runnerReturns = [];
     finances = null;
     notifyListeners();
 
@@ -568,7 +597,7 @@ class RunnerAppState extends ChangeNotifier {
   Future<String?> toggleDutyOnline() async {
     if (!isApproved) {
       return isHindi
-          ? 'आपकी प्रोफ़ाइल सत्यापन प्रक्रियाधीन है। सुपर एडमिन द्वारा अनुमोदन के बाद ही आप ऑनलाइन ड्यूटी पर जा सकते हैं।'
+          ? 'आपका प्रोफ़ाइल अभी एडमिन जाँच में है। मंज़ूरी मिलने के बाद ही आप ऑनलाइन ड्यूटी शुरू कर पाएंगे।'
           : 'Your profile is pending admin approval. You cannot go on duty until approved.';
     }
 
@@ -597,6 +626,38 @@ class RunnerAppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> fetchRunnerReturns() async {
+    isLoadingReturns = true;
+    notifyListeners();
+
+    final res = await apiClient.getRunnerReturns();
+    isLoadingReturns = false;
+    if (res.isSuccess && res.data != null) {
+      runnerReturns = res.data!;
+    }
+    notifyListeners();
+  }
+
+  Future<Map<String, dynamic>> performReturnAction({
+    required String returnId,
+    required String action,
+    String? otp,
+    String? notes,
+  }) async {
+    final res = await apiClient.runnerReturnAction(
+      returnId: returnId,
+      action: action,
+      otp: otp,
+      notes: notes,
+    );
+    if (res.isSuccess) {
+      await fetchRunnerReturns();
+      fetchFinances();
+      return {'success': true, 'data': res.data};
+    }
+    return {'success': false, 'error': res.errorMessage ?? 'Return action failed'};
+  }
+
   Future<void> fetchFinances() async {
     final res = await apiClient.getRunnerFinances();
     if (res.isSuccess && res.data != null) {
@@ -615,12 +676,19 @@ class RunnerAppState extends ChangeNotifier {
     String action, {
     String? deliveryOtp,
     bool? cashCollected,
+    String? collectionMode,
   }) async {
+    final normalizedMode = collectionMode?.trim().toUpperCase();
+    final isAdminQr = normalizedMode == 'ADMIN_QR';
+    final effectiveCashCollected = isAdminQr
+        ? (cashCollected ?? false)
+        : (cashCollected ?? (action.toUpperCase() == 'DELIVER'));
     final res = await apiClient.runnerJobAction(
       orderId,
       action,
       deliveryOtp: deliveryOtp,
-      cashCollected: cashCollected ?? (action.toUpperCase() == 'DELIVER'),
+      cashCollected: effectiveCashCollected,
+      collectionMode: (normalizedMode != null && normalizedMode.isNotEmpty) ? normalizedMode : null,
     );
     if (res.isSuccess) {
       await fetchJobs();
@@ -928,8 +996,8 @@ class RunnerAppState extends ChangeNotifier {
             id: 'notif_run_welcome',
             title: isHindi ? 'डिलीवरी साथी ऐप में आपका स्वागत है!' : 'Welcome to Runner Partner App!',
             body: isHindi
-                ? 'पारदर्शी 5-स्तरीय दूरी पेआउट और तत्काल बैंक/यूपीआई सेटलमेंट।'
-                : 'Transparent 5-tier distance payouts and direct bank/UPI settlements.',
+                ? 'पारदर्शी 4-स्तरीय दूरी पेआउट और डायरेक्ट बैंक/यूपीआई सेटलमेंट।'
+                : 'Transparent 4-tier distance payouts and direct bank/UPI settlements.',
             timestamp: DateTime.now().subtract(const Duration(minutes: 20)),
             isRead: false,
             type: 'system',
@@ -955,6 +1023,16 @@ class RunnerAppState extends ChangeNotifier {
     notifyListeners();
     try {
       await apiClient.markAllNotificationsRead();
+    } catch (_) {}
+  }
+
+  Future<void> markNotificationRead(String notificationId) async {
+    notifications = notifications
+        .map((n) => n.id == notificationId ? n.copyWith(isRead: true) : n)
+        .toList();
+    notifyListeners();
+    try {
+      await apiClient.markNotificationRead(notificationId);
     } catch (_) {}
   }
 

@@ -111,7 +111,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                         items: [
                           DropdownMenuItem<String>(
                             value: null,
-                            child: Text(isHi ? 'कोई ऑर्डर नहीं (सामान्य)' : 'No specific order', style: const TextStyle(fontSize: 12)),
+                            child: Text(isHi ? 'कोई ऑर्डर नहीं (आम सवाल)' : 'No specific order', style: const TextStyle(fontSize: 12)),
                           ),
                           ...state.orders.map((o) => DropdownMenuItem(
                                 value: o.id,
@@ -152,13 +152,13 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                     const SizedBox(height: 12),
 
                     // Detailed message
-                    Text(isHi ? 'विवरण' : 'Description', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                    Text(isHi ? 'पूरी बात लिखें' : 'Description', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
                     const SizedBox(height: 6),
                     TextField(
                       controller: messageCtrl,
                       maxLines: 3,
                       decoration: InputDecoration(
-                        hintText: isHi ? 'समस्या का पूरा विवरण लिखें...' : 'Describe what happened in detail...',
+                        hintText: isHi ? 'अपनी समस्या के बारे में थोड़ा लिखें...' : 'Describe what happened in detail...',
                         hintStyle: const TextStyle(fontSize: 12),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                         contentPadding: const EdgeInsets.all(10),
@@ -182,7 +182,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                             ScaffoldMessenger.of(ctx).showSnackBar(
                               SnackBar(
                                 content: Text(
-                                  isHi ? 'कृपया अपनी समस्या का विवरण लिखें।' : 'Please enter details of your issue.',
+                                  isHi ? 'कृपया अपनी समस्या के बारे में लिखें।' : 'Please enter details of your issue.',
                                 ),
                                 backgroundColor: GBColors.warning,
                               ),
@@ -297,7 +297,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                   _buildNavPill(
                     id: 'REFUNDS',
                     icon: Icons.currency_rupee_outlined,
-                    label: isHi ? 'रिफ़ंड स्थिति' : 'Refund Status',
+                    label: isHi ? 'रिफ़ंड का हाल' : 'Refund Status',
                   ),
                   const SizedBox(width: 8),
                   _buildNavPill(
@@ -327,7 +327,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                         const Icon(Icons.delivery_dining, color: GBColors.primary, size: 24),
                         const SizedBox(width: 8),
                         Text(
-                          isHi ? 'सक्रिय ऑर्डर प्रगति' : 'Active Order Progress',
+                          isHi ? 'चल रहे ऑर्डर का हाल' : 'Active Order Progress',
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: GBColors.primary),
                         ),
                         const Spacer(),
@@ -427,13 +427,13 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            isHi ? 'सपोर्ट चैट से संपर्क करें' : 'Contact Support Chat',
+                            isHi ? 'मदद चैट पर बात करें' : 'Contact Support Chat',
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                           ),
                           const SizedBox(height: 3),
                           Text(
                             isHi
-                                ? 'ऑर्डर ट्रैकिंग, भुगतान, रिफ़ंड, लॉगिन व शिकायत के लिए चैट करें'
+                                ? 'ऑर्डर कहां है, पेमेंट, रिफ़ंड, लॉगिन या शिकायत के लिए चैट करें'
                                 : 'Chat about order status, failed payments, refunds, OTP/login, or escalate to a ticket',
                             style: TextStyle(
                               fontSize: 12,
@@ -617,7 +617,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    isHi ? 'रिफ़ंड एवं रिप्लेसमेंट स्थिति' : 'Refund & Replacement Records',
+                    isHi ? 'रिफ़ंड और सामान बदलने का हाल' : 'Refund & Replacement Records',
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                 ),
@@ -641,52 +641,94 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                 ),
                 child: Center(
                   child: Text(
-                    isHi ? 'कोई लंबित रिफ़ंड या विवादित ऑर्डर नहीं है।' : 'No pending refunds or disputed orders.',
+                    isHi ? 'कोई अटका हुआ रिफ़ंड या शिकायत वाला ऑर्डर नहीं है।' : 'No pending refunds or disputed orders.',
                     style: TextStyle(fontSize: 12, color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight),
                   ),
                 ),
               )
             else
-              ..._refundRecords.map((r) => Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: isDark ? GBColors.cardDark : Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
+              ..._refundRecords.map((r) {
+                final methodLabel = (r['refund_method_label'] ?? r['refund_method'] ?? '').toString().trim();
+                final refId = (r['gateway_refund_id'] ?? r['transaction_id'] ?? r['id'] ?? '').toString().trim();
+                final timeline = (r['expected_timeline'] ?? '').toString().trim();
+                final st = (r['status'] ?? 'PROCESSED').toString().toUpperCase();
+                final statusColor = st == 'FAILED'
+                    ? GBColors.error
+                    : (st == 'PROCESSED' ? GBColors.success : Colors.orange.shade800);
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: isDark ? GBColors.cardDark : Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
                               'Order #${_shortRef(r['order_id'])}',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                             ),
-                            Text(
-                              r['reason'] ?? 'Cancellation refund',
-                              style: const TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                          Text(
+                            '₹${r['refund_amount']}',
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: GBColors.primary),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              r['reason']?.toString() ?? (isHi ? 'ऑर्डर रिफंड' : 'Order refund'),
+                              style: const TextStyle(fontSize: 11.5, color: Colors.grey),
                             ),
-                          ],
-                        ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              '₹${r['refund_amount']}',
-                              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: GBColors.primary),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
                             ),
-                            Text(
-                              r['status'] ?? 'PROCESSED',
-                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: GBColors.success),
+                            child: Text(
+                              st,
+                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: statusColor),
                             ),
-                          ],
+                          ),
+                        ],
+                      ),
+                      if (methodLabel.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          '${loc.tr('refund_source_label')}: $methodLabel',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                         ),
                       ],
-                    ),
-                  )),
+                      if (refId.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          '${loc.tr('refund_ref_label')}: $refId',
+                          style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Colors.grey),
+                        ),
+                      ],
+                      if (timeline.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          '${loc.tr('refund_timeline_label')}: $timeline',
+                          style: TextStyle(fontSize: 11, color: Colors.blue.shade700, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              }),
 
             const SizedBox(height: 20),
 
@@ -707,7 +749,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          isHi ? 'अपना गाँव बाज़ार ग्राहक सहायता' : 'Apna GaonBazaar Customer Support',
+                          isHi ? 'अपना गाँव बाज़ार कस्टमर मदद' : 'Apna GaonBazaar Customer Support',
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                         ),
                       ),
@@ -735,7 +777,7 @@ class _SupportHubScreenState extends State<SupportHubScreen> {
                         Expanded(
                           child: Text(
                             isHi
-                                ? 'ऑर्डर, भुगतान या डिलीवरी सहायता के लिए ऊपर "नई शिकायत / समस्या दर्ज करें" से टिकट बनाएं या contact@apnagaonbazaar.in पर ईमेल करें।'
+                                ? 'ऑर्डर, पेमेंट या डिलीवरी में मदद के लिए ऊपर "नई शिकायत दर्ज करें" बटन दबाएं या contact@apnagaonbazaar.in पर ईमेल करें।'
                                 : 'For order, payment, or delivery assistance, submit a ticket above or email contact@apnagaonbazaar.in.',
                             style: const TextStyle(fontSize: 11, color: Colors.blue),
                           ),

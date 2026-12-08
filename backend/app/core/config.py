@@ -195,11 +195,14 @@ class Settings(BaseSettings):
         return clean_and_normalize_database_url(url, is_async=False)
     
     # Rural Hyperlocal Configuration
+    DEFAULT_DELIVERY_RADIUS_KM: float = 8.0
     MAX_DELIVERY_RADIUS_KM: float = 8.0
+    MAX_CONFIGURABLE_DELIVERY_RADIUS_KM: float = 50.0
     BASE_DELIVERY_FEE: float = 15.0
     PER_KM_DELIVERY_FEE: float = 5.0
     PLATFORM_FEE: float = 3.0 # Strict ₹3 platform fee
-    CUSTOMER_CANCEL_WINDOW_SECONDS: int = 180 # Strict 180-second cancellation
+    CUSTOMER_CANCEL_WINDOW_SECONDS: int = 120 # Strict 120-second (2-minute) cancellation
+    SETTLEMENT_ELIGIBILITY_HOURS: int = 48 # Manual payouts eligible 2 days (48h) after delivery
     DEFAULT_VENDOR_COMMISSION_PCT: float = 0.0 # Strict 0% introductory rate
 
     # Gemini AI (Backend-only; never bundled into mobile APKs)
@@ -226,6 +229,12 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_ID: Optional[str] = None
     RAZORPAY_KEY_SECRET: Optional[str] = None
     RAZORPAY_WEBHOOK_SECRET: Optional[str] = None
+    RAZORPAY_CARDS_ENABLED: bool = True
+    RAZORPAY_NETBANKING_ENABLED: bool = True
+    RAZORPAY_EMI_ENABLED: bool = True
+    RAZORPAY_CARDLESS_EMI_ENABLED: bool = False
+    RAZORPAY_SAVED_CARDS_ENABLED: bool = False
+    RAZORPAY_NO_COST_EMI_ENABLED: bool = False
     
     # Cashfree SecureID KYC Configuration (must be supplied securely via env vars)
     CASHFREE_CLIENT_ID: str = ""
@@ -331,12 +340,18 @@ class Settings(BaseSettings):
         _, source_name = self.RESOLVED_GOOGLE_MAPS_API_KEY_WITH_SOURCE
         return source_name
 
-    # Pilot Geography: Minapur Block, Muzaffarpur, Bihar
+    # Pilot Geography & Cohort Isolation
     PILOT_BLOCK: str = "Minapur"
     PILOT_DISTRICT: str = "Muzaffarpur"
     PILOT_STATE: str = "Bihar"
     DEFAULT_CENTER_LAT: float = 26.2153
     DEFAULT_CENTER_LNG: float = 85.3456
+    PILOT_ISOLATION_ENABLED: bool = False
+    PILOT_ALLOWLIST_PHONES: str = ""
+    PILOT_CUSTOMER_PHONES: str = ""
+    PILOT_VENDOR_PHONES: str = ""
+    PILOT_RUNNER_PHONES: str = ""
+    PILOT_COHORT_TAG: str = "PILOT_V1"
     
     class Config:
         case_sensitive = True

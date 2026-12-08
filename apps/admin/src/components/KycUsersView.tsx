@@ -26,9 +26,12 @@ import type {
   PendingKycApplicant,
   KycSideBySideDetail,
   DirectoryUser,
+  CustomerItem,
+  CustomerFraudProfile,
 } from '../types';
 import type { Language } from '../i18n';
 import { translations } from '../i18n';
+import { adminApi } from '../api';
 
 interface KycUsersViewProps {
   pendingApplicants: PendingKycApplicant[];
@@ -50,10 +53,92 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
   lang = 'en',
 }) => {
   const t = translations[lang];
-  const [activeTab, setActiveTab] = useState<'pending' | 'directory'>('pending');
+  const [activeTab, setActiveTab] = useState<'pending' | 'directory' | 'customers'>('pending');
   const [applicantFilter, setApplicantFilter] = useState<'ALL' | 'VENDOR' | 'RUNNER'>('ALL');
   const [directorySearch, setDirectorySearch] = useState('');
   const [directoryRoleFilter, setDirectoryRoleFilter] = useState<string>('ALL');
+
+  // Customer Fraud & Cancellation Restrictions State
+  const [customersList, setCustomersList] = useState<CustomerItem[]>([]);
+  const [loadingCustomers, setLoadingCustomers] = useState(false);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [fraudFilter, setFraudFilter] = useState<'ALL' | 'WARNED' | 'COD_DISABLED' | 'RESTRICTED'>('ALL');
+  const [fraudProfile, setFraudProfile] = useState<CustomerFraudProfile | null>(null);
+  const [loadingFraudProfile, setLoadingFraudProfile] = useState(false);
+  const [fraudActionBusy, setFraudActionBusy] = useState(false);
+  const [overrideNote, setOverrideNote] = useState('');
+  const [offenceReasonCode, setOffenceReasonCode] = useState('UNJUSTIFIED_POST_DISPATCH_REFUSAL');
+  const [offenceOrderId, setOffenceOrderId] = useState('');
+
+  const loadCustomersFraudList = async () => {
+    setLoadingCustomers(true);
+    try {
+      const list = await adminApi.getCustomers();
+      setCustomersList(Array.isArray(list) ? list : []);
+    } finally {
+      setLoadingCustomers(false);
+    }
+  };
+
+  const openFraudProfileDrawer = async (userId: string) => {
+    setLoadingFraudProfile(true);
+    setOverrideNote('');
+    setOffenceOrderId('');
+    try {
+      const data = await adminApi.getCustomerFraudProfile(userId);
+      setFraudProfile(data);
+    } catch (e: any) {
+      alert(e?.message || 'Failed to load customer fraud profile');
+    } finally {
+      setLoadingFraudProfile(false);
+    }
+  };
+
+  const handleFraudOverride = async (
+    action: 'CLEAR_WARNINGS' | 'RESTORE_COD' | 'RESTORE_ALL' | 'DISABLE_COD' | 'TEMP_RESTRICT' | 'CONFIRM_PERMANENT_BAN'
+  ) => {
+    if (!fraudProfile) return;
+    if (
+      action === 'CONFIRM_PERMANENT_BAN' &&
+      !window.confirm(`Confirm permanent ordering ban for ${fraudProfile.user.name || fraudProfile.user.phone}?`)
+    ) {
+      return;
+    }
+    setFraudActionBusy(true);
+    try {
+      const updated = await adminApi.overrideCustomerFraud(fraudProfile.user.id, {
+        action,
+        notes: overrideNote.trim() || undefined,
+      });
+      setFraudProfile(updated);
+      setOverrideNote('');
+      await loadCustomersFraudList();
+    } catch (e: any) {
+      alert(e?.message || 'Failed to apply override');
+    } finally {
+      setFraudActionBusy(false);
+    }
+  };
+
+  const handleRecordVerifiedOffence = async () => {
+    if (!fraudProfile) return;
+    setFraudActionBusy(true);
+    try {
+      const updated = await adminApi.recordCustomerOffence(fraudProfile.user.id, {
+        order_id: offenceOrderId.trim() || undefined,
+        reason_code: offenceReasonCode,
+        notes: overrideNote.trim() || undefined,
+      });
+      setFraudProfile(updated);
+      setOverrideNote('');
+      setOffenceOrderId('');
+      await loadCustomersFraudList();
+    } catch (e: any) {
+      alert(e?.message || 'Failed to record offence');
+    } finally {
+      setFraudActionBusy(false);
+    }
+  };
 
   // Side-by-side Review Modal State
   const [selectedDetail, setSelectedDetail] = useState<KycSideBySideDetail | null>(null);
@@ -160,6 +245,21 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
               {directoryUsers.length}
             </span>
           </button>
+
+          <button
+            onClick={() => {
+              setActiveTab('customers');
+              void loadCustomersFraudList();
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 ${
+              activeTab === 'customers'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <AlertCircle className="w-4 h-4 text-amber-400" />
+            <span>{lang === 'hi' ? 'ग्राहक कैंसिलेशन व रोक' : 'Customer Strikes & Restrictions'}</span>
+          </button>
         </div>
 
         {activeTab === 'pending' && (
@@ -175,10 +275,10 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                 }`}
               >
                 {filter === 'ALL'
-                  ? (lang === 'hi' ? 'सभी आवेदक' : 'All Applicants')
+                  ? (lang === 'hi' ? 'सभी फॉर्म' : 'All Applicants')
                   : filter === 'VENDOR'
-                  ? (lang === 'hi' ? 'किराना विक्रेता' : 'Vendors (Kirana)')
-                  : (lang === 'hi' ? 'डिलीवरी रनर्स' : 'Delivery Runners')}
+                  ? (lang === 'hi' ? 'किराना दुकानदार' : 'Vendors (Kirana)')
+                  : (lang === 'hi' ? 'डिलीवरी राइडर' : 'Delivery Runners')}
               </button>
             ))}
           </div>
@@ -224,7 +324,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                       key={app.id}
                       onClick={() => handleReviewClick(app.type, app.id)}
                       className="hover:bg-slate-50/80 transition cursor-pointer"
-                      title={lang === 'hi' ? 'समीक्षा करने के लिए पंक्ति पर क्लिक करें' : 'Click row to review applicant'}
+                      title={lang === 'hi' ? 'जाँच करने के लिए यहाँ क्लिक करें' : 'Click row to review applicant'}
                     >
                       <td className="px-6 py-4">
                         <div className="font-bold text-slate-900">{app.name}</div>
@@ -245,10 +345,10 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                               }`}
                             >
                               {app.kyc_mode === 'UIDAI_SIGNATURE_VERIFIED'
-                                ? (lang === 'hi' ? 'UIDAI हस्ताक्षर सत्यापित' : 'UIDAI Signature Verified')
+                                ? (lang === 'hi' ? 'आधार QR से जाँच पक्की' : 'UIDAI Signature Verified')
                                 : app.kyc_mode === 'MANUAL_DOCUMENT_REVIEW'
-                                ? (lang === 'hi' ? 'मैनुअल दस्तावेज़ समीक्षा' : 'Manual Document Review')
-                                : (lang === 'hi' ? 'असत्यापित' : 'Not Verified')}
+                                ? (lang === 'hi' ? 'कागज़ात की जाँच बाकी' : 'Manual Document Review')
+                                : (lang === 'hi' ? 'जाँच नहीं हुई' : 'Not Verified')}
                             </span>
                           </div>
                         )}
@@ -307,11 +407,11 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
           <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-extrabold text-slate-900">
-                {lang === 'hi' ? 'सक्रिय भागीदार एवं ग्राहक निर्देशिका' : 'Active Partner & Customer Directory'}
+                {lang === 'hi' ? 'चालू पार्टनर और कस्टमर लिस्ट' : 'Active Partner & Customer Directory'}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 {lang === 'hi'
-                  ? 'तत्काल सुरक्षा खाता निलंबन एवं परिचालन स्थिति नियंत्रण।'
+                  ? 'अकाउंट तुरंत रोकने या दोबारा चालू करने का कंट्रोल।'
                   : 'Immediate security account suspension and operational status control.'}
               </p>
             </div>
@@ -333,10 +433,10 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                 onChange={(e) => setDirectoryRoleFilter(e.target.value)}
                 className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-bold outline-none"
               >
-                <option value="ALL">{lang === 'hi' ? 'सभी भूमिकाएं' : 'All Roles'}</option>
+                <option value="ALL">{lang === 'hi' ? 'सभी लोग' : 'All Roles'}</option>
                 <option value="customer">{lang === 'hi' ? 'ग्राहक' : 'Customers'}</option>
-                <option value="vendor">{lang === 'hi' ? 'विक्रेता' : 'Vendors'}</option>
-                <option value="runner">{lang === 'hi' ? 'रनर' : 'Runners'}</option>
+                <option value="vendor">{lang === 'hi' ? 'दुकानदार' : 'Vendors'}</option>
+                <option value="runner">{lang === 'hi' ? 'राइडर' : 'Runners'}</option>
               </select>
             </div>
           </div>
@@ -345,9 +445,9 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200">
                 <tr>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'उपयोगकर्ता' : 'User'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'भूमिका' : 'Role'}</th>
-                  <th className="px-6 py-3">{lang === 'hi' ? 'स्थान' : 'Location'}</th>
+                  <th className="px-6 py-3">{lang === 'hi' ? 'यूज़र' : 'User'}</th>
+                  <th className="px-6 py-3">{lang === 'hi' ? 'काम' : 'Role'}</th>
+                  <th className="px-6 py-3">{lang === 'hi' ? 'जगह' : 'Location'}</th>
                   <th className="px-6 py-3">{lang === 'hi' ? 'ऑर्डर' : 'Orders'}</th>
                   <th className="px-6 py-3">{lang === 'hi' ? 'स्थिति' : 'Status'}</th>
                   <th className="px-6 py-3 text-right">{t.actions}</th>
@@ -382,17 +482,25 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                         </span>
                       )}
                     </td>
-                    <td className="px-6 py-4 text-right">
+                    <td className="px-6 py-4 text-right space-x-1.5">
+                      {user.role?.toLowerCase() === 'customer' && (
+                        <button
+                          onClick={() => void openFraudProfileDrawer(user.id)}
+                          className="px-2.5 py-1 text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg border border-amber-200 transition"
+                        >
+                          {lang === 'hi' ? 'स्ट्राइक/रोक जाँचें' : 'Strikes & COD'}
+                        </button>
+                      )}
                       {user.is_active ? (
                         <button
                           onClick={() => {
-                            if (window.confirm(lang === 'hi' ? `क्या आप '${user.name}' को निलंबित करना चाहते हैं?` : `Suspend user '${user.name}' immediately?`)) {
+                            if (window.confirm(lang === 'hi' ? `क्या आप '${user.name}' का अकाउंट रोकना चाहते हैं?` : `Suspend user '${user.name}' immediately?`)) {
                               onToggleUserStatus(user.id, false, 'Administrative suspension');
                             }
                           }}
                           className="px-2.5 py-1 text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg border border-rose-200 transition"
                         >
-                          {lang === 'hi' ? 'खाता निलंबित करें' : 'Suspend Account'}
+                          {lang === 'hi' ? 'अकाउंट रोकें' : 'Suspend Account'}
                         </button>
                       ) : (
                         <button
@@ -401,7 +509,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                           }}
                           className="px-2.5 py-1 text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 transition"
                         >
-                          {lang === 'hi' ? 'पुनः सक्रिय करें' : 'Reactivate Account'}
+                          {lang === 'hi' ? 'दोबारा चालू करें' : 'Reactivate Account'}
                         </button>
                       )}
                     </td>
@@ -409,6 +517,290 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: Customer Fraud, Strikes & COD Restrictions Console */}
+      {activeTab === 'customers' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {lang === 'hi' ? 'ग्राहक कैंसिलेशन स्ट्राइक व फ्रॉड समीक्षा' : 'Customer Cancellation Strikes, COD & Ordering Restrictions'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {lang === 'hi'
+                  ? '1st चेतावनी • 2nd COD बंद • 3rd अस्थायी रोक (स्थायी रोक सिर्फ सुपर एडमिन पुष्टि के बाद)'
+                  : '1st consecutive warning • 2nd auto COD block • 3rd order pause for review (permanent ban requires Admin approval).'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={customerSearch}
+                  onChange={(e) => setCustomerSearch(e.target.value)}
+                  placeholder={lang === 'hi' ? 'नाम या फ़ोन खोजें...' : 'Search customer or phone...'}
+                  className="text-xs pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-emerald-500"
+                />
+              </div>
+              <select
+                value={fraudFilter}
+                onChange={(e) => setFraudFilter(e.target.value as any)}
+                className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-bold outline-none"
+              >
+                <option value="ALL">All Customers ({customersList.length})</option>
+                <option value="WARNED">Warned (Strike 1+)</option>
+                <option value="COD_DISABLED">COD Disabled (Strike 2+)</option>
+                <option value="RESTRICTED">Ordering Restricted (Strike 3+)</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => void loadCustomersFraudList()}
+                className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold"
+              >
+                {loadingCustomers ? 'Loading...' : 'Refresh'}
+              </button>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="px-5 py-3">Customer</th>
+                  <th className="px-5 py-3">Orders / Cancels</th>
+                  <th className="px-5 py-3">Consecutive Strikes</th>
+                  <th className="px-5 py-3">COD Access</th>
+                  <th className="px-5 py-3">Ordering Status</th>
+                  <th className="px-5 py-3 text-right">Review</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {customersList
+                  .filter((c) => {
+                    const mSearch =
+                      (c.name || '').toLowerCase().includes(customerSearch.toLowerCase()) ||
+                      (c.phone || '').includes(customerSearch);
+                    if (!mSearch) return false;
+                    if (fraudFilter === 'WARNED') return (c.consecutive_abusive_cancels || 0) >= 1;
+                    if (fraudFilter === 'COD_DISABLED') return Boolean(c.cod_disabled);
+                    if (fraudFilter === 'RESTRICTED') return Boolean(c.ordering_restricted);
+                    return true;
+                  })
+                  .map((c) => (
+                    <tr key={c.id} className="hover:bg-slate-50/80">
+                      <td className="px-5 py-3.5">
+                        <div className="font-bold text-slate-900">{c.name}</div>
+                        <div className="text-[11px] text-slate-500 font-mono">{c.phone}</div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className="font-bold text-slate-800">{c.orders_count}</span>{' '}
+                        <span className="text-[11px] text-slate-500">
+                          ({c.delivered_orders_count ?? 0} delivered, {c.cancelled_orders_count ?? 0} cancelled)
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 font-extrabold">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] ${
+                            (c.consecutive_abusive_cancels || 0) >= 3
+                              ? 'bg-rose-100 text-rose-800'
+                              : (c.consecutive_abusive_cancels || 0) >= 1
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {c.consecutive_abusive_cancels || 0} consecutive • {c.warnings_count || 0} total warnings
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        {c.cod_disabled ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">COD DISABLED</span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">COD ACTIVE</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        {c.ordering_restricted ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                            {c.ordering_restriction_type || 'RESTRICTED'}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">NORMAL</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => void openFraudProfileDrawer(c.id)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800"
+                        >
+                          {loadingFraudProfile ? '...' : 'Review & Override'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Customer Fraud Profile & Override Modal */}
+      {fraudProfile && (
+        <div className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200">
+            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between sticky top-0 z-10">
+              <div>
+                <h3 className="text-sm font-black uppercase">
+                  Customer Fraud & Cancellation Profile — {fraudProfile.user.name || fraudProfile.user.phone}
+                </h3>
+                <p className="text-[11px] text-slate-300 font-mono">
+                  {fraudProfile.user.phone} • Consecutive Strikes: {fraudProfile.user.consecutive_abusive_cancels} • Restriction: {fraudProfile.user.ordering_restriction_type}
+                </p>
+              </div>
+              <button onClick={() => setFraudProfile(null)} className="text-slate-400 hover:text-white p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-5 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] text-slate-500 uppercase font-bold block">Consecutive Strikes</span>
+                  <span className="text-lg font-black text-slate-900">{fraudProfile.user.consecutive_abusive_cancels}</span>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] text-slate-500 uppercase font-bold block">COD Status</span>
+                  <span className={`font-extrabold ${fraudProfile.user.cod_disabled ? 'text-rose-700' : 'text-emerald-700'}`}>
+                    {fraudProfile.user.cod_disabled ? 'DISABLED' : 'ENABLED'}
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] text-slate-500 uppercase font-bold block">Ordering Status</span>
+                  <span className={`font-extrabold ${fraudProfile.user.ordering_restricted ? 'text-rose-700' : 'text-emerald-700'}`}>
+                    {fraudProfile.user.ordering_restricted ? fraudProfile.user.ordering_restriction_type : 'NORMAL'}
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] text-slate-500 uppercase font-bold block">Total Warnings</span>
+                  <span className="text-lg font-black text-slate-900">{fraudProfile.user.warnings_count}</span>
+                </div>
+              </div>
+
+              {(fraudProfile.user.cod_disabled_reason || fraudProfile.user.ordering_restriction_reason) && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 space-y-1">
+                  {fraudProfile.user.cod_disabled_reason && <div><strong>COD Reason:</strong> {fraudProfile.user.cod_disabled_reason}</div>}
+                  {fraudProfile.user.ordering_restriction_reason && <div><strong>Restriction Reason:</strong> {fraudProfile.user.ordering_restriction_reason}</div>}
+                </div>
+              )}
+
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="font-extrabold text-slate-900 uppercase text-[11px]">Super Admin Controls & Overrides</div>
+                <input
+                  type="text"
+                  value={overrideNote}
+                  onChange={(e) => setOverrideNote(e.target.value)}
+                  placeholder="Admin review notes / audit justification..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={fraudActionBusy}
+                    onClick={() => void handleFraudOverride('CLEAR_WARNINGS')}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 font-bold"
+                  >
+                    Clear Warnings
+                  </button>
+                  <button
+                    type="button"
+                    disabled={fraudActionBusy}
+                    onClick={() => void handleFraudOverride('RESTORE_COD')}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold"
+                  >
+                    Restore COD
+                  </button>
+                  <button
+                    type="button"
+                    disabled={fraudActionBusy}
+                    onClick={() => void handleFraudOverride('RESTORE_ALL')}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-800 text-white font-bold"
+                  >
+                    Restore Full Account
+                  </button>
+                  <button
+                    type="button"
+                    disabled={fraudActionBusy}
+                    onClick={() => void handleFraudOverride('TEMP_RESTRICT')}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold"
+                  >
+                    Temp Restrict New Orders
+                  </button>
+                  <button
+                    type="button"
+                    disabled={fraudActionBusy}
+                    onClick={() => void handleFraudOverride('CONFIRM_PERMANENT_BAN')}
+                    className="px-3 py-1.5 rounded-lg bg-rose-700 text-white font-bold"
+                  >
+                    Confirm Permanent Ban
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center gap-2">
+                  <select
+                    value={offenceReasonCode}
+                    onChange={(e) => setOffenceReasonCode(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                  >
+                    <option value="UNJUSTIFIED_POST_DISPATCH_REFUSAL">Unjustified Post-Dispatch Refusal</option>
+                    <option value="FAKE_ORDER_ABUSIVE_CANCEL">Fake Order / Abusive Cancellation</option>
+                    <option value="FALSE_COMPLAINT_ABUSE">Verified False Complaint / Abuse</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={offenceOrderId}
+                    onChange={(e) => setOffenceOrderId(e.target.value)}
+                    placeholder="Order ID (optional)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={fraudActionBusy}
+                    onClick={() => void handleRecordVerifiedOffence()}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold"
+                  >
+                    Record Verified Strike
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-extrabold text-slate-900 uppercase text-[11px]">
+                  Strike, Exemption & Override Timeline ({fraudProfile.logs.length})
+                </div>
+                {fraudProfile.logs.length === 0 ? (
+                  <p className="text-slate-400">No strike or cancellation abuse events recorded.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                    {fraudProfile.logs.map((lg) => (
+                      <div key={lg.id} className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900">
+                            {lg.event_type} {lg.order_id ? `• Order #${lg.order_id.slice(0, 8)}` : ''}
+                          </div>
+                          <div className="text-[11px] text-slate-600">{lg.notes || lg.reason_code || lg.genuine_exemption_reason}</div>
+                        </div>
+                        <div className="text-right text-[10px] text-slate-500 shrink-0">
+                          <div>Count: {lg.consecutive_count_after}</div>
+                          <div>{lg.created_at ? new Date(lg.created_at).toLocaleDateString() : ''}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -423,7 +815,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                 <ShieldCheck className="w-5 h-5 text-emerald-400" />
                 <div>
                   <h3 className="text-sm font-black uppercase tracking-wide">
-                    {lang === 'hi' ? 'केवाईसी सत्यापन एवं समीक्षा' : 'KYC Verification & Side-by-Side Review'}
+                    {lang === 'hi' ? 'KYC जाँच और दोनों ओर मिलान' : 'KYC Verification & Side-by-Side Review'}
                   </h3>
                   <span className="text-[10px] text-emerald-300 font-bold uppercase">
                     {selectedDetail.applicant_type} Application — #{selectedDetail.id.slice(0, 8)}
@@ -445,14 +837,14 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                 <div className="flex items-center space-x-2 pb-2 border-b border-slate-100">
                   <UserCheck className="w-4 h-4 text-slate-500" />
                   <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">
-                    {lang === 'hi' ? 'आवेदक द्वारा प्रस्तुत विवरण' : 'User-Submitted Details'}
+                    {lang === 'hi' ? 'आवेदक की भरी हुई जानकारी' : 'User-Submitted Details'}
                   </h4>
                 </div>
 
                 <div className="space-y-3 text-xs">
                   <div>
                     <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                      {lang === 'hi' ? 'आवेदक का पूरा नाम' : 'Applicant Full Name'}
+                      {lang === 'hi' ? 'पूरा नाम' : 'Applicant Full Name'}
                     </span>
                     <span className="font-bold text-slate-900 text-sm">
                       {selectedDetail.user_submitted.name}
@@ -462,7 +854,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                   {selectedDetail.user_submitted.shop_name && (
                     <div>
                       <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                        {lang === 'hi' ? 'दुकान का नाम एवं श्रेणी' : 'Shop Name & Category'}
+                        {lang === 'hi' ? 'दुकान का नाम और काम' : 'Shop Name & Category'}
                       </span>
                       <span className="font-bold text-slate-800">
                         {selectedDetail.user_submitted.shop_name} ({selectedDetail.user_submitted.category || 'Kirana'})
@@ -473,7 +865,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                   {selectedDetail.user_submitted.vehicle_type && (
                     <div>
                       <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                        {lang === 'hi' ? 'वाहन का प्रकार एवं पंजीकरण' : 'Vehicle Type & Registration'}
+                        {lang === 'hi' ? 'गाड़ी और नंबर' : 'Vehicle Type & Registration'}
                       </span>
                       <span className="font-bold text-slate-800">
                         {selectedDetail.user_submitted.vehicle_type} — {selectedDetail.user_submitted.vehicle_number || 'BR-06-AB-1234'}
@@ -641,17 +1033,24 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                 <div className="flex items-center space-x-2 pb-2 border-b border-slate-100">
                   <FileCheck className="w-4 h-4 text-emerald-600" />
                   <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">
-                    {lang === 'hi' ? 'सिस्टम सत्यापन स्थिति' : 'System Verification Records'}
+                    {lang === 'hi' ? 'सिस्टम जाँच रिकॉर्ड' : 'System Verification Records'}
                   </h4>
                 </div>
 
-                {/* Payout Account Verification Status */}
+                {/* Payout Account & Optional GSTIN Verification Sync */}
                 <div className="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-amber-950">
-                      {lang === 'hi' ? 'पेआउट खाता सत्यापन स्थिति' : 'Payout Account Verification'}
+                      {lang === 'hi' ? 'पेआउट खाता जाँच स्थिति' : 'Payout Account Verification'}
                     </span>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-amber-500 text-white tracking-wide">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-black uppercase text-white tracking-wide ${
+                        selectedDetail.api_verified.payout_verification?.verification_status === 'VERIFIED' ||
+                        selectedDetail.user_submitted.is_payout_verified
+                          ? 'bg-emerald-600'
+                          : 'bg-amber-500'
+                      }`}
+                    >
                       {selectedDetail.api_verified.payout_verification?.verification_status || 'PENDING_VERIFICATION'}
                     </span>
                   </div>
@@ -660,30 +1059,75 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                       <span className="text-slate-600">{lang === 'hi' ? 'सत्यापित लाभार्थी नाम:' : 'Verified Beneficiary:'}</span>
                       <strong className="text-amber-950 font-medium">
                         {selectedDetail.api_verified.payout_verification?.verified_beneficiary_name ||
-                         'Not Verified — Pending Verification'}
+                          'Not Verified — Pending Verification'}
                       </strong>
                     </div>
                     {selectedDetail.api_verified.payout_verification?.bank_name &&
-                     selectedDetail.api_verified.payout_verification.bank_name !== 'NOT_CONFIGURED' && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-600">{lang === 'hi' ? 'बैंक एवं शाखा:' : 'Bank & Branch:'}</span>
-                        <span className="text-slate-800 font-medium text-right max-w-[200px] truncate">
-                          {selectedDetail.api_verified.payout_verification.bank_name}
-                          {selectedDetail.api_verified.payout_verification.branch_name ? ` (${selectedDetail.api_verified.payout_verification.branch_name})` : ''}
+                      selectedDetail.api_verified.payout_verification.bank_name !== 'NOT_CONFIGURED' && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-600">{lang === 'hi' ? 'बैंक एवं शाखा:' : 'Bank & Branch:'}</span>
+                          <span className="text-slate-800 font-medium text-right max-w-[200px] truncate">
+                            {selectedDetail.api_verified.payout_verification.bank_name}
+                            {selectedDetail.api_verified.payout_verification.branch_name
+                              ? ` (${selectedDetail.api_verified.payout_verification.branch_name})`
+                              : ''}
+                          </span>
+                        </div>
+                      )}
+                    {selectedDetail.applicant_type === 'VENDOR' && (
+                      <div className="flex items-center justify-between pt-1 border-t border-amber-200/60">
+                        <span className="text-slate-600">GSTIN (Optional):</span>
+                        <span className="font-mono font-bold text-slate-900">
+                          {selectedDetail.user_submitted.gst_number
+                            ? `${selectedDetail.user_submitted.gst_number} (${selectedDetail.user_submitted.gst_verification_status || 'PENDING'})`
+                            : 'Optional — Not Provided'}
                         </span>
                       </div>
                     )}
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-600">{lang === 'hi' ? 'समीक्षा मोड:' : 'Review Mode:'}</span>
-                      <span className="text-slate-700 font-semibold text-[11px]">
-                        MANUAL_ADMIN_REVIEW_REQUIRED
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-amber-800/80 bg-amber-100/50 p-1.5 rounded border border-amber-200/50 leading-relaxed">
-                      {lang === 'hi'
-                        ? 'नोट: वास्तविक पेनी ड्रॉप ट्रांसफर स्वचालित रूप से निष्पादित नहीं होता है। संवितरण से पहले विवरण की मैन्युअल पुष्टि करें।'
-                        : 'Notice: Automated penny drop is not executed. Verify bank/UPI credentials manually prior to approval.'}
-                    </div>
+                    {selectedDetail.applicant_type === 'VENDOR' && (
+                      <div className="flex flex-wrap gap-2 pt-1.5">
+                        <button
+                          type="button"
+                          disabled={isActionSubmitting}
+                          onClick={async () => {
+                            setIsActionSubmitting(true);
+                            try {
+                              await adminApi.verifyVendorDetails(selectedDetail.id, { verify_payout: true });
+                              const refreshed = await onOpenSideBySide('vendor', selectedDetail.id);
+                              setSelectedDetail(refreshed);
+                            } catch (err: any) {
+                              alert(err.message || 'Payout verification sync failed');
+                            } finally {
+                              setIsActionSubmitting(false);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                        >
+                          {lang === 'hi' ? 'पेआउट खाता पक्का करें' : 'Mark Payout Verified'}
+                        </button>
+                        {selectedDetail.user_submitted.gst_number && (
+                          <button
+                            type="button"
+                            disabled={isActionSubmitting}
+                            onClick={async () => {
+                              setIsActionSubmitting(true);
+                              try {
+                                await adminApi.verifyVendorDetails(selectedDetail.id, { verify_gst: true, gst_status: 'VERIFIED' });
+                                const refreshed = await onOpenSideBySide('vendor', selectedDetail.id);
+                                setSelectedDetail(refreshed);
+                              } catch (err: any) {
+                                alert(err.message || 'GST verification failed');
+                              } finally {
+                                setIsActionSubmitting(false);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold"
+                          >
+                            {lang === 'hi' ? 'GSTIN पक्का करें' : 'Verify GSTIN'}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -704,7 +1148,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold text-slate-900">
-                          {lang === 'hi' ? 'आधार एवं आयु सत्यापन' : 'Aadhaar & Age Verification'}
+                          {lang === 'hi' ? 'आधार और उम्र (18+) जाँच' : 'Aadhaar & Age Verification'}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-black uppercase text-white ${
@@ -712,21 +1156,21 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
                           }`}
                         >
                           {isUidaiVerified
-                            ? (lang === 'hi' ? 'सत्यापित' : 'UIDAI VERIFIED')
+                            ? (lang === 'hi' ? 'जाँच पक्की' : 'UIDAI VERIFIED')
                             : isManualDoc
-                            ? (lang === 'hi' ? 'मैनुअल समीक्षा' : 'MANUAL REVIEW')
-                            : (lang === 'hi' ? 'असत्यापित' : 'NOT VERIFIED')}
+                            ? (lang === 'hi' ? 'कागज़ात जाँच बाकी' : 'MANUAL REVIEW')
+                            : (lang === 'hi' ? 'जाँच नहीं हुई' : 'NOT VERIFIED')}
                         </span>
                       </div>
                       <div className="space-y-1 text-xs">
                         <div className="flex items-center justify-between">
-                          <span className="text-slate-600">{lang === 'hi' ? 'सत्यापन विधि:' : 'Method:'}</span>
+                          <span className="text-slate-600">{lang === 'hi' ? 'जाँच का तरीका:' : 'Method:'}</span>
                           <span className="font-bold text-slate-900">
                             {aadhaarInfo?.verification_method || 'NONE'}
                           </span>
                         </div>
                         <div className="flex items-center justify-between">
-                          <span className="text-slate-600">{lang === 'hi' ? 'यूआईडीएआई डिजिटल हस्ताक्षर:' : 'UIDAI Signature:'}</span>
+                          <span className="text-slate-600">{lang === 'hi' ? 'आधार डिजिटल जाँच:' : 'UIDAI Signature:'}</span>
                           <span className={`font-bold ${isUidaiVerified ? 'text-emerald-700' : 'text-amber-800'}`}>
                             {aadhaarInfo?.aadhaar_uidai_status || 'NOT_VERIFIED'}
                           </span>

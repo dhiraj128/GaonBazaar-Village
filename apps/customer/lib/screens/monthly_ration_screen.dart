@@ -337,7 +337,7 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
                       onPressed: () {
                         if (nameCtrl.text.trim().isNotEmpty) Navigator.pop(ctx, true);
                       },
-                      child: Text(isHi ? 'सूची में सहेजें' : 'Save to Ration List'),
+                      child: Text(isHi ? 'लिस्ट में सेव करें' : 'Save to Ration List'),
                     ),
                   ),
                 ],
@@ -378,7 +378,7 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
         SnackBar(
           content: Text(
             isHi
-                ? 'आपके चुने गए पते पर उपलब्ध दुकानों में इस सूची का कोई भी सामान अभी स्टॉक में नहीं है।'
+                ? 'आपके पते के पास की दुकानों में अभी इस लिस्ट का कोई सामान नहीं है।'
                 : 'No items in this list are currently in stock at stores delivering to your address.',
           ),
           backgroundColor: GBColors.warning,
@@ -395,7 +395,7 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
           title: Text(isHi ? 'कार्ट बदलें?' : 'Replace Existing Cart?'),
           content: Text(
             isHi
-                ? 'आपके कार्ट में दूसरी दुकान का सामान है। क्या आप उसे हटाकर $storeName से उपलब्ध राशन सामान जोड़ना चाहते हैं?'
+                ? 'आपके कार्ट में दूसरी दुकान का सामान है। क्या उसे हटाकर $storeName से राशन जोड़ें?'
                 : 'Your cart contains items from another store. Replace it with available items from $storeName?',
           ),
           actions: [
@@ -443,7 +443,7 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
       SnackBar(
         content: Text(
           isHi
-              ? '$storeName से $addedCount उपलब्ध राशन आइटम कार्ट में जोड़े गए।'
+              ? '$storeName से $addedCount राशन के सामान कार्ट में जुड़ गए।'
               : 'Added $addedCount available ration items from $storeName to cart.',
         ),
         backgroundColor: GBColors.success,
@@ -579,17 +579,17 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
                                   Text(
                                     storeName != null
                                         ? (isHi
-                                            ? 'सक्रिय दुकान: $storeName'
+                                            ? 'चुनी हुई दुकान: $storeName'
                                             : 'Checked against nearby store: $storeName')
                                         : (isHi
-                                            ? 'आपके चुने गए पते पर अभी कोई सक्रिय दुकान उपलब्ध नहीं मिली'
+                                            ? 'आपके चुने पते पर अभी कोई खुली दुकान नहीं मिली'
                                             : 'No active store currently delivering here'),
                                     style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
                                     isHi
-                                        ? '$availableCount/${items.length} सामान उपलब्ध • अनुमानित कुल ₹${estTotal.toStringAsFixed(0)}'
+                                        ? '$availableCount/${items.length} सामान मिल गए • अंदाज़न कुल ₹${estTotal.toStringAsFixed(0)}'
                                         : '$availableCount/${items.length} available • Estimated ₹${estTotal.toStringAsFixed(0)}',
                                     style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.black87),
                                   ),
@@ -659,8 +659,8 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
                                                     ),
                                                     child: Text(
                                                       isAvail
-                                                          ? '₹${livePrice.toStringAsFixed(0)} • ${isHi ? "उपलब्ध" : "In Stock"}'
-                                                          : (isHi ? 'अनुपलब्ध' : 'Unavailable'),
+                                                          ? '₹${livePrice.toStringAsFixed(0)} • ${isHi ? "स्टॉक में" : "In Stock"}'
+                                                          : (isHi ? 'खत्म है' : 'Unavailable'),
                                                       style: TextStyle(
                                                         fontSize: 11,
                                                         fontWeight: FontWeight.w700,

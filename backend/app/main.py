@@ -14,8 +14,8 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.ws import ws_manager
 from app.db.session import async_engine, AsyncSessionLocal
-from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Category, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit, PrivacyGrievance
-from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc, privacy
+from app.models.base import Base, User, Store, StoreProduct, GlobalCatalogItem, Category, Runner, Address, OrderMessage, Notification, MonthlyRationList, MonthlyRationItem, PayoutAccount, PartnerPayout, CodCashDeposit, PrivacyGrievance, ReturnRequest, SavedCardToken, PlatformSetting
+from app.api.v1 import auth, addresses, stores, orders, ai, admin, support, payments, notifications, ration_lists, kyc, privacy, returns
 from app.services.catalog_service import (
     STATIC_DIR,
     CATALOG_IMAGES_DIR,
@@ -42,36 +42,237 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 logger = logging.getLogger("gaonbazaar")
 
-async def init_db_and_seed():
+async def _pg_schema_fast_ready() -> bool:
+    """
+    Single read-only PostgreSQL readiness probe to skip 100+ redundant startup DDL/lock
+    transactions on already-initialized production containers.
+    """
+    probe_sql = text(
+        """
+        SELECT (
+            to_regclass('public.users') IS NOT NULL
+            AND to_regclass('public.stores') IS NOT NULL
+            AND to_regclass('public.runners') IS NOT NULL
+            AND to_regclass('public.orders') IS NOT NULL
+            AND to_regclass('public.otp_challenges') IS NOT NULL
+            AND to_regclass('public.categories') IS NOT NULL
+            AND to_regclass('public.global_catalog') IS NOT NULL
+            AND to_regclass('public.store_products') IS NOT NULL
+            AND to_regclass('public.payout_accounts') IS NOT NULL
+            AND to_regclass('public.privacy_grievances') IS NOT NULL
+            AND to_regclass('public.order_idempotency_keys') IS NOT NULL
+            AND to_regclass('public.revoked_tokens') IS NOT NULL
+            AND to_regclass('public.return_requests') IS NOT NULL
+            AND to_regclass('public.saved_card_tokens') IS NOT NULL
+            AND to_regclass('public.refunds') IS NOT NULL
+            AND to_regclass('public.replacements') IS NOT NULL
+            AND to_regclass('public.cancellation_abuse_logs') IS NOT NULL
+            AND to_regclass('public.partner_ledger_adjustments') IS NOT NULL
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'otp_challenges'
+                  AND column_name = 'created_at' AND data_type = 'timestamp with time zone'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'otp_challenges'
+                  AND column_name = 'delivery_status'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'deduction_policy_version'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'payment_submethod'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'runner_cancel_compensation'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'return_requests'
+                  AND column_name = 'responsibility'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'refunds'
+                  AND column_name = 'return_request_id'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'categories'
+                  AND column_name = 'markup_pct'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'users'
+                  AND column_name = 'ordering_restricted'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'runners'
+                  AND column_name = 'service_radius_km'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'stores'
+                  AND column_name = 'onboarding_submitted'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'stores'
+                  AND column_name = 'gst_verification_status'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'stores'
+                  AND column_name = 'operating_hours_json'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'store_products'
+                  AND column_name = 'sku_barcode'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'users'
+                  AND column_name = 'deactivated_at'
+            )
+            AND EXISTS(
+                SELECT 1 FROM pg_indexes
+                WHERE schemaname = 'public' AND tablename = 'otp_challenges'
+                  AND indexname = 'idx_otp_challenges_phone_created'
+            )
+            AND EXISTS(
+                SELECT 1 FROM pg_indexes
+                WHERE schemaname = 'public' AND tablename = 'otp_challenges'
+                  AND indexname = 'idx_otp_challenges_phone_used_created'
+            )
+            AND EXISTS(
+                SELECT 1 FROM pg_indexes
+                WHERE schemaname = 'public' AND tablename = 'revoked_tokens'
+                  AND indexname = 'idx_revoked_tokens_user_id'
+            )
+            AND EXISTS(
+                SELECT 1 FROM pg_indexes
+                WHERE schemaname = 'public' AND tablename = 'payout_accounts'
+                  AND indexname = 'uq_active_payout_account_per_user'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'stores'
+                  AND column_name = 'delivery_radius_km'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'stores'
+                  AND column_name = 'is_pilot'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'users'
+                  AND column_name = 'is_pilot'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'is_pilot'
+            )
+            AND to_regclass('public.platform_settings') IS NOT NULL
+            AND EXISTS(
+                SELECT 1 FROM pg_constraint
+                WHERE conname IN ('chk_runners_service_radius_max_8km', 'chk_runners_service_radius_valid')
+                  AND conrelid = 'public.runners'::regclass
+            )
+            AND EXISTS(
+                SELECT 1 FROM categories
+                WHERE id = 'Food' AND image_url IS NOT NULL
+            )
+            AND EXISTS(
+                SELECT 1 FROM global_catalog
+                WHERE id = 'cat_smartphone_black'
+            )
+            AND EXISTS(SELECT 1 FROM users WHERE phone = '9800000099')
+            AND EXISTS(SELECT 1 FROM users WHERE phone = '9800000098')
+            AND NOT EXISTS(
+                SELECT 1
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity
+            )
+        ) AS schema_ready;
+        """
+    )
+    try:
+        async with async_engine.connect() as conn:
+            return bool((await conn.execute(probe_sql)).scalar())
+    except Exception as exc:
+        logger.debug("Fast schema readiness probe skipped: %s", exc)
+        return False
+
+
+async def init_db_and_seed(force_full: bool = False):
+    is_pg = "postgresql" in settings.ASYNC_DATABASE_URL
+    if is_pg and not force_full and await _pg_schema_fast_ready():
+        audit_info = await run_db_consistency_audit(async_engine)
+        logger.info(
+            "[DB Fast Startup] Schema/indexes/RLS already current; skipped redundant DDL locks (users=%d, orders=%d)",
+            audit_info["counts"]["users_total"],
+            audit_info["counts"]["orders_total"],
+        )
+        return audit_info
+
     # 1. Initialize DB base tables in dedicated, committed transaction
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
-    # 2. Upgrade existing PostgreSQL columns to TIMESTAMPTZ (each in isolated safe transaction)
-    if "postgresql" in settings.ASYNC_DATABASE_URL:
-        alter_stmts = [
-            "ALTER TABLE users ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE users ALTER COLUMN updated_at TYPE TIMESTAMPTZ USING updated_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE addresses ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE stores ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE orders ALTER COLUMN placed_at TYPE TIMESTAMPTZ USING placed_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE orders ALTER COLUMN cancel_until TYPE TIMESTAMPTZ USING cancel_until AT TIME ZONE 'UTC';",
-            "ALTER TABLE orders ALTER COLUMN delivered_at TYPE TIMESTAMPTZ USING delivered_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE order_timeline ALTER COLUMN timestamp TYPE TIMESTAMPTZ USING timestamp AT TIME ZONE 'UTC';",
-            "ALTER TABLE support_tickets ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE audit_logs ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE otp_challenges ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC';",
-            "ALTER TABLE otp_challenges ALTER COLUMN expires_at TYPE TIMESTAMPTZ USING expires_at AT TIME ZONE 'UTC';",
+    # 2. Upgrade existing PostgreSQL columns to TIMESTAMPTZ only when not already TIMESTAMPTZ
+    if is_pg:
+        timestamptz_targets = [
+            ("users", "created_at"),
+            ("users", "updated_at"),
+            ("addresses", "created_at"),
+            ("stores", "created_at"),
+            ("orders", "placed_at"),
+            ("orders", "cancel_until"),
+            ("orders", "delivered_at"),
+            ("order_timeline", "timestamp"),
+            ("support_tickets", "created_at"),
+            ("audit_logs", "created_at"),
+            ("otp_challenges", "created_at"),
+            ("otp_challenges", "expires_at"),
         ]
-        for stmt in alter_stmts:
+        existing_types = {}
+        try:
+            async with async_engine.connect() as conn:
+                rows = await conn.execute(
+                    text(
+                        "SELECT table_name, column_name, data_type "
+                        "FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND column_name IN ('created_at','updated_at','placed_at','cancel_until','delivered_at','timestamp','expires_at')"
+                    )
+                )
+                for tbl, col, dtype in rows.fetchall():
+                    existing_types[(tbl, col)] = str(dtype or "").lower()
+        except Exception as exc:
+            logger.debug("TIMESTAMPTZ type lookup notice: %s", exc)
+
+        for tbl, col in timestamptz_targets:
+            if existing_types.get((tbl, col)) == "timestamp with time zone":
+                continue
+            stmt = f"ALTER TABLE {tbl} ALTER COLUMN {col} TYPE TIMESTAMPTZ USING {col} AT TIME ZONE 'UTC';"
             try:
                 async with async_engine.begin() as conn:
                     await conn.execute(text(stmt))
             except Exception as exc:
-                logger.debug("TIMESTAMPTZ upgrade notice for '%s': %s", stmt[:40], exc)
+                logger.debug("TIMESTAMPTZ upgrade notice for '%s.%s': %s", tbl, col, exc)
 
     # 3. Ensure supplemental columns and tables exist using safe IF NOT EXISTS
-    is_pg = "postgresql" in settings.ASYNC_DATABASE_URL
     add_col_prefix = "ALTER TABLE users ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE users ADD COLUMN "
     add_order_prefix = "ALTER TABLE orders ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE orders ADD COLUMN "
     add_ticket_prefix = "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE support_tickets ADD COLUMN "
@@ -81,6 +282,11 @@ async def init_db_and_seed():
     add_gc_prefix = "ALTER TABLE global_catalog ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE global_catalog ADD COLUMN "
     add_oi_prefix = "ALTER TABLE order_items ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE order_items ADD COLUMN "
     add_addr_prefix = "ALTER TABLE addresses ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE addresses ADD COLUMN "
+    add_cat_prefix = "ALTER TABLE categories ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE categories ADD COLUMN "
+    add_ret_prefix = "ALTER TABLE return_requests ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE return_requests ADD COLUMN "
+    add_ref_prefix = "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE refunds ADD COLUMN "
+    add_notif_prefix = "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE notifications ADD COLUMN "
+    add_audit_prefix = "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE audit_logs ADD COLUMN "
 
     # Run schema additions safely in sequence
     migration_stmts = [
@@ -141,6 +347,8 @@ async def init_db_and_seed():
         f"{add_store_prefix}pin_code VARCHAR(12);",
         f"{add_store_prefix}fssai_license VARCHAR(40);",
         f"{add_store_prefix}gst_number VARCHAR(30);",
+        f"{add_store_prefix}gst_verification_status VARCHAR(40);",
+        f"{add_store_prefix}operating_hours_json TEXT;",
         f"{add_store_prefix}upi_id VARCHAR(100);",
         f"{add_store_prefix}bank_account_info TEXT;",
         f"{add_runner_prefix}rejection_reason TEXT;",
@@ -187,6 +395,33 @@ async def init_db_and_seed():
         f"{add_addr_prefix}panchayat VARCHAR(100);",
         f"{add_addr_prefix}post_office VARCHAR(100);",
         f"{add_addr_prefix}pin_code VARCHAR(12);",
+        f"{add_col_prefix}preferred_netbanking_bank VARCHAR(32);",
+        f"{add_store_prefix}fssai_verified BOOLEAN DEFAULT FALSE;",
+        f"{add_store_prefix}supports_prepared_food BOOLEAN DEFAULT FALSE;",
+        f"{add_store_prefix}default_prep_minutes INTEGER;",
+        f"{add_order_prefix}payment_submethod VARCHAR(40);",
+        f"{add_order_prefix}food_prep_status VARCHAR(30);",
+        f"{add_order_prefix}estimated_prep_minutes INTEGER;",
+        f"{add_order_prefix}razorpay_method_detail TEXT;",
+        f"{add_gc_prefix}gallery_urls_json TEXT;",
+        f"{add_gc_prefix}specifications_json TEXT;",
+        f"{add_gc_prefix}requires_serial_tracking BOOLEAN DEFAULT FALSE;",
+        f"{add_gc_prefix}return_window_hours INTEGER;",
+        f"{add_sp_prefix}gallery_urls_json TEXT;",
+        f"{add_sp_prefix}specifications_json TEXT;",
+        f"{add_sp_prefix}variants_json TEXT;",
+        f"{add_sp_prefix}warranty_info VARCHAR(255);",
+        f"{add_sp_prefix}return_policy_summary VARCHAR(255);",
+        f"{add_sp_prefix}requires_serial_tracking BOOLEAN DEFAULT FALSE;",
+        f"{add_oi_prefix}category VARCHAR(50);",
+        f"{add_oi_prefix}selected_variant_id VARCHAR(80);",
+        f"{add_oi_prefix}selected_variant_label VARCHAR(120);",
+        f"{add_oi_prefix}selected_size VARCHAR(40);",
+        f"{add_oi_prefix}selected_colour VARCHAR(40);",
+        f"{add_oi_prefix}selected_addons_json TEXT;",
+        f"{add_oi_prefix}return_window_hours_snapshot INTEGER;",
+        f"{add_oi_prefix}pricing_rule_snapshot TEXT;",
+        f"{add_oi_prefix}device_serial_or_imei VARCHAR(120);",
         """CREATE TABLE IF NOT EXISTS categories (
             id VARCHAR(50) PRIMARY KEY,
             name_en VARCHAR(100) NOT NULL,
@@ -196,7 +431,72 @@ async def init_db_and_seed():
             subcategories TEXT,
             sort_order INTEGER NOT NULL DEFAULT 100,
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            markup_pct FLOAT NOT NULL DEFAULT 0.0,
+            max_markup_amount FLOAT,
+            return_window_hours INTEGER NOT NULL DEFAULT 24,
+            return_resolution VARCHAR(60) NOT NULL DEFAULT 'REFUND_OR_REPLACEMENT',
+            uses_existing_grocery_rules BOOLEAN NOT NULL DEFAULT TRUE,
+            attributes_schema TEXT,
             created_at TIMESTAMP WITH TIME ZONE
+        );""",
+        f"{add_cat_prefix}markup_pct FLOAT DEFAULT 0.0;",
+        f"{add_cat_prefix}max_markup_amount FLOAT;",
+        f"{add_cat_prefix}return_window_hours INTEGER DEFAULT 24;",
+        f"{add_cat_prefix}return_resolution VARCHAR(60) DEFAULT 'REFUND_OR_REPLACEMENT';",
+        f"{add_cat_prefix}uses_existing_grocery_rules BOOLEAN DEFAULT TRUE;",
+        f"{add_cat_prefix}attributes_schema TEXT;",
+        """CREATE TABLE IF NOT EXISTS return_requests (
+            id VARCHAR(36) PRIMARY KEY,
+            order_id VARCHAR(36) NOT NULL REFERENCES orders(id),
+            order_item_id VARCHAR(36) REFERENCES order_items(id),
+            product_id VARCHAR(36),
+            customer_id VARCHAR(36) NOT NULL REFERENCES users(id),
+            store_id VARCHAR(36) NOT NULL REFERENCES stores(id),
+            runner_id VARCHAR(36) REFERENCES runners(id),
+            category VARCHAR(50),
+            quantity INTEGER NOT NULL DEFAULT 1,
+            request_type VARCHAR(20) NOT NULL DEFAULT 'REFUND',
+            reason VARCHAR(255) NOT NULL,
+            notes TEXT,
+            evidence_urls_json TEXT,
+            requested_variant_id VARCHAR(80),
+            requested_variant_label VARCHAR(120),
+            requested_size VARCHAR(40),
+            requested_colour VARCHAR(40),
+            no_pickup_required BOOLEAN NOT NULL DEFAULT FALSE,
+            statutory_exception BOOLEAN NOT NULL DEFAULT FALSE,
+            return_window_hours INTEGER NOT NULL DEFAULT 24,
+            status VARCHAR(40) NOT NULL DEFAULT 'REQUESTED',
+            vendor_status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+            vendor_notes TEXT,
+            admin_status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+            admin_notes TEXT,
+            rejection_reason TEXT,
+            pickup_otp VARCHAR(10),
+            exchange_delivery_otp VARCHAR(10),
+            pickup_completed_at TIMESTAMP WITH TIME ZONE,
+            refund_id VARCHAR(36),
+            replacement_id VARCHAR(36),
+            refund_amount FLOAT NOT NULL DEFAULT 0.0,
+            held_vendor_amount FLOAT NOT NULL DEFAULT 0.0,
+            restock_applied BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+            updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+        );""",
+        """CREATE TABLE IF NOT EXISTS saved_card_tokens (
+            id VARCHAR(36) PRIMARY KEY,
+            user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            razorpay_customer_id VARCHAR(80),
+            token_id VARCHAR(120) UNIQUE NOT NULL,
+            network VARCHAR(30),
+            card_type VARCHAR(20),
+            issuer VARCHAR(80),
+            last4 VARCHAR(4) NOT NULL,
+            expiry_month VARCHAR(4),
+            expiry_year VARCHAR(8),
+            consent_given_at TIMESTAMP WITH TIME ZONE,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMP WITH TIME ZONE NOT NULL
         );""",
                 """CREATE TABLE IF NOT EXISTS monthly_ration_lists (
             id VARCHAR(36) PRIMARY KEY,
@@ -278,13 +578,124 @@ async def init_db_and_seed():
             expires_at TIMESTAMP WITH TIME ZONE,
             revoked_at TIMESTAMP WITH TIME ZONE NOT NULL
         );""",
+        f"{add_col_prefix}consecutive_abusive_cancels INTEGER DEFAULT 0;",
+        f"{add_col_prefix}cod_disabled BOOLEAN DEFAULT FALSE;",
+        f"{add_col_prefix}cod_disabled_reason VARCHAR(255);",
+        f"{add_col_prefix}cod_disabled_at TIMESTAMP WITH TIME ZONE;",
+        f"{add_col_prefix}ordering_restricted BOOLEAN DEFAULT FALSE;",
+        f"{add_col_prefix}ordering_restriction_type VARCHAR(30) DEFAULT 'NONE';",
+        f"{add_col_prefix}ordering_restriction_reason TEXT;",
+        f"{add_col_prefix}ordering_restricted_until TIMESTAMP WITH TIME ZONE;",
+        f"{add_col_prefix}last_cancel_warning_at TIMESTAMP WITH TIME ZONE;",
+        f"{add_col_prefix}warnings_count INTEGER DEFAULT 0;",
+        f"{add_order_prefix}runner_cancel_compensation FLOAT DEFAULT 0.0;",
+        f"{add_order_prefix}responsibility VARCHAR(30);",
+        f"{add_order_prefix}cancel_reason_code VARCHAR(60);",
+        f"{add_order_prefix}is_abusive_cancel BOOLEAN DEFAULT FALSE;",
+        f"{add_ret_prefix}complaint_subtype VARCHAR(40);",
+        f"{add_ret_prefix}responsibility VARCHAR(30);",
+        f"{add_ret_prefix}responsibility_notes TEXT;",
+        f"{add_ret_prefix}responsibility_decided_by VARCHAR(36);",
+        f"{add_ret_prefix}responsibility_decided_at TIMESTAMP WITH TIME ZONE;",
+        f"{add_ret_prefix}runner_compensation_amount FLOAT DEFAULT 0.0;",
+        f"{add_ret_prefix}refund_status VARCHAR(30);",
+        f"{add_ret_prefix}gateway_refund_id VARCHAR(100);",
+        f"{add_ret_prefix}refund_method VARCHAR(40);",
+        f"{add_ret_prefix}refund_timeline VARCHAR(120);",
+        f"{add_ret_prefix}refunded_at TIMESTAMP WITH TIME ZONE;",
+        f"{add_ref_prefix}return_request_id VARCHAR(36);",
+        f"{add_ref_prefix}refund_scope VARCHAR(30) DEFAULT 'FULL';",
+        f"{add_ref_prefix}refund_method VARCHAR(40);",
+        f"{add_ref_prefix}source_payment_id VARCHAR(100);",
+        f"{add_ref_prefix}initiated_by VARCHAR(36);",
+        f"{add_ref_prefix}approved_by VARCHAR(36);",
+        f"{add_ref_prefix}timeline_note VARCHAR(160);",
+        f"{add_ref_prefix}failure_reason TEXT;",
+        f"{add_ref_prefix}processed_at TIMESTAMP WITH TIME ZONE;",
+        f"{add_notif_prefix}title_hi VARCHAR(200);",
+        f"{add_notif_prefix}body_hi TEXT;",
+        f"{add_notif_prefix}reference_type VARCHAR(40);",
+        f"{add_notif_prefix}reference_id VARCHAR(64);",
+        f"{add_audit_prefix}actor_name VARCHAR(120);",
+        f"{add_audit_prefix}metadata_json TEXT;",
+        """CREATE TABLE IF NOT EXISTS cancellation_abuse_logs (
+            id VARCHAR(36) PRIMARY KEY,
+            user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            order_id VARCHAR(36) REFERENCES orders(id),
+            event_type VARCHAR(40) NOT NULL,
+            reason_code VARCHAR(60),
+            is_abusive BOOLEAN NOT NULL DEFAULT FALSE,
+            genuine_exemption_reason VARCHAR(80),
+            consecutive_count_after INTEGER NOT NULL DEFAULT 0,
+            offence_tier INTEGER NOT NULL DEFAULT 0,
+            evidence_json TEXT,
+            actor_id VARCHAR(36),
+            actor_role VARCHAR(20),
+            notes TEXT,
+            expires_at TIMESTAMP WITH TIME ZONE,
+            created_at TIMESTAMP WITH TIME ZONE NOT NULL
+        );""",
+        """CREATE TABLE IF NOT EXISTS partner_ledger_adjustments (
+            id VARCHAR(36) PRIMARY KEY,
+            partner_type VARCHAR(20) NOT NULL,
+            partner_id VARCHAR(36) NOT NULL,
+            user_id VARCHAR(36) REFERENCES users(id),
+            order_id VARCHAR(36) REFERENCES orders(id),
+            return_request_id VARCHAR(36),
+            refund_id VARCHAR(36),
+            adjustment_type VARCHAR(50) NOT NULL,
+            amount FLOAT NOT NULL,
+            responsibility VARCHAR(30),
+            status VARCHAR(30) NOT NULL DEFAULT 'ACTIVE',
+            settled_payout_id VARCHAR(36),
+            reason VARCHAR(255),
+            notes TEXT,
+            actor_id VARCHAR(36),
+            actor_role VARCHAR(20),
+            created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+            updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+        );""",
+        "CREATE INDEX IF NOT EXISTS idx_cancel_abuse_user_created ON cancellation_abuse_logs (user_id, created_at DESC);",
+        "CREATE INDEX IF NOT EXISTS idx_partner_adj_partner ON partner_ledger_adjustments (partner_type, partner_id, created_at DESC);",
+        "CREATE INDEX IF NOT EXISTS idx_refunds_return_request_id ON refunds (return_request_id);",
+        f"{add_col_prefix}is_pilot BOOLEAN DEFAULT FALSE;",
+        f"{add_col_prefix}pilot_tag VARCHAR(40);",
+        f"{add_store_prefix}delivery_radius_km FLOAT DEFAULT 8.0;",
+        f"{add_store_prefix}is_pilot BOOLEAN DEFAULT FALSE;",
+        f"{add_store_prefix}pilot_tag VARCHAR(40);",
+        f"{add_runner_prefix}is_pilot BOOLEAN DEFAULT FALSE;",
+        f"{add_runner_prefix}pilot_tag VARCHAR(40);",
+        f"{add_sp_prefix}is_pilot BOOLEAN DEFAULT FALSE;",
+        f"{add_sp_prefix}pilot_tag VARCHAR(40);",
+        f"{add_order_prefix}is_pilot BOOLEAN DEFAULT FALSE;",
+        f"{add_order_prefix}pilot_tag VARCHAR(40);",
+        """CREATE TABLE IF NOT EXISTS platform_settings (
+            key VARCHAR(64) PRIMARY KEY,
+            value_json TEXT NOT NULL,
+            updated_by VARCHAR(36),
+            updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );""",
     ]
-    for stmt in migration_stmts:
+    if is_pg:
         try:
             async with async_engine.begin() as conn:
-                await conn.execute(text(stmt))
+                for stmt in migration_stmts:
+                    await conn.execute(text(stmt))
         except Exception as exc:
-            logger.debug("Schema migration notice: %s", exc)
+            logger.debug("Batch schema migration notice; falling back per-statement: %s", exc)
+            for stmt in migration_stmts:
+                try:
+                    async with async_engine.begin() as conn:
+                        await conn.execute(text(stmt))
+                except Exception as stmt_exc:
+                    logger.debug("Schema migration notice: %s", stmt_exc)
+    else:
+        for stmt in migration_stmts:
+            try:
+                async with async_engine.begin() as conn:
+                    await conn.execute(text(stmt))
+            except Exception as exc:
+                logger.debug("Schema migration notice: %s", exc)
 
     # 3d. Preserve previously approved/configured partner onboarding status across schema upgrades
     for backfill_stmt in (
@@ -353,7 +764,7 @@ async def init_db_and_seed():
         except Exception as exc:
             logger.debug("Schema migration notice (otp_challenges.%s): %s", col_name, exc)
 
-    # 3c. Supabase PostgreSQL Row-Level Security (RLS) auto-enforcement across all public tables
+    # 3c. Supabase PostgreSQL Row-Level Security (RLS) auto-enforcement across tables without RLS enabled yet
     if "postgresql" in settings.ASYNC_DATABASE_URL:
         rls_sweep_stmt = """
         DO $$
@@ -361,12 +772,37 @@ async def init_db_and_seed():
             r RECORD;
         BEGIN
             FOR r IN (
-                SELECT tablename 
-                FROM pg_tables 
-                WHERE schemaname = 'public'
+                SELECT c.relname AS tablename
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity
             ) LOOP
                 EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', r.tablename);
             END LOOP;
+
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+                FOR r IN (
+                    SELECT c.relname AS tablename
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public' AND c.relkind = 'r'
+                      AND c.relname IN (
+                          'return_requests', 'saved_card_tokens', 'cancellation_abuse_logs',
+                          'partner_ledger_adjustments', 'partner_payouts', 'cod_cash_deposits',
+                          'order_idempotency_keys', 'privacy_grievances'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM pg_policies p
+                          WHERE p.schemaname = 'public' AND p.tablename = c.relname
+                      )
+                ) LOOP
+                    EXECUTE format(
+                        'CREATE POLICY %I ON public.%I FOR ALL TO service_role USING (true) WITH CHECK (true);',
+                        'service_role_all_' || r.tablename,
+                        r.tablename
+                    );
+                END LOOP;
+            END IF;
         END $$;
         """
         try:
@@ -376,10 +812,14 @@ async def init_db_and_seed():
         except Exception as exc:
             logger.debug("RLS auto-enforcement notice: %s", exc)
 
-    # 4. Seed Categories & A-to-Z verified Master Catalog
+    # 4. Seed Categories & A-to-Z verified Master Catalog + Restore persisted settings
     try:
         async with AsyncSessionLocal() as session:
             await ensure_categories_and_catalog_seeded(session)
+            ps_row = (await session.execute(select(PlatformSetting).where(PlatformSetting.key == "platform_config"))).scalars().first()
+            if ps_row and ps_row.value_json:
+                from app.services.pricing_service import apply_persisted_platform_settings
+                apply_persisted_platform_settings(json.loads(ps_row.value_json))
     except Exception as exc:
         logger.debug(str(exc))
 
@@ -461,7 +901,7 @@ async def lifespan(app: FastAPI):
         app.state.db_target["supabase_ref"],
         app.state.db_target["matches_configured_supabase"],
     )
-    from app.services.sms import log_sanitized_sms_gateway_summary
+    from app.services.sms import log_sanitized_sms_gateway_summary, close_sms_http_client
     from app.services.gemini_service import get_gemini_diagnostic
     from app.services.aadhaar_secure_qr import UidaiCertificateStore
 
@@ -488,14 +928,20 @@ async def lifespan(app: FastAPI):
     if settings.TESTING:
         # In test environments, synchronously initialize schema and seed data
         await run_resilient_init_db(app)
-        yield
+        try:
+            yield
+        finally:
+            await close_sms_http_client()
     else:
         # In production/staging, launch database initialization asynchronously in the background
         # so FastAPI immediately binds to $PORT and satisfies Render platform health checks
         init_task = asyncio.create_task(run_resilient_init_db(app))
-        yield
-        if not init_task.done():
-            init_task.cancel()
+        try:
+            yield
+        finally:
+            if not init_task.done():
+                init_task.cancel()
+            await close_sms_http_client()
 
 def validate_production_configuration(cfg) -> None:
     """Enforce fail-closed security and PostgreSQL requirements in production."""
@@ -584,6 +1030,7 @@ app.add_middleware(
 os.makedirs(CATALOG_IMAGES_DIR, exist_ok=True)
 os.makedirs(UPLOAD_IMAGES_DIR, exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/product-images", StaticFiles(directory=CATALOG_IMAGES_DIR), name="product_images")
 
 # Attach API routes
 app.include_router(auth.router, prefix=settings.API_V1_STR)
@@ -598,6 +1045,7 @@ app.include_router(notifications.router, prefix=settings.API_V1_STR)
 app.include_router(ration_lists.router, prefix=settings.API_V1_STR)
 app.include_router(kyc.router, prefix=settings.API_V1_STR)
 app.include_router(privacy.router, prefix=settings.API_V1_STR)
+app.include_router(returns.router, prefix=settings.API_V1_STR)
 
 @app.websocket("/ws/orders")
 @app.websocket("/ws/{client_role}")
@@ -622,7 +1070,7 @@ async def websocket_orders_endpoint(
         logger.debug("WS connection ended: %s", exc)
         ws_manager.disconnect(websocket)
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 async def root():
     return {
         "service": settings.PROJECT_NAME,
@@ -634,7 +1082,7 @@ async def root():
         "docs_url": "/docs"
     }
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health():
     return {
         "status": "healthy",
@@ -704,9 +1152,9 @@ async def seed_database(
     elif authorization and authorization.startswith("Bearer "):
         token = authorization.split("Bearer ", 1)[1]
         try:
-            from app.core.security import decode_token
-            payload = decode_token(token)
-            if payload and payload.get("role") == "admin":
+            from app.core.security import decode_access_token
+            payload = decode_access_token(token)
+            if payload and payload.get("role") in ("admin", "super_admin"):
                 is_authorized = True
         except Exception:
             pass
@@ -718,7 +1166,7 @@ async def seed_database(
         )
 
     try:
-        audit_info = await init_db_and_seed()
+        audit_info = await init_db_and_seed(force_full=True)
         app.state.db_healthy = True
         app.state.db_error = None
         app.state.db_consistency = audit_info

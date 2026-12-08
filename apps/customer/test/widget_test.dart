@@ -7,8 +7,11 @@ void main() {
     expect(find.text('गाँव बाज़ार'), findsOneWidget);
     expect(find.text('GaonBazaar'), findsOneWidget);
     
-    // Advance timer past splash duration
-    await tester.pump(const Duration(seconds: 2));
+    // Verify Splash remains visible at 2.3s, then transitions cleanly at >= 2.5s
+    await tester.pump(const Duration(milliseconds: 2300));
+    expect(find.text('गाँव बाज़ार'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
   });
 }

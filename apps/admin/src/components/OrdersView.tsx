@@ -160,6 +160,11 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ orders, onUpdateStatus }
                     >
                       {order.status}
                     </span>
+                    {(order as any).food_prep_status && (
+                      <div className="text-[10px] font-bold text-orange-700 mt-0.5">
+                        Kitchen: {(order as any).food_prep_status}
+                      </div>
+                    )}
                   </td>
 
                   <td className="py-3.5 px-4">
@@ -172,7 +177,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ orders, onUpdateStatus }
                   </td>
 
                   <td className="py-3.5 px-4">
-                    <div className="font-bold text-slate-700">{order.payment_mode}</div>
+                    <div className="font-bold text-slate-700">
+                      {order.payment_mode}
+                      {(order as any).payment_submethod ? ` (${(order as any).payment_submethod})` : ''}
+                    </div>
                     <div
                       className={`text-[10px] font-semibold ${
                         order.payment_status === 'PAID' ? 'text-emerald-600' : 'text-amber-600'

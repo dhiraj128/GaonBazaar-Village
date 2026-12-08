@@ -198,6 +198,15 @@ export interface PortalUser {
   aadhaar_dob?: string | null;
   payout_account_verified?: boolean;
   avatar_url?: string | null;
+  consecutive_abusive_cancels?: number;
+  cod_disabled?: boolean;
+  cod_disabled_reason?: string | null;
+  cod_disabled_at?: string | null;
+  ordering_restricted?: boolean;
+  ordering_restriction_type?: string;
+  ordering_restriction_reason?: string | null;
+  ordering_restricted_until?: string | null;
+  warnings_count?: number;
 }
 
 export function getRoleLang(role: PortalRole): PortalLang {
@@ -281,12 +290,96 @@ export function clearRoleSession(role: PortalRole): void {
 export class ApiError extends Error {
   status: number;
   detail: string;
-  constructor(status: number, detail: string) {
+  retryAfterSeconds?: number;
+  isTimeout?: boolean;
+  constructor(
+    status: number,
+    detail: string,
+    options?: { retryAfterSeconds?: number; isTimeout?: boolean }
+  ) {
     super(detail);
     this.name = 'ApiError';
     this.status = status;
     this.detail = detail;
+    this.retryAfterSeconds = options?.retryAfterSeconds;
+    this.isTimeout = options?.isTimeout;
   }
+}
+
+function localizedTimeoutMessage(lang: PortalLang): string {
+  return lang === 'hi'
+    ? 'सर्वर से प्रतिक्रिया में समय लग रहा है। कृपया पुनः प्रयास करें।'
+    : 'Server response timeout. Please try again.';
+}
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<Response> {
+  const { timeoutMs = 20000, signal: outerSignal, ...rest } = init;
+  if (typeof AbortController === 'undefined' || timeoutMs <= 0) {
+    return fetch(input, { ...rest, signal: outerSignal });
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  let onOuterAbort: (() => void) | undefined;
+  if (outerSignal) {
+    if (outerSignal.aborted) {
+      controller.abort();
+    } else {
+      onOuterAbort = () => controller.abort();
+      outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+    }
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(input, { ...rest, signal: controller.signal });
+  } catch (err) {
+    if (timedOut || (err instanceof Error && err.name === 'AbortError' && !outerSignal?.aborted)) {
+      throw new ApiError(408, 'REQUEST_TIMEOUT', { isTimeout: true });
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    if (outerSignal && onOuterAbort) {
+      outerSignal.removeEventListener('abort', onOuterAbort);
+    }
+  }
+}
+
+let lastBackendWarmOkAt = 0;
+let warmUpInFlight: Promise<boolean> | null = null;
+
+/** Non-blocking /health ping so Render cold starts wake before user clicks Send OTP. */
+export async function warmUpPortalBackend(): Promise<boolean> {
+  const now = Date.now();
+  if (now - lastBackendWarmOkAt < 60_000) {
+    return true;
+  }
+  if (warmUpInFlight) {
+    return warmUpInFlight;
+  }
+  warmUpInFlight = (async () => {
+    try {
+      const res = await fetchWithTimeout(`${getApiOrigin()}/health`, {
+        method: 'GET',
+        timeoutMs: 25_000,
+      });
+      if (res.ok) {
+        lastBackendWarmOkAt = Date.now();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      warmUpInFlight = null;
+    }
+  })();
+  return warmUpInFlight;
 }
 
 export function extractErrorMessage(body: unknown, statusCode: number): string {
@@ -325,10 +418,11 @@ async function tryRefreshAccessToken(role: PortalRole): Promise<string | null> {
 
   const task = (async (): Promise<string | null> => {
     try {
-      const res = await fetch(`${getPortalApiBase()}/auth/refresh`, {
+      const res = await fetchWithTimeout(`${getPortalApiBase()}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refresh }),
+        timeoutMs: 15_000,
       });
       if (!res.ok) {
         if (res.status === 401 || res.status === 403 || res.status === 404) {
@@ -365,11 +459,12 @@ async function tryRefreshAccessToken(role: PortalRole): Promise<string | null> {
 export async function apiFetch<T>(
   role: PortalRole,
   path: string,
-  options: RequestInit & { auth?: boolean; skipRefresh?: boolean } = {}
+  options: RequestInit & { auth?: boolean; skipRefresh?: boolean; timeoutMs?: number } = {}
 ): Promise<T> {
-  const { auth = true, skipRefresh = false, headers: customHeaders, ...rest } = options;
+  const { auth = true, skipRefresh = false, timeoutMs = 20_000, headers: customHeaders, ...rest } = options;
   const url = path.startsWith('http') ? path : `${getPortalApiBase()}${path.startsWith('/') ? '' : '/'}${path}`;
   const isFormData = typeof FormData !== 'undefined' && rest.body instanceof FormData;
+  const roleLang = getRoleLang(role);
 
   const buildHeaders = (tok: string | null): Record<string, string> => {
     const h: Record<string, string> = {};
@@ -389,14 +484,22 @@ export async function apiFetch<T>(
   if (auth && !token && !skipRefresh && getRoleRefreshToken(role)) {
     token = await tryRefreshAccessToken(role);
   }
-  let res = await fetch(url, { ...rest, headers: buildHeaders(token) });
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(url, { ...rest, timeoutMs, headers: buildHeaders(token) });
 
-  if (res.status === 401 && auth && !skipRefresh) {
-    const refreshed = await tryRefreshAccessToken(role);
-    if (refreshed) {
-      token = refreshed;
-      res = await fetch(url, { ...rest, headers: buildHeaders(token) });
+    if (res.status === 401 && auth && !skipRefresh) {
+      const refreshed = await tryRefreshAccessToken(role);
+      if (refreshed) {
+        token = refreshed;
+        res = await fetchWithTimeout(url, { ...rest, timeoutMs, headers: buildHeaders(token) });
+      }
     }
+  } catch (err) {
+    if (err instanceof ApiError && err.isTimeout) {
+      throw new ApiError(408, localizedTimeoutMessage(roleLang), { isTimeout: true });
+    }
+    throw err;
   }
 
   let parsed: unknown = null;
@@ -410,7 +513,11 @@ export async function apiFetch<T>(
   }
 
   if (!res.ok) {
-    throw new ApiError(res.status, extractErrorMessage(parsed, res.status));
+    const retryAfterRaw = res.headers?.get?.('Retry-After');
+    const retryAfterParsed = retryAfterRaw ? Number.parseInt(retryAfterRaw, 10) : NaN;
+    throw new ApiError(res.status, extractErrorMessage(parsed, res.status), {
+      retryAfterSeconds: Number.isFinite(retryAfterParsed) && retryAfterParsed > 0 ? retryAfterParsed : undefined,
+    });
   }
   return parsed as T;
 }
@@ -428,6 +535,30 @@ export interface CategoryItem {
   subcategories?: string[];
   sort_order?: number;
   is_active?: boolean;
+  markup_pct?: number;
+  max_markup_amount?: number | null;
+  return_window_hours?: number;
+  return_resolution?: string;
+}
+
+export interface ProductVariantItem {
+  id: string;
+  label: string;
+  size?: string | null;
+  colour?: string | null;
+  design?: string | null;
+  ram?: string | null;
+  storage?: string | null;
+  portion?: string | null;
+  sku?: string | null;
+  vendor_price: number;
+  price: number;
+  customer_price: number;
+  item_margin?: number;
+  mrp?: number | null;
+  stock_quantity: number;
+  in_stock: boolean;
+  image_url?: string | null;
 }
 
 export interface StoreItem {
@@ -460,10 +591,38 @@ export interface StoreItem {
   payout_method?: string | null;
   payout_verification_status?: string | null;
   payout_account_summary?: string | null;
+  is_payout_verified?: boolean;
   fssai_license?: string | null;
+  fssai_verified?: boolean;
+  supports_prepared_food?: boolean;
+  default_prep_minutes?: number;
   gst_number?: string | null;
+  gst_verification_status?: string | null;
+  open_time?: string | null;
+  close_time?: string | null;
+  weekly_holidays?: string[];
+  temporary_closed?: boolean;
+  temporary_closed_reason?: string | null;
   distance_km?: number | null;
+  delivery_radius_km?: number | null;
   is_serviceable?: boolean;
+  is_pilot?: boolean;
+  pilot_tag?: string | null;
+}
+
+export interface DeliveryConfigInfo {
+  default_delivery_radius_km: number;
+  max_delivery_radius_km: number;
+  max_configurable_delivery_radius_km: number;
+  min_order_value: number;
+  base_delivery_fee: number;
+  per_km_fee: number;
+  platform_fee: number;
+  cod_handling_fee?: number;
+}
+
+export async function fetchDeliveryConfig(role: PortalRole = 'customer'): Promise<DeliveryConfigInfo> {
+  return apiFetch<DeliveryConfigInfo>(role, '/addresses/delivery-config', { auth: false });
 }
 
 export interface ProductItem {
@@ -484,6 +643,14 @@ export interface ProductItem {
   customer_price?: number | null;
   item_margin?: number | null;
   image_url?: string | null;
+  thumbnail_url?: string | null;
+  gallery_urls?: string[];
+  specifications?: Record<string, unknown>;
+  variants?: ProductVariantItem[];
+  warranty_info?: string | null;
+  return_policy_summary?: string | null;
+  requires_serial_tracking?: boolean;
+  return_window_hours?: number;
   in_stock: boolean;
   stock_quantity: number;
   approval_status?: string;
@@ -502,9 +669,12 @@ export interface GlobalCatalogProduct {
   variant?: string | null;
   sku_barcode?: string | null;
   default_unit: string;
+  permitted_variants?: string[];
+  suggested_mrp?: number | null;
   mrp?: number | null;
   reference_price?: number | null;
   image_url?: string | null;
+  thumbnail_url?: string | null;
   tags?: string | null;
 }
 
@@ -587,6 +757,15 @@ export interface OrderItemLine {
   vendor_price?: number | null;
   customer_price?: number | null;
   image_url?: string | null;
+  category?: string | null;
+  selected_variant_id?: string | null;
+  selected_variant_label?: string | null;
+  selected_size?: string | null;
+  selected_colour?: string | null;
+  selected_addons?: Array<{ name: string; price: number }>;
+  return_window_hours?: number;
+  device_serial_masked?: string | null;
+  device_serial_or_imei?: string | null;
 }
 
 export interface OrderTimelineEvent {
@@ -625,8 +804,23 @@ export interface OrderRecord {
   cod_fee: number;
   total_amount: number;
   payment_method: string;
+  payment_submethod?: string | null;
   payment_status: string;
   collection_mode?: string | null;
+  food_prep_status?: string | null;
+  estimated_prep_minutes?: number | null;
+  active_return_status?: string | null;
+  held_vendor_amount?: number | null;
+  refund_status?: string | null;
+  refund_amount?: number | null;
+  razorpay_refund_id?: string | null;
+  refund_method?: string | null;
+  refund_timeline?: string | null;
+  responsibility?: string | null;
+  cancel_reason_code?: string | null;
+  is_abusive_cancel?: boolean;
+  runner_cancel_compensation?: number;
+  handover_code?: string | null;
   delivery_otp?: string | null;
   runner_payout?: number | null;
   placed_at: string;
@@ -673,12 +867,26 @@ export interface VendorFinances {
   online_gross_sales: number;
   cod_orders_count: number;
   online_orders_count: number;
+  completed_orders?: number;
   online_processing_deduction: number;
   online_processing_gst: number;
   total_online_deductions: number;
+  refund_adjustments?: number;
   total_sales: number;
+  total_eligible_earnings?: number;
   total_paid: number;
+  settled_amount?: number;
   unpaid_balance: number;
+  pending_payout?: number;
+  held_amount?: number;
+  held_vendor_amount?: number;
+  recovery_pending_amount?: number;
+  adjustments_net?: number;
+  adjustments?: any[];
+  matured_earnings?: number;
+  maturing_amount?: number;
+  available_for_payout?: number;
+  settlement_eligibility_hours?: number;
   payout_status: string;
   today_sales: number;
   weekly_sales: number;
@@ -703,11 +911,200 @@ export interface VendorFinances {
     deduction_amount: string;
     gst_amount: string;
     total_deduction: number;
+    refund_adjustment?: number;
     net_amount: string;
     payment_method: string;
     customer_payment_status: string;
     status: string;
   }>;
+}
+
+export interface VendorPricingPreview {
+  vendorPrice: number;
+  mrp: number | null;
+  customerPrice: number;
+  markup: number;
+  valid: boolean;
+  ruleEn: string;
+  ruleHi: string;
+}
+
+function _canonCategoryKeyWeb(category?: string | null): string {
+  const raw = (category || 'grocery').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const aliases: Record<string, string> = {
+    preparedfood: 'food',
+    food: 'food',
+    restaurant: 'food',
+    restaurants: 'food',
+    foodandrestaurants: 'food',
+    fashion: 'fashion',
+    clothing: 'fashion',
+    fashionandclothing: 'fashion',
+    footwear: 'footwear',
+    shoes: 'footwear',
+    smartphones: 'mobiles',
+    mobiles: 'mobiles',
+    mobilesandtablets: 'mobiles',
+    phone: 'mobiles',
+    phones: 'mobiles',
+    laptops: 'laptops',
+    laptop: 'laptops',
+    laptopsandcomputers: 'laptops',
+    electronics: 'electronics',
+    tv: 'electronics',
+    televisions: 'electronics',
+    electronicsandtvs: 'electronics',
+    mobileaccessories: 'mobileaccessories',
+    mobileacc: 'mobileaccessories',
+    homeappliances: 'homeappliances',
+    appliances: 'homeappliances',
+    beauty: 'beauty',
+    beautyproducts: 'beauty',
+    beautyandpersonalcare: 'beauty',
+  };
+  return aliases[raw] || raw || 'grocery';
+}
+
+const DEFAULT_WEB_CATEGORY_MARKUP_RULES: Record<string, { usesGrocery: boolean; pct: number; maxCap: number | null }> = {
+  food: { usesGrocery: false, pct: 2, maxCap: 10 },
+  fashion: { usesGrocery: false, pct: 3, maxCap: 100 },
+  footwear: { usesGrocery: false, pct: 3, maxCap: 100 },
+  mobiles: { usesGrocery: false, pct: 2, maxCap: 500 },
+  laptops: { usesGrocery: false, pct: 2, maxCap: 1500 },
+  electronics: { usesGrocery: false, pct: 3, maxCap: 1000 },
+  mobileaccessories: { usesGrocery: false, pct: 3, maxCap: 50 },
+  homeappliances: { usesGrocery: false, pct: 3, maxCap: 1000 },
+  beauty: { usesGrocery: false, pct: 2, maxCap: 30 },
+};
+
+export function computeVendorPricingWeb(
+  vendorPrice: number,
+  mrp?: number | null,
+  category?: string | null,
+  categoryRule?: CategoryItem | null
+): VendorPricingPreview {
+  if (!Number.isFinite(vendorPrice) || vendorPrice <= 0) {
+    return {
+      vendorPrice: 0,
+      mrp: null,
+      customerPrice: 0,
+      markup: 0,
+      valid: false,
+      ruleEn: 'Enter selling price > ₹0',
+      ruleHi: '₹0 से ज़्यादा बिक्री मूल्य लिखें',
+    };
+  }
+  const v = Math.round(vendorPrice * 100) / 100;
+  const m = mrp != null && Number.isFinite(mrp) && mrp > 0 ? Math.round(mrp * 100) / 100 : null;
+  if (m != null) {
+    if (v > m) {
+      return {
+        vendorPrice: v,
+        mrp: m,
+        customerPrice: v,
+        markup: 0,
+        valid: false,
+        ruleEn: `Selling price cannot exceed printed MRP (₹${m}).`,
+        ruleHi: `बिक्री मूल्य छपी MRP (₹${m}) से ज़्यादा नहीं हो सकता।`,
+      };
+    }
+    if (m === 5 || m === 10) {
+      return {
+        vendorPrice: v,
+        mrp: m,
+        customerPrice: v,
+        markup: 0,
+        valid: true,
+        ruleEn: 'Fixed ₹5/₹10 MRP item: ₹0 markup',
+        ruleHi: '₹5/₹10 MRP पैक: ₹0 मार्कअप',
+      };
+    }
+  }
+
+  const key = _canonCategoryKeyWeb(category);
+  const fallback = DEFAULT_WEB_CATEGORY_MARKUP_RULES[key] || { usesGrocery: true, pct: 0, maxCap: null };
+  const useGrocery =
+    categoryRule && categoryRule.markup_pct != null && categoryRule.markup_pct > 0
+      ? false
+      : fallback.usesGrocery;
+
+  if (!useGrocery) {
+    const pct = categoryRule?.markup_pct != null && categoryRule.markup_pct > 0 ? categoryRule.markup_pct : fallback.pct;
+    const cap = categoryRule?.max_markup_amount !== undefined ? categoryRule.max_markup_amount : fallback.maxCap;
+    let mk = Math.round((v * pct) / 100 * 100) / 100;
+    if (cap != null && cap >= 0) mk = Math.min(mk, cap);
+    let cp = Math.round((v + mk) * 100) / 100;
+    if (m != null && cp > m) {
+      cp = m;
+      mk = Math.round((cp - v) * 100) / 100;
+    }
+    const capNoteEn = cap != null ? ` (max ₹${cap})` : '';
+    const capNoteHi = cap != null ? ` (अधिकतम ₹${cap})` : '';
+    return {
+      vendorPrice: v,
+      mrp: m,
+      customerPrice: cp,
+      markup: mk,
+      valid: true,
+      ruleEn: `Category markup ${pct}%${capNoteEn}: +₹${mk}`,
+      ruleHi: `श्रेणी मार्कअप ${pct}%${capNoteHi}: +₹${mk}`,
+    };
+  }
+
+  if (m != null) {
+    if (v < m) {
+      const cp = Math.min(v + 2, m);
+      const mk = Math.round((cp - v) * 100) / 100;
+      return {
+        vendorPrice: v,
+        mrp: m,
+        customerPrice: cp,
+        markup: mk,
+        valid: true,
+        ruleEn: `Below MRP: +₹${mk} markup (capped at MRP)`,
+        ruleHi: `MRP से कम: +₹${mk} मार्कअप`,
+      };
+    }
+    return {
+      vendorPrice: v,
+      mrp: m,
+      customerPrice: v,
+      markup: 0,
+      valid: true,
+      ruleEn: 'Sold at full MRP: ₹0 markup',
+      ruleHi: 'पूरी MRP पर बिक्री: ₹0 मार्कअप',
+    };
+  }
+  const cp = Math.round((v + 5) * 100) / 100;
+  return {
+    vendorPrice: v,
+    mrp: null,
+    customerPrice: cp,
+    markup: 5,
+    valid: true,
+    ruleEn: 'Loose / Non-MRP item: +₹5 fixed markup',
+    ruleHi: 'खुला / बिना MRP सामान: +₹5 तय मार्कअप',
+  };
+}
+
+export function parseSpokenProductQueryWeb(spoken: string): { raw: string; productQuery: string; suggestedUnit?: string } {
+  const trimmed = spoken.trim();
+  if (!trimmed) return { raw: '', productQuery: '' };
+  const reg = /(\d+(?:\.\d+)?)\s*(kg|kilo|kilogram|किलो|g|gm|gram|ग्राम|l|lt|ltr|litre|liter|लीटर|ml|मिली|pc|pcs|piece|पीस|pack|packet|पैकेट|dozen|दर्जन)(?=\s|$|[.,])/i;
+  const match = trimmed.match(reg);
+  if (!match || match.index == null) return { raw: trimmed, productQuery: trimmed };
+  const numPart = match[1];
+  const rawU = match[2].toLowerCase();
+  let unit = rawU;
+  if (rawU.includes('kilo') || rawU === 'kg' || rawU === 'किलो') unit = 'kg';
+  else if (rawU === 'g' || rawU === 'gm' || rawU === 'gram' || rawU === 'ग्राम') unit = 'g';
+  else if (rawU.startsWith('lit') || rawU === 'l' || rawU === 'lt' || rawU === 'ltr' || rawU === 'लीटर') unit = 'L';
+  else if (rawU === 'ml' || rawU === 'मिली') unit = 'ml';
+  else if (rawU.startsWith('pc') || rawU.startsWith('pi') || rawU === 'पीस') unit = 'piece';
+  else if (rawU.startsWith('pack') || rawU === 'पैकेट') unit = 'packet';
+  else if (rawU.startsWith('doz') || rawU === 'दर्जन') unit = 'dozen';
+  const cleaned = (trimmed.slice(0, match.index) + ' ' + trimmed.slice(match.index + match[0].length)).replace(/\s+/g, ' ').trim();
+  return { raw: trimmed, productQuery: cleaned || trimmed, suggestedUnit: `${numPart} ${unit}` };
 }
 
 export interface RunnerProfile {
@@ -751,9 +1148,20 @@ export interface RunnerProfile {
 export interface RunnerFinances {
   runner_id: string;
   total_delivery_earnings: number;
+  base_delivery_earnings?: number;
+  compensation_earnings?: number;
+  verified_damage_deductions?: number;
+  verified_responsibility_incidents?: number;
+  recovery_pending_amount?: number;
+  matured_earnings?: number;
+  maturing_amount?: number;
+  held_amount?: number;
+  available_for_payout?: number;
+  settlement_eligibility_hours?: number;
   total_paid: number;
   unpaid_balance: number;
   payout_status: string;
+  adjustments?: any[];
   today_earnings: number;
   weekly_earnings: number;
   total_deliveries_count: number;
@@ -845,6 +1253,97 @@ export interface PaymentGatewayStatus {
   key_id?: string | null;
   merchant_name?: string;
   message?: string;
+  cards_enabled?: boolean;
+  netbanking_enabled?: boolean;
+  emi_enabled?: boolean;
+  credit_card_emi_enabled?: boolean;
+  debit_card_emi_enabled?: boolean;
+  emi_min_amount_inr?: number;
+  emi_providers?: string[];
+  cardless_emi_enabled?: boolean;
+  cardless_emi_providers?: string[];
+  no_cost_emi_enabled?: boolean;
+  saved_cards_enabled?: boolean;
+  saved_cards_status?: string;
+  netbanking_banks?: Array<{ code: string; name: string }>;
+  supported_methods?: string[];
+}
+
+export interface PaymentCapabilities {
+  online_enabled: boolean;
+  cod_enabled: boolean;
+  mode: string;
+  upi_intent_enabled: boolean;
+  upi_qr_enabled: boolean;
+  cards_enabled: boolean;
+  debit_card_enabled: boolean;
+  credit_card_enabled: boolean;
+  netbanking_enabled: boolean;
+  netbanking_banks: Array<{ code: string; name: string }>;
+  emi_enabled: boolean;
+  credit_card_emi_enabled?: boolean;
+  debit_card_emi_enabled?: boolean;
+  emi_min_amount_inr?: number;
+  emi_providers: string[];
+  cardless_emi_enabled: boolean;
+  cardless_emi_providers?: string[];
+  saved_cards_enabled: boolean;
+  saved_cards_status: string;
+  no_cost_emi_enabled?: boolean;
+  split_payments_enabled?: boolean;
+  supported_methods: string[];
+}
+
+export interface ReturnRequestRecord {
+  id: string;
+  order_id: string;
+  order_item_id?: string | null;
+  product_id?: string | null;
+  product_name_en?: string | null;
+  product_name_hi?: string | null;
+  customer_id: string;
+  customer_name?: string | null;
+  store_id: string;
+  store_name?: string | null;
+  runner_id?: string | null;
+  runner_name?: string | null;
+  category?: string | null;
+  quantity: number;
+  request_type: string;
+  complaint_subtype?: string | null;
+  reason: string;
+  notes?: string | null;
+  evidence_urls?: string[];
+  requested_variant_id?: string | null;
+  requested_variant_label?: string | null;
+  requested_size?: string | null;
+  requested_colour?: string | null;
+  no_pickup_required?: boolean;
+  statutory_exception?: boolean;
+  return_window_hours?: number;
+  status: string;
+  vendor_status?: string;
+  vendor_notes?: string | null;
+  admin_status?: string;
+  admin_notes?: string | null;
+  rejection_reason?: string | null;
+  responsibility?: string | null;
+  responsibility_notes?: string | null;
+  runner_compensation_amount?: number;
+  pickup_otp?: string | null;
+  exchange_delivery_otp?: string | null;
+  refund_id?: string | null;
+  refund_status?: string | null;
+  gateway_refund_id?: string | null;
+  refund_method?: string | null;
+  refund_timeline?: string | null;
+  refunded_at?: string | null;
+  refund_amount?: number;
+  held_vendor_amount?: number;
+  restock_applied?: boolean;
+  order_payment_method?: string | null;
+  order_payment_status?: string | null;
+  created_at?: string | null;
 }
 
 export interface SupportTicketItem {
@@ -887,15 +1386,39 @@ export interface KycQrResponse {
 // High-Level Shared API Calls
 // ---------------------------------------------------------------------------
 
+const inFlightPortalOtpSends: Partial<
+  Record<string, Promise<{ message: string; session_id?: string; expires_in?: number; cooldown_seconds?: number }>>
+> = {};
+
 export async function sendPhoneOtp(
   role: PortalRole,
-  phone: string
-): Promise<{ message: string; session_id?: string; expires_in?: number }> {
-  return apiFetch(role, '/auth/otp/send', {
-    method: 'POST',
-    auth: false,
-    body: JSON.stringify({ phone, role }),
+  phone: string,
+  options?: { clientRequestId?: string }
+): Promise<{ message: string; session_id?: string; expires_in?: number; cooldown_seconds?: number }> {
+  const cleanPhone = phone.trim();
+  const key = `${role}:${cleanPhone}`;
+  const existing = inFlightPortalOtpSends[key];
+  if (existing) {
+    return existing;
+  }
+  const reqPromise = apiFetch<{ message: string; session_id?: string; expires_in?: number; cooldown_seconds?: number }>(
+    role,
+    '/auth/otp/send',
+    {
+      method: 'POST',
+      auth: false,
+      timeoutMs: 40_000,
+      body: JSON.stringify({
+        phone: cleanPhone,
+        role,
+        ...(options?.clientRequestId ? { client_request_id: options.clientRequestId } : {}),
+      }),
+    }
+  ).finally(() => {
+    delete inFlightPortalOtpSends[key];
   });
+  inFlightPortalOtpSends[key] = reqPromise;
+  return reqPromise;
 }
 
 export async function verifyPhoneOtp(
@@ -913,6 +1436,7 @@ export async function verifyPhoneOtp(
     {
       method: 'POST',
       auth: false,
+      timeoutMs: 35_000,
       body: JSON.stringify({ ...payload, role }),
     }
   );

@@ -146,9 +146,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="bg-slate-800/80 p-3.5 rounded-lg border border-slate-700">
             <div className="text-xs text-slate-400">Delivery Boundary</div>
             <div className="text-base font-bold text-white mt-1">
-              Max {overview.max_delivery_radius_km} km Radius
+              {overview.default_delivery_radius_km || overview.max_delivery_radius_km} km Default / Store
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">Enforced via Haversine geo distance</div>
+            <div className="text-[11px] text-slate-400 mt-1">Pan-India store-radius + checkout road route</div>
           </div>
           <div className="bg-slate-800/80 p-3.5 rounded-lg border border-slate-700">
             <div className="text-xs text-slate-400">Platform Convenience Fee</div>
@@ -166,7 +166,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
           <div className="bg-slate-800/80 p-3.5 rounded-lg border border-slate-700">
             <div className="text-xs text-slate-400">Customer Cancellation</div>
-            <div className="text-base font-bold text-white mt-1">180 Seconds Window</div>
+            <div className="text-base font-bold text-white mt-1">120 Seconds (2 Min)</div>
             <div className="text-[11px] text-slate-400 mt-1">Strict timer before store prep starts</div>
           </div>
         </div>

@@ -19,6 +19,9 @@ void main() {
     expect(splashScaffold.backgroundColor, isNot(equals(GBColors.primaryDark)));
 
     await tester.pump(const Duration(milliseconds: 2300));
+    expect(find.text('Gaon Dukaan'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
 
     expect(find.byType(VendorLanguageSelectionScreen), findsOneWidget);

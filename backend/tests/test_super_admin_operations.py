@@ -131,8 +131,22 @@ async def test_scenario_c_live_orders_and_god_mode():
         assert reassign_res.status_code == 200
         assert reassign_res.json()["runner_id"] == new_runner_id
 
-        # 3. God Mode Instant Refund (validating eligible amount within remaining refundable balance)
+        # 3. Unpaid COD refund must be blocked cleanly (400), then PAID COD order allows Admin refund (200)
         refund_amount = min(10.0, float(target_order.get("total_amount", 50.0)))
+        unpaid_refund_res = await client.post(
+            f"/api/v1/admin/orders/{order_id}/god-mode/refund",
+            json={"amount": refund_amount, "reason": "Unpaid COD check"},
+            headers=headers
+        )
+        assert unpaid_refund_res.status_code == 400
+
+        paid_status_res = await client.patch(
+            f"/api/v1/admin/orders/{order_id}/status",
+            json={"status": "DELIVERED", "cash_collected": True},
+            headers=headers
+        )
+        assert paid_status_res.status_code == 200
+
         refund_res = await client.post(
             f"/api/v1/admin/orders/{order_id}/god-mode/refund",
             json={"amount": refund_amount, "reason": "Damaged item replacement"},

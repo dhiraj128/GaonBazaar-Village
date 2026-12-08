@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Payment &amp; Pricing Policy - Apna GaonBazaar</title>
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="stylesheet" href="/css/tailwind-legacy.min.css">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Nirmala UI", sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+  <header class="bg-emerald-700 text-white shadow-sm sticky top-0 z-30">
+    <div class="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <img src="/favicon-48x48.png" alt="Apna GaonBazaar" class="w-9 h-9 rounded-xl bg-white/10">
+        <div>
+          <h1 class="text-base font-bold tracking-tight">Apna GaonBazaar Platform</h1>
+          <p class="text-[11px] text-emerald-100/80">Payments, Delivery Tiers &amp; Security Policy</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-2">
+        <button id="langToggleBtn" type="button" onclick="toggleLang()" class="text-xs bg-white text-emerald-800 font-bold px-3 py-1.5 rounded-lg shadow-xs">हिंदी में पढ़ें</button>
+        <a href="/terms" class="text-xs bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-lg transition font-medium">Terms</a>
+        <a href="/" class="text-xs bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-lg transition font-medium">Home</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 py-8 flex-1 w-full">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 md:p-10 space-y-6">
+      <div>
+        <div class="inline-block px-2.5 py-1 rounded-full bg-blue-100 text-blue-800 text-xs font-semibold uppercase tracking-wider mb-2">Razorpay Secured &bull; Transparent Billing</div>
+        <h2 class="text-2xl md:text-3xl font-extrabold text-slate-900">
+          <span class="lang-en">Payment &amp; Pricing Policy</span>
+          <span class="lang-hi hidden">भुगतान और शुल्क नीति</span>
+        </h2>
+        <p class="text-xs text-slate-500 mt-1">Effective Date: December 2026 &bull; Covers UPI, Cards, Net Banking, EMI &amp; Cash on Delivery</p>
+      </div>
+
+      <div class="lang-en space-y-6 text-sm text-slate-700 leading-relaxed">
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">1. Accepted Payment Modes</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-slate-600">
+            <li><strong>UPI:</strong> Google Pay, PhonePe, Paytm, BHIM, or UPI ID/QR via Razorpay (&#8377;0 handling fee).</li>
+            <li><strong>Debit &amp; Credit Cards / Net Banking / EMI:</strong> Processed securely inside Razorpay Checkout with server-side HMAC signature verification. We never store raw card numbers, CVVs, or UPI PINs; saved-card convenience remains disabled until RBI COFT tokenization activation.</li>
+            <li><strong>Cash on Delivery (COD):</strong> Available up to platform eligibility rules with a flat <strong>&#8377;10.00</strong> cash-handling fee. Accounts with COD restricted under our Fair-Use Cancellation Policy may still checkout freely via any online payment option.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">2. Transparent Order Fee Schedule (Within 8.0 km Radius)</h3>
+          <ul class="list-disc pl-5 space-y-1 text-slate-600">
+            <li><strong>Platform Fee:</strong> Fixed &#8377;3.00 per order.</li>
+            <li><strong>Delivery Distance Tiers (Runner receives 80%):</strong> 0&ndash;2 km: &#8377;15 (Runner &#8377;12) | 2&ndash;4 km: &#8377;20 (Runner &#8377;16) | 4&ndash;6 km: &#8377;25 (Runner &#8377;20) | 6&ndash;8 km: &#8377;35 (Runner &#8377;28).</li>
+            <li><strong>No Surprise Confirmation:</strong> Failed or incomplete online payments never add unconfirmed orders to customer order history, keeping your cart and address preserved for safe retry.</li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="lang-hi hidden space-y-6 text-sm text-slate-700 leading-relaxed">
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">1. भुगतान के स्वीकार्य तरीके</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-slate-600">
+            <li><strong>ऑनलाइन भुगतान (₹0 हैंडलिंग चार्ज):</strong> UPI (GPay, PhonePe, Paytm, BHIM), डेबिट/क्रेडिट कार्ड, नेट बैंकिंग व योग्य EMI (Razorpay द्वारा सुरक्षित)। हम कभी भी कार्ड नंबर, CVV या UPI पिन सहेजते नहीं हैं।</li>
+            <li><strong>कैश ऑन डिलीवरी (COD):</strong> केवल COD ऑर्डर पर ₹10 नकद हैंडलिंग चार्ज लगता है। यदि बार-बार कैंसिलेशन से COD अस्थायी बंद हो, तो भी ग्राहक सभी ऑनलाइन माध्यमों से ऑर्डर कर सकते हैं।</li>
+          </ul>
+        </section>
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">2. डिलीवरी व प्लेटफ़ॉर्म चार्ज (8 किमी दायरा)</h3>
+          <p>हर ऑर्डर पर तय ₹3 प्लेटफ़ॉर्म शुल्क व 4-स्तर दूरी डिलीवरी चार्ज (0–2 किमी ₹15, 2–4 किमी ₹20, 4–6 किमी ₹25, 6–8 किमी ₹35) लगता है, जिसका 80% हिस्सा सीधे डिलीवरी साथी को मिलता है।</p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="bg-white border-t border-slate-200 text-center py-6 text-xs text-slate-500">
+    <div class="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <p>&copy; 2026 Apna GaonBazaar. All rights reserved.</p>
+      <div class="flex flex-wrap items-center justify-center gap-4">
+        <a href="/terms" class="hover:text-slate-900 underline">Terms</a>
+        <a href="/privacy-policy" class="hover:text-slate-900 underline">Privacy Policy</a>
+        <a href="/refund-policy" class="hover:text-slate-900 underline">Refund Policy</a>
+        <a href="/cancellation-policy" class="hover:text-slate-900 underline">Cancellation Policy</a>
+        <a href="/payment-policy" class="hover:text-slate-900 underline font-semibold text-emerald-700">Payment Policy</a>
+        <a href="/vendor-settlement-policy" class="hover:text-slate-900 underline">Vendor Policy</a>
+        <a href="/contact" class="hover:text-slate-900 underline">Support</a>
+      </div>
+    </div>
+  </footer>
+  <script>
+    function toggleLang() {
+      const hiVisible = !document.querySelector('.lang-hi').classList.contains('hidden');
+      document.querySelectorAll('.lang-en').forEach(el => el.classList.toggle('hidden', !hiVisible));
+      document.querySelectorAll('.lang-hi').forEach(el => el.classList.toggle('hidden', hiVisible));
+      document.getElementById('langToggleBtn').textContent = hiVisible ? 'हिंदी में पढ़ें' : 'Read in English';
+    }
+  </script>
+</body>
+</html>

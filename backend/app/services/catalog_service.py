@@ -13,7 +13,6 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from PIL import Image, UnidentifiedImageError
 from sqlalchemy.future import select
 
 from app.core.config import settings
@@ -43,11 +42,40 @@ LEGACY_BROKEN_OR_WRONG_IMAGE_MARKERS: Tuple[str, ...] = (
     "photo-1517420704952-d9f39e95b43e",  # Breadboard (Matchbox)
     "photo-1509440159596-0249088772ff",  # Baked bread loaves (Atta)
     "photo-1542838132-92c53300491e",     # Generic basket fallback
+    "example.com/",                      # Test/placeholder URLs
+    "via.placeholder.com",               # Placeholder images
 )
 
 
 def _cdn_img(filename: str) -> str:
     return f"{PRODUCT_IMAGE_CDN_BASE}/{filename}"
+
+
+def _local_img(filename: str) -> str:
+    return f"/product-images/{filename}"
+
+
+def _thumb_url_for(image_url: Optional[str]) -> Optional[str]:
+    cleaned = (image_url or "").strip()
+    if not cleaned:
+        return None
+    base_name = os.path.basename(cleaned.split("?", 1)[0])
+    if base_name.startswith("cat_") and base_name.endswith(".jpg"):
+        thumb_path = os.path.join(CATALOG_IMAGES_DIR, "thumbs", base_name)
+        if os.path.exists(thumb_path):
+            return f"/product-images/thumbs/{base_name}"
+    if "/static/uploads/" in cleaned and cleaned.endswith(".jpg") and not cleaned.endswith("_thumb.jpg"):
+        rel = cleaned.split("/static/uploads/", 1)[1]
+        cand = os.path.join(UPLOAD_IMAGES_DIR, rel.replace(".jpg", "_thumb.jpg"))
+        if os.path.exists(cand):
+            return cleaned[:-4] + "_thumb.jpg"
+    return cleaned
+
+
+REPLACED_LOCAL_ASSET_URLS: Dict[str, str] = {
+    "cat_biscuits": _local_img("cat_biscuits.jpg"),
+    "cat_notebook": _local_img("cat_notebook.jpg"),
+}
 
 
 DEFAULT_CATEGORIES: List[Dict[str, Any]] = [
@@ -88,13 +116,55 @@ DEFAULT_CATEGORIES: List[Dict[str, Any]] = [
         "sort_order": 40,
     },
     {
+        "id": "Food",
+        "name_en": "Food & Restaurants",
+        "name_hi": "खाना और रेस्टोरेंट",
+        "icon_key": "restaurant",
+        "image_url": _local_img("cat_food.jpg"),
+        "subcategories": ["Thali & Meals", "Biryani & Rice", "Fast Food & Rolls", "Breakfast & Chai", "Sweets & Bakery"],
+        "sort_order": 45,
+        "markup_pct": 2.0,
+        "max_markup_amount": 10.0,
+        "return_window_hours": 2,
+        "return_resolution": "REFUND_OR_REDELIVERY",
+        "uses_existing_grocery_rules": False,
+    },
+    {
         "id": "Snacks",
         "name_en": "Food & Snacks",
         "name_hi": "नाश्ता व स्नैक्स",
         "icon_key": "cookie",
-        "image_url": _cdn_img("cat_biscuits.jpg"),
+        "image_url": _local_img("cat_biscuits.jpg"),
         "subcategories": ["Biscuits", "Instant Noodles", "Namkeen & Chips"],
         "sort_order": 50,
+    },
+    {
+        "id": "Fashion",
+        "name_en": "Fashion",
+        "name_hi": "कपड़े व फ़ैशन",
+        "icon_key": "checkroom",
+        "image_url": _local_img("cat_fashion.jpg"),
+        "subcategories": ["Men's Shirts & T-Shirts", "Men's Jeans & Kurtas", "Women's Sarees & Kurtis", "Kids Wear", "Fashion Accessories"],
+        "sort_order": 55,
+        "markup_pct": 3.0,
+        "max_markup_amount": 100.0,
+        "return_window_hours": 48,
+        "return_resolution": "RETURN_OR_EXCHANGE",
+        "uses_existing_grocery_rules": False,
+    },
+    {
+        "id": "Footwear",
+        "name_en": "Footwear",
+        "name_hi": "जूते व चप्पल",
+        "icon_key": "hiking",
+        "image_url": _local_img("cat_footwear.jpg"),
+        "subcategories": ["Men's Shoes & Sandals", "Women's Footwear", "Kids' Footwear", "Sports & Slippers"],
+        "sort_order": 58,
+        "markup_pct": 3.0,
+        "max_markup_amount": 100.0,
+        "return_window_hours": 48,
+        "return_resolution": "RETURN_OR_EXCHANGE",
+        "uses_existing_grocery_rules": False,
     },
     {
         "id": "Pooja",
@@ -107,12 +177,56 @@ DEFAULT_CATEGORIES: List[Dict[str, Any]] = [
     },
     {
         "id": "Electrical",
-        "name_en": "Electronics & Electrical",
-        "name_hi": "इलेक्ट्रॉनिक्स व बिजली",
+        "name_en": "Electrical & Bulbs",
+        "name_hi": "बिजली सामान",
         "icon_key": "lightbulb",
         "image_url": _cdn_img("cat_led_bulb.jpg"),
         "subcategories": ["LED Bulbs & Lighting", "Extension Boards"],
         "sort_order": 70,
+        "return_window_hours": 48,
+        "return_resolution": "REPLACEMENT_OR_REFUND",
+    },
+    {
+        "id": "Mobiles",
+        "name_en": "Mobiles & Tablets",
+        "name_hi": "मोबाइल व टैबलेट",
+        "icon_key": "smartphone",
+        "image_url": _local_img("cat_mobiles.jpg"),
+        "subcategories": ["5G Smartphones", "Feature Phones", "Tablets"],
+        "sort_order": 72,
+        "markup_pct": 2.0,
+        "max_markup_amount": 500.0,
+        "return_window_hours": 48,
+        "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND",
+        "uses_existing_grocery_rules": False,
+    },
+    {
+        "id": "Laptops",
+        "name_en": "Laptops",
+        "name_hi": "लैपटॉप व कंप्यूटर",
+        "icon_key": "laptop",
+        "image_url": _local_img("cat_laptop.jpg"),
+        "subcategories": ["Student Laptops", "Office & Business Laptops", "Computing"],
+        "sort_order": 74,
+        "markup_pct": 2.0,
+        "max_markup_amount": 1500.0,
+        "return_window_hours": 48,
+        "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND",
+        "uses_existing_grocery_rules": False,
+    },
+    {
+        "id": "Electronics",
+        "name_en": "Electronics",
+        "name_hi": "इलेक्ट्रॉनिक्स व टीवी",
+        "icon_key": "tv",
+        "image_url": _local_img("cat_electronics.jpg"),
+        "subcategories": ["Smart TVs & Audio", "Speakers & Gadgets", "Power Backup & Cameras"],
+        "sort_order": 76,
+        "markup_pct": 3.0,
+        "max_markup_amount": 1000.0,
+        "return_window_hours": 48,
+        "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND",
+        "uses_existing_grocery_rules": False,
     },
     {
         "id": "MobileAccessories",
@@ -120,8 +234,41 @@ DEFAULT_CATEGORIES: List[Dict[str, Any]] = [
         "name_hi": "मोबाइल एक्सेसरीज़",
         "icon_key": "cable",
         "image_url": _cdn_img("cat_usb_cable.jpg"),
-        "subcategories": ["Charging Cables", "Wall Chargers", "Earphones"],
+        "subcategories": ["Charging Cables", "Adapters & Chargers", "Cases & Tempered Glass", "Earphones & Power Banks"],
         "sort_order": 80,
+        "markup_pct": 3.0,
+        "max_markup_amount": 50.0,
+        "return_window_hours": 48,
+        "return_resolution": "DEFECT_REPLACEMENT",
+        "uses_existing_grocery_rules": False,
+    },
+    {
+        "id": "HomeAppliances",
+        "name_en": "Home Appliances",
+        "name_hi": "घरेलू उपकरण",
+        "icon_key": "blender",
+        "image_url": _local_img("cat_home_appliances.jpg"),
+        "subcategories": ["Mixers & Kitchen Appliances", "Fans & Coolers", "Irons & Kettles", "Washing & Cooling"],
+        "sort_order": 82,
+        "markup_pct": 3.0,
+        "max_markup_amount": 1000.0,
+        "return_window_hours": 48,
+        "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND",
+        "uses_existing_grocery_rules": False,
+    },
+    {
+        "id": "Beauty",
+        "name_en": "Beauty Products",
+        "name_hi": "सौंदर्य व केयर",
+        "icon_key": "spa",
+        "image_url": _local_img("cat_hair_oil.jpg"),
+        "subcategories": ["Skin Care", "Hair & Serum", "Cosmetics & Grooming"],
+        "sort_order": 86,
+        "markup_pct": 2.0,
+        "max_markup_amount": 30.0,
+        "return_window_hours": 24,
+        "return_resolution": "REFUND_OR_REPLACEMENT",
+        "uses_existing_grocery_rules": False,
     },
     {
         "id": "PersonalCare",
@@ -164,7 +311,7 @@ DEFAULT_CATEGORIES: List[Dict[str, Any]] = [
         "name_en": "Stationery & School Supplies",
         "name_hi": "स्टेशनरी व पढ़ाई",
         "icon_key": "menu_book",
-        "image_url": _cdn_img("cat_notebook.jpg"),
+        "image_url": _local_img("cat_notebook.jpg"),
         "subcategories": ["Notebooks & Registers"],
         "sort_order": 130,
     },
@@ -252,6 +399,22 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "image_url": _cdn_img("cat_ginger.jpg"),
         "tags": "ginger,adrak,vegetables",
         "aliases": "adrak,aadhi,ginger root,अदरक",
+    },
+    {
+        "id": "cat_cauliflower",
+        "name_en": "Fresh Farm Cauliflower (Gobi)",
+        "name_hi": "ताज़ा फूल गोभी",
+        "category": "Vegetables",
+        "subcategory": "Daily Cooking",
+        "brand": "Farm Fresh",
+        "variant": "1 piece",
+        "permitted_variants": ["1 piece", "500 g", "1 kg"],
+        "sku_barcode": "GB-VEG-006",
+        "default_unit": "1 piece",
+        "suggested_mrp": 35.0,
+        "image_url": _local_img("cat_cauliflower.jpg"),
+        "tags": "cauliflower,gobi,gobhi,phool gobi,sabzi,vegetables",
+        "aliases": "gobi,gobhi,phool gobi,phool gobhi,cauliflower,गोभी,फूल गोभी",
     },
     # --- Fresh Fruits ---
     {
@@ -512,6 +675,102 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "tags": "jeera,cumin,spices,masala",
         "aliases": "jeera,jira,zeera,cumin seeds,जीरा",
     },
+    {
+        "id": "cat_chilli_powder",
+        "name_en": "Red Chilli Powder (Lal Mirch)",
+        "name_hi": "लाल मिर्च पाउडर",
+        "category": "Grocery",
+        "subcategory": "Spices & Masala",
+        "brand": "MDH / Catch",
+        "variant": "200 g",
+        "permitted_variants": ["50 g", "100 g", "200 g", "500 g"],
+        "sku_barcode": "8901277002014",
+        "default_unit": "200 g",
+        "suggested_mrp": 75.0,
+        "image_url": _local_img("cat_chilli_powder.jpg"),
+        "tags": "chilli,mirch,lal mirch,spices,masala",
+        "aliases": "lal mirch,lal mirchi,mirchi powder,red chili,red chilli powder,लाल मिर्च,मिर्च पाउडर",
+    },
+    {
+        "id": "cat_coriander_powder",
+        "name_en": "Coriander Powder (Dhaniya)",
+        "name_hi": "धनिया पाउडर",
+        "category": "Grocery",
+        "subcategory": "Spices & Masala",
+        "brand": "MDH / Catch",
+        "variant": "200 g",
+        "permitted_variants": ["100 g", "200 g", "500 g"],
+        "sku_barcode": "8901277003011",
+        "default_unit": "200 g",
+        "suggested_mrp": 60.0,
+        "image_url": _local_img("cat_coriander_powder.jpg"),
+        "tags": "coriander,dhaniya,dhania,masala,spices",
+        "aliases": "dhaniya powder,dhania,pisa dhaniya,coriander powder,धनिया पाउडर",
+    },
+    {
+        "id": "cat_garam_masala",
+        "name_en": "Pure Garam Masala Powder",
+        "name_hi": "गरम मसाला पाउडर",
+        "category": "Grocery",
+        "subcategory": "Spices & Masala",
+        "brand": "MDH / Everest",
+        "variant": "100 g",
+        "permitted_variants": ["50 g", "100 g", "200 g"],
+        "sku_barcode": "8901786101018",
+        "default_unit": "100 g",
+        "suggested_mrp": 88.0,
+        "image_url": _local_img("cat_garam_masala.jpg"),
+        "tags": "garam masala,masala,spices",
+        "aliases": "garam masala,sabzi masala,masala powder,गरम मसाला",
+    },
+    {
+        "id": "cat_besan",
+        "name_en": "Pure Chana Besan (Gram Flour)",
+        "name_hi": "शुद्ध चना बेसन",
+        "category": "Grocery",
+        "subcategory": "Atta & Flours",
+        "brand": "Fortune / Rajdhani",
+        "variant": "500 g",
+        "permitted_variants": ["500 g", "1 kg"],
+        "sku_barcode": "8901317004015",
+        "default_unit": "500 g",
+        "suggested_mrp": 65.0,
+        "image_url": _local_img("cat_besan.jpg"),
+        "tags": "besan,gram flour,chana,atta",
+        "aliases": "besan,chana besan,gram flour,pakora flour,बेसन",
+    },
+    {
+        "id": "cat_poha",
+        "name_en": "Flattened Rice (Poha / Chura)",
+        "name_hi": "चूड़ा / पोहा",
+        "category": "Grocery",
+        "subcategory": "Rice & Pulses",
+        "brand": "Desi Grain",
+        "variant": "500 g",
+        "permitted_variants": ["500 g", "1 kg", "2 kg"],
+        "sku_barcode": "GB-GRO-015",
+        "default_unit": "500 g",
+        "suggested_mrp": 42.0,
+        "image_url": _local_img("cat_poha.jpg"),
+        "tags": "poha,chura,choora,rice,breakfast",
+        "aliases": "poha,chura,choora,chiwda,flattened rice,पोहा,चूड़ा",
+    },
+    {
+        "id": "cat_ghee",
+        "name_en": "Pure Desi Cow Ghee",
+        "name_hi": "शुद्ध देसी गाय का घी",
+        "category": "Dairy",
+        "subcategory": "Curd & Paneer",
+        "brand": "Amul / Sudha",
+        "variant": "500 ml",
+        "permitted_variants": ["200 ml", "500 ml", "1 L"],
+        "sku_barcode": "8901262010010",
+        "default_unit": "500 ml",
+        "suggested_mrp": 330.0,
+        "image_url": _local_img("cat_ghee.jpg"),
+        "tags": "ghee,desi ghee,cow ghee,dairy",
+        "aliases": "ghee,desi ghee,cow ghee,gaay ka ghee,shuddh ghee,घी,देसी घी",
+    },
     # --- Food & Snacks ---
     {
         "id": "cat_biscuits",
@@ -521,11 +780,11 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "subcategory": "Biscuits",
         "brand": "Parle",
         "variant": "250 g",
-        "permitted_variants": ["70 g", "130 g", "250 g"],
+        "permitted_variants": ["₹5 Pack", "₹10 Pack", "70 g", "130 g", "250 g"],
         "sku_barcode": "8901719110014",
         "default_unit": "1 pack (250g)",
         "suggested_mrp": 25.0,
-        "image_url": _cdn_img("cat_biscuits.jpg"),
+        "image_url": _local_img("cat_biscuits.jpg"),
         "tags": "biscuit,parle,snacks",
         "aliases": "parle g,biscuit,biskut,glucose biscuit,बिस्कुट",
     },
@@ -649,7 +908,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "name_en": "20W Fast USB Mobile Wall Charger",
         "name_hi": "20W फास्ट मोबाइल चार्जर एडॉप्टर",
         "category": "MobileAccessories",
-        "subcategory": "Wall Chargers",
+        "subcategory": "Adapters & Chargers",
         "brand": "Portronics",
         "variant": "20W Fast Adapter",
         "permitted_variants": ["12W Adapter", "20W Fast Adapter"],
@@ -665,7 +924,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "name_en": "Wired 3.5mm Earphones with Mic",
         "name_hi": "माइक के साथ वायर्ड ईयरफोन",
         "category": "MobileAccessories",
-        "subcategory": "Earphones",
+        "subcategory": "Earphones & Power Banks",
         "brand": "boAt",
         "variant": "3.5mm Jack",
         "permitted_variants": ["3.5mm Jack", "Type-C Audio"],
@@ -789,9 +1048,208 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "sku_barcode": "8902519001122",
         "default_unit": "1 piece",
         "suggested_mrp": 45.0,
-        "image_url": _cdn_img("cat_notebook.jpg"),
+        "image_url": _local_img("cat_notebook.jpg"),
         "tags": "notebook,copy,stationery,school",
         "aliases": "copy,kopi,notebook,register,classmate,book,कॉपी,किताब",
+    },
+    # --- Food & Restaurants ---
+    {
+        "id": "cat_food",
+        "name_en": "Desi Veg Deluxe Thali",
+        "name_hi": "देशी शाकाहारी थाली",
+        "category": "Food",
+        "subcategory": "Thali & Meals",
+        "brand": "Local Kitchen",
+        "variant": "Full Thali",
+        "permitted_variants": ["Half Plate", "Full Thali"],
+        "sku_barcode": "GB-FOOD-001",
+        "default_unit": "1 plate",
+        "suggested_mrp": 140.0,
+        "image_url": _local_img("cat_food.jpg"),
+        "tags": "thali,food,khana,meal,roti,dal,sabzi,veg",
+        "aliases": "thali,khana,bhojan,lunch,dinner,meal,थाली,खाना",
+    },
+    {
+        "id": "cat_biryani",
+        "name_en": "Hyderabadi Veg Dum Biryani",
+        "name_hi": "हैदराबादी वेज दम बिरयानी",
+        "category": "Food",
+        "subcategory": "Biryani & Rice",
+        "brand": "Local Kitchen",
+        "variant": "Full (650g)",
+        "permitted_variants": ["Half (350g)", "Full (650g)"],
+        "sku_barcode": "GB-FOOD-002",
+        "default_unit": "1 plate",
+        "suggested_mrp": 150.0,
+        "image_url": _local_img("cat_biryani.jpg"),
+        "tags": "biryani,rice,pulao,food,veg",
+        "aliases": "biryani,biriyani,pulao,dum biryani,बिरयानी",
+    },
+    {
+        "id": "cat_samosa_snacks",
+        "name_en": "Hot Crispy Samosa (2 Pcs)",
+        "name_hi": "गरमा-गरम समोसा (2 पीस)",
+        "category": "Food",
+        "subcategory": "Breakfast & Chai",
+        "brand": "Local Kitchen",
+        "variant": "2 Pieces",
+        "permitted_variants": ["2 Pieces", "4 Pieces", "6 Pieces"],
+        "sku_barcode": "GB-FOOD-003",
+        "default_unit": "1 plate",
+        "suggested_mrp": 30.0,
+        "image_url": _local_img("cat_samosa_snacks.jpg"),
+        "tags": "samosa,nashta,chaat,snacks,food",
+        "aliases": "samosa,samoosa,nashta,chai samosa,समोसा,नाश्ता",
+    },
+    # --- Fashion ---
+    {
+        "id": "cat_kurta_white",
+        "name_en": "Classic Cotton Men's Kurta",
+        "name_hi": "सूती कॉटन पुरुष कुर्ता",
+        "category": "Fashion",
+        "subcategory": "Men's Jeans & Kurtas",
+        "brand": "Gramin Vastra",
+        "variant": "M / White",
+        "permitted_variants": ["S / White", "M / White", "L / Royal Blue", "XL / Royal Blue"],
+        "sku_barcode": "GB-FASH-001",
+        "default_unit": "1 piece",
+        "suggested_mrp": 699.0,
+        "image_url": _local_img("cat_kurta_white.jpg"),
+        "tags": "kurta,cotton,fashion,shirt,clothes,kapda",
+        "aliases": "kurta,pajama,kapda,kapde,vastra,कुर्ता,कपड़ा",
+    },
+    {
+        "id": "cat_saree_red",
+        "name_en": "Festive Woven Red Zari Saree",
+        "name_hi": "लाल ज़रीदार त्योहारी साड़ी",
+        "category": "Fashion",
+        "subcategory": "Women's Sarees & Kurtis",
+        "brand": "Gramin Vastra",
+        "variant": "5.5m + Blouse",
+        "permitted_variants": ["Standard (5.5m + Blouse)"],
+        "sku_barcode": "GB-FASH-002",
+        "default_unit": "1 piece",
+        "suggested_mrp": 1199.0,
+        "image_url": _local_img("cat_saree_red.jpg"),
+        "tags": "saree,sari,women,fashion,festive",
+        "aliases": "saree,sari,sadi,साड़ी",
+    },
+    # --- Footwear ---
+    {
+        "id": "cat_running_shoes_black",
+        "name_en": "Sports Lightweight Running Shoes",
+        "name_hi": "स्पोर्ट्स रनिंग जूता (काला)",
+        "category": "Footwear",
+        "subcategory": "Sports & Slippers",
+        "brand": "Campus Fit",
+        "variant": "UK 8 / Black",
+        "permitted_variants": ["UK 7 / Black", "UK 8 / Black", "UK 9 / Black", "UK 10 / Black"],
+        "sku_barcode": "GB-FOOT-001",
+        "default_unit": "1 pair",
+        "suggested_mrp": 899.0,
+        "image_url": _local_img("cat_running_shoes_black.jpg"),
+        "tags": "shoes,running,sports,footwear,joota",
+        "aliases": "shoes,shoe,sneaker,joota,juta,जूता",
+    },
+    {
+        "id": "cat_leather_sandal_brown",
+        "name_en": "Men's Brown Leather Casual Sandals",
+        "name_hi": "भूरे चमड़े के आरामदायक सैंडल",
+        "category": "Footwear",
+        "subcategory": "Men's Shoes & Sandals",
+        "brand": "Bata Comfort",
+        "variant": "UK 8 / Brown",
+        "permitted_variants": ["UK 7 / Brown", "UK 8 / Brown", "UK 9 / Brown"],
+        "sku_barcode": "GB-FOOT-002",
+        "default_unit": "1 pair",
+        "suggested_mrp": 649.0,
+        "image_url": _local_img("cat_leather_sandal_brown.jpg"),
+        "tags": "sandal,chappal,slipper,footwear,leather",
+        "aliases": "sandal,chappal,slipper,सैंडल,चप्पल",
+    },
+    # --- Mobiles ---
+    {
+        "id": "cat_smartphone_black",
+        "name_en": "Android 5G Smartphone (128GB)",
+        "name_hi": "5G एंड्रॉइड स्मार्टफोन (128GB)",
+        "category": "Mobiles",
+        "subcategory": "5G Smartphones",
+        "brand": "SmartPhone 5G",
+        "variant": "6GB / 128GB",
+        "permitted_variants": ["4GB / 128GB", "6GB / 128GB", "8GB / 256GB"],
+        "sku_barcode": "GB-MOB-001",
+        "default_unit": "1 unit",
+        "suggested_mrp": 11999.0,
+        "image_url": _local_img("cat_smartphone_black.jpg"),
+        "tags": "mobile,smartphone,phone,5g,android",
+        "aliases": "mobile,phone,smartphone,5g,मोबाइल,फ़ोन",
+    },
+    # --- Laptops ---
+    {
+        "id": "cat_laptop",
+        "name_en": "Student & Office Thin Laptop (15.6\" FHD)",
+        "name_hi": "पढ़ाई और ऑफिस लैपटॉप (15.6 इंच)",
+        "category": "Laptops",
+        "subcategory": "Student Laptops",
+        "brand": "ProBook",
+        "variant": "8GB / 512GB SSD",
+        "permitted_variants": ["8GB / 512GB SSD", "16GB / 512GB SSD"],
+        "sku_barcode": "GB-LAP-001",
+        "default_unit": "1 unit",
+        "suggested_mrp": 34999.0,
+        "image_url": _local_img("cat_laptop.jpg"),
+        "tags": "laptop,computer,notebook,ssd,ram",
+        "aliases": "laptop,computer,pc,लैपटॉप,कंप्यूटर",
+    },
+    # --- Electronics ---
+    {
+        "id": "cat_electronics",
+        "name_en": "Bluetooth Sound Speaker & LED TV Kit",
+        "name_hi": "ब्लूटूथ साउंड स्पीकर और टीवी सेट",
+        "category": "Electronics",
+        "subcategory": "Smart TVs & Audio",
+        "brand": "Boat / SoundMax",
+        "variant": "1 unit",
+        "permitted_variants": ["1 unit"],
+        "sku_barcode": "GB-ELEC-001",
+        "default_unit": "1 unit",
+        "suggested_mrp": 2499.0,
+        "image_url": _local_img("cat_electronics.jpg"),
+        "tags": "speaker,bluetooth,tv,electronics,audio",
+        "aliases": "speaker,tv,soundbox,electronics,स्पीकर,टीवी",
+    },
+    # --- Home Appliances ---
+    {
+        "id": "cat_ceiling_fan",
+        "name_en": "High-Speed Ceiling Fan (1200mm)",
+        "name_hi": "तेज़ हवा सीलिंग पंखा (1200mm)",
+        "category": "HomeAppliances",
+        "subcategory": "Fans & Coolers",
+        "brand": "Havells / Usha",
+        "variant": "1200mm White",
+        "permitted_variants": ["1200mm White", "1200mm Brown"],
+        "sku_barcode": "GB-APPL-001",
+        "default_unit": "1 unit",
+        "suggested_mrp": 1999.0,
+        "image_url": _local_img("cat_ceiling_fan.jpg"),
+        "tags": "fan,pankha,ceiling fan,appliance,cooling",
+        "aliases": "fan,pankha,ceiling fan,पंखा",
+    },
+    {
+        "id": "cat_home_appliances",
+        "name_en": "500W Heavy-Duty Mixer Grinder (3 Jars)",
+        "name_hi": "500W मिक्सर ग्राइंडर (3 जार सेट)",
+        "category": "HomeAppliances",
+        "subcategory": "Mixers & Kitchen Appliances",
+        "brand": "Bajaj Classic",
+        "variant": "500W (3 Jars)",
+        "permitted_variants": ["500W (3 Jars)", "750W (3 Jars)"],
+        "sku_barcode": "GB-APPL-002",
+        "default_unit": "1 unit",
+        "suggested_mrp": 2799.0,
+        "image_url": _local_img("cat_home_appliances.jpg"),
+        "tags": "mixer,grinder,juicer,appliance,kitchen",
+        "aliases": "mixer,mixi,grinder,mixer grinder,मिक्सर,मिक्सी",
     },
 ]
 
@@ -800,14 +1258,19 @@ HINGLISH_SYNONYM_GROUPS: List[Tuple[str, ...]] = [
     ("onion", "pyaz", "pyaaz", "piyaz", "kanda", "प्याज", "प्याज़"),
     ("potato", "potatoes", "aloo", "alu", "aalu", "आलू"),
     ("tomato", "tomatoes", "tamatar", "टमाटर"),
-    ("chili", "chilli", "mirch", "mirchi", "dhaniya", "coriander", "मिर्च", "धनिया"),
+    ("cauliflower", "gobi", "gobhi", "phoolgobi", "gobhee", "फूल गोभी", "गोभी"),
+    ("chilli", "chili", "mirch", "mirchi", "lal mirch", "हरी मिर्च", "लाल मिर्च", "मिर्च"),
+    ("coriander", "dhaniya", "dhania", "धनिया"),
     ("ginger", "adrak", "अदरक"),
     ("banana", "kela", "keela", "केला"),
     ("apple", "apples", "seb", "sev", "सेब"),
     ("milk", "doodh", "dudh", "amul", "sudha", "दूध"),
     ("paneer", "panir", "पनीर"),
     ("curd", "dahi", "yogurt", "दही"),
-    ("atta", "aata", "wheat", "flour", "gehu", "aashirvaad", "आटा"),
+    ("ghee", "desighee", "घी", "देसी घी"),
+    ("atta", "aata", "wheat", "flour", "gehu", "aashirvaad", "आटा", "गेहूं"),
+    ("besan", "gram flour", "chana flour", "बेसन"),
+    ("poha", "chura", "choora", "chiwda", "पोहा", "चूड़ा"),
     ("rice", "chawal", "sonam", "basmati", "चावल"),
     ("mustard", "oil", "tel", "sarson", "सरसों", "तेल"),
     ("dal", "daal", "arhar", "toor", "moong", "mung", "दाल", "अरहर"),
@@ -816,6 +1279,7 @@ HINGLISH_SYNONYM_GROUPS: List[Tuple[str, ...]] = [
     ("tea", "chai", "chaipatti", "चाय"),
     ("turmeric", "haldi", "हल्दी"),
     ("cumin", "jeera", "jira", "जीरा"),
+    ("masala", "garam masala", "spices", "मसाला"),
     ("biscuit", "biscuits", "parle", "बिस्कुट"),
     ("noodles", "maggi", "maggie", "मैगी"),
     ("namkeen", "bhujia", "haldiram", "नमकीन"),
@@ -823,7 +1287,7 @@ HINGLISH_SYNONYM_GROUPS: List[Tuple[str, ...]] = [
     ("diya", "deepak", "clay", "lamp", "pooja", "puja", "दीपक", "दिया"),
     ("bulb", "led", "philips", "9w", "12w", "light", "बल्ब"),
     ("extension", "board", "socket", "plug", "anchor", "बोर्ड"),
-    ("cable", "charger", "usb", "type-c", "type", "adapter", "earphone", "केबल", "चार्जर", "ईयरफोन"),
+    ("cable", "charger", "usb", "type-c", "type", "adapter", "earphone", "earbuds", "powerbank", "power bank", "neckband", "tempered glass", "mobile cover", "back cover", "केबल", "चार्जर", "ईयरफोन", "पावर बैंक", "कवर"),
     ("colgate", "toothpaste", "paste", "manjan", "कोलगेट", "टूथपेस्ट"),
     ("soap", "sabun", "dettol", "साबुन"),
     ("hair", "coconut", "parachute", "नारियल"),
@@ -831,6 +1295,13 @@ HINGLISH_SYNONYM_GROUPS: List[Tuple[str, ...]] = [
     ("dishwash", "vim", "bartan", "बर्तन"),
     ("broom", "jhadu", "jhaadu", "gala", "झाड़ू"),
     ("notebook", "copy", "kopi", "classmate", "कॉपी"),
+    ("shirt", "tshirt", "t-shirt", "kurta", "kurti", "saree", "sari", "jeans", "trouser", "pant", "dress", "suit", "lehenga", "dupatta", "kapda", "kapde", "fashion", "कपड़े", "शर्ट", "साड़ी", "कुर्ता", "कुर्ती", "जींस"),
+    ("shoe", "shoes", "sandal", "slipper", "chappal", "joota", "jooti", "footwear", "sneaker", "loafer", "heel", "जूता", "चप्पल", "सैंडल"),
+    ("mobile", "smartphone", "phone", "tablet", "tab", "5g", "मोबाइल", "फ़ोन", "टैबलेट"),
+    ("laptop", "computer", "notebook", "ssd", "ram", "keyboard", "mouse", "लैपटॉप", "कंप्यूटर"),
+    ("tv", "television", "smart tv", "speaker", "bluetooth", "electronics", "mixer", "grinder", "fan", "cooler", "iron", "kettle", "induction", "trimmer", "appliance", "मिक्सर", "टीवी", "पंखा", "कूलर", "इस्त्री", "केतली"),
+    ("thali", "biryani", "samosa", "momos", "chowmein", "roti", "paratha", "paneer butter", "dosa", "idli", "pizza", "burger", "food", "khana", "nashta", "थाली", "बिरयानी", "समोसा", "पराठा", "खाना", "नाश्ता"),
+    ("cream", "lotion", "lipstick", "facewash", "serum", "kajal", "shampoo", "perfume", "makeup", "beauty", "cosmetic", "क्रीम", "लोशन", "शैम्पू", "सौंदर्य"),
 ]
 
 
@@ -856,7 +1327,110 @@ def parse_variants(raw: Any, fallback_unit: str = "") -> List[str]:
     return [fallback_unit] if fallback_unit else []
 
 
+def _parse_json_list(raw: Any) -> List[Any]:
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            dec = json.loads(raw)
+            if isinstance(dec, list):
+                return dec
+        except Exception:
+            pass
+    return []
+
+
+def _parse_json_dict(raw: Any) -> Dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            dec = json.loads(raw)
+            if isinstance(dec, dict):
+                return dec
+        except Exception:
+            pass
+    return {}
+
+
+def normalize_product_variants(
+    raw_variants: Any,
+    *,
+    category: str,
+    fallback_mrp: Optional[float] = None,
+    fallback_image_url: str = "",
+) -> List[Dict[str, Any]]:
+    from app.services.pricing_service import compute_item_pricing
+
+    items = _parse_json_list(raw_variants)
+    normalized: List[Dict[str, Any]] = []
+    for idx, raw in enumerate(items):
+        if not isinstance(raw, dict):
+            continue
+        vid = str(raw.get("id") or f"var_{idx + 1}").strip()
+        v_raw_price = raw.get("vendor_price") if raw.get("vendor_price") is not None else raw.get("price")
+        if v_raw_price is None:
+            continue
+        try:
+            vp = float(v_raw_price)
+        except (TypeError, ValueError):
+            continue
+        if vp <= 0:
+            continue
+        v_mrp = raw.get("mrp") if raw.get("mrp") is not None else fallback_mrp
+        try:
+            v_mrp_val = float(v_mrp) if v_mrp is not None and str(v_mrp).strip() != "" else None
+        except (TypeError, ValueError):
+            v_mrp_val = None
+        pricing = compute_item_pricing(vendor_price=vp, mrp=v_mrp_val, category=category)
+        try:
+            qty = max(0, int(raw.get("stock_quantity") if raw.get("stock_quantity") is not None else 0))
+        except (TypeError, ValueError):
+            qty = 0
+        in_stk = bool(raw.get("in_stock", qty > 0)) and qty > 0 if raw.get("stock_quantity") is not None else bool(raw.get("in_stock", True))
+        size_val = (str(raw.get("size") or "").strip() or None)
+        colour_val = (str(raw.get("colour") or raw.get("color") or "").strip() or None)
+        design_val = (str(raw.get("design") or "").strip() or None)
+        ram_val = (str(raw.get("ram") or "").strip() or None)
+        storage_val = (str(raw.get("storage") or "").strip() or None)
+        portion_val = (str(raw.get("portion") or "").strip() or None)
+        label = (str(raw.get("label") or "").strip())
+        if not label:
+            parts = [p for p in (size_val, colour_val, design_val, ram_val, storage_val, portion_val) if p]
+            label = " / ".join(parts) if parts else f"Option {idx + 1}"
+        raw_var_img = (str(raw.get("image_url") or "").strip())
+        if raw_var_img and not is_legacy_bad_image_url(raw_var_img):
+            img = raw_var_img
+        else:
+            clean_fb = (fallback_image_url or "").strip()
+            img = clean_fb if clean_fb and not is_legacy_bad_image_url(clean_fb) else ""
+        normalized.append({
+            "id": vid,
+            "label": label,
+            "size": size_val,
+            "colour": colour_val,
+            "design": design_val,
+            "ram": ram_val,
+            "storage": storage_val,
+            "portion": portion_val,
+            "sku": (str(raw.get("sku") or "").strip() or None),
+            "vendor_price": pricing["vendor_price"],
+            "price": pricing["customer_price"],
+            "customer_price": pricing["customer_price"],
+            "item_margin": pricing["item_margin"],
+            "mrp": pricing["mrp"],
+            "stock_quantity": qty,
+            "in_stock": in_stk,
+            "image_url": img,
+        })
+    return normalized
+
+
 def serialize_category(cat: Category) -> Dict[str, Any]:
+    from app.services.pricing_service import get_category_pricing_rule
+
+    rule = get_category_pricing_rule(cat.id)
+    uses_groc = getattr(cat, "uses_existing_grocery_rules", None)
     return {
         "id": cat.id,
         "name_en": cat.name_en,
@@ -866,10 +1440,18 @@ def serialize_category(cat: Category) -> Dict[str, Any]:
         "subcategories": parse_variants(cat.subcategories),
         "sort_order": cat.sort_order or 100,
         "is_active": bool(cat.is_active),
+        "markup_pct": float(getattr(cat, "markup_pct", None) if getattr(cat, "markup_pct", None) is not None else rule.get("markup_pct", 0.0)),
+        "max_markup_amount": getattr(cat, "max_markup_amount", None) if getattr(cat, "max_markup_amount", None) is not None else rule.get("max_markup_amount"),
+        "return_window_hours": int(getattr(cat, "return_window_hours", None) or rule.get("return_window_hours", 24)),
+        "return_resolution": getattr(cat, "return_resolution", None) or rule.get("return_resolution", "REFUND_OR_REPLACEMENT"),
+        "uses_existing_grocery_rules": bool(rule.get("uses_existing_grocery_rules", True) if uses_groc is None else uses_groc),
     }
 
 
 def serialize_global_catalog_item(item: GlobalCatalogItem) -> Dict[str, Any]:
+    raw_img = (item.image_url or "").strip()
+    if item.id in REPLACED_LOCAL_ASSET_URLS and raw_img.startswith(PRODUCT_IMAGE_CDN_BASE):
+        raw_img = REPLACED_LOCAL_ASSET_URLS[item.id]
     return {
         "id": item.id,
         "name_en": item.name_en,
@@ -884,10 +1466,11 @@ def serialize_global_catalog_item(item: GlobalCatalogItem) -> Dict[str, Any]:
         "sku_barcode": getattr(item, "sku_barcode", None),
         "default_unit": item.default_unit,
         "suggested_mrp": item.suggested_mrp,
-        "image_url": item.image_url or "",
+        "image_url": raw_img,
+        "thumbnail_url": _thumb_url_for(raw_img),
         "tags": item.tags,
         "aliases": getattr(item, "aliases", None),
-        "image_verified": bool(getattr(item, "image_verified", True)) and bool((item.image_url or "").strip()),
+        "image_verified": bool(getattr(item, "image_verified", True)) and bool(raw_img),
         "image_source": getattr(item, "image_source", None) or "master_catalog",
         "is_active": bool(getattr(item, "is_active", True)),
     }
@@ -898,6 +1481,8 @@ def serialize_store_product(p: StoreProduct) -> Dict[str, Any]:
     name_en = p.custom_name_en or (gitem.name_en if gitem else "Product")
     name_hi = p.custom_name_hi or (gitem.name_hi if gitem else "उत्पाद")
     image_url = (p.image_url or "").strip()
+    if p.global_product_id in REPLACED_LOCAL_ASSET_URLS and image_url.startswith(PRODUCT_IMAGE_CDN_BASE):
+        image_url = REPLACED_LOCAL_ASSET_URLS[p.global_product_id]
     if is_legacy_bad_image_url(image_url) and gitem and (gitem.image_url or "").strip():
         if not is_legacy_bad_image_url(gitem.image_url):
             image_url = gitem.image_url.strip()
@@ -907,6 +1492,29 @@ def serialize_store_product(p: StoreProduct) -> Dict[str, Any]:
     )
     if not image_url:
         image_status = "MISSING_IMAGE"
+
+    from app.services.pricing_service import get_category_pricing_rule
+    rule = get_category_pricing_rule(p.category)
+    variants = [v for v in _parse_json_list(getattr(p, "variants_json", None)) if isinstance(v, dict)]
+    gallery_urls = [
+        str(u).strip()
+        for u in _parse_json_list(getattr(p, "gallery_urls_json", None))
+        if str(u).strip() and not is_legacy_bad_image_url(str(u))
+    ]
+    if image_url and image_url not in gallery_urls:
+        gallery_urls.insert(0, image_url)
+    for v in variants:
+        v_img = str(v.get("image_url") or "").strip()
+        if v_img and not is_legacy_bad_image_url(v_img):
+            if v_img not in gallery_urls:
+                gallery_urls.append(v_img)
+        else:
+            v["image_url"] = image_url or ""
+    specs = _parse_json_dict(getattr(p, "specifications_json", None))
+    r_win = int(rule.get("return_window_hours") or 24)
+    return_summary = getattr(p, "return_policy_summary", None) or (
+        "Eligible refund/redelivery within 2h of delivery" if r_win == 2 else f"Eligible return/exchange within {r_win}h of delivery"
+    )
 
     return {
         "id": p.id,
@@ -926,6 +1534,14 @@ def serialize_store_product(p: StoreProduct) -> Dict[str, Any]:
         "customer_price": p.customer_price or p.price,
         "item_margin": p.item_margin or 0.0,
         "image_url": image_url,
+        "thumbnail_url": _thumb_url_for(image_url),
+        "gallery_urls": gallery_urls,
+        "specifications": specs,
+        "variants": variants,
+        "warranty_info": getattr(p, "warranty_info", None),
+        "return_policy_summary": return_summary,
+        "return_window_hours": r_win,
+        "requires_serial_tracking": bool(getattr(p, "requires_serial_tracking", False)),
         "in_stock": p.in_stock,
         "stock_quantity": p.stock_quantity,
         "approval_status": getattr(p, "approval_status", "APPROVED") or "APPROVED",
@@ -952,6 +1568,8 @@ def _expand_query_tokens(raw_query: str) -> List[str]:
 
 
 def score_catalog_match(item: GlobalCatalogItem, raw_query: str) -> int:
+    from difflib import SequenceMatcher
+
     q = (raw_query or "").strip().lower()
     if not q:
         return 10
@@ -975,6 +1593,8 @@ def score_catalog_match(item: GlobalCatalogItem, raw_query: str) -> int:
 
     if q == sku_l or q == (item.id or "").lower():
         return 100
+    if name_en_l == q or name_hi_l == q:
+        return 98
     if name_en_l.startswith(q) or name_hi_l.startswith(q) or brand_l.startswith(q):
         return 90
     if q in name_en_l or q in name_hi_l or q in brand_l:
@@ -984,14 +1604,130 @@ def score_catalog_match(item: GlobalCatalogItem, raw_query: str) -> int:
 
     expanded_tokens = _expand_query_tokens(q)
     raw_tokens = [t for t in re.split(r"\s+", q) if t]
-    # Direct raw tokens have higher priority than synonym matches
     direct_hits = sum(1 for t in raw_tokens if t in hay)
     syn_hits = sum(1 for t in expanded_tokens if t in hay)
     if direct_hits > 0:
         return 50 + min(direct_hits * 10, 20)
     if syn_hits > 0:
         return 30 + min(syn_hits * 5, 15)
+
+    # Typo-tolerant fallback for short spelling mistakes (e.g. tumeric -> turmeric, potto -> potato)
+    hay_words = [w for w in re.split(r"[^\w\u0900-\u097F]+", hay) if len(w) >= 3]
+    for tok in raw_tokens:
+        if len(tok) < 4:
+            continue
+        for hw in hay_words:
+            if SequenceMatcher(None, tok, hw).ratio() >= 0.78:
+                return 22
     return 0
+
+
+def matches_store_product_query(p_dict: Dict[str, Any], raw_query: str) -> bool:
+    """Hinglish/Hindi/English synonym & variant-aware store product matcher."""
+    q = (raw_query or "").strip().lower()
+    if not q:
+        return True
+    var_parts: List[str] = []
+    for v in (p_dict.get("variants") or []):
+        if isinstance(v, dict):
+            var_parts.extend([
+                str(v.get("label") or ""),
+                str(v.get("colour") or ""),
+                str(v.get("size") or ""),
+                str(v.get("ram") or ""),
+                str(v.get("storage") or ""),
+                str(v.get("portion") or ""),
+            ])
+    hay = " ".join([
+        str(p_dict.get("name_en") or ""),
+        str(p_dict.get("name_hi") or ""),
+        str(p_dict.get("brand") or ""),
+        str(p_dict.get("variant") or ""),
+        str(p_dict.get("category") or ""),
+        str(p_dict.get("subcategory") or ""),
+        str(p_dict.get("tags") or ""),
+        str(p_dict.get("sku_barcode") or ""),
+        *var_parts,
+    ]).lower()
+    if q in hay:
+        return True
+    noise = {"add", "search", "buy", "show", "kg", "kilo", "g", "gm", "gram", "l", "litre", "liter", "pack", "packet", "pcs", "piece", "karo", "chahiye", "do", "ek"}
+    clean = re.sub(r"[^\w\u0900-\u097F]+", " ", q).strip()
+    tokens = [t for t in clean.split() if t and t not in noise]
+    if not tokens:
+        return False
+    for tok in tokens:
+        if tok in hay:
+            return True
+        for grp in HINGLISH_SYNONYM_GROUPS:
+            if any(tok == g or tok in g or g in tok for g in grp):
+                if any(g in hay for g in grp):
+                    return True
+    return False
+
+
+EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
+    {
+        "id": "cat_kurta_blue",
+        "name_en": "Classic Cotton Men's Kurta (Navy Blue)",
+        "name_hi": "क्लासिक कॉटन पुरुष कुर्ता (नीला)",
+        "category": "Fashion",
+        "subcategory": "Men's Jeans & Kurtas",
+        "brand": "Gramin Vastra",
+        "variant": "L (40)",
+        "permitted_variants": ["M (38)", "L (40)", "XL (42)"],
+        "default_unit": "1 piece",
+        "suggested_mrp": 699.0,
+        "image_url": _local_img("cat_kurta_blue.jpg"),
+        "tags": "kurta,kapda,blue,menswear,fashion,कुर्ता",
+        "aliases": "neela kurta,navy kurta,menswear",
+    },
+    {
+        "id": "cat_fashion",
+        "name_en": "Men's Classic Light Blue Cotton Shirt",
+        "name_hi": "पुरुष क्लासिक कॉटन शर्ट (हल्का नीला)",
+        "category": "Fashion",
+        "subcategory": "Men's Jeans & Kurtas",
+        "brand": "Gramin Vastra",
+        "variant": "M (38)",
+        "permitted_variants": ["S (36)", "M (38)", "L (40)", "XL (42)"],
+        "default_unit": "1 piece",
+        "suggested_mrp": 799.0,
+        "image_url": _local_img("cat_fashion.jpg"),
+        "tags": "shirt,kapda,cotton,fashion,शर्ट",
+        "aliases": "formal shirt,blue shirt,kapde",
+    },
+    {
+        "id": "cat_footwear",
+        "name_en": "Navy Breathable Sports Sneakers",
+        "name_hi": "नेवी स्पोर्ट्स रनिंग जूते",
+        "category": "Footwear",
+        "subcategory": "Sports & Slippers",
+        "brand": "Campus Fit",
+        "variant": "IND 8",
+        "permitted_variants": ["IND 6", "IND 7", "IND 8", "IND 9", "IND 10"],
+        "default_unit": "1 pair",
+        "suggested_mrp": 1299.0,
+        "image_url": _local_img("cat_footwear.jpg"),
+        "tags": "shoes,sneakers,footwear,running,जूते",
+        "aliases": "navy shoes,sports shoes,joota",
+    },
+    {
+        "id": "cat_mobiles",
+        "name_en": "Android 5G Smartphone (128GB, Ice Blue)",
+        "name_hi": "एंड्रॉइड 5G स्मार्टफोन (128GB, नीला)",
+        "category": "Mobiles",
+        "subcategory": "5G Smartphones",
+        "brand": "SmartPhone 5G",
+        "variant": "6GB / 128GB",
+        "permitted_variants": ["6GB / 128GB", "8GB / 256GB"],
+        "default_unit": "1 unit",
+        "suggested_mrp": 13999.0,
+        "image_url": _local_img("cat_mobiles.jpg"),
+        "tags": "smartphone,mobile,5g,phone,मोबाइल",
+        "aliases": "blue phone,android 5g,mobile",
+    },
+]
 
 
 async def ensure_categories_and_catalog_seeded(session) -> None:
@@ -999,36 +1735,69 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
     Idempotently seeds Categories and Master Catalog items without disturbing existing
     approved vendor prices, quantities, or admin-customized non-broken image URLs.
     """
-    # 1. Seed default categories (insert only missing IDs)
+    # 1. Seed default categories (insert only missing IDs) & sync pricing cache from DB
+    from app.services.pricing_service import get_category_pricing_rule, set_category_pricing_rule
+
     cat_res = await session.execute(select(Category))
     existing_cats = {c.id: c for c in cat_res.scalars().all()}
     for cdata in DEFAULT_CATEGORIES:
+        def_rule = get_category_pricing_rule(cdata["id"])
+        m_pct = float(cdata.get("markup_pct", def_rule.get("markup_pct", 0.0)))
+        m_cap = cdata.get("max_markup_amount", def_rule.get("max_markup_amount"))
+        r_hrs = int(cdata.get("return_window_hours", def_rule.get("return_window_hours", 24)))
+        r_res = str(cdata.get("return_resolution", def_rule.get("return_resolution", "REFUND_OR_REPLACEMENT")))
+        u_groc = bool(cdata.get("uses_existing_grocery_rules", def_rule.get("uses_existing_grocery_rules", True)))
         if cdata["id"] not in existing_cats:
-            session.add(
-                Category(
-                    id=cdata["id"],
-                    name_en=cdata["name_en"],
-                    name_hi=cdata["name_hi"],
-                    icon_key=cdata["icon_key"],
-                    image_url=cdata["image_url"],
-                    subcategories=json.dumps(cdata["subcategories"], ensure_ascii=False),
-                    sort_order=cdata["sort_order"],
-                    is_active=True,
-                )
+            new_cat = Category(
+                id=cdata["id"],
+                name_en=cdata["name_en"],
+                name_hi=cdata["name_hi"],
+                icon_key=cdata["icon_key"],
+                image_url=cdata["image_url"],
+                subcategories=json.dumps(cdata["subcategories"], ensure_ascii=False),
+                sort_order=cdata["sort_order"],
+                is_active=True,
+                markup_pct=m_pct,
+                max_markup_amount=m_cap,
+                return_window_hours=r_hrs,
+                return_resolution=r_res,
+                uses_existing_grocery_rules=u_groc,
             )
+            session.add(new_cat)
+            existing_cats[cdata["id"]] = new_cat
         else:
             existing = existing_cats[cdata["id"]]
-            if not existing.image_url or is_legacy_bad_image_url(existing.image_url):
+            is_replaced_cat = existing.id in ("Snacks", "Stationery") and str(existing.image_url or "").startswith(PRODUCT_IMAGE_CDN_BASE)
+            if (not existing.image_url or is_legacy_bad_image_url(existing.image_url) or is_replaced_cat) and cdata.get("image_url"):
                 existing.image_url = cdata["image_url"]
             if not existing.subcategories:
                 existing.subcategories = json.dumps(cdata["subcategories"], ensure_ascii=False)
+            # Upgrade legacy default MobileAccessories pricing row if it has not been customized yet
+            if existing.id == "MobileAccessories" and float(getattr(existing, "markup_pct", 0.0) or 0.0) == 0.0 and getattr(existing, "uses_existing_grocery_rules", True):
+                existing.markup_pct = 3.0
+                existing.max_markup_amount = 50.0
+                existing.return_window_hours = 48
+                existing.return_resolution = "DEFECT_REPLACEMENT"
+                existing.uses_existing_grocery_rules = False
+
+    for cat_row in existing_cats.values():
+        def_rule = get_category_pricing_rule(cat_row.id)
+        raw_ug = getattr(cat_row, "uses_existing_grocery_rules", None)
+        set_category_pricing_rule(
+            cat_row.id,
+            markup_pct=float(getattr(cat_row, "markup_pct", None) if getattr(cat_row, "markup_pct", None) is not None else def_rule.get("markup_pct", 0.0)),
+            max_markup_amount=getattr(cat_row, "max_markup_amount", None) if getattr(cat_row, "max_markup_amount", None) is not None else def_rule.get("max_markup_amount"),
+            uses_existing_grocery_rules=bool(def_rule.get("uses_existing_grocery_rules", True) if raw_ug is None else raw_ug),
+            return_window_hours=int(getattr(cat_row, "return_window_hours", None) or def_rule.get("return_window_hours", 24)),
+            return_resolution=getattr(cat_row, "return_resolution", None) or def_rule.get("return_resolution", "REFUND_OR_REPLACEMENT"),
+        )
 
     # 2. Seed/upgrade global catalog rows cleanly
     g_res = await session.execute(select(GlobalCatalogItem))
     existing_global = {g.id: g for g in g_res.scalars().all()}
     repaired_urls: Dict[str, str] = {}
 
-    for m in MASTER_CATALOG_SEED:
+    for m in (*MASTER_CATALOG_SEED, *EXTRA_VERIFIED_CATALOG_ITEMS):
         mid = m["id"]
         if mid not in existing_global:
             session.add(
@@ -1069,9 +1838,16 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
                 row.aliases = m.get("aliases")
             if not row.tags:
                 row.tags = m.get("tags")
-            # Upgrade legacy Unsplash/broken images ONLY; preserve custom Admin/Supabase/local uploads
+            # Correct known historical label/brand mismatches so titles match actual verified photos
+            if mid == "cat_electronics" and "Speaker" in (row.name_en or ""):
+                row.name_en = "32-inch Full HD Smart LED TV"
+                row.name_hi = "32-इंच स्मार्ट LED टीवी"
+            if mid == "cat_bath_soap" and "Dettol" in (row.brand or ""):
+                row.brand = "Herbal / Natural"
+            # Upgrade legacy Unsplash/broken images OR replaced local assets ONLY; preserve custom uploads
             is_old_unsplash = "images.unsplash.com/" in (row.image_url or "")
-            if is_legacy_bad_image_url(row.image_url) or is_old_unsplash:
+            is_replaced_local = mid in REPLACED_LOCAL_ASSET_URLS and str(row.image_url or "").startswith(PRODUCT_IMAGE_CDN_BASE)
+            if is_legacy_bad_image_url(row.image_url) or is_old_unsplash or is_replaced_local:
                 row.image_url = m["image_url"]
                 row.image_verified = True
                 row.image_source = "master_catalog"
@@ -1101,8 +1877,18 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
     # 3. Repair legacy broken/wrong URLs on store_products without touching price/stock
     sp_res = await session.execute(select(StoreProduct))
     for sp in sp_res.scalars().all():
-        if sp.global_product_id and sp.global_product_id in repaired_urls:
-            if is_legacy_bad_image_url(sp.image_url) or "images.unsplash.com/" in (sp.image_url or ""):
+        cname_low = (sp.custom_name_en or "").strip().lower()
+        wrong_onion_for_atta = "atta" in cname_low and "cat_onion.jpg" in (sp.image_url or "")
+        if wrong_onion_for_atta:
+            sp.image_url = repaired_urls.get("cat_atta", _local_img("cat_atta.jpg"))
+            sp.image_status = "VERIFIED"
+            sp.image_source = "master_catalog"
+        elif sp.global_product_id and sp.global_product_id in repaired_urls:
+            is_replaced_sp = (
+                sp.global_product_id in REPLACED_LOCAL_ASSET_URLS
+                and str(sp.image_url or "").startswith(PRODUCT_IMAGE_CDN_BASE)
+            )
+            if is_legacy_bad_image_url(sp.image_url) or "images.unsplash.com/" in (sp.image_url or "") or is_replaced_sp:
                 sp.image_url = repaired_urls[sp.global_product_id]
                 sp.image_status = "VERIFIED"
                 sp.image_source = "master_catalog"
@@ -1128,15 +1914,285 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
     await session.commit()
 
 
+_EN_HI_GLOSSARY: Dict[str, str] = {
+    "tata": "टाटा",
+    "amul": "अमूल",
+    "sudha": "सुधा",
+    "parle": "पारले",
+    "parle-g": "पारले-जी",
+    "maggi": "मैगी",
+    "haldiram": "हल्दीराम",
+    "fortune": "फॉर्च्यून",
+    "aashirvaad": "आशीर्वाद",
+    "colgate": "कोलगेट",
+    "dettol": "डेटॉल",
+    "surf": "सर्फ",
+    "excel": "एक्सेल",
+    "vim": "विम",
+    "philips": "फिलिप्स",
+    "parachute": "पैराशूट",
+    "classmate": "क्लासमेट",
+    "mdh": "एमडीएच",
+    "catch": "कैच",
+    "everest": "एवरेस्ट",
+    "dabur": "डाबर",
+    "patanjali": "पतंजलि",
+    "fresh": "ताज़ा",
+    "pure": "शुद्ध",
+    "desi": "देशी",
+    "organic": "ऑर्गेनिक",
+    "natural": "नेचुरल",
+    "farm": "ताज़ा",
+    "village": "गाँव",
+    "local": "लोकल",
+    "atta": "आटा",
+    "flour": "आटा",
+    "wheat": "गेहूँ",
+    "besan": "बेसन",
+    "gram": "चना",
+    "rice": "चावल",
+    "basmati": "बासमती",
+    "poha": "पोहा",
+    "chura": "चूड़ा",
+    "dal": "दाल",
+    "toor": "तूर",
+    "arhar": "अरहर",
+    "moong": "मूंग",
+    "chana": "चना",
+    "masoor": "मसूर",
+    "oil": "तेल",
+    "mustard": "सरसों",
+    "sarson": "सरसों",
+    "refined": "रिफाइंड",
+    "ghee": "घी",
+    "milk": "दूध",
+    "doodh": "दूध",
+    "curd": "दही",
+    "dahi": "दही",
+    "paneer": "पनीर",
+    "butter": "मक्खन",
+    "sugar": "चीनी",
+    "cheeni": "चीनी",
+    "salt": "नमक",
+    "namak": "नमक",
+    "tea": "चायपत्ती",
+    "chai": "चाय",
+    "turmeric": "हल्दी",
+    "haldi": "हल्दी",
+    "chilli": "मिर्च",
+    "chili": "मिर्च",
+    "mirch": "मिर्च",
+    "red": "लाल",
+    "lal": "लाल",
+    "green": "हरी",
+    "hari": "हरी",
+    "coriander": "धनिया",
+    "dhaniya": "धनिया",
+    "cumin": "जीरा",
+    "jeera": "जीरा",
+    "garam": "गरम",
+    "masala": "मसाला",
+    "powder": "पाउडर",
+    "seeds": "दाना",
+    "onion": "प्याज़",
+    "pyaz": "प्याज़",
+    "potato": "आलू",
+    "aloo": "आलू",
+    "tomato": "टमाटर",
+    "tamatar": "टमाटर",
+    "cauliflower": "फूल गोभी",
+    "gobi": "गोभी",
+    "gobhi": "गोभी",
+    "ginger": "अदरक",
+    "adrak": "अदरक",
+    "garlic": "लहसुन",
+    "lehsun": "लहसुन",
+    "banana": "केला",
+    "kela": "केला",
+    "apple": "सेब",
+    "seb": "सेब",
+    "biscuit": "बिस्कुट",
+    "biscuits": "बिस्कुट",
+    "noodles": "नूडल्स",
+    "namkeen": "नमकीन",
+    "bhujia": "भुजिया",
+    "soap": "साबुन",
+    "sabun": "साबुन",
+    "toothpaste": "टूथपेस्ट",
+    "detergent": "डिटर्जेंट",
+    "broom": "झाड़ू",
+    "jhadu": "झाड़ू",
+    "notebook": "कॉपी",
+    "copy": "कॉपी",
+    "bulb": "बल्ब",
+    "led": "एलईडी",
+    "agarbatti": "अगरबत्ती",
+    "diya": "दीपक",
+    "pack": "पैक",
+    "packet": "पैकेट",
+    "pouch": "पाउच",
+    "bottle": "बोतल",
+    "cow": "गाय का",
+    "taaza": "ताज़ा",
+    "shirt": "शर्ट",
+    "t-shirt": "टी-शर्ट",
+    "kurta": "कुर्ता",
+    "kurti": "कुर्ती",
+    "saree": "साड़ी",
+    "jeans": "जींस",
+    "dress": "ड्रेस",
+    "cotton": "सूती",
+    "shoes": "जूते",
+    "shoe": "जूता",
+    "sandal": "सैंडल",
+    "slipper": "चप्पल",
+    "mobile": "मोबाइल",
+    "smartphone": "स्मार्टफोन",
+    "tablet": "टैबलेट",
+    "laptop": "लैपटॉप",
+    "charger": "चार्जर",
+    "earphone": "ईयरफोन",
+    "power bank": "पावर बैंक",
+    "mixer": "मिक्सर",
+    "fan": "पंखा",
+    "cooler": "कूलर",
+    "thali": "थाली",
+    "biryani": "बिरयानी",
+    "samosa": "समोसा",
+    "cream": "क्रीम",
+    "lotion": "लोशन",
+}
+
+_HI_EN_GLOSSARY: Dict[str, str] = {}
+for _en_k, _hi_v in _EN_HI_GLOSSARY.items():
+    if _hi_v not in _HI_EN_GLOSSARY:
+        _HI_EN_GLOSSARY[_hi_v] = _en_k.title() if _en_k in ("tata", "amul", "sudha", "parle", "maggi", "haldiram", "fortune", "aashirvaad", "colgate", "dettol", "surf", "excel", "vim", "philips", "parachute", "classmate", "mdh", "catch", "everest", "dabur", "patanjali") else _en_k.capitalize()
+
+
+def _transliterate_latin_to_hi(word: str) -> str:
+    """Best-effort offline phonetic Hinglish-to-Devanagari fallback preserving readability."""
+    w = word.lower().strip()
+    if not w:
+        return ""
+    if w in _EN_HI_GLOSSARY:
+        return _EN_HI_GLOSSARY[w]
+    pairs = [
+        ("ksh", "क्ष"), ("chh", "छ"), ("sh", "श"), ("ch", "च"), ("th", "थ"), ("dh", "ध"),
+        ("ph", "फ"), ("bh", "भ"), ("kh", "ख"), ("gh", "घ"), ("jh", "झ"), ("ng", "ंग"),
+        ("aa", "आ"), ("ee", "ई"), ("oo", "ऊ"), ("ai", "ऐ"), ("au", "औ"),
+        ("k", "क"), ("g", "ग"), ("c", "क"), ("j", "ज"), ("t", "त"), ("d", "द"),
+        ("n", "न"), ("p", "प"), ("b", "ब"), ("m", "म"), ("y", "य"), ("r", "र"),
+        ("l", "ल"), ("v", "व"), ("w", "व"), ("s", "स"), ("h", "ह"), ("f", "फ"),
+        ("z", "ज़"), ("q", "क"), ("x", "क्स"),
+        ("a", "ा"), ("e", "े"), ("i", "ि"), ("o", "ो"), ("u", "ु"),
+    ]
+    out: List[str] = []
+    idx = 0
+    while idx < len(w):
+        matched = False
+        for src, dst in pairs:
+            if w.startswith(src, idx):
+                if idx == 0 and src in ("a", "e", "i", "o", "u"):
+                    init_v = {"a": "अ", "e": "ए", "i": "इ", "o": "ओ", "u": "उ"}[src]
+                    out.append(init_v)
+                else:
+                    out.append(dst)
+                idx += len(src)
+                matched = True
+                break
+        if not matched:
+            out.append(w[idx])
+            idx += 1
+    return "".join(out)
+
+
+def _transliterate_hi_to_latin(word: str) -> str:
+    w = word.strip()
+    if w in _HI_EN_GLOSSARY:
+        return _HI_EN_GLOSSARY[w]
+    cmap = {
+        "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+        "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "च": "ch", "छ": "chh", "ज": "j", "झ": "jh",
+        "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+        "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+        "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+        "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+        "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+        "ं": "n", "ँ": "n", "्": "", "़": "",
+    }
+    return "".join(cmap.get(ch, ch) for ch in w).capitalize()
+
+
+def translate_product_name(text: str, source_lang: Optional[str] = None) -> Dict[str, str]:
+    """
+    Free, non-blocking bidirectional EN <-> HI product name auto-translator.
+    Handles Devanagari, Hinglish, and English grocery names while preserving brands & numbers.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return {"name_en": "", "name_hi": "", "source": "empty"}
+
+    # Check exact seed catalog match first for crisp canonical naming
+    raw_low = raw.lower()
+    for m in MASTER_CATALOG_SEED:
+        if (
+            raw_low == (m.get("name_en") or "").lower()
+            or raw_low == (m.get("name_hi") or "").lower()
+            or raw_low in [a.strip().lower() for a in str(m.get("aliases") or "").split(",") if a.strip()]
+        ):
+            return {"name_en": m["name_en"], "name_hi": m["name_hi"], "source": "master_catalog"}
+
+    has_devanagari = bool(re.search(r"[\u0900-\u097F]", raw))
+    detected_src = (source_lang or "").strip().lower() or ("hi" if has_devanagari else "en")
+
+    tokens = re.findall(r"[\w\u0900-\u097F\-\+%]+|[^\w\s\u0900-\u097F]+", raw)
+    if detected_src == "hi":
+        en_tokens: List[str] = []
+        for tok in tokens:
+            if tok in _HI_EN_GLOSSARY:
+                en_tokens.append(_HI_EN_GLOSSARY[tok])
+            elif re.search(r"[\u0900-\u097F]", tok):
+                en_tokens.append(_transliterate_hi_to_latin(tok))
+            else:
+                en_tokens.append(tok)
+        return {
+            "name_en": re.sub(r"\s+", " ", " ".join(en_tokens)).strip(),
+            "name_hi": raw,
+            "source": "offline_glossary",
+        }
+    else:
+        hi_tokens: List[str] = []
+        en_clean_tokens: List[str] = []
+        for tok in tokens:
+            tlow = tok.lower()
+            if tok.isdigit() or re.match(r"^[0-9]+(\.[0-9]+)?(g|kg|ml|l|pc)?$", tlow):
+                hi_tokens.append(tok)
+                en_clean_tokens.append(tok)
+            elif tlow in _EN_HI_GLOSSARY:
+                hi_tokens.append(_EN_HI_GLOSSARY[tlow])
+                en_clean_tokens.append(_HI_EN_GLOSSARY.get(_EN_HI_GLOSSARY[tlow], tok.capitalize()))
+            else:
+                hi_tokens.append(_transliterate_latin_to_hi(tok) if re.search(r"[a-zA-Z]", tok) else tok)
+                en_clean_tokens.append(tok)
+        return {
+            "name_en": raw,
+            "name_hi": re.sub(r"\s+", " ", " ".join(hi_tokens)).strip(),
+            "source": "offline_glossary",
+        }
+
+
 async def validate_and_store_product_image(
     raw_bytes: bytes,
     folder: str = "vendors",
     filename_hint: str = "product.jpg",
+    rotate_degrees: int = 0,
+    crop_box: Optional[Tuple[float, float, float, float]] = None,
 ) -> Tuple[str, str]:
     """
     Validates uploaded image bytes using Pillow (max 5 MB, genuine raster image),
-    re-encodes safely as compressed RGB JPEG, uploads to Supabase Storage public bucket
-    'product-images' when configured, or falls back cleanly to local /static/uploads/.
+    optionally rotates & crops, re-encodes safely as compressed RGB JPEG + thumbnail,
+    uploads to Supabase Storage public bucket 'product-images' when configured,
+    or falls back cleanly to local /static/uploads/.
     Returns (public_or_static_url, image_source).
     """
     if not raw_bytes:
@@ -1145,21 +2201,53 @@ async def validate_and_store_product_image(
         raise ValueError("Image size must not exceed 5 MB")
 
     try:
+        from PIL import Image, ImageOps, UnidentifiedImageError
+    except ImportError as exc:
+        raise ValueError("Image processing library is not available.") from exc
+
+    try:
         with Image.open(io.BytesIO(raw_bytes)) as img:
             img.verify()
         with Image.open(io.BytesIO(raw_bytes)) as img:
             if img.format not in ("JPEG", "PNG", "WEBP", "MPO"):
                 raise ValueError(f"Unsupported image format '{img.format}'. Use JPG, PNG, or WEBP.")
+            img = ImageOps.exif_transpose(img)
+            rot = int(rotate_degrees or 0) % 360
+            if rot == 90:
+                img = img.rotate(-90, expand=True)
+            elif rot == 180:
+                img = img.rotate(180, expand=True)
+            elif rot == 270:
+                img = img.rotate(90, expand=True)
+
+            if crop_box is not None and len(crop_box) == 4:
+                cx, cy, cw, ch = crop_box
+                w_px, h_px = img.size
+                left = max(0, min(w_px - 2, int(round(max(0.0, cx) * w_px))))
+                top = max(0, min(h_px - 2, int(round(max(0.0, cy) * h_px))))
+                right = max(left + 2, min(w_px, int(round(min(1.0, cx + cw) * w_px))))
+                bottom = max(top + 2, min(h_px, int(round(min(1.0, cy + ch) * h_px))))
+                if right - left >= 16 and bottom - top >= 16:
+                    img = img.crop((left, top, right, bottom))
+
             rgb = img.convert("RGB")
+            thumb_rgb = rgb.copy()
+            thumb_rgb.thumbnail((280, 280), Image.Resampling.LANCZOS)
+            thumb_buf = io.BytesIO()
+            thumb_rgb.save(thumb_buf, format="JPEG", quality=76, optimize=True)
+            thumb_bytes = thumb_buf.getvalue()
+
             rgb.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
             out_buf = io.BytesIO()
-            rgb.save(out_buf, format="JPEG", quality=88, optimize=True)
+            rgb.save(out_buf, format="JPEG", quality=85, optimize=True)
             normalized_bytes = out_buf.getvalue()
     except (UnidentifiedImageError, OSError) as exc:
         raise ValueError(f"Invalid or corrupted image file: {exc}") from exc
 
     safe_folder = re.sub(r"[^a-zA-Z0-9_-]", "", folder) or "uploads"
-    obj_name = f"{safe_folder}/{uuid.uuid4().hex}.jpg"
+    base_hex = uuid.uuid4().hex
+    obj_name = f"{safe_folder}/{base_hex}.jpg"
+    thumb_obj_name = f"{safe_folder}/{base_hex}_thumb.jpg"
 
     # Attempt Supabase Storage CDN upload in non-test environments
     if not settings.TESTING and settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY:
@@ -1184,7 +2272,11 @@ async def validate_and_store_product_image(
     local_dir = os.path.join(UPLOAD_IMAGES_DIR, safe_folder)
     os.makedirs(local_dir, exist_ok=True)
     file_only = os.path.basename(obj_name)
+    thumb_only = os.path.basename(thumb_obj_name)
     local_path = os.path.join(local_dir, file_only)
+    thumb_path = os.path.join(local_dir, thumb_only)
     with open(local_path, "wb") as f:
         f.write(normalized_bytes)
+    with open(thumb_path, "wb") as f:
+        f.write(thumb_bytes)
     return f"/static/uploads/{safe_folder}/{file_only}", "local_upload"

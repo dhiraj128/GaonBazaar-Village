@@ -1,9 +1,13 @@
 import logging
 import math
 import re
+import time
 import httpx
 from typing import Tuple, Optional, List, Dict, Any
 from app.core.config import settings
+
+_ROUTE_CACHE: Dict[Tuple[float, float, float, float], Tuple[float, float, str]] = {}
+_ROUTE_CACHE_TTL_SECONDS = 300.0
 
 _logger = logging.getLogger(__name__)
 
@@ -294,13 +298,109 @@ def estimate_delivery_minutes(
     return max(1, min(90, int(round(dist * 3.0 + buffer_mins))))
 
 
-def is_within_service_radius(store_lat: float, store_lon: float, customer_lat: float, customer_lon: float) -> Tuple[bool, float]:
+def resolve_store_delivery_radius_km(store: Any = None, fallback_km: Optional[float] = None) -> float:
+    """Resolve effective delivery radius for a store (store-specific > platform default)."""
+    default_km = float(
+        fallback_km
+        if fallback_km is not None and float(fallback_km) > 0
+        else (getattr(settings, "MAX_DELIVERY_RADIUS_KM", None) or getattr(settings, "DEFAULT_DELIVERY_RADIUS_KM", 8.0) or 8.0)
+    )
+    max_cap = float(getattr(settings, "MAX_CONFIGURABLE_DELIVERY_RADIUS_KM", 50.0) or 50.0)
+    if store is not None:
+        raw_store = getattr(store, "delivery_radius_km", None)
+        if raw_store is not None:
+            try:
+                val = float(raw_store)
+                if val > 0:
+                    return round(min(val, max_cap), 2)
+            except (TypeError, ValueError):
+                pass
+    return round(min(default_km, max_cap), 2)
+
+
+def is_within_service_radius(
+    store_lat: float,
+    store_lon: float,
+    customer_lat: float,
+    customer_lon: float,
+    *,
+    max_radius_km: Optional[float] = None,
+) -> Tuple[bool, float]:
     """
-    Strictly verifies if distance is <= MAX_DELIVERY_RADIUS_KM (8.0 km).
+    Strictly verifies if straight-line Haversine distance is <= effective store/platform radius.
     Returns (is_serviceable, distance_km).
     """
+    limit = float(max_radius_km) if max_radius_km is not None and float(max_radius_km) > 0 else float(settings.MAX_DELIVERY_RADIUS_KM)
     dist = calculate_haversine_distance(store_lat, store_lon, customer_lat, customer_lon)
-    return dist <= settings.MAX_DELIVERY_RADIUS_KM, dist
+    return dist <= limit, dist
+
+
+async def calculate_road_route_distance(
+    origin_lat: float,
+    origin_lon: float,
+    dest_lat: float,
+    dest_lon: float,
+) -> Tuple[float, str]:
+    """
+    Compute actual driving road-route distance using Google Routes API / OSRM when network & non-test mode allow,
+    with bounded timeout and deterministic Haversine fallback.
+    Returns (distance_km, source_label).
+    """
+    straight_km = calculate_haversine_distance(origin_lat, origin_lon, dest_lat, dest_lon)
+    if straight_km < 0.05 or getattr(settings, "TESTING", False) or str(getattr(settings, "ENVIRONMENT", "")).lower() == "test":
+        return straight_km, "approximate_straight_line"
+
+    cache_key = (round(origin_lat, 4), round(origin_lon, 4), round(dest_lat, 4), round(dest_lon, 4))
+    now_ts = time.time()
+    cached = _ROUTE_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < _ROUTE_CACHE_TTL_SECONDS:
+        return cached[1], cached[2]
+
+    # 1. Try Google Routes API if key configured
+    gmaps_key = getattr(settings, "RESOLVED_GOOGLE_MAPS_API_KEY", "") or ""
+    if gmaps_key:
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                resp = await client.post(
+                    "https://routes.googleapis.com/directions/v2:computeRoutes",
+                    headers={
+                        "X-Goog-Api-Key": gmaps_key,
+                        "X-Goog-FieldMask": "routes.distanceMeters",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "origin": {"location": {"latLng": {"latitude": origin_lat, "longitude": origin_lon}}},
+                        "destination": {"location": {"latLng": {"latitude": dest_lat, "longitude": dest_lon}}},
+                        "travelMode": "TWO_WHEELER",
+                    },
+                )
+            if resp.status_code == 200:
+                routes = (resp.json() or {}).get("routes") or []
+                if routes and routes[0].get("distanceMeters") is not None:
+                    road_km = round(max(straight_km, float(routes[0]["distanceMeters"]) / 1000.0), 2)
+                    _ROUTE_CACHE[cache_key] = (now_ts, road_km, "google_routes")
+                    return road_km, "google_routes"
+        except Exception as exc:
+            _logger.debug("Google Routes API distance fallback to OSRM/Haversine: %s", exc)
+
+    # 2. Try OSRM public router
+    try:
+        async with httpx.AsyncClient(timeout=2.5) as client:
+            url = (
+                f"https://router.project-osrm.org/route/v1/driving/"
+                f"{origin_lon:.6f},{origin_lat:.6f};{dest_lon:.6f},{dest_lat:.6f}?overview=false"
+            )
+            resp = await client.get(url)
+        if resp.status_code == 200:
+            routes = (resp.json() or {}).get("routes") or []
+            if routes and routes[0].get("distance") is not None:
+                road_km = round(max(straight_km, float(routes[0]["distance"]) / 1000.0), 2)
+                _ROUTE_CACHE[cache_key] = (now_ts, road_km, "osrm_road")
+                return road_km, "osrm_road"
+    except Exception as exc:
+        _logger.debug("OSRM distance fallback to Haversine: %s", exc)
+
+    return straight_km, "approximate_straight_line"
 
 def get_nearest_pilot_locality(lat: float, lon: float) -> Tuple[Optional[dict], float]:
     """

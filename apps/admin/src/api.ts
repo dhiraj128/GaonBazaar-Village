@@ -22,7 +22,15 @@ import type {
   AuditLogItem,
   AdminUser,
   AdminRole,
+  AdminDataScope,
+  AdminVendorStorePin,
 } from './types';
+
+function withScope(path: string, scope?: AdminDataScope): string {
+  if (!scope) return path;
+  const sep = path.includes('?') ? '&' : '?';
+  return `${path}${sep}scope=${encodeURIComponent(scope)}`;
+}
 
 declare global {
   interface Window {
@@ -176,12 +184,12 @@ export const adminApi = {
   },
 
   // Module 1: Dashboard Overview, Metrics, Alerts & Trends
-  async getOverview(): Promise<AdminOverview> {
-    return apiRequest<AdminOverview>('/overview');
+  async getOverview(scope?: AdminDataScope): Promise<AdminOverview> {
+    return apiRequest<AdminOverview>(withScope('/overview', scope));
   },
 
-  async getCriticalAlerts(): Promise<ExceptionAlert[]> {
-    return apiRequest<ExceptionAlert[]>('/alerts');
+  async getCriticalAlerts(scope?: AdminDataScope): Promise<ExceptionAlert[]> {
+    return apiRequest<ExceptionAlert[]>(withScope('/alerts', scope));
   },
 
   async triggerSosAlert(runnerId: string, reason: string): Promise<any> {
@@ -197,13 +205,13 @@ export const adminApi = {
     });
   },
 
-  async getHourlyTrends(): Promise<HourlyTrendsData> {
-    return apiRequest<HourlyTrendsData>('/dashboard/trends');
+  async getHourlyTrends(scope?: AdminDataScope): Promise<HourlyTrendsData> {
+    return apiRequest<HourlyTrendsData>(withScope('/dashboard/trends', scope));
   },
 
   // Module 2: KYC & User Management
-  async getPendingKyc(): Promise<PendingKycApplicant[]> {
-    return apiRequest<PendingKycApplicant[]>('/kyc/pending');
+  async getPendingKyc(scope?: AdminDataScope): Promise<PendingKycApplicant[]> {
+    return apiRequest<PendingKycApplicant[]>(withScope('/kyc/pending', scope));
   },
 
   async getKycSideBySide(type: 'vendor' | 'runner', id: string): Promise<KycSideBySideDetail> {
@@ -218,10 +226,21 @@ export const adminApi = {
     return apiRequest(`/kyc/${type}/${id}/reject?reason=${encodeURIComponent(reason)}`, { method: 'POST' });
   },
 
-  async getActiveDirectory(query?: string, role?: string): Promise<DirectoryUser[]> {
+  async verifyVendorDetails(
+    storeId: string,
+    payload: { verify_payout?: boolean; verify_gst?: boolean; gst_status?: string; beneficiary_name?: string; notes?: string }
+  ): Promise<{ is_payout_verified?: boolean; payout_verification_status?: string; gst_verification_status?: string | null }> {
+    return apiRequest(`/kyc/vendor/${storeId}/verify-details`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getActiveDirectory(query?: string, role?: string, scope?: AdminDataScope): Promise<DirectoryUser[]> {
     const params = new URLSearchParams();
     if (query) params.append('query', query);
     if (role) params.append('role', role);
+    if (scope) params.append('scope', scope);
     return apiRequest<DirectoryUser[]>(`/users/directory?${params.toString()}`);
   },
 
@@ -233,12 +252,22 @@ export const adminApi = {
   },
 
   // Legacy vendor/runner helpers
-  async getVendors(): Promise<any[]> {
-    return apiRequest<any[]>('/vendors');
+  async getVendors(scope?: AdminDataScope): Promise<AdminVendorStorePin[]> {
+    return apiRequest<AdminVendorStorePin[]>(withScope('/vendors', scope));
   },
 
-  async getRunners(): Promise<any[]> {
-    return apiRequest<any[]>('/runners');
+  async updateStoreDeliveryRadius(
+    storeId: string,
+    deliveryRadiusKm: number
+  ): Promise<{ message: string; store_id: string; shop_name: string; delivery_radius_km: number }> {
+    return apiRequest(`/vendors/${encodeURIComponent(storeId)}/radius`, {
+      method: 'PATCH',
+      body: JSON.stringify({ delivery_radius_km: deliveryRadiusKm }),
+    });
+  },
+
+  async getRunners(scope?: AdminDataScope): Promise<any[]> {
+    return apiRequest<any[]>(withScope('/runners', scope));
   },
 
   async approveVendor(id: string): Promise<any> {
@@ -258,8 +287,8 @@ export const adminApi = {
   },
 
   // Module 3: Order Management & God Mode
-  async getOrders(): Promise<OrderItemRecord[]> {
-    return apiRequest<OrderItemRecord[]>('/orders');
+  async getOrders(scope?: AdminDataScope): Promise<OrderItemRecord[]> {
+    return apiRequest<OrderItemRecord[]>(withScope('/orders', scope));
   },
 
   async updateOrderStatus(orderId: string, status: string, cashCollected?: boolean): Promise<any> {
@@ -269,8 +298,20 @@ export const adminApi = {
     });
   },
 
-  async godModeCancelOrder(orderId: string, reason?: string, autoRefund: boolean = true): Promise<any> {
-    return apiRequest(`/orders/${orderId}/god-mode/cancel?reason=${encodeURIComponent(reason || 'Admin Cancel')}&auto_refund=${autoRefund}`, {
+  async godModeCancelOrder(
+    orderId: string,
+    reason?: string,
+    autoRefund: boolean = true,
+    responsibility?: string,
+    markAbusive: boolean = false
+  ): Promise<any> {
+    const qs = new URLSearchParams({
+      reason: reason || 'Admin Cancel',
+      auto_refund: String(autoRefund),
+      mark_abusive: String(Boolean(markAbusive)),
+    });
+    if (responsibility) qs.set('responsibility', responsibility);
+    return apiRequest(`/orders/${orderId}/god-mode/cancel?${qs.toString()}`, {
       method: 'POST',
     });
   },
@@ -320,12 +361,12 @@ export const adminApi = {
   },
 
   // Module 5: Financials & Ledger (Settlements)
-  async getSettlements(): Promise<SettlementLedger> {
-    return apiRequest<SettlementLedger>('/settlements');
+  async getSettlements(scope?: AdminDataScope): Promise<SettlementLedger> {
+    return apiRequest<SettlementLedger>(withScope('/settlements', scope));
   },
 
-  async getCodReconciliation(): Promise<CodReconciliationItem[]> {
-    return apiRequest<CodReconciliationItem[]>('/settlements/cod');
+  async getCodReconciliation(scope?: AdminDataScope): Promise<CodReconciliationItem[]> {
+    return apiRequest<CodReconciliationItem[]>(withScope('/settlements/cod', scope));
   },
 
   async recordCodDeposit(runnerId: string, amount: number, receiptReference?: string, notes?: string): Promise<any> {
@@ -366,8 +407,8 @@ export const adminApi = {
     return `${API_BASE}/settlements/payouts/runner-csv`;
   },
 
-  async downloadVendorPayoutsCsv(): Promise<Blob> {
-    const res = await fetch(`${API_BASE}/settlements/payouts/vendor-csv`, {
+  async downloadVendorPayoutsCsv(scope?: AdminDataScope): Promise<Blob> {
+    const res = await fetch(`${API_BASE}${withScope('/settlements/payouts/vendor-csv', scope)}`, {
       headers: getAuthHeaders(),
     });
     if (!res.ok) {
@@ -377,8 +418,8 @@ export const adminApi = {
     return res.blob();
   },
 
-  async downloadRunnerPayoutsCsv(): Promise<Blob> {
-    const res = await fetch(`${API_BASE}/settlements/payouts/runner-csv`, {
+  async downloadRunnerPayoutsCsv(scope?: AdminDataScope): Promise<Blob> {
+    const res = await fetch(`${API_BASE}${withScope('/settlements/payouts/runner-csv', scope)}`, {
       headers: getAuthHeaders(),
     });
     if (!res.ok) {
@@ -485,12 +526,17 @@ export const adminApi = {
     return apiRequest(`/catalog/${id}`, { method: 'DELETE' });
   },
 
-  async getCatalogImageIssues(): Promise<CatalogImageIssuesReport> {
-    return apiRequest<CatalogImageIssuesReport>('/catalog/image-issues');
+  async getCatalogImageIssues(scope?: AdminDataScope): Promise<CatalogImageIssuesReport> {
+    return apiRequest<CatalogImageIssuesReport>(withScope('/catalog/image-issues', scope));
   },
 
-  async getPendingVendorProducts(statusFilter: string = 'PENDING_APPROVAL'): Promise<PendingVendorProduct[]> {
-    return apiRequest<PendingVendorProduct[]>(`/vendor-products/pending?status_filter=${encodeURIComponent(statusFilter)}`);
+  async getPendingVendorProducts(
+    statusFilter: string = 'PENDING_APPROVAL',
+    scope?: AdminDataScope
+  ): Promise<PendingVendorProduct[]> {
+    return apiRequest<PendingVendorProduct[]>(
+      withScope(`/vendor-products/pending?status_filter=${encodeURIComponent(statusFilter)}`, scope)
+    );
   },
 
   async reviewVendorProduct(
@@ -539,8 +585,8 @@ export const adminApi = {
   },
 
   // Secondary Modules: Customers, Tickets, Audit Logs, Refunds
-  async getCustomers(): Promise<CustomerItem[]> {
-    return apiRequest<CustomerItem[]>('/customers');
+  async getCustomers(scope?: AdminDataScope): Promise<CustomerItem[]> {
+    return apiRequest<CustomerItem[]>(withScope('/customers', scope));
   },
 
   async getTickets(category?: string, status?: string): Promise<SupportTicketItem[]> {
@@ -564,12 +610,138 @@ export const adminApi = {
     });
   },
 
-  async getAuditLogs(): Promise<AuditLogItem[]> {
-    return apiRequest<AuditLogItem[]>('/audit-logs');
+  async getAuditLogs(filters?: { action?: string; target_type?: string; actor_id?: string }): Promise<AuditLogItem[]> {
+    const qs = new URLSearchParams();
+    if (filters?.action) qs.set('action', filters.action);
+    if (filters?.target_type) qs.set('target_type', filters.target_type);
+    if (filters?.actor_id) qs.set('actor_id', filters.actor_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<AuditLogItem[]>(`/audit-logs${suffix}`);
   },
 
-  async getRefunds(): Promise<any[]> {
-    return apiRequest<any[]>('/refunds');
+  async getRefunds(scope?: AdminDataScope): Promise<any[]> {
+    return apiRequest<any[]>(withScope('/refunds', scope));
+  },
+
+  async syncRefundStatus(refundId: string): Promise<any> {
+    return apiRequest(`/refunds/${encodeURIComponent(refundId)}/sync-status`, {
+      method: 'POST',
+    });
+  },
+
+  async getCustomerFraudProfile(userId: string): Promise<any> {
+    return apiRequest(`/customers/${encodeURIComponent(userId)}/fraud-profile`);
+  },
+
+  async recordCustomerOffence(
+    userId: string,
+    payload: { order_id?: string; reason_code: string; notes?: string }
+  ): Promise<any> {
+    return apiRequest(`/customers/${encodeURIComponent(userId)}/record-offence`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async overrideCustomerFraud(
+    userId: string,
+    payload: {
+      action: 'CLEAR_WARNINGS' | 'RESTORE_COD' | 'RESTORE_ALL' | 'DISABLE_COD' | 'TEMP_RESTRICT' | 'CONFIRM_PERMANENT_BAN';
+      notes?: string;
+      restricted_days?: number;
+    }
+  ): Promise<any> {
+    return apiRequest(`/customers/${encodeURIComponent(userId)}/override`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getPartnerAdjustments(filters?: { partner_type?: string; partner_id?: string; order_id?: string }): Promise<any[]> {
+    const qs = new URLSearchParams();
+    if (filters?.partner_type) qs.set('partner_type', filters.partner_type);
+    if (filters?.partner_id) qs.set('partner_id', filters.partner_id);
+    if (filters?.order_id) qs.set('order_id', filters.order_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<any[]>(`/partners/adjustments${suffix}`);
+  },
+
+  async createPartnerAdjustment(payload: {
+    partner_type: 'vendor' | 'runner';
+    partner_id: string;
+    adjustment_type: string;
+    amount: number;
+    order_id?: string;
+    return_request_id?: string;
+    responsibility?: string;
+    reason: string;
+    notes?: string;
+  }): Promise<any> {
+    return apiRequest('/partners/adjustments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getCategoryPricingRules(): Promise<any[]> {
+    return apiRequest<any[]>('/pricing/category-rules');
+  },
+
+  async updateCategoryPricingRule(
+    categoryId: string,
+    payload: {
+      markup_pct: number;
+      max_markup_amount?: number | null;
+      return_window_hours: number;
+      return_resolution: string;
+      uses_existing_grocery_rules?: boolean;
+    }
+  ): Promise<any> {
+    return apiRequest(`/pricing/category-rules/${encodeURIComponent(categoryId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAdminReturns(scope?: AdminDataScope): Promise<any[]> {
+    return apiRequest<any[]>(withScope('/returns', scope));
+  },
+
+  async adminReturnDecision(
+    returnId: string,
+    payload: {
+      decision: 'APPROVED' | 'REJECTED';
+      runner_id?: string;
+      admin_notes?: string;
+      rejection_reason?: string;
+      auto_execute_refund?: boolean;
+      responsibility?: string;
+      responsibility_notes?: string;
+      runner_compensation_amount?: number;
+    }
+  ): Promise<any> {
+    return apiRequest(`/returns/${encodeURIComponent(returnId)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminExecuteReturnRefund(
+    returnId: string,
+    payload?: {
+      amount?: number;
+      reason?: string;
+      manual_refund_reference?: string;
+      manual_refund_method?: string;
+      admin_notes?: string;
+      responsibility?: string;
+      responsibility_notes?: string;
+    }
+  ): Promise<any> {
+    return apiRequest(`/returns/${encodeURIComponent(returnId)}/execute-refund`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
   },
 
   // Real-Time WebSocket & Supabase Realtime Listener

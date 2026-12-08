@@ -267,8 +267,8 @@ async def test_payments_catalog_and_upi_validation_without_cards(monkeypatch):
         supported = set(prefs_res.json()["supported_methods"])
         assert "COD" in supported
         assert "UPI_GPAY" in supported
-        assert "CARD" not in supported
-        assert "NETBANKING" not in supported
+        assert "CARD" in supported
+        assert "NETBANKING" in supported
 
         # Verified VPA marks verified=True cleanly
         v_ok = await client.post(

@@ -49,18 +49,26 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
   String _category = 'Grocery';
 
   static const List<Map<String, String>> _fallbackCategories = [
-    {'id': 'Grocery', 'en': 'Kirana / Grocery', 'hi': 'किराना / राशन'},
-    {'id': 'Vegetables', 'en': 'Vegetables & Produce', 'hi': 'सब्जी व ताज़ा उपज'},
-    {'id': 'Fruits', 'en': 'Fruits', 'hi': 'फल'},
-    {'id': 'Dairy', 'en': 'Dairy & Milk', 'hi': 'डेयरी व दूध'},
+    {'id': 'Grocery', 'en': 'Grocery & Ration', 'hi': 'किराना व राशन'},
+    {'id': 'Vegetables', 'en': 'Fresh Vegetables', 'hi': 'ताज़ी सब्ज़ी'},
+    {'id': 'Fruits', 'en': 'Fresh Fruits', 'hi': 'ताज़े फल'},
+    {'id': 'Dairy', 'en': 'Dairy & Milk', 'hi': 'दूध व डेयरी'},
+    {'id': 'Food', 'en': 'Prepared Food & Restaurants', 'hi': 'तैयार भोजन व रेस्तरां'},
     {'id': 'Snacks', 'en': 'Snacks & Beverages', 'hi': 'नाश्ता व पेय'},
+    {'id': 'Fashion', 'en': 'Fashion & Clothing', 'hi': 'कपड़े व फ़ैशन'},
+    {'id': 'Footwear', 'en': 'Footwear & Shoes', 'hi': 'जूते व चप्पल'},
+    {'id': 'Mobiles', 'en': 'Mobiles & Tablets', 'hi': 'मोबाइल व टैबलेट'},
+    {'id': 'Laptops', 'en': 'Laptops & Computers', 'hi': 'लैपटॉप व कंप्यूटर'},
+    {'id': 'Electronics', 'en': 'Electronics & TVs', 'hi': 'इलेक्ट्रॉनिक्स व टीवी'},
+    {'id': 'MobileAccessories', 'en': 'Mobile Accessories', 'hi': 'मोबाइल एक्सेसरीज़'},
+    {'id': 'HomeAppliances', 'en': 'Home Appliances', 'hi': 'घरेलू उपकरण'},
+    {'id': 'Beauty', 'en': 'Beauty & Cosmetics', 'hi': 'ब्यूटी व कॉस्मेटिक्स'},
     {'id': 'Pooja', 'en': 'Pooja & Festivals', 'hi': 'पूजा सामग्री'},
+    {'id': 'Electrical', 'en': 'Electricals', 'hi': 'इलेक्ट्रिकल व बिजली'},
     {'id': 'PersonalCare', 'en': 'Personal Care', 'hi': 'पर्सनल केयर'},
-    {'id': 'Cleaning', 'en': 'Cleaning & Hygiene', 'hi': 'सफ़ाई व स्वच्छता'},
+    {'id': 'Cleaning', 'en': 'Cleaning Products', 'hi': 'सफ़ाई व स्वच्छता'},
     {'id': 'Household', 'en': 'Household & Agri', 'hi': 'घरेलू व कृषि सामान'},
-    {'id': 'Kitchen', 'en': 'Kitchen Essentials', 'hi': 'रसोई सामान'},
-    {'id': 'Electrical', 'en': 'Electrical & Hardware', 'hi': 'इलेक्ट्रिकल व हार्डवेयर'},
-    {'id': 'MobileAccessories', 'en': 'Mobile & Accessories', 'hi': 'मोबाइल एक्सेसरीज़'},
+    {'id': 'Kitchen', 'en': 'Home & Kitchen', 'hi': 'घर व रसोई'},
     {'id': 'Stationery', 'en': 'Stationery & Books', 'hi': 'स्टेशनरी व किताबें'},
   ];
 
@@ -1261,7 +1269,18 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
       return isHi ? 'आगे बढ़ें' : 'Next Step';
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: _currentPage == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _currentPage <= 0) return;
+        _pageController.previousPage(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOut,
+        );
+        setState(() => _currentPage -= 1);
+        _persistDraft();
+      },
+      child: Scaffold(
       appBar: AppBar(
         leading: _currentPage > 0
             ? IconButton(
@@ -1403,6 +1422,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -1942,8 +1962,8 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
           [
             _reviewLine(
               isManualKyc
-                  ? (isHi ? 'दर्ज कानूनी नाम' : 'Submitted Name')
-                  : (isHi ? 'सत्यापित कानूनी नाम' : 'Verified Name'),
+                  ? (isHi ? 'लिखा गया पूरा नाम' : 'Submitted Name')
+                  : (isHi ? 'जाँच किया हुआ पूरा नाम' : 'Verified Name'),
               ownerName,
             ),
             if ((_verifiedDob ?? _manualSubmittedDob) != null)
@@ -1957,13 +1977,13 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
                 (_verifiedMaskedAadhaar ?? _manualSubmittedMaskedAadhaar)!,
               ),
             _reviewLine(
-              isHi ? 'सत्यापन स्थिति' : 'KYC Status',
+              isHi ? 'KYC जाँच की स्थिति' : 'KYC Status',
               isManualKyc
                   ? (isHi
-                      ? 'मैनुअल दस्तावेज़ जमा (डिजिटल हस्ताक्षर सत्यापित नहीं) • सुपर एडमिन समीक्षा लंबित'
+                      ? 'कागज़ात की फ़ोटो जमा हो गई है (ऑनलाइन जाँच नहीं) • एडमिन जाँच बाकी है'
                       : 'Manual Documents Submitted (Signature Not Verified) • Pending Admin Review')
                   : (isHi
-                      ? 'यूआईडीएआई डिजिटल हस्ताक्षर सत्यापित • सुपर एडमिन अनुमोदन लंबित'
+                      ? 'आधार QR से पक्की जाँच हो गई ✓ • एडमिन की मंज़ूरी बाकी है'
                       : 'UIDAI Signature Verified • Pending Admin Approval'),
             ),
           ],
@@ -1984,8 +2004,8 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
               _isUpiMode ? _upiCtrl.text.trim() : maskedAcct,
             ),
             _reviewLine(
-              isHi ? 'सत्यापन स्थिति' : 'Status',
-              isHi ? 'सत्यापन लंबित' : 'Pending Verification',
+              isHi ? 'जाँच की स्थिति' : 'Status',
+              isHi ? 'जाँच बाकी है' : 'Pending Verification',
             ),
           ],
         ),
@@ -1998,7 +2018,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
           activeColor: GBColors.primary,
           title: Text(
             isHi
-                ? 'मैं प्रमाणित करता हूँ कि मेरे द्वारा दी गई सभी व्यावसायिक एवं पहचान संबंधी जानकारी सत्य है।'
+                ? 'मैं पक्का करता हूँ कि दुकान और मेरी पहचान से जुड़ी सारी जानकारी बिल्कुल सही है।'
                 : 'I declare that all submitted store, Aadhaar identity, and payout details are authentic and accurate.',
             style: const TextStyle(fontSize: 12.5),
           ),

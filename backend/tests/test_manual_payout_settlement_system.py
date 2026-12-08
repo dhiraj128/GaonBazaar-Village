@@ -1,10 +1,14 @@
 import time
 import hmac
 import hashlib
+from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import update
 from app.main import app
 from app.core.config import settings
+from app.db.session import AsyncSessionLocal
+from app.models.base import Order
 from tests.conftest import issue_and_verify_test_token, verify_test_partner_aadhaar
 
 @pytest.mark.asyncio
@@ -277,6 +281,7 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         cod_held = r_data_b["cash_collected_to_remit"]
 
         # Vendor earnings must increase by full 1 * ₹48 = ₹48 with ₹0 deduction on COD (Total = ₹93.73 + ₹48 = ₹141.73)
+        # Newly delivered orders are in the 48h maturation window until 2 days post-delivery
         v_fin_b = await client.get("/api/v1/vendor/finances", headers=vendor_headers)
         assert v_fin_b.status_code == 200
         assert v_fin_b.json()["gross_sales"] == 144.0
@@ -284,6 +289,8 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         assert v_fin_b.json()["online_processing_gst"] == 0.35
         assert v_fin_b.json()["total_eligible_earnings"] == 141.73
         assert v_fin_b.json()["unpaid_balance"] == 141.73
+        assert v_fin_b.json()["maturing_amount"] == 141.73
+        assert v_fin_b.json()["available_for_payout"] == 0.0
 
         # Super Admin COD Reconciliation view
         cod_admin_res = await client.get("/api/v1/admin/settlements/cod", headers=admin_headers)
@@ -292,8 +299,40 @@ async def test_complete_manual_payment_and_settlement_scenarios():
         assert runner_cod_rec["cash_held_inr"] == cod_held
 
         # =====================================================================
-        # SCENARIO C: Manual Vendor Payout (Partial Disbursement & Ledger Record)
+        # SCENARIO C: 48h Maturation Gate & Manual Vendor Payout
         # =====================================================================
+        # Attempting payout within 48h of delivery must be rejected cleanly
+        premature_res = await client.post(
+            "/api/v1/admin/settlements/record-payout",
+            headers=admin_headers,
+            json={
+                "partner_type": "vendor",
+                "partner_id": store_id,
+                "amount": 100.0,
+                "payment_method": "BANK_TRANSFER",
+                "transaction_reference": f"EARLY_V_{suffix}",
+            },
+        )
+        assert premature_res.status_code == 400
+        assert "48h" in premature_res.json()["detail"]
+
+        # Age delivered orders past 48h maturation window (T+49h)
+        matured_dt = datetime.now(timezone.utc) - timedelta(hours=49)
+        async with AsyncSessionLocal() as db:
+            await db.execute(
+                update(Order)
+                .where(Order.id.in_([online_order_id, cod_order_id]))
+                .values(delivered_at=matured_dt)
+            )
+            await db.commit()
+
+        v_fin_matured = (await client.get("/api/v1/vendor/finances", headers=vendor_headers)).json()
+        assert v_fin_matured["maturing_amount"] == 0.0
+        assert v_fin_matured["available_for_payout"] == 141.73
+        r_fin_matured = (await client.get("/api/v1/runner/finances", headers=runner_headers)).json()
+        assert r_fin_matured["maturing_amount"] == 0.0
+        assert r_fin_matured["available_for_payout"] == r_data_b["unpaid_balance"]
+
         # Vendor unpaid balance is ₹141.73. Admin pays partial ₹100.00 via Bank Transfer (NEFT)
         utr_v1 = f"NEFT_V_{suffix}_001"
         payout_v1_res = await client.post(

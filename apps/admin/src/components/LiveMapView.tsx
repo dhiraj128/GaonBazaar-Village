@@ -14,11 +14,14 @@ import {
   Eye,
   CheckCircle,
 } from 'lucide-react';
-import type { RiderMapPin, DemandHeatmapZone } from '../types';
+import type { AdminVendorStorePin, DemandHeatmapZone, RiderMapPin } from '../types';
 
 interface LiveMapViewProps {
   riders: RiderMapPin[];
   heatmaps: DemandHeatmapZone[];
+  stores?: AdminVendorStorePin[];
+  maxDeliveryRadiusKm?: number;
+  onUpdateStoreRadius?: (storeId: string, radiusKm: number) => Promise<void>;
   onPingRider?: (runnerId: string, lat: number, lng: number) => Promise<void>;
   onNotifyRedZone: (zoneName: string, lat: number, lng: number, message?: string) => Promise<void>;
   onRefresh: () => void;
@@ -27,6 +30,9 @@ interface LiveMapViewProps {
 export const LiveMapView: React.FC<LiveMapViewProps> = ({
   riders,
   heatmaps,
+  stores = [],
+  maxDeliveryRadiusKm = 8,
+  onUpdateStoreRadius,
   onPingRider,
   onNotifyRedZone,
   onRefresh,
@@ -34,21 +40,25 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markersRef = useRef<{ [id: string]: L.Marker }>({});
+  const storeLayersRef = useRef<Array<L.Marker | L.Circle>>([]);
   const heatCirclesRef = useRef<L.Circle[]>([]);
+  const hasFittedBoundsRef = useRef<boolean>(false);
 
   const [selectedRider, setSelectedRider] = useState<RiderMapPin | null>(null);
+  const [selectedStore, setSelectedStore] = useState<AdminVendorStorePin | null>(null);
+  const [storeRadiusDraft, setStoreRadiusDraft] = useState<number>(8);
+  const [savingStoreRadius, setSavingStoreRadius] = useState<boolean>(false);
   const [filterState, setFilterState] = useState<'ALL' | 'IDLE' | 'BUSY' | 'OFFLINE'>('ALL');
   const [isNotifying, setIsNotifying] = useState(false);
 
-  // Initialize Leaflet Map
+  // Initialize Leaflet Map cleanly without locking onto a single static hub coordinate
   useEffect(() => {
     if (!mapContainerRef.current) return;
     if (mapInstanceRef.current) return;
 
-    // Center on Muzaffarpur Operations Hub, Muzaffarpur, Bihar
     const map = L.map(mapContainerRef.current, {
       center: [26.2050, 85.3500],
-      zoom: 13,
+      zoom: 12,
       zoomControl: true,
     });
 
@@ -57,28 +67,85 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({
       attribution: '© OpenStreetMap contributors | GaonBazaar Operations',
     }).addTo(map);
 
-    // 8km Operational Geofence Boundary Circle
-    L.circle([26.2050, 85.3500], {
-      color: '#059669',
-      fillColor: '#10b981',
-      fillOpacity: 0.05,
-      radius: 8000,
-      weight: 1.5,
-      dashArray: '6, 6',
-    })
-      .addTo(map)
-      .bindTooltip('8km Rural Delivery Geofence — Muzaffarpur Hub', {
-        permanent: false,
-        direction: 'center',
-      });
-
     mapInstanceRef.current = map;
 
     return () => {
       map.remove();
       mapInstanceRef.current = null;
+      hasFittedBoundsRef.current = false;
     };
   }, []);
+
+  // Render dynamic store markers & configurable delivery coverage circles
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    storeLayersRef.current.forEach((layer) => layer.remove());
+    storeLayersRef.current = [];
+
+    const validStores = stores.filter(
+      (s) =>
+        s.is_approved !== false &&
+        Number.isFinite(s.latitude) &&
+        Number.isFinite(s.longitude) &&
+        (s.latitude !== 0 || s.longitude !== 0)
+    );
+
+    const boundsPts: [number, number][] = [];
+
+    validStores.forEach((store) => {
+      const effectiveRadiusKm = Number(store.delivery_radius_km || maxDeliveryRadiusKm || 8);
+      boundsPts.push([store.latitude, store.longitude]);
+
+      const circle = L.circle([store.latitude, store.longitude], {
+        color: store.is_pilot ? '#d97706' : '#059669',
+        fillColor: store.is_pilot ? '#f59e0b' : '#10b981',
+        fillOpacity: 0.06,
+        radius: effectiveRadiusKm * 1000,
+        weight: 1.5,
+        dashArray: '6, 6',
+      }).addTo(map);
+
+      const storeIcon = L.divIcon({
+        className: 'custom-store-pin',
+        html: `<div style="width:28px;height:28px;border-radius:8px;background:${
+          store.is_pilot ? '#d97706' : '#0c8346'
+        };border:2px solid #fff;box-shadow:0 3px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;cursor:pointer;">🏬</div>`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+      });
+
+      const marker = L.marker([store.latitude, store.longitude], { icon: storeIcon }).addTo(map);
+      marker.bindTooltip(
+        `<b>${store.shop_name}</b><br/>Coverage: ${effectiveRadiusKm.toFixed(1)} km${
+          store.village ? ` • ${store.village}` : ''
+        }`,
+        { direction: 'top' }
+      );
+      marker.on('click', () => {
+        setSelectedStore(store);
+        setStoreRadiusDraft(effectiveRadiusKm);
+      });
+
+      storeLayersRef.current.push(circle, marker);
+    });
+
+    riders.forEach((r) => {
+      if (Number.isFinite(r.latitude) && Number.isFinite(r.longitude) && (r.latitude !== 0 || r.longitude !== 0)) {
+        boundsPts.push([r.latitude, r.longitude]);
+      }
+    });
+
+    if (!hasFittedBoundsRef.current && boundsPts.length > 0) {
+      hasFittedBoundsRef.current = true;
+      if (boundsPts.length === 1) {
+        map.setView(boundsPts[0], 13);
+      } else {
+        map.fitBounds(boundsPts, { padding: [36, 36], maxZoom: 13 });
+      }
+    }
+  }, [stores, riders, maxDeliveryRadiusKm]);
 
   // Update Rider Markers on Map
   useEffect(() => {
@@ -320,6 +387,58 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({
             ))}
           </div>
         </div>
+
+        {/* Selected Store Coverage Radius Card */}
+        {selectedStore && (
+          <div className="absolute bottom-4 right-4 z-10 bg-white/95 backdrop-blur-md rounded-2xl p-4 border border-emerald-200 shadow-2xl max-w-sm w-full">
+            <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
+              <span className="font-extrabold text-xs text-slate-900 truncate">
+                🏬 {selectedStore.shop_name}
+              </span>
+              <button
+                onClick={() => setSelectedStore(null)}
+                className="text-slate-400 hover:text-slate-800 text-xs font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-600 mb-2">
+              {[selectedStore.village, selectedStore.district, selectedStore.state].filter(Boolean).join(', ')}
+            </p>
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] font-bold text-slate-700 whitespace-nowrap">Radius (km):</label>
+              <input
+                type="number"
+                step="0.5"
+                min={0.5}
+                max={50}
+                value={storeRadiusDraft}
+                onChange={(e) => setStoreRadiusDraft(parseFloat(e.target.value) || 8)}
+                className="w-20 px-2 py-1 text-xs font-bold bg-slate-50 border border-slate-300 rounded-lg"
+              />
+              {onUpdateStoreRadius && (
+                <button
+                  type="button"
+                  disabled={savingStoreRadius}
+                  onClick={async () => {
+                    setSavingStoreRadius(true);
+                    try {
+                      await onUpdateStoreRadius(selectedStore.id, storeRadiusDraft);
+                      setSelectedStore((prev) => (prev ? { ...prev, delivery_radius_km: storeRadiusDraft } : null));
+                    } catch (err: any) {
+                      alert(err?.message || 'Could not update store radius');
+                    } finally {
+                      setSavingStoreRadius(false);
+                    }
+                  }}
+                  className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold disabled:opacity-60"
+                >
+                  {savingStoreRadius ? 'Saving...' : 'Save'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Selected Rider Detail Card (If rider clicked) */}
         {selectedRider && (

@@ -37,33 +37,33 @@ const runnerFaqs: FaqItem[] = [
     id: 2,
     icon: PhoneCall,
     qEn: 'How should I handle unreachable customers at the doorstep?',
-    qHi: 'ग्राहक के न मिलने पर क्या प्रक्रिया अपनानी चाहिए?',
+    qHi: 'अगर घर पर ग्राहक न मिले तो क्या करना चाहिए?',
     aEn: 'If a customer is unreachable, attempt at least 3 phone calls within 5 minutes. If still unavailable, inform your Hub Manager in the app. Never mark any delivery complete without inputting the customer’s secure 4-digit handover OTP.',
-    aHi: 'यदि ग्राहक फोन नहीं उठाता है, तो 5 मिनट के भीतर कम से कम 3 बार कॉल करने का प्रयास करें। यदि फिर भी संपर्क न हो, तो ऐप में हब मैनेजर को सूचित करें। ग्राहक के सुरक्षित 4-अंकीय ओटीपी (OTP) के बिना डिलीवरी को कभी पूर्ण न करें।',
+    aHi: 'अगर ग्राहक फ़ोन न उठाए, तो 5 मिनट में कम से कम 3 बार कॉल करें। फिर भी बात न हो तो ऐप में हब मैनेजर को बताएं। ग्राहक से 4 अंकों का OTP लिए बिना कभी भी डिलीवरी पूरी न दिखाएं।',
   },
   {
     id: 3,
     icon: Banknote,
     qEn: 'How and when do I deposit daily COD cash at the rural hub?',
-    qHi: 'दैनिक सीओडी (COD) नकद ग्रामीण हब पर कब और कैसे जमा करना है?',
+    qHi: 'दुकान/ग्राहक से मिला COD कैश हब पर कब और कैसे जमा करें?',
     aEn: 'All cash collected from Cash on Delivery (COD) orders must be deposited at the Muzaffarpur rural operations hub at the end of your shift every evening. The Hub Manager will reconcile your cash collection immediately.',
-    aHi: 'कैश ऑन डिलीवरी (COD) ऑर्डरों से एकत्र की गई पूरी नकद राशि हर शाम आपकी शिफ्ट खत्म होने पर मुजफ्फरपुर ग्रामीण हब पर जमा की जानी चाहिए। हब मैनेजर तुरंत आपके नकद संग्रह का समाधान दर्ज करेंगे।',
+    aHi: 'कैश ऑन डिलीवरी (COD) ऑर्डर से लिया गया सारा नकद पैसा रोज़ शाम अपनी शिफ्ट खत्म होने पर मुज़फ़्फ़रपुर ग्रामीण हब पर जमा कर दें। हब मैनेजर तुरंत आपके कैश का हिसाब लिख लेंगे।',
   },
   {
     id: 4,
     icon: CalendarCheck,
-    qEn: 'What is the weekly delivery payout schedule?',
-    qHi: 'साप्ताहिक डिलीवरी भुगतान अनुसूची क्या है?',
-    aEn: 'Delivery fees and completed order bonuses are settled directly to your verified bank account or UPI ID every Friday night. You can review all completed trip earnings in real-time in your Earnings tab.',
-    aHi: 'डिलीवरी शुल्क और पूर्ण ऑर्डर प्रोत्साहन राशि हर शुक्रवार की रात सीधे आपके सत्यापित बैंक खाते या यूपीआई आईडी में स्थानांतरित की जाती है। आप अपनी कमाई टैब में सभी पूरी की गई यात्राओं को देख सकते हैं।',
+    qEn: 'When do I receive my delivery earnings in my bank or UPI?',
+    qHi: 'मेरी डिलीवरी की कमाई बैंक या UPI में कब आती है?',
+    aEn: 'Each completed delivery becomes eligible for manual bank/UPI settlement 2 days (48 hours) after delivery. You can track maturing and ready payouts anytime in your Earnings tab.',
+    aHi: 'हर पूरी डिलीवरी के 2 दिन (48 घंटे) बाद वह कमाई बैंक या UPI पेआउट के लिए तैयार हो जाती है। एडमिन आपके खाते में सीधे पैसे भेजते हैं, और आप कमाई टैब में पूरा हिसाब देख सकते हैं।',
   },
   {
     id: 5,
     icon: CreditCard,
-    qEn: 'Why is my delivery payout slightly less on online orders?',
-    qHi: 'ऑनलाइन ऑर्डर पर मेरा डिलीवरी भुगतान थोड़ा कम क्यों होता है?',
-    aEn: 'For online payments, backend processors like Razorpay charge a standard fee to process the electronic transfer. Cash on Delivery (COD) deliveries do not have this online fee.',
-    aHi: 'ऑनलाइन भुगतान के लिए, रेज़रपे (Razorpay) जैसे बैकएंड प्रोसेसर इलेक्ट्रॉनिक ट्रांसफर को प्रोसेस करने के लिए एक मानक शुल्क लेते हैं। कैश ऑन डिलीवरी (COD) डिलीवरी में यह ऑनलाइन शुल्क नहीं होता है।',
+    qEn: 'How much do Runners earn per delivery & are Razorpay fees cut?',
+    qHi: 'हर डिलीवरी पर राइडर को कितना हिस्सा मिलता है और क्या ऑनलाइन फीस कटती है?',
+    aEn: 'Runners earn a straight 80% share of the customer delivery fee on every OTP-verified delivery, with 0% Razorpay gateway deduction on both COD and online orders.',
+    aHi: 'हर OTP-सत्यापित डिलीवरी पर राइडर को ग्राहक डिलीवरी चार्ज का सीधा 80% हिस्सा मिलता है। चाहे COD हो या ऑनलाइन ऑर्डर, राइडर के पैसे से 0% (कोई भी) Razorpay या प्लेटफॉर्म कटौती नहीं होती।',
     highlight: true,
   },
 ];
@@ -85,7 +85,7 @@ export const RunnerFaq: React.FC<RunnerFaqProps> = ({ lang = 'en' }) => {
           </div>
           <div>
             <h3 className="text-sm font-extrabold text-slate-900 flex items-center space-x-2">
-              <span>{lang === 'hi' ? 'रनर सहायता एवं अक्सर पूछे जाने वाले प्रश्न' : 'Runner Operations & FAQ'}</span>
+              <span>{lang === 'hi' ? 'राइडर मदद और आम सवाल-जवाब' : 'Runner Operations & FAQ'}</span>
               <span className="text-[10px] font-bold text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded-full flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />
                 5 Points
@@ -93,8 +93,8 @@ export const RunnerFaq: React.FC<RunnerFaqProps> = ({ lang = 'en' }) => {
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {lang === 'hi'
-                ? 'जियोफेंसिंग, सीओडी नकद समाधान और शुक्रवार भुगतान से जुड़े नियम'
-                : 'Key guidelines on cluster delivery, COD deposits, and weekly payouts'}
+                ? 'डिलीवरी दायरा, COD कैश जमा और 2-दिन (48 घंटे) बैंक पेमेंट के नियम'
+                : 'Key guidelines on cluster delivery, COD deposits, and 2-day (48h) payouts'}
             </p>
           </div>
         </div>

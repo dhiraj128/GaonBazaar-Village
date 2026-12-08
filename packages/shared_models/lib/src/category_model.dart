@@ -7,6 +7,10 @@ class GBCategory {
   final List<String> subcategories;
   final int sortOrder;
   final bool isActive;
+  final double markupPct;
+  final double? maxMarkupAmount;
+  final int returnWindowHours;
+  final String returnResolution;
 
   const GBCategory({
     required this.id,
@@ -17,6 +21,10 @@ class GBCategory {
     this.subcategories = const [],
     this.sortOrder = 100,
     this.isActive = true,
+    this.markupPct = 0.0,
+    this.maxMarkupAmount,
+    this.returnWindowHours = 24,
+    this.returnResolution = 'REFUND_OR_REPLACEMENT',
   });
 
   String getLocalizedName(bool isHindi) => isHindi ? nameHi : nameEn;
@@ -38,6 +46,10 @@ class GBCategory {
       subcategories: parsedSubs,
       sortOrder: (json['sort_order'] as num?)?.toInt() ?? 100,
       isActive: json['is_active'] != false,
+      markupPct: (json['markup_pct'] as num?)?.toDouble() ?? 0.0,
+      maxMarkupAmount: (json['max_markup_amount'] as num?)?.toDouble(),
+      returnWindowHours: (json['return_window_hours'] as num?)?.toInt() ?? 24,
+      returnResolution: (json['return_resolution'] ?? 'REFUND_OR_REPLACEMENT').toString(),
     );
   }
 
@@ -51,6 +63,10 @@ class GBCategory {
       'subcategories': subcategories,
       'sort_order': sortOrder,
       'is_active': isActive,
+      'markup_pct': markupPct,
+      if (maxMarkupAmount != null) 'max_markup_amount': maxMarkupAmount,
+      'return_window_hours': returnWindowHours,
+      'return_resolution': returnResolution,
     };
   }
 }

@@ -16,51 +16,51 @@ class TermsOfUseScreen extends StatelessWidget {
     final clauses = [
       {
         'icon': Icons.gavel_outlined,
-        'title': isHi ? '1. सेवा की स्वीकृति और पात्रता' : '1. Acceptance & Eligibility',
+        'title': isHi ? '1. ऐप के नियम और कौन इस्तेमाल कर सकता है' : '1. Acceptance & Eligibility',
         'body': isHi
-            ? 'अपना गाँव बाज़ार स्थानीय ग्राम-स्तरीय किराना, कृषि और दैनिक आवश्यकताओं की डिलीवरी हेतु एक डिजिटल बाज़ार मंच है। खाता पंजीकरण के लिए वैध भारतीय मोबाइल नंबर पर SMS OTP सत्यापन आवश्यक है।'
+            ? 'अपना गाँव बाज़ार गाँव के किराना, खेती और रोज़मर्रा के सामान घर पहुँचाने का ऐप है। खाता बनाने के लिए सही भारतीय मोबाइल नंबर और SMS OTP जाँच जरूरी है।'
             : 'Apna GaonBazaar connects village and semi-urban customers with nearby registered local shops. By creating an account via verified Indian mobile SMS OTP and placing orders, you agree to these Terms of Use.',
       },
       {
         'icon': Icons.location_on_outlined,
-        'title': isHi ? '2. 8.0 किमी सेवा क्षेत्र और पता सटीकता' : '2. 8.0 km Serviceability & Address Accuracy',
+        'title': isHi ? '2. 8.0 किमी का इलाका और सही पता' : '2. 8.0 km Serviceability & Address Accuracy',
         'body': isHi
-            ? 'डिलीवरी सेवा प्रत्येक सक्रिय दुकान से ग्राहक के पिन किए गए पते तक अधिकतम 8.0 किमी के हैवर्सिन दायरे में उपलब्ध है। सही गांव, टोला, पिनकोड और लैंडमार्क दर्ज करने की जिम्मेदारी ग्राहक की है।'
+            ? 'हर खुली दुकान से 8.0 किमी तक के इलाके में डिलीवरी होती है। अपना सही गाँव, टोला, पिनकोड और पास की पहचान लिखने की जिम्मेदारी ग्राहक की है।'
             : 'Orders are serviceable strictly within an 8.0 km Haversine radius from each active local vendor to your confirmed map pin. Customers are responsible for confirming accurate pin coordinates, village, tola, landmark, and PIN code details.',
       },
       {
         'icon': Icons.currency_rupee_outlined,
-        'title': isHi ? '3. मूल्य, ₹3.00 प्लेटफ़ॉर्म शुल्क व डिलीवरी शुल्क' : '3. Pricing, ₹3.00 Platform Fee & Delivery Tiers',
+        'title': isHi ? '3. दाम, ₹3.00 प्लेटफ़ॉर्म चार्ज और डिलीवरी चार्ज' : '3. Pricing, ₹3.00 Platform Fee & Delivery Tiers',
         'body': isHi
-            ? 'ऑर्डर कुल राशि में वस्तु का मूल्य, ₹3.00 स्थिर प्लेटफ़ॉर्म शुल्क, दूरी आधारित डिलीवरी शुल्क (0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35), और केवल कैश ऑन डिलीवरी (COD) चुनने पर ₹10.00 COD शुल्क शामिल होता है।'
-            : 'Order totals comprise itemized store prices, a fixed ₹3.00 platform fee, distance-based delivery fees (0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35), and a ₹10.00 Cash on Delivery handling fee when COD is chosen (₹0 handling fee on UPI).',
+            ? 'बिल में सामान का दाम, तय ₹3.00 प्लेटफ़ॉर्म चार्ज, दूरी के हिसाब से डिलीवरी चार्ज (0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35), और सिर्फ कैश ऑन डिलीवरी (COD) चुनने पर ₹10.00 COD चार्ज जुड़ता है।'
+            : 'Order totals comprise itemized store prices, a fixed ₹3.00 platform fee, distance-based delivery fees (0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35), and a ₹10.00 Cash on Delivery handling fee when COD is chosen (₹0 handling fee on UPI/Online).',
       },
       {
         'icon': Icons.account_balance_wallet_outlined,
-        'title': isHi ? '4. अनुमत भुगतान तरीके (केवल UPI और COD)' : '4. Supported Payment Methods (UPI & COD Only)',
+        'title': isHi ? '4. पेमेंट करने के तरीके (UPI, कार्ड, नेट बैंकिंग, EMI और COD)' : '4. Supported Payment Methods (UPI, Cards, Net Banking, EMI & COD)',
         'body': isHi
-            ? 'चेकआउट पर केवल UPI (GPay, PhonePe, Paytm, BHIM, अन्य UPI ऐप या UPI ID) और कैश ऑन डिलीवरी (COD) उपलब्ध हैं। डेबिट या क्रेडिट कार्ड भुगतान उपलब्ध नहीं हैं। ऑनलाइन ऑर्डर केवल सफल UPI भुगतान सत्यापन के बाद ही कन्फर्म होता है।'
-            : 'Checkout supports strictly UPI (GPay, PhonePe, Paytm, BHIM, verified UPI IDs, or Razorpay UPI Checkout) and Cash on Delivery (COD). Debit and Credit Card payments are not supported. Online orders are confirmed only after Razorpay payment verification succeeds.',
+            ? 'चेकआउट पर UPI (GPay, PhonePe, Paytm, BHIM, दूसरे UPI ऐप या UPI ID), डेबिट व क्रेडिट कार्ड, नेट बैंकिंग, योग्य EMI (Razorpay क्षमता के हिसाब से) और कैश ऑन डिलीवरी (COD) चलते हैं। ऑनलाइन ऑर्डर तभी पक्का होता है जब Razorpay से पेमेंट पूरा हो जाए।'
+            : 'Checkout supports UPI (Direct UPI app intent, PhonePe, GPay, Paytm, BHIM, and UPI IDs), Debit & Credit Cards, Net Banking, eligible EMI (per live Razorpay capabilities), and Cash on Delivery (COD). Online orders confirm strictly after Razorpay payment verification succeeds.',
       },
       {
         'icon': Icons.timer_outlined,
-        'title': isHi ? '5. 180-सेकंड रद्दीकरण व डिलीवरी पिन नियम' : '5. 180-Second Cancellation & 4-Digit Delivery PIN',
+        'title': isHi ? '5. 2 मिनट (120 सेकंड) में ऑर्डर कैंसिल करना व डिलीवरी पिन' : '5. 120-Second (2-Min) Cancel Window & Fair-Use Rules',
         'body': isHi
-            ? 'ऑर्डर देने के बाद 180 सेकंड (3 मिनट) के भीतर बिना किसी शुल्क के रद्द किया जा सकता है, बशर्ते दुकानदार ने पैकिंग शुरू न की हो। सामान प्राप्त करते समय डिलीवरी पार्टनर को केवल ऑर्डर स्क्रीन पर दिखने वाला 4-अंकीय डिलीवरी पिन जांच के बाद ही बताएं।'
-            : 'Orders may be cancelled free of charge within 180 seconds (3 minutes) of placement, provided the store has not yet started packing. Handover requires sharing the 4-digit delivery verification PIN with the runner upon physical inspection of items.',
+            ? 'ऑर्डर देने के 2 मिनट (120 सेकंड) के अंदर बिना किसी चार्ज के ऑर्डर कैंसिल कर सकते हैं। 120 सेकंड के बाद या पैकिंग शुरू होने पर कैंसिल करने या गलत इस्तेमाल की वजह से 3-चेतावनी नियम (चेतावनी -> COD बंद -> अस्थायी समीक्षा रोक) लागू हो सकता है, हालांकि डिलीवरी पूरी होने पर चेतावनी रीसेट हो जाती है।'
+            : 'Orders may be cancelled free of charge within 120 seconds (2 minutes) of placement with zero strike or penalty. Repeated post-120s abusive cancellations may trigger a progressive 3-strike safeguard (warning with 30-day expiry -> COD disabled [online allowed] -> temporary ordering review). No monetary penalty is charged and strikes reset upon a successful delivery.',
       },
       {
         'icon': Icons.replay_outlined,
-        'title': isHi ? '6. रिफ़ंड व ग्राहक शिकायत निवारण' : '6. Refunds & Consumer Grievance Redressal',
+        'title': isHi ? '6. पैसे वापसी (रिफंड) और शिकायत मदद' : '6. 100% Genuine Refunds & Consumer Grievance Desk',
         'body': isHi
-            ? 'पात्र रिफ़ंड मूल UPI खाते या सहेजे गए रिफ़ंड बैंक खाते में भेजे जाते हैं। किसी भी उत्पाद, भुगतान या डेटा गोपनीयता समस्या के लिए ऐप में सहायता केंद्र या गोपनीयता केंद्र में शिकायत दर्ज करें अथवा contact@apnagaonbazaar.in पर संपर्क करें।'
-            : 'Eligible refunds are processed to the original UPI source or a customer-saved refund bank account. You may raise order issues in Help & Support, privacy grievances in Privacy Center, or email contact@apnagaonbazaar.in.',
+            ? 'मंज़ूर ऑनलाइन रिफंड बिना किसी कैंसिलेशन या गेटवे कटौती के सीधे आपके मूल UPI, कार्ड या बैंक खाते में वापस आता है — इसके लिए दोबारा बैंक/UPI जानकारी नहीं माँगी जाती। COD में सिर्फ पहले से जमा कैश पर ही मैनुअल रिफंड होता है। मदद के लिए helpdesk या contact@apnagaonbazaar.in पर संपर्क करें।'
+            : 'Approved full or eligible partial online refunds return 100% of eligible paid amount directly to your original UPI/Card/Bank source with ₹0 fee or penalty deduction—no re-entry of bank/UPI details is needed. COD refunds apply only to verified paid orders. Contact contact@apnagaonbazaar.in for support.',
       },
       {
         'icon': Icons.balance_outlined,
-        'title': isHi ? '7. आचरण, देयता और प्रभावी अधिकार क्षेत्र' : '7. User Conduct, Liability & Governing Law',
+        'title': isHi ? '7. सही बर्ताव, जिम्मेदारी और कानून' : '7. User Conduct, Liability & Governing Law',
         'body': isHi
-            ? 'गलत या धोखाधड़ी वाले ऑर्डर, नकद भुगतान से इनकार या डिलीवरी पार्टनर से दुर्व्यवहार पर खाता निलंबित किया जा सकता है। प्लेटफ़ॉर्म की मौद्रिक देयता संबंधित ऑर्डर मूल्य तक सीमित है और ये शर्तें भारतीय कानून के अधीन हैं।'
+            ? 'गलत ऑर्डर देने, पक्के ऑर्डर पर कैश देने से मना करने या डिलीवरी साथी व दुकानदार से बदतमीज़ी करने पर खाता रोका जा सकता है। किसी भी विवाद में हमारी जिम्मेदारी उस ऑर्डर की रकम तक ही सीमित है और भारतीय कानून लागू होंगे।'
             : 'Fraudulent orders, refusal to pay confirmed COD amounts, or harassment of delivery partners or shopkeepers may result in account suspension. Subject to applicable Indian law, platform liability is capped at the respective order value.',
       },
     ];
@@ -68,7 +68,7 @@ class TermsOfUseScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isHi ? 'उपयोग की शर्तें' : 'Terms of Use',
+          isHi ? 'नियम और शर्तें' : 'Terms of Use',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -87,7 +87,7 @@ class TermsOfUseScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isHi ? 'अपना गाँव बाज़ार — ग्राहक उपयोग की शर्तें' : 'Apna GaonBazaar — Terms of Use',
+                    isHi ? 'अपना गाँव बाज़ार — ग्राहक नियम और शर्तें' : 'Apna GaonBazaar — Terms of Use',
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 15,
@@ -96,7 +96,7 @@ class TermsOfUseScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    isHi ? 'प्रभावी तिथि: दिसंबर 2026' : 'Effective Date: December 2026',
+                    isHi ? 'लागू होने की तारीख: दिसंबर 2026' : 'Effective Date: December 2026',
                     style: TextStyle(
                       fontSize: 12,
                       color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
@@ -182,107 +182,107 @@ class _MarketplacePoliciesScreenState extends State<MarketplacePoliciesScreen> {
 
     final categories = [
       {'id': 'All', 'label': isHi ? 'सभी' : 'All'},
-      {'id': 'Orders', 'label': isHi ? 'ऑर्डर व डिलीवरी' : 'Orders & Delivery'},
-      {'id': 'Payments', 'label': isHi ? 'शुल्क व रिफ़ंड' : 'Fees & Refunds'},
-      {'id': 'Partner', 'label': isHi ? 'विक्रेता व रनर' : 'Vendor & Runner'},
-      {'id': 'Privacy', 'label': isHi ? 'गोपनीयता व कानून' : 'Privacy & Legal'},
+      {'id': 'Orders', 'label': isHi ? 'ऑर्डर और डिलीवरी' : 'Orders & Delivery'},
+      {'id': 'Payments', 'label': isHi ? 'चार्ज और रिफंड' : 'Fees & Refunds'},
+      {'id': 'Partner', 'label': isHi ? 'दुकानदार और साथी' : 'Vendor & Runner'},
+      {'id': 'Privacy', 'label': isHi ? 'प्राइवेसी और कानून' : 'Privacy & Legal'},
     ];
 
     final allClauses = [
       {
         'category': 'Orders',
-        'badge': isHi ? 'स्थानीय दुकान मॉडल' : 'Marketplace Model',
+        'badge': isHi ? 'गाँव की दुकान मॉडल' : 'Marketplace Model',
         'icon': Icons.storefront_outlined,
-        'title': isHi ? '1. स्थानीय डिजिटल बाज़ार संरचना' : '1. Rural Marketplace Operations',
+        'title': isHi ? '1. गाँव की दुकानों से जुड़ा बाज़ार' : '1. Rural Marketplace Operations',
         'body': isHi
-            ? 'अपना गाँव बाज़ार स्थानीय ग्राम दुकानदारों और स्वतंत्र डिलीवरी साथियों को ग्राहकों से जोड़ने वाला डिजिटल प्लेटफ़ॉर्म है। उत्पाद सूची और उपलब्धता संबंधित पंजीकृत दुकानदार द्वारा अद्यतन की जाती है।'
+            ? 'अपना गाँव बाज़ार गाँव के दुकानदारों और स्थानीय डिलीवरी साथियों को ग्राहकों से जोड़ने वाला ऐप है। जुड़े हुए दुकानदार खुद सामान की लिस्ट और स्टॉक अपडेट करते हैं।'
             : 'Apna GaonBazaar connects verified neighborhood village shops and local delivery partners with customers. Product availability and stock levels are maintained by each participating store.',
         'bullets': isHi
-            ? ['स्थानीय दुकानदारों से 0% प्लेटफ़ॉर्म कमीशन', 'पंजीकृत भारतीय मोबाइल नंबर से सुरक्षित OTP लॉगिन']
+            ? ['गाँव के दुकानदारों से 0% प्लेटफ़ॉर्म कमीशन', 'सही भारतीय मोबाइल नंबर से सुरक्षित OTP लॉगिन']
             : ['0% vendor commission charged to participating village shops', 'Secure verified Indian SMS OTP customer authentication'],
       },
       {
         'category': 'Orders',
         'badge': isHi ? '8.0 किमी सीमा' : '8.0 km Geofence',
         'icon': Icons.radar_outlined,
-        'title': isHi ? '2. 8.0 किमी हैवर्सिन सेवा क्षेत्र' : '2. 8.0 km Haversine Service Area',
+        'title': isHi ? '2. 8.0 किमी डिलीवरी दायरा' : '2. 8.0 km Haversine Service Area',
         'body': isHi
-            ? 'प्रत्येक पंजीकृत दुकान से ग्राहक के सहेजे गए मानचित्र पिन तक अधिकतम 8.0 किमी के हैवर्सिन दायरे में डिलीवरी सेवा उपलब्ध है। इस सीमा से बाहर के ऑर्डर चेकआउट से पहले स्वतः रोके जाते हैं।'
+            ? 'हर खुली दुकान से आपके मैप पिन तक 8.0 किमी के अंदर ही डिलीवरी होती है। इस दायरे से बाहर के ऑर्डर चेकआउट से पहले अपने-आप रुक जाते हैं।'
             : 'Serviceability is validated using the exact Haversine distance between the selected vendor store and your pinned delivery coordinates, strictly capped at 8.0 km.',
         'bullets': isHi
-            ? ['जीपीएस लोकेशन या मानचित्र पिन द्वारा सटीक निर्देशांक सत्यापन', 'गांव, टोला, लैंडमार्क और पिनकोड मैन्युअल रूप से संपादन योग्य']
+            ? ['GPS लोकेशन या मैप पिन से सही जगह की जाँच', 'गाँव, टोला, पहचान और पिनकोड खुद बदल सकते हैं']
             : ['Verified via real device GPS and movable map pin coordinates', 'Manual editing supported for village, tola, landmark, and PIN code'],
       },
       {
         'category': 'Payments',
-        'badge': isHi ? '₹3.00 स्थिर' : '₹3.00 Platform Fee',
+        'badge': isHi ? 'तय ₹3.00' : '₹3.00 Platform Fee',
         'icon': Icons.receipt_long_outlined,
-        'title': isHi ? '3. पारदर्शी मूल्य, प्लेटफ़ॉर्म व डिलीवरी शुल्क' : '3. Pricing, Platform Fee & Distance Delivery Tiers',
+        'title': isHi ? '3. साफ दाम, प्लेटफ़ॉर्म और डिलीवरी चार्ज' : '3. Pricing, Platform Fee & Distance Delivery Tiers',
         'body': isHi
-            ? 'प्रति ऑर्डर ₹3.00 का निश्चित प्लेटफ़ॉर्म शुल्क लागू होता है। दूरी आधारित 4-स्तरीय डिलीवरी शुल्क लागू है: 0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।'
+            ? 'हर ऑर्डर पर ₹3.00 का तय प्लेटफ़ॉर्म चार्ज लगता है। दूरी के हिसाब से 4-स्तर का डिलीवरी चार्ज: 0–2 किमी: ₹15 | 2–4 किमी: ₹20 | 4–6 किमी: ₹25 | 6–8 किमी: ₹35।'
             : 'Every order carries a fixed ₹3.00 platform fee and distance-based 4-tier delivery fee: 0–2 km: ₹15 | 2–4 km: ₹20 | 4–6 km: ₹25 | 6–8 km: ₹35, with zero hidden surge charges.',
         'bullets': isHi
-            ? ['UPI भुगतान पर ₹0 हैंडलिंग शुल्क', 'COD चुनने पर ₹10.00 नकद हैंडलिंग शुल्क लागू']
-            : ['₹0 payment handling fee on all UPI orders', '₹10.00 Cash on Delivery handling fee applies strictly to COD orders'],
+            ? ['UPI और ऑनलाइन पेमेंट पर ₹0 हैंडलिंग चार्ज', 'COD चुनने पर ₹10.00 कैश हैंडलिंग चार्ज लगता है']
+            : ['₹0 payment handling fee on all online orders', '₹10.00 Cash on Delivery handling fee applies strictly to COD orders'],
       },
       {
         'category': 'Payments',
-        'badge': isHi ? 'केवल UPI व COD' : 'UPI & COD Only',
+        'badge': isHi ? 'UPI, कार्ड, बैंक और COD' : 'UPI, Card, NB, EMI & COD',
         'icon': Icons.account_balance_wallet_outlined,
-        'title': isHi ? '4. स्वीकृत भुगतान व सत्यापन नियम' : '4. Accepted Payments & Verification Rules',
+        'title': isHi ? '4. पेमेंट और जाँच के नियम' : '4. Accepted Payments & Verification Rules',
         'body': isHi
-            ? 'केवल UPI (GPay, PhonePe, Paytm, BHIM, अन्य UPI ID) और कैश ऑन डिलीवरी (COD) समर्थित हैं। डेबिट या क्रेडिट कार्ड भुगतान उपलब्ध नहीं हैं। ऑनलाइन ऑर्डर केवल सफल UPI भुगतान सत्यापन के बाद ही कन्फर्म होता है।'
-            : 'Only UPI (GPay, PhonePe, Paytm, BHIM, saved UPI IDs, and Razorpay UPI Checkout) and Cash on Delivery (COD) are accepted. Debit/Credit Card payments are unavailable. UPI orders confirm only upon verified payment success.',
+            ? 'UPI (GPay, PhonePe, Paytm, BHIM, UPI ID), डेबिट/क्रेडिट कार्ड, नेट बैंकिंग, योग्य EMI (Razorpay क्षमता के हिसाब से) और कैश ऑन डिलीवरी (COD) चलते हैं। ऑनलाइन ऑर्डर सिर्फ Razorpay पेमेंट पूरा होने के बाद ही पक्का होता है।'
+            : 'UPI (GPay, PhonePe, Paytm, BHIM, UPI IDs), Debit/Credit Cards, Net Banking, eligible EMI (where active in Razorpay capabilities), and Cash on Delivery (COD) are accepted. Online orders confirm only upon verified Razorpay payment success.',
         'bullets': isHi
-            ? ['बैंक खाता विवरण केवल रिफ़ंड वापस पाने हेतु वैकल्पिक रूप से सहेजा जा सकता है', 'UPI भुगतान असफल या लंबित रहने पर ऑर्डर स्वतः कन्फर्म नहीं होता']
-            : ['Bank accounts in Saved Payment Methods are strictly for refund payouts', 'Pending or failed UPI attempts never mark an order as paid or confirmed'],
+            ? ['बैंक खाता जानकारी सिर्फ रिफंड पैसे पाने के लिए सेव होती है', 'कार्ड नंबर या CVV कभी सेव नहीं होता; कार्ड सेव करने की सुविधा RBI नियम चालू होने के बाद मिलेगी']
+            : ['Bank accounts in Saved Payment Methods are strictly for refund payouts', 'Raw card numbers and CVVs are never stored; card saving remains gated on RBI COFT activation'],
       },
       {
         'category': 'Orders',
-        'badge': isHi ? '180 सेकंड' : '180s Cancellation',
+        'badge': isHi ? '2 मिनट (120 सेकंड)' : '120s (2-Min) Cancellation',
         'icon': Icons.cancel_schedule_send_outlined,
-        'title': isHi ? '5. रद्दीकरण व 4-अंकीय डिलीवरी पिन' : '5. Cancellation Window & 4-Digit Delivery PIN',
+        'title': isHi ? '5. ऑर्डर कैंसिल करना व 3-चेतावनी नियम' : '5. 120s Cancellation Window & Fair-Use Safeguards',
         'body': isHi
-            ? 'ऑर्डर प्लेसमेंट के 180 सेकंड (3 मिनट) के भीतर बिना किसी जुर्माने के ऑर्डर रद्द किया जा सकता है। डिलीवरी के समय सामान की जांच करके रनर को 4-अंकीय डिलीवरी पिन साझा करें।'
-            : 'Free cancellation is available for 180 seconds after order placement unless store packing begins earlier. Doorstep handover requires verifying your goods and sharing the 4-digit delivery PIN with the runner.',
+            ? 'ऑर्डर देने के 2 मिनट (120 सेकंड) के अंदर ₹0 चार्ज और बिना किसी चेतावनी के ऑर्डर कैंसिल कर सकते हैं। 120 सेकंड के बाद लगातार बिना वजह कैंसिल करने पर 3-चरणीय सुरक्षा (1: 30 दिन की चेतावनी -> 2: COD बंद, ऑनलाइन पेमेंट चालू -> 3: अस्थायी ऑर्डर समीक्षा रोक) लागू होती है। डिलीवरी पूरी होने पर चेतावनी रीसेट हो जाती है।'
+            : 'Free cancellation with zero strike applies within 120 seconds (2 minutes) of placing an order. Genuine issues (defect, vendor cancel, out of stock, delay) carry zero penalty. Repeated post-120s abusive cancellations follow a 3-strike safeguard (30-day warning -> COD disabled [online allowed] -> temporary ordering review). Strikes reset on successful delivery.',
         'bullets': isHi
-            ? ['180 सेकंड के बाद या पैक होने के बाद रद्दीकरण विकल्प स्वतः लॉक हो जाता है', 'ग्राहक सहमति बिना कोई लाइव लोकेशन साझा नहीं होती']
-            : ['Cancellation locks after 180 seconds or once store packing starts', 'Runner delivery completes only after matching 4-digit delivery PIN entry'],
+            ? ['कोई नकद जुर्माना नहीं लिया जाता; पुराने ऑर्डर, रिफंड और सहायता हमेशा चालू रहते हैं', 'डिलीवरी के समय सामान जाँचकर 4 अंकों का डिलीवरी पिन बताएं']
+            : ['Zero monetary fine is ever deducted; existing orders, refunds, and support stay open', '120s window locks automatically once packing starts or timer ends'],
       },
       {
         'category': 'Payments',
-        'badge': isHi ? 'सीधा रिफ़ंड' : 'Refund Policy',
+        'badge': isHi ? '100% बिना कटौती रिफंड' : 'Zero-Deduction Refunds',
         'icon': Icons.currency_exchange_outlined,
-        'title': isHi ? '6. रिफ़ंड व क्षतिग्रस्त/गायब सामान नीति' : '6. Refunds, Missing Items & Perishables',
+        'title': isHi ? '6. सामान वापस करना, बदलना और पैसे वापसी नियम' : '6. Category Return, Exchange & Genuine Refund Rules',
         'body': isHi
-            ? 'गायब, गलत या खराब नाशवान सामग्री की सूचना डिलीवरी के 2 घंटे के भीतर सहायता केंद्र में दी जा सकती है। स्वीकृत रिफ़ंड मूल UPI स्रोत या ग्राहक के सहेजे गए रिफ़ंड बैंक खाते में भेजे जाते हैं।'
-            : 'Missing, wrong, or damaged perishable items can be reported in Help & Support within 2 hours of delivery. Approved refunds credit to your original UPI account or verified refund bank account.',
+            ? 'डिलीवरी के बाद: ताज़ा खाना/सब्ज़ी/डेयरी (2 घंटे — बिना पिकअप के रिफंड), ब्यूटी (24 घंटे), कपड़े/जूते व इलेक्ट्रॉनिक्स/मोबाइल/लैपटॉप (48 घंटे) में शिकायत दर्ज कर सकते हैं। मंज़ूर ऑनलाइन रिफंड सीधे मूल UPI/कार्ड/बैंक में बिना किसी शुल्क कटौती के लौटता है।'
+            : 'Post-delivery windows: 2h for Food/Perishables (refund without reverse pickup), 24h for Beauty, and 48h for Fashion/Footwear (exchange/return) and Electronics/Mobiles/Laptops/Appliances. Approved online refunds return 100% of eligible paid amount directly to original UPI/Card/Bank with ₹0 fee deduction and no re-entry of bank details.',
         'bullets': isHi
-            ? ['सहायता केंद्र में प्रत्येक रिफ़ंड की स्थिति लाइव देखी जा सकती है', 'डोरस्टेप पर सीलबंद सामान व एक्सपायरी जांच की सलाह दी जाती है']
-            : ['Refund progress is tracked transparently under Help & Support -> Refunds', 'Customers should inspect fresh and packaged goods prior to PIN handover'],
+            ? ['ऑनलाइन रिफंड के लिए दोबारा बैंक या UPI डिटेल नहीं पूछी जाती', 'COD में सिर्फ चुकाए गए ऑर्डर पर एडमिन द्वारा मैनुअल रिफंड होता है']
+            : ['Online refunds never ask you to re-enter bank account or UPI details', 'Unpaid COD orders never generate monetary refunds; paid COD refunds are processed manually'],
       },
       {
         'category': 'Partner',
-        'badge': isHi ? '4-स्तरीय रनर पेआउट' : '4-Tier Payout',
+        'badge': isHi ? '4-स्तर साथी पेआउट' : '4-Tier Payout & Protection',
         'icon': Icons.directions_bike_outlined,
-        'title': isHi ? '7. स्थानीय दुकानदार व डिलीवरी पार्टनर नीति' : '7. Vendor Standards & 4-Tier Partner Payouts',
+        'title': isHi ? '7. दुकानदार व डिलीवरी साथी पेआउट एवं सुरक्षा' : '7. Vendor & Runner Settlements and Fault Protection',
         'body': isHi
-            ? 'दुकानदार ताज़ा व शुद्ध सामग्री एमआरपी नियमों के अनुसार प्रदान करने के लिए प्रतिबद्ध हैं। रनर पार्टनर का एकल-ऑर्डर पेआउट 4 दूरी स्तरों में तय है: 0–2 किमी: ₹12 | 2–4 किमी: ₹16 | 4–6 किमी: ₹20 | 6–8 किमी: ₹28।'
-            : 'Registered vendors supply authentic goods within printed MRP rules at 0% platform commission. Single-order runner payouts follow a fixed 4-tier schedule: 0–2 km: ₹12 | 2–4 km: ₹16 | 4–6 km: ₹20 | 6–8 km: ₹28.',
+            ? 'दुकानदारों से 0% कमीशन; विवादित ऑर्डर की रकम जांच तक होल्ड रहती है और दुकानदार की गलती न होने पर तुरंत रिलीज़ होती है। डिलीवरी साथी को हर डिलीवरी पर 4-स्तर (80% हिस्सा: ₹12/₹16/₹20/₹28) के साथ डिस्पैच के बाद कैंसिलेशन व रिवर्स पिकअप मुआवजा भी मिलता है।'
+            : 'Vendors enjoy 0% commission; disputed holds release in full when resolved without vendor fault, and T+2 (48h) payouts protect markups. Delivery Runners earn fixed 4-tier (80% share: ₹12/₹16/₹20/₹28) even if a delivered order is later refunded, plus post-dispatch cancel & reverse pickup trip compensation.',
         'bullets': isHi
-            ? ['डिलीवरी पार्टनर द्वारा एकत्र नकद राशि की दैनिक हिसाब प्रणाली', 'मिलावटी या नकली सामान बेचने पर दुकान स्थायी रूप से निलंबित']
-            : ['Live COD cash-in-hand accountability tracked for delivery partners', 'Zero tolerance for expired, counterfeit, or adulterated items'],
+            ? ['डिलीवरी साथी के पास जमा कैश (COD) और हब रसीद का पूरा हिसाब', 'ऑनलाइन पेमेंट गेटवे चार्ज सिर्फ सफल Razorpay ऑनलाइन ऑर्डर पर लागू']
+            : ['Completed delivery payouts are preserved for runners unless verified negligence occurs', 'Vendor UPI orders carry 2% + 18% GST gateway cost; Cards/NB/EMI carry actual Razorpay fee + 18% GST'],
       },
       {
         'category': 'Privacy',
-        'badge': isHi ? 'DPDP व शिकायत डेस्क' : 'DPDP & Grievance',
+        'badge': isHi ? 'DPDP और शिकायत मदद' : 'DPDP & Grievance',
         'icon': Icons.verified_user_outlined,
-        'title': isHi ? '8. डेटा अधिकार, खाता निष्क्रियण व शिकायत निवारण' : '8. DPDP Data Rights, Deactivation & Grievance Desk',
+        'title': isHi ? '8. डेटा पर हक, खाता बंद करना और शिकायत' : '8. DPDP Data Rights, Deactivation & Grievance Desk',
         'body': isHi
-            ? 'ग्राहक गोपनीयता केंद्र से अपना डेटा निर्यात मांग सकते हैं, सहमति प्राथमिकताएं बदल सकते हैं, अस्थायी खाता निष्क्रियण चुन सकते हैं या स्थायी खाता विलोपन कर सकते हैं। शिकायत सहायता: contact@apnagaonbazaar.in (48 घंटे में पावती, 15 दिनों में समाधान)।'
+            ? 'ग्राहक प्राइवेसी केंद्र से अपना डेटा देख/डाउनलोड कर सकते हैं, इजाज़त की सेटिंग्स बदल सकते हैं, खाता कुछ समय के लिए बंद कर सकते हैं या अकाउंट डिलीट कर सकते हैं। शिकायत मदद: contact@apnagaonbazaar.in (48 घंटे में जवाब, 15 दिन में पूरा हल)।'
             : 'Customers control data export requests, promotional consents, temporary account deactivation, and permanent deletion directly inside Privacy Center. Consumer Grievance Desk: contact@apnagaonbazaar.in (48-hour acknowledgement, 15-day resolution).',
         'bullets': isHi
-            ? ['कानूनी कर व बिलिंग रिकॉर्ड लागू भारतीय कानून के अनुसार सुरक्षित', 'गोपनीयता केंद्र में सभी शिकायतों के लिए विशिष्ट GRV संदर्भ संख्या']
+            ? ['टैक्स और बिलिंग के रिकॉर्ड सिर्फ भारतीय कानून के हिसाब से सुरक्षित रखे जाते हैं', 'प्राइवेसी केंद्र में हर शिकायत के लिए अलग GRV शिकायत नंबर बनता है']
             : ['Tax and ledger audit logs are retained solely as required by Indian law', 'Every submitted grievance generates a unique trackable GRV reference ID'],
       },
     ];

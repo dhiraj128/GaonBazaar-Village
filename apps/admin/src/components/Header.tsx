@@ -14,7 +14,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import type { NavTab } from './Sidebar';
-import type { ExceptionAlert, AdminUser } from '../types';
+import type { AdminDataScope, AdminUser, ExceptionAlert } from '../types';
 import type { Language } from '../i18n';
 import { translations } from '../i18n';
 
@@ -31,6 +31,8 @@ interface HeaderProps {
   onOpenMobileMenu?: () => void;
   lang: Language;
   onToggleLang: () => void;
+  dataScope?: AdminDataScope;
+  onChangeScope?: (next: AdminDataScope) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -45,6 +47,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileMenu,
   lang,
   onToggleLang,
+  dataScope = 'production',
+  onChangeScope,
 }) => {
   const t = translations[lang];
   const [searchQuery, setSearchQuery] = useState('');
@@ -54,23 +58,23 @@ export const Header: React.FC<HeaderProps> = ({
     if (lang === 'hi') {
       switch (tab) {
         case 'dashboard':
-          return 'कार्यकारी नियंत्रण केंद्र एवं रियल-टाइम पल्स';
+          return 'मुख्य कंट्रोल रूम और लाइव अपडेट';
         case 'users':
-          return 'केवाईसी गेटकीपर एवं उपयोगकर्ता निर्देशिका';
+          return 'KYC जाँच और यूज़र लिस्ट';
         case 'orders':
-          return 'लाइव हाइपरलोकल ऑर्डर फीड एवं गॉड मोड';
+          return 'लाइव ऑर्डर लिस्ट और गॉड मोड';
         case 'map':
-          return 'लाइव संचालन मानचित्र एवं फ्लीट ट्रैकिंग';
+          return 'लाइव काम का नक्शा और राइडर ट्रैकिंग';
         case 'financials':
-          return 'निपटान, हब सीओडी एवं कॉर्पोरेट पेआउट';
+          return 'पैसे, हब COD कैश और बैंक पेआउट';
         case 'catalog':
-          return 'मास्टर उत्पाद कैटलॉग एवं मूल्य निर्धारण इंजन';
+          return 'मास्टर सामान लिस्ट और दाम नियम';
         case 'tickets':
-          return 'ग्रामीण सहायता एवं विवाद समाधान';
+          return 'मदद और शिकायत समाधान';
         case 'refunds':
-          return 'गेटवे रिफंड एवं प्रतिस्थापन ऑडिट';
+          return 'रिफंड और सामान बदलने का हिसाब';
         case 'audit':
-          return 'अपरिवर्तनीय प्लेटफॉर्म ऑडिट ट्रेल';
+          return 'सुरक्षा और बदलाव के पक्के लॉग्स';
         default:
           return 'गांवबाज़ार संचालन';
       }
@@ -165,6 +169,31 @@ export const Header: React.FC<HeaderProps> = ({
           <span>{lang === 'en' ? 'हिंदी' : 'EN'}</span>
         </button>
 
+        {/* Data Cohort Scope Selector (Live Production vs Isolated Pilot Testing) */}
+        {onChangeScope && (
+          <div className="flex items-center bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
+            {(['production', 'pilot', 'all'] as const).map((sc) => (
+              <button
+                key={sc}
+                type="button"
+                onClick={() => onChangeScope(sc)}
+                className={`px-2 py-1 rounded-md transition ${
+                  dataScope === sc
+                    ? sc === 'pilot'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : sc === 'all'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-emerald-700 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title={`Switch data cohort view (${sc})`}
+              >
+                {sc === 'production' ? 'Live' : sc === 'pilot' ? 'Pilot' : 'All'}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Sync Button */}
         <button
           onClick={onRefresh}
@@ -222,7 +251,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="p-6 text-center text-slate-400 text-xs">
                     <AlertTriangle className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-60" />
                     {lang === 'hi'
-                      ? 'सभी परिचालन प्रणालियां सामान्य हैं। शून्य सक्रिय अपवाद।'
+                      ? 'सारा काम ठीक चल रहा है। अभी कोई दिक्कत नहीं है।'
                       : 'All operational systems normal. Zero active exceptions.'}
                   </div>
                 ) : (
@@ -334,16 +363,16 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Dedicated Super Admin Role Badge (No Hub Manager Toggle) */}
+        {/* Admin Role Badge */}
         <div className="hidden md:flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-xs">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-          <span>{t.superAdmin}</span>
+          <span>{currentUser?.role === 'hub_manager' ? 'Hub Manager' : t.superAdmin}</span>
         </div>
 
         {/* User Avatar & Logout */}
         <div className="flex items-center gap-1.5 sm:gap-2 sm:pl-2 sm:border-l border-slate-200 shrink-0">
           <div className="hidden sm:flex w-8 h-8 rounded-full bg-slate-900 text-white items-center justify-center font-bold text-xs shadow-xs">
-            SA
+            {currentUser?.role === 'hub_manager' ? 'HM' : 'SA'}
           </div>
           <button
             onClick={onLogout}

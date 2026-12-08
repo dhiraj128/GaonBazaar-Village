@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Refund &amp; Return Policy - Apna GaonBazaar</title>
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png">
+  <link rel="stylesheet" href="/css/tailwind-legacy.min.css">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Nirmala UI", sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+  <header class="bg-emerald-700 text-white shadow-sm sticky top-0 z-30">
+    <div class="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <img src="/favicon-48x48.png" alt="Apna GaonBazaar" class="w-9 h-9 rounded-xl bg-white/10">
+        <div>
+          <h1 class="text-base font-bold tracking-tight">Apna GaonBazaar Platform</h1>
+          <p class="text-[11px] text-emerald-100/80">Refund, Return &amp; Exchange Policy</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-2">
+        <button id="langToggleBtn" type="button" onclick="toggleLang()" class="text-xs bg-white text-emerald-800 font-bold px-3 py-1.5 rounded-lg shadow-xs">हिंदी में पढ़ें</button>
+        <a href="/terms" class="text-xs bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-lg transition font-medium">Terms</a>
+        <a href="/" class="text-xs bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-lg transition font-medium">Home</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 py-8 flex-1 w-full">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 md:p-10 space-y-6">
+      <div>
+        <div class="inline-block px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold uppercase tracking-wider mb-2">100% Genuine Zero-Deduction Refunds</div>
+        <h2 class="text-2xl md:text-3xl font-extrabold text-slate-900">
+          <span class="lang-en">Refund &amp; Return Policy</span>
+          <span class="lang-hi hidden">रिफंड और सामान वापसी नीति</span>
+        </h2>
+        <p class="text-xs text-slate-500 mt-1">Effective Date: December 2026 &bull; Applies to Apna GaonBazaar Customer App &amp; Web Portal</p>
+      </div>
+
+      <div class="lang-en space-y-6 text-sm text-slate-700 leading-relaxed">
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">1. Zero-Deduction Full &amp; Partial Online Refunds</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-slate-600">
+            <li><strong>Automatic Return to Original Payment Source:</strong> Upon Super Admin approval (or eligible immediate 120s cancellation / vendor rejection of a paid online order), refunds are initiated automatically via <strong>Razorpay</strong> directly back to the customer&apos;s <strong>original UPI app/ID, Debit/Credit Card, or Net Banking/Bank source</strong>.</li>
+            <li><strong>Never Re-Enter Bank or UPI Details for Online Refunds:</strong> You will never be asked to submit bank account or UPI details again to receive an online refund.</li>
+            <li><strong>100% Full Refund Amount:</strong> Approved full-order refunds return <strong>100% of the actual amount paid</strong>, including delivery fee, ₹3.00 platform fee, and applicable taxes.</li>
+            <li><strong>Exact Proportional Partial Refunds:</strong> Partial item refunds calculate the exact item subtotal plus proportionate delivery/platform/tax allocation using the original order pricing.</li>
+            <li><strong>Zero Fee Deductions:</strong> We <strong>never</strong> deduct cancellation penalties, delivery charges, or Razorpay payment processing fees from approved customer refunds.</li>
+            <li><strong>No Duplicate or Over-Refunds:</strong> Every Razorpay refund is idempotently verified and tracked live via webhook and API sync with reference ID, destination label, status, and bank timeline (typically 5&ndash;7 working days for cards/banks, instant to 48h for UPI).</li>
+          </ul>
+        </section>
+
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">2. Cash on Delivery (COD) Refund Policy</h3>
+          <p>Unpaid COD orders that are cancelled or rejected never generate a monetary refund. Only COD orders where cash payment was verified as collected/delivered (<code>PAYMENT_STATUS = PAID</code>) are eligible for a manual COD refund processed by Admin with a tracked bank/UPI reference.</p>
+        </section>
+
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">3. Valid Complaint Categories &amp; Photo Evidence</h3>
+          <p>Customers can raise complaints directly from Order Details with affected quantity and photo evidence across:</p>
+          <ul class="list-disc pl-5 mt-2 space-y-1 text-slate-600">
+            <li><code>MISSING_ITEM</code> &amp; <code>QUANTITY_MISMATCH</code> (resolved via refund/adjustment without reverse pickup)</li>
+            <li><code>WRONG_ITEM</code>, <code>DAMAGED_ITEM</code>, <code>EXPIRED_ITEM</code>, <code>DELIVERY_ISSUE</code>, <code>SIZE_MISMATCH</code>, and <code>QUALITY_ISSUE</code></li>
+            <li><strong>Category Windows:</strong> Prepared Food, Fruits, Vegetables &amp; Dairy (<strong>2 hours</strong>, no reverse pickup); Beauty &amp; Personal Care (<strong>24 hours</strong>); Fashion &amp; Footwear (<strong>48 hours</strong> exchange/return); Mobiles, Laptops, Electronics, Accessories &amp; Appliances (<strong>48 hours</strong> DOA/damage/wrong item, brand warranty intact).</li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="lang-hi hidden space-y-6 text-sm text-slate-700 leading-relaxed">
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">1. बिना किसी कटौती के 100% पूरा व सही रिफंड</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-slate-600">
+            <li><strong>सीधे पुराने भुगतान माध्यम में वापसी:</strong> एडमिन की मंज़ूरी (या 120 सेकंड के भीतर कैंसिल / दुकानदार द्वारा अस्वीकार किए गए ऑनलाइन ऑर्डर) पर <strong>Razorpay</strong> के ज़रिए पैसा अपने-आप उसी <strong>UPI, कार्ड या बैंक खाते</strong> में वापस आता है जिससे भुगतान किया गया था।</li>
+            <li><strong>ऑनलाइन रिफंड के लिए दोबारा बैंक/UPI जानकारी नहीं:</strong> ऑनलाइन रिफंड पाने के लिए आपसे कभी भी दोबारा बैंक खाता या UPI ID नहीं माँगी जाती।</li>
+            <li><strong>100% पूरा रिफंड:</strong> पूरा ऑर्डर कैंसिल/रिफंड होने पर डिलीवरी चार्ज, ₹3 प्लेटफ़ॉर्म चार्ज और टैक्स समेत <strong>पूरी भुगतान की गई रकम (100%)</strong> वापस मिलती है। आंशिक रिफंड में संबंधित सामान व हिस्से का पूरा अनुपात वापस किया जाता है।</li>
+            <li><strong>₹0 कटौती:</strong> मंज़ूर ग्राहक रिफंड से कोई पेनल्टी, डिलीवरी चार्ज या Razorpay फीस नहीं काटी जाती।</li>
+            <li><strong>लाइव ट्रैकिंग:</strong> ऑर्डर और मदद केंद्र में रिफंड की रकम, माध्यम, रेफरेंस नंबर और संभावित समय (आमतौर पर 5–7 कार्य दिवस) साफ़ दिखते हैं।</li>
+          </ul>
+        </section>
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">2. कैश ऑन डिलीवरी (COD) रिफंड नियम</h3>
+          <p>जिन COD ऑर्डर पर नकद भुगतान नहीं हुआ है, उन पर कोई पैसा रिफंड नहीं बनता। केवल डिलीवर व भुगतान किए जा चुके COD ऑर्डर पर ही एडमिन द्वारा जाँच के बाद मैनुअल रिफंड रेफरेंस के साथ किया जाता है।</p>
+        </section>
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">3. शिकायत के प्रकार, फोटो सबूत और समय सीमा</h3>
+          <ul class="list-disc pl-5 space-y-1 text-slate-600">
+            <li><strong>सामान कम या मात्रा कम मिलना / खराब खाना-सब्ज़ी-डेयरी (2 घंटे):</strong> रिवर्स पिकअप के बिना फोटो सबूत से जाँच व रिफंड।</li>
+            <li><strong>ब्यूटी सामान (24 घंटे), कपड़े-जूते व इलेक्ट्रॉनिक्स/मोबाइल/लैपटॉप (48 घंटे):</strong> गलत, टूटा, एक्सपायर या साइज बदलने के लिए ऑर्डर स्क्रीन से फोटो व संख्या के साथ शिकायत भेजें।</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="bg-white border-t border-slate-200 text-center py-6 text-xs text-slate-500">
+    <div class="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <p>&copy; 2026 Apna GaonBazaar. All rights reserved.</p>
+      <div class="flex flex-wrap items-center justify-center gap-4">
+        <a href="/terms" class="hover:text-slate-900 underline">Terms</a>
+        <a href="/privacy-policy" class="hover:text-slate-900 underline">Privacy Policy</a>
+        <a href="/refund-policy" class="hover:text-slate-900 underline font-semibold text-emerald-700">Refund Policy</a>
+        <a href="/cancellation-policy" class="hover:text-slate-900 underline">Cancellation Policy</a>
+        <a href="/payment-policy" class="hover:text-slate-900 underline">Payment Policy</a>
+        <a href="/vendor-settlement-policy" class="hover:text-slate-900 underline">Vendor Policy</a>
+        <a href="/contact" class="hover:text-slate-900 underline">Support</a>
+      </div>
+    </div>
+  </footer>
+  <script>
+    function toggleLang() {
+      const hiVisible = !document.querySelector('.lang-hi').classList.contains('hidden');
+      document.querySelectorAll('.lang-en').forEach(el => el.classList.toggle('hidden', !hiVisible));
+      document.querySelectorAll('.lang-hi').forEach(el => el.classList.toggle('hidden', hiVisible));
+      document.getElementById('langToggleBtn').textContent = hiVisible ? 'हिंदी में पढ़ें' : 'Read in English';
+    }
+  </script>
+</body>
+</html>

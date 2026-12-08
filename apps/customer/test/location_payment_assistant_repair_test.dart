@@ -291,7 +291,7 @@ void main() {
   });
 
   testWidgets(
-      'Part 2.1: Saved Payment Methods shows only Bank Accounts and UPI IDs with no Cards or promo cards',
+      'Part 2.1: Payment Settings exposes only Saved Cards (Razorpay COFT) without Manage UPI, Preferred Banks, or bank account numbers',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -311,36 +311,34 @@ void main() {
     );
 
     _MockApiResponse handler(Uri uri, String method) {
-      if (uri.path.endsWith('/customer-preferences')) {
+      if (uri.path.endsWith('/payments/capabilities')) {
         return const _MockApiResponse(200, {
-          'preferred_payment_method': 'UPI_GPAY',
-          'saved_upi_ids': [
-            {
-              'id': 'upi_1',
-              'masked_vpa': 'ra***r@okaxis',
-              'label': 'Personal',
-              'verified': false,
-              'is_default': true,
-            }
-          ],
-          'online_gateway_configured': true,
+          'online_enabled': true,
+          'cod_enabled': true,
+          'cards_enabled': true,
+          'netbanking_enabled': true,
+          'emi_enabled': true,
+          'saved_cards_enabled': true,
+          'saved_cards_status': 'ACTIVE',
+          'supported_methods': ['UPI_GPAY', 'CARD', 'NETBANKING', 'EMI', 'COD'],
+          'netbanking_banks': [],
         });
       }
-      if (uri.path.endsWith('/saved-banks')) {
+      if (uri.path.endsWith('/payments/saved-cards')) {
         return const _MockApiResponse(200, {
-          'banks': [
+          'saved_cards_enabled': true,
+          'cards': [
             {
-              'id': 'bank_1',
-              'account_holder_name': 'Ramesh Kumar',
-              'masked_account': '••••1234',
-              'last4': '1234',
-              'ifsc_code': 'SBIN0001234',
-              'bank_name': 'State Bank of India',
-              'account_type': 'SAVINGS',
-              'is_default': true,
+              'id': 'card_1',
+              'token_id': 'tok_rupay_1',
+              'network': 'RuPay',
+              'card_type': 'debit',
+              'issuer': 'SBI',
+              'last4': '1122',
+              'expiry_month': '11',
+              'expiry_year': '2029',
             }
           ],
-          'supported_purpose': 'refunds_only',
         });
       }
       return const _MockApiResponse(200, <String, dynamic>{});
@@ -350,29 +348,13 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const PaymentSettingsScreen()));
       await tester.pumpAndSettle();
 
-      // Strictly 2 vertical headings: Bank Accounts & UPI IDs (no Debit/Credit Cards)
-      expect(find.text('Bank Accounts'), findsOneWidget);
-      expect(find.text('UPI IDs'), findsOneWidget);
-      expect(find.textContaining('Debit & Credit Cards'), findsNothing);
-      expect(find.textContaining('Add New Card'), findsNothing);
-
-      await tester.tap(find.byKey(const Key('section_banks_header')));
-      await tester.tap(find.byKey(const Key('section_upi_header')));
-      await tester.pumpAndSettle();
-
-      // Masked records & refund-only notice rendered cleanly inside inline expanded sections
-      expect(find.text('State Bank of India ••••1234'), findsOneWidget);
-      expect(find.textContaining('eligible refund credits'), findsOneWidget);
-      expect(find.text('ra***r@okaxis'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('btn_add_saved_upi')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('btn_verify_upi_vpa')), findsOneWidget);
-
-      // No Preferred Payment Method promo cards for Google Pay / PhonePe / Paytm
-      expect(find.text('Preferred Payment Method'), findsNothing);
-      expect(find.text('Google Pay'), findsNothing);
-      expect(find.text('PhonePe'), findsNothing);
-      expect(find.text('Paytm UPI'), findsNothing);
+      expect(find.text('Saved Cards'), findsOneWidget);
+      expect(find.text('RuPay •••• 1122'), findsOneWidget);
+      expect(find.text('Manage UPI'), findsNothing);
+      expect(find.text('Preferred Banks'), findsNothing);
+      expect(find.text('Default Checkout Preference'), findsNothing);
+      expect(find.textContaining('Account Number'), findsNothing);
+      expect(find.textContaining('IFSC'), findsNothing);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });
@@ -469,19 +451,18 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const CheckoutScreen()));
       await tester.pumpAndSettle();
 
-      // Strictly 2 sections: 1. UPI and 2. Cash on Delivery (COD)
+      // Capability-enabled sections: 1. UPI, 2. Card, 3. Net Banking, 4. COD (no saved card Vault inputs while disabled)
       // Default UPI accordion expanded -> Pay ₹228, no ₹10 COD handling fee in bill summary
       expect(find.byKey(const Key('btn_checkout_upi_pay')), findsOneWidget);
       expect(find.text('Pay ₹228'), findsOneWidget);
       expect(find.byKey(const Key('btn_checkout_cod_confirm')), findsNothing);
-      expect(find.text('2. Debit / Credit Card'), findsNothing);
-      expect(find.text('NetBanking'), findsNothing);
-      expect(find.text('Select Saved Card'), findsNothing);
+      expect(find.text('2. Credit / Debit Card'), findsOneWidget);
+      expect(find.text('3. Net Banking'), findsOneWidget);
       expect(find.text('Add New Card'), findsNothing);
 
-      // Expand 2. COD accordion -> UPI collapses, ₹10 handling fee shown & Total becomes ₹238
-      await tester.ensureVisible(find.text('2. Cash on Delivery (COD)'));
-      await tester.tap(find.text('2. Cash on Delivery (COD)'));
+      // Expand 4. COD accordion -> UPI collapses, ₹10 handling fee shown & Total becomes ₹238
+      await tester.ensureVisible(find.text('4. Cash on Delivery (COD)'));
+      await tester.tap(find.text('4. Cash on Delivery (COD)'));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('btn_checkout_cod_confirm')), findsOneWidget);
@@ -613,7 +594,7 @@ void main() {
 
       expect(state.cartCount, 1);
       expect(state.selectedAddress.village, 'Minapur');
-      expect(find.text('स्मार्ट शॉपिंग सहायक'), findsOneWidget);
+      expect(find.text('बोलकर खरीदारी मदद'), findsOneWidget);
       expect(find.text('बोलने के लिए टैप करें'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));

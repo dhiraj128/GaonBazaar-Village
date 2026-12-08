@@ -117,7 +117,7 @@ export const PayoutStep: React.FC<PayoutStepProps> = ({
           ifsc_code: draft.payout_method === 'bank' ? draft.ifsc_code.trim().toUpperCase() : undefined,
         }),
       });
-      const okMsg = res.message || (isHi ? 'पेआउट विवरण सहेजा गया।' : 'Payout account saved cleanly.');
+      const okMsg = res.message || (isHi ? 'पेआउट खाता सेव हो गया।' : 'Payout account saved cleanly.');
       setSaveSuccess(okMsg);
       onSaved?.(okMsg);
     } catch (e) {
@@ -167,7 +167,7 @@ export const PayoutStep: React.FC<PayoutStepProps> = ({
         <div className="space-y-3">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
-              {isHi ? 'अपना सक्रिय UPI ID दर्ज करें *' : 'Enter Active UPI ID *'}
+              {isHi ? 'अपना चालू UPI ID लिखें *' : 'Enter Active UPI ID *'}
             </label>
             <input
               type="text"
@@ -179,7 +179,7 @@ export const PayoutStep: React.FC<PayoutStepProps> = ({
           </div>
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
-              {isHi ? 'UPI ID की पुनः पुष्टि करें *' : 'Confirm UPI ID *'}
+              {isHi ? 'UPI ID दोबारा लिखें *' : 'Confirm UPI ID *'}
             </label>
             <input
               type="text"
@@ -207,7 +207,7 @@ export const PayoutStep: React.FC<PayoutStepProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                {isHi ? 'बैंक खाता संख्या *' : 'Bank Account Number *'}
+                {isHi ? 'बैंक खाता नंबर *' : 'Bank Account Number *'}
               </label>
               <input
                 type="text"
@@ -220,7 +220,7 @@ export const PayoutStep: React.FC<PayoutStepProps> = ({
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                {isHi ? 'खाता संख्या पुनः दर्ज करें *' : 'Confirm Account Number *'}
+                {isHi ? 'खाता नंबर दोबारा लिखें *' : 'Confirm Account Number *'}
               </label>
               <input
                 type="text"
@@ -273,7 +273,7 @@ export const PayoutStep: React.FC<PayoutStepProps> = ({
             className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-            {isHi ? 'पेआउट विवरण सहेजें' : 'Save Payout Details'}
+            {isHi ? 'पेआउट खाता सेव करें' : 'Save Payout Details'}
           </button>
         </div>
       )}

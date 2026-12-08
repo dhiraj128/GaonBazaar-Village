@@ -20,6 +20,9 @@ void main() {
     expect(splashScaffold.backgroundColor, isNot(equals(const Color(0xFFB45309))));
 
     await tester.pump(const Duration(milliseconds: 2300));
+    expect(find.text('Gaon Mitra'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
 
     expect(find.byType(RunnerLanguageSelectionScreen), findsOneWidget);

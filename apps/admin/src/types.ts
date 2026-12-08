@@ -1,4 +1,5 @@
-export type AdminRole = 'super_admin' | 'admin';
+export type AdminRole = 'super_admin' | 'admin' | 'hub_manager';
+export type AdminDataScope = 'production' | 'pilot' | 'sandbox' | 'all';
 
 export interface AdminUser {
   id: string;
@@ -9,7 +10,11 @@ export interface AdminUser {
 
 export interface AdminOverview {
   pilot_area: string;
+  coverage_mode?: string;
+  scope?: AdminDataScope | string;
   max_delivery_radius_km: number;
+  default_delivery_radius_km?: number;
+  max_configurable_delivery_radius_km?: number;
   platform_fee: number;
   vendor_commission_pct: number;
   total_stores: number;
@@ -95,6 +100,9 @@ export interface KycSideBySideDetail {
     account_holder_name?: string;
     payment_method?: string;
     upi_id?: string;
+    gst_number?: string | null;
+    gst_verification_status?: string | null;
+    is_payout_verified?: boolean;
     submission_date?: string | null;
     selfie_url?: string | null;
     shop_photo_url?: string | null;
@@ -184,7 +192,7 @@ export interface OrderItemRecord {
   runner_id?: string;
   runner_name?: string;
   runner_phone?: string;
-  status: 'PLACED' | 'CONFIRMED' | 'ACCEPTED' | 'PACKED' | 'RUNNER_ASSIGNED' | 'PICKED_UP' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
+  status: 'PLACED' | 'CONFIRMED' | 'ACCEPTED' | 'PACKED' | 'READY_FOR_PICKUP' | 'RUNNER_ASSIGNED' | 'PICKED_UP' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED' | 'REJECTED';
   subtotal: number;
   delivery_fee: number;
   platform_fee: number;
@@ -264,9 +272,17 @@ export interface SettlementLedger {
     online_processing_gst?: number;
     total_deductions?: number;
     total_eligible_earnings?: number;
+    matured_earnings?: number;
+    maturing_amount?: number;
     total_paid?: number;
     unpaid_balance?: number;
-    payout_status?: 'UNPAID' | 'PARTIALLY_PAID' | 'FULLY_PAID' | string;
+    held_amount?: number;
+    held_vendor_amount?: number;
+    recovery_pending_amount?: number;
+    adjustments_net?: number;
+    adjustments?: any[];
+    available_for_payout?: number;
+    payout_status?: 'UNPAID' | 'PARTIALLY_PAID' | 'FULLY_PAID' | 'RECOVERY_PENDING' | string;
     total_payout: number;
     order_count: number;
     cod_orders_count?: number;
@@ -281,11 +297,23 @@ export interface SettlementLedger {
     runner_id: string;
     runner_name?: string;
     delivery_fees?: number;
+    base_delivery_earnings?: number;
+    compensation_earnings?: number;
+    verified_damage_deductions?: number;
+    verified_responsibility_incidents?: number;
     bonuses?: number;
     total_eligible_earnings?: number;
+    matured_earnings?: number;
+    maturing_amount?: number;
     total_paid?: number;
     unpaid_balance?: number;
-    payout_status?: 'UNPAID' | 'PARTIALLY_PAID' | 'FULLY_PAID' | string;
+    held_amount?: number;
+    held_vendor_amount?: number;
+    recovery_pending_amount?: number;
+    adjustments_net?: number;
+    adjustments?: any[];
+    available_for_payout?: number;
+    payout_status?: 'UNPAID' | 'PARTIALLY_PAID' | 'FULLY_PAID' | 'RECOVERY_PENDING' | string;
     total_payout: number;
     order_count: number;
     cod_deliveries_count?: number;
@@ -313,9 +341,14 @@ export interface SettlementLedger {
   total_vendor_payable?: number;
   total_vendor_paid?: number;
   total_vendor_unpaid?: number;
+  total_vendor_maturing?: number;
+  total_vendor_available?: number;
   total_runner_payable?: number;
   total_runner_paid?: number;
   total_runner_unpaid?: number;
+  total_runner_maturing?: number;
+  total_runner_available?: number;
+  settlement_eligibility_hours?: number;
   item_margins_total?: number;
   platform_delivery_share_total?: number;
   platform_checkout_fee_total?: number;
@@ -405,14 +438,33 @@ export interface PlatformSettings {
   pilot_block: string;
   pilot_district: string;
   pilot_state: string;
+  coverage_mode?: string;
   pilot_localities: { name: string; lat: number; lng: number }[];
   max_delivery_radius_km: number;
+  default_delivery_radius_km?: number;
+  max_configurable_delivery_radius_km?: number;
   min_order_value?: number;
   base_delivery_fee?: number;
   per_km_fee?: number;
   platform_fee: number;
   vendor_commission_pct: number;
   cancel_window_seconds: number;
+}
+
+export interface AdminVendorStorePin {
+  id: string;
+  shop_name: string;
+  owner_name?: string;
+  latitude: number;
+  longitude: number;
+  village?: string;
+  district?: string;
+  state?: string;
+  is_online?: boolean;
+  is_approved?: boolean;
+  delivery_radius_km?: number;
+  is_pilot?: boolean;
+  pilot_tag?: string | null;
 }
 
 export interface CustomerItem {
@@ -423,7 +475,74 @@ export interface CustomerItem {
   is_active: boolean;
   addresses_count: number;
   orders_count: number;
+  delivered_orders_count?: number;
+  cancelled_orders_count?: number;
+  consecutive_abusive_cancels?: number;
+  cod_disabled?: boolean;
+  cod_disabled_reason?: string | null;
+  cod_disabled_at?: string | null;
+  ordering_restricted?: boolean;
+  ordering_restriction_type?: string;
+  ordering_restriction_reason?: string | null;
+  ordering_restricted_until?: string | null;
+  warnings_count?: number;
   created_at: string;
+}
+
+export interface CustomerFraudProfile {
+  user: {
+    id: string;
+    phone: string;
+    name: string;
+    is_active: boolean;
+    consecutive_abusive_cancels: number;
+    warnings_count: number;
+    last_cancel_warning_at?: string | null;
+    cod_disabled: boolean;
+    cod_disabled_reason?: string | null;
+    cod_disabled_at?: string | null;
+    ordering_restricted: boolean;
+    ordering_restriction_type: string;
+    ordering_restriction_reason?: string | null;
+    ordering_restricted_until?: string | null;
+  };
+  logs: Array<{
+    id: string;
+    order_id?: string | null;
+    event_type: string;
+    reason_code?: string | null;
+    is_abusive: boolean;
+    genuine_exemption_reason?: string | null;
+    consecutive_count_after: number;
+    offence_tier: number;
+    actor_id?: string | null;
+    actor_role?: string | null;
+    notes?: string | null;
+    expires_at?: string | null;
+    created_at?: string | null;
+  }>;
+  cancelled_orders: Array<{
+    id: string;
+    status: string;
+    total_amount: number;
+    payment_method: string;
+    payment_status: string;
+    cancellation_reason?: string | null;
+    cancel_reason_code?: string | null;
+    is_abusive_cancel?: boolean;
+    responsibility?: string | null;
+    placed_at?: string | null;
+  }>;
+  returns_summary: Array<{
+    id: string;
+    order_id: string;
+    complaint_subtype?: string | null;
+    status: string;
+    refund_amount: number;
+    responsibility?: string | null;
+    reason: string;
+    created_at?: string | null;
+  }>;
 }
 
 export interface TicketMessageItem {
@@ -440,6 +559,7 @@ export interface SupportTicketItem {
   user_id: string;
   user_name?: string;
   user_phone?: string;
+  user_role?: string;
   order_id?: string;
   category?: string;
   affected_product_id?: string;

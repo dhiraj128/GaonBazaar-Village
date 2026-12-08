@@ -12,10 +12,17 @@ from sqlalchemy.orm import selectinload
 from app.db.session import get_db
 from pydantic import BaseModel
 from app.models.base import (
-    Replacement,
+    AuditLog, Replacement, Refund, ReturnRequest,
     Order, OrderItem, OrderTimeline, Store, StoreProduct, Address, User, Runner, SupportTicket, OrderMessage,
-    PartnerPayout, CodCashDeposit, PayoutAccount, OtpChallenge, OrderIdempotencyKey, generate_uuid
+    PartnerLedgerAdjustment, PartnerPayout, CodCashDeposit, PayoutAccount, OtpChallenge, OrderIdempotencyKey, generate_uuid
 )
+from app.services.fraud_service import (
+    expire_old_cancel_warnings,
+    is_user_ordering_blocked,
+    record_genuine_cancellation_exemption,
+    reset_cancellation_strikes_on_delivery,
+)
+from app.services.notification_service import create_user_notification
 
 class CreateTicketRequest(BaseModel):
     subject: str
@@ -29,14 +36,22 @@ from app.schemas.order import (
     CartSyncRequest, CartPriceBreakdown, CreateOrderRequest, OrderResponse,
     OrderItemDetail, OrderTimelineDetail, OrderActionRequest, SendOrderMessageRequest, OrderMessageResponse
 )
-from app.core.security import get_current_user_payload
+from app.core.security import get_current_user_payload, get_optional_user_payload
 from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 from app.services.geo_service import (
     calculate_haversine_distance,
+    calculate_road_route_distance,
     estimate_delivery_minutes,
     has_valid_coordinates,
     is_within_service_radius,
+    resolve_store_delivery_radius_km,
     try_calculate_haversine_distance,
+)
+from app.services.pilot_isolation import (
+    can_viewer_access_cohort,
+    is_pilot_payload,
+    is_pilot_phone,
+    is_pilot_record,
 )
 from app.services.payout_service import (
     ensure_no_duplicate_payout,
@@ -51,7 +66,12 @@ from app.services.pricing_service import (
     calculate_vendor_order_earnings,
     apply_vendor_online_deduction,
     calculate_runner_payout,
+    compute_authoritative_runner_ledger,
+    compute_authoritative_vendor_ledger,
+    compute_item_pricing,
+    get_category_pricing_rule,
 )
+from app.services.catalog_service import _parse_json_dict, _parse_json_list
 from app.core.config import settings
 from app.core.ws import ws_manager
 from app.services.play_reviewer import (
@@ -82,10 +102,181 @@ def _confirmed_order_filter():
     return (Order.payment_method == "COD") | (Order.payment_status.in_(CONFIRMED_ONLINE_PAYMENT_STATUSES))
 
 
+def _mask_serial_value(serial: Optional[str]) -> Optional[str]:
+    if not serial:
+        return None
+    s = serial.strip()
+    if not s:
+        return None
+    if len(s) <= 4:
+        return "••••"
+    return f"{'•' * max(4, len(s) - 4)}{s[-4:]}"
+
+
+def _resolve_order_item_options(
+    prod: StoreProduct,
+    itm,
+    *,
+    strict: bool = False,
+) -> dict:
+    """Resolves selected variant, stock check, food add-ons, and pricing snapshot cleanly."""
+    prod_label = prod.custom_name_en or prod.id
+    prod_cat = getattr(prod, "category", None) or (
+        prod.global_item.category if "global_item" in prod.__dict__ and prod.global_item else "Kirana"
+    )
+    variants = _parse_json_list(getattr(prod, "variants_json", None))
+    selected_variant = None
+    sel_vid = (getattr(itm, "variant_id", None) or getattr(itm, "selected_variant_id", None) or "").strip() or None
+    sel_size = (getattr(itm, "selected_size", None) or "").strip() or None
+    sel_colour = (getattr(itm, "selected_colour", None) or "").strip() or None
+
+    if variants:
+        if sel_vid:
+            for v in variants:
+                if str(v.get("id") or "").strip() == sel_vid:
+                    selected_variant = v
+                    break
+            if selected_variant is None and strict:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Selected option '{sel_vid}' is no longer available for '{prod_label}'.",
+                )
+        elif sel_size or sel_colour:
+            for v in variants:
+                sz_match = (not sel_size) or str(v.get("size") or "").strip().lower() == sel_size.lower()
+                cl_match = (not sel_colour) or str(v.get("colour") or v.get("color") or "").strip().lower() == sel_colour.lower()
+                if sz_match and cl_match:
+                    selected_variant = v
+                    break
+            if selected_variant is None and strict:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Selected size/colour is currently unavailable for '{prod_label}'.",
+                )
+        elif len(variants) == 1:
+            selected_variant = variants[0]
+        elif strict:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Please select a variant/size/option for '{prod_label}' before ordering.",
+            )
+
+    specs = _parse_json_dict(getattr(prod, "specifications_json", None))
+    spec_addons = specs.get("addons") if isinstance(specs.get("addons"), list) else []
+    addon_lookup = {}
+    for sa in spec_addons:
+        if isinstance(sa, dict) and str(sa.get("name") or "").strip():
+            addon_lookup[str(sa.get("name")).strip().lower()] = sa
+
+    addons_clean = []
+    addon_vendor_total = 0.0
+    for raw_a in (getattr(itm, "selected_addons", None) or []):
+        if not isinstance(raw_a, dict):
+            continue
+        aname = str(raw_a.get("name") or "").strip()
+        if not aname:
+            continue
+        matched = addon_lookup.get(aname.lower())
+        if matched is not None:
+            avp = max(0.0, float(matched.get("vendor_price", matched.get("price", 0.0)) or 0.0))
+        elif spec_addons and strict:
+            raise HTTPException(status_code=400, detail=f"Invalid add-on '{aname}' for '{prod_label}'.")
+        else:
+            avp = max(0.0, min(5000.0, float(raw_a.get("vendor_price", raw_a.get("price", 0.0)) or 0.0)))
+        addon_vendor_total = round(addon_vendor_total + avp, 2)
+        addons_clean.append({"name": matched.get("name", aname) if matched else aname, "price": avp})
+
+    if selected_variant is not None:
+        base_vend = float(selected_variant.get("vendor_price") or selected_variant.get("price") or prod.vendor_price or prod.price)
+        base_cust = float(selected_variant.get("customer_price") or selected_variant.get("price") or base_vend)
+        base_mrp = selected_variant.get("mrp") if selected_variant.get("mrp") is not None else prod.mrp
+        base_margin = selected_variant.get("item_margin") if selected_variant.get("item_margin") is not None else round(base_cust - base_vend, 2)
+        v_id_out = str(selected_variant.get("id") or "")
+        v_label_out = str(selected_variant.get("label") or "").strip() or None
+        v_size_out = selected_variant.get("size") or sel_size
+        v_colour_out = selected_variant.get("colour") or sel_colour
+        v_in_stock = bool(selected_variant.get("in_stock", True))
+        v_stock_qty = selected_variant.get("stock_quantity")
+        v_img = selected_variant.get("image_url") or prod.image_url
+    else:
+        base_vend = float(prod.vendor_price if prod.vendor_price is not None else prod.price)
+        base_cust = float(prod.customer_price if prod.customer_price is not None else prod.price)
+        base_mrp = prod.mrp
+        base_margin = float(prod.item_margin if prod.item_margin is not None else round(base_cust - base_vend, 2))
+        v_id_out = None
+        v_label_out = None
+        v_size_out = sel_size
+        v_colour_out = sel_colour
+        v_in_stock = bool(prod.in_stock)
+        v_stock_qty = prod.stock_quantity
+        v_img = prod.image_url
+
+    if addon_vendor_total > 0:
+        pricing = compute_item_pricing(
+            vendor_price=round(base_vend + addon_vendor_total, 2),
+            mrp=round(base_mrp + addon_vendor_total, 2) if base_mrp is not None else None,
+            category=prod_cat,
+        )
+        cust_p = pricing["customer_price"]
+        vend_p = pricing["vendor_price"]
+        item_mrg = pricing["item_margin"]
+        eff_mrp = pricing["mrp"]
+    else:
+        cust_p = round(base_cust, 2)
+        vend_p = round(base_vend, 2)
+        item_mrg = round(base_margin, 2)
+        eff_mrp = base_mrp
+
+    return {
+        "category": prod_cat,
+        "variants": variants,
+        "selected_variant": selected_variant,
+        "variant_id": v_id_out,
+        "variant_label": v_label_out,
+        "selected_size": v_size_out,
+        "selected_colour": v_colour_out,
+        "selected_addons": addons_clean,
+        "in_stock": v_in_stock,
+        "stock_quantity": v_stock_qty,
+        "vendor_price": vend_p,
+        "customer_price": cust_p,
+        "item_margin": item_mrg,
+        "mrp": eff_mrp,
+        "image_url": v_img,
+    }
+
+
 async def _restore_order_inventory(db: AsyncSession, order: Order) -> None:
-    """Atomically restores store inventory quantities for a cancelled/abandoned order."""
+    """Atomically restores store & variant inventory quantities for a cancelled/abandoned order."""
     items = getattr(order, "items", None) or []
     for itm in items:
+        sel_vid = getattr(itm, "selected_variant_id", None)
+        if sel_vid:
+            prod = (
+                await db.execute(select(StoreProduct).where(StoreProduct.id == itm.product_id))
+            ).scalars().first()
+            if prod and getattr(prod, "variants_json", None):
+                variants = _parse_json_list(prod.variants_json)
+                changed = False
+                for v in variants:
+                    if str(v.get("id") or "").strip() == sel_vid and v.get("stock_quantity") is not None:
+                        v["stock_quantity"] = int(v.get("stock_quantity") or 0) + int(itm.quantity or 0)
+                        v["in_stock"] = v["stock_quantity"] > 0
+                        changed = True
+                        break
+                if changed:
+                    total_qty = sum(int(v.get("stock_quantity") or 0) for v in variants if v.get("stock_quantity") is not None)
+                    any_in_stock = any(bool(v.get("in_stock", True)) for v in variants)
+                    await db.execute(
+                        update(StoreProduct)
+                        .where(StoreProduct.id == itm.product_id)
+                        .values(
+                            variants_json=json.dumps(variants, ensure_ascii=False),
+                            stock_quantity=total_qty if any(v.get("stock_quantity") is not None for v in variants) else prod.stock_quantity,
+                            in_stock=any_in_stock,
+                        )
+                    )
+                    continue
         await db.execute(
             update(StoreProduct)
             .where(StoreProduct.id == itm.product_id, StoreProduct.stock_quantity.is_not(None))
@@ -97,24 +288,40 @@ async def _restore_order_inventory(db: AsyncSession, order: Order) -> None:
 
 
 @router.post("/cart/sync", response_model=CartPriceBreakdown)
-async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
-    # 1. Fetch store
-    res = await db.execute(select(Store).where(Store.id == data.store_id))
+async def sync_cart(
+    data: CartSyncRequest,
+    payload: Optional[dict] = Depends(get_optional_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    # 1. Fetch store & enforce cohort isolation
+    res = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == data.store_id))
     store = res.scalars().first()
-    if not store:
+    if (
+        not store
+        or not can_viewer_access_cohort(
+            viewer_is_rev=is_reviewer_payload(payload),
+            viewer_is_pilot=is_pilot_payload(payload),
+            target_is_rev=is_reviewer_store_id(store.id),
+            target_is_pilot=is_pilot_record(store),
+        )
+    ):
         raise HTTPException(status_code=404, detail="Store not found")
 
-    # 2. Check distance honestly from real coordinates (never manufacture a fallback distance)
+    # 2. Check distance honestly from real coordinates using road-route calculation (with Haversine fallback)
     has_coords = (
         has_valid_coordinates(store.latitude, store.longitude)
         and has_valid_coordinates(data.delivery_latitude, data.delivery_longitude)
     )
     distance_km: Optional[float] = None
+    distance_source = "approximate_straight_line"
+    max_km = resolve_store_delivery_radius_km(store)
     is_serv = False
     if has_coords:
-        is_serv, distance_km = is_within_service_radius(
+        distance_km, route_src = await calculate_road_route_distance(
             store.latitude, store.longitude, data.delivery_latitude, data.delivery_longitude
         )
+        distance_source = route_src
+        is_serv = distance_km <= max_km
 
     # 3. Handle empty cart (allows customers to clear cart without error)
     if not data.items or len(data.items) == 0:
@@ -127,7 +334,7 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
             is_serviceable=is_serv,
             distance_km=distance_km,
             estimated_arrival_minutes=None,
-            distance_type="approximate_straight_line" if distance_km is not None else None,
+            distance_type=distance_source if distance_km is not None else None,
             warning=(
                 None
                 if has_coords
@@ -135,7 +342,7 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
             ),
         )
 
-    # 4. Calculate subtotal from products in store
+    # 4. Calculate subtotal from products in store (supporting variants and food add-ons)
     subtotal = 0.0
     for itm in data.items:
         pres = await db.execute(
@@ -143,7 +350,8 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
         )
         prod = pres.scalars().first()
         if prod:
-            subtotal += prod.price * itm.quantity
+            opt = _resolve_order_item_options(prod, itm, strict=False)
+            subtotal = round(subtotal + opt["customer_price"] * itm.quantity, 2)
 
     sync_pm = (data.payment_method or "ONLINE").strip().upper()
     is_cod = sync_pm == "COD"
@@ -168,10 +376,12 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
 
     totals = calculate_order_totals(subtotal, distance_km, payment_method="COD" if is_cod else "ONLINE")
 
-    max_km = settings.MAX_DELIVERY_RADIUS_KM
     warning = None
-    if not is_serv:
-        warning = f"Delivery address is {distance_km} km away, exceeding maximum {max_km} km policy."
+    if not store.is_online or (store.owner is not None and not store.owner.is_active):
+        is_serv = False
+        warning = f"{store.shop_name} is currently offline."
+    elif not is_serv:
+        warning = f"Delivery address is {distance_km} km away, exceeding maximum {max_km:g} km policy."
 
     return CartPriceBreakdown(
         subtotal=totals["subtotal"],
@@ -182,7 +392,7 @@ async def sync_cart(data: CartSyncRequest, db: AsyncSession = Depends(get_db)):
         is_serviceable=is_serv,
         distance_km=distance_km,
         estimated_arrival_minutes=estimate_delivery_minutes(distance_km, include_prep_buffer=True) if is_serv else None,
-        distance_type="approximate_straight_line",
+        distance_type=distance_source,
         warning=warning
     )
 
@@ -194,6 +404,17 @@ async def create_order(
     db: AsyncSession = Depends(get_db)
 ):
     customer_id = payload.get("sub")
+    cust_user = (await db.execute(select(User).where(User.id == customer_id))).scalars().first()
+    if not cust_user:
+        raise HTTPException(status_code=404, detail="Customer account not found")
+    await expire_old_cancel_warnings(db, cust_user)
+    blocked, _r_type, r_reason = is_user_ordering_blocked(cust_user)
+    if blocked:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"ACCOUNT_ORDERING_RESTRICTED: {r_reason or 'New order placement is restricted pending Admin review. Existing orders, refunds, and support remain accessible.'}",
+        )
+
     idem_key = (x_idempotency_key or getattr(data, "idempotency_key", None) or "").strip() or None
     if idem_key:
         existing_idem = (
@@ -215,11 +436,20 @@ async def create_order(
             detail="Cart cannot be empty. Please add items to your cart."
         )
     
-    # Verify Store and enforce sandbox boundary
+    # Verify Store and enforce sandbox / pilot cohort boundaries
     s_res = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == data.store_id))
     store = s_res.scalars().first()
     is_rev = is_reviewer_payload(payload)
-    if not store or is_rev != is_reviewer_store_id(store.id):
+    viewer_is_pilot = is_pilot_payload(payload) or is_pilot_record(cust_user)
+    if (
+        not store
+        or not can_viewer_access_cohort(
+            viewer_is_rev=is_rev,
+            viewer_is_pilot=viewer_is_pilot,
+            target_is_rev=is_reviewer_store_id(store.id),
+            target_is_pilot=is_pilot_record(store),
+        )
+    ):
         raise HTTPException(status_code=404, detail="Store not found")
     if not store.is_approved:
         raise HTTPException(
@@ -231,6 +461,11 @@ async def create_order(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Store account is currently suspended.",
         )
+    if not store.is_online:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Store is currently closed/offline and not accepting orders right now.",
+        )
         
     # Verify Address
     a_res = await db.execute(
@@ -240,16 +475,18 @@ async def create_order(
     if not address:
         raise HTTPException(status_code=404, detail="Delivery address not found")
         
-    # Check service radius distance limit (strictly store -> delivery address)
+    # Check service radius distance limit (road-route distance with Haversine fallback; store-specific or default radius)
     if not has_valid_coordinates(store.latitude, store.longitude) or not has_valid_coordinates(address.latitude, address.longitude):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Confirmed store and delivery GPS coordinates are required before placing an order."
         )
-    max_km = settings.MAX_DELIVERY_RADIUS_KM
+    max_km = resolve_store_delivery_radius_km(store)
     max_km_label = int(max_km) if float(max_km).is_integer() else max_km
-    is_serv, dist_km = is_within_service_radius(store.latitude, store.longitude, address.latitude, address.longitude)
-    if not is_serv or dist_km > max_km:
+    dist_km, _dist_src = await calculate_road_route_distance(
+        store.latitude, store.longitude, address.latitude, address.longitude
+    )
+    if dist_km > max_km:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
@@ -267,41 +504,76 @@ async def create_order(
         if not prod:
             raise HTTPException(status_code=400, detail=f"Product {itm.product_id} unavailable in selected store")
         prod_approval = getattr(prod, "approval_status", "APPROVED") or "APPROVED"
-        if prod_approval == "REJECTED" or (prod_approval == "PENDING_APPROVAL" and getattr(prod, "image_source", None) == "proposal"):
-            raise HTTPException(status_code=400, detail=f"Product '{prod.custom_name_en or prod.id}' is pending admin approval and cannot be ordered yet")
+        if prod_approval in ("REJECTED", "ARCHIVED") or (prod_approval == "PENDING_APPROVAL" and getattr(prod, "image_source", None) == "proposal"):
+            raise HTTPException(status_code=400, detail=f"Product '{prod.custom_name_en or prod.id}' is unavailable and cannot be ordered")
         if not prod.in_stock:
             raise HTTPException(status_code=400, detail=f"Product '{prod.custom_name_en or prod.id}' is currently out of stock")
-        if prod.stock_quantity is not None and prod.stock_quantity < itm.quantity:
+
+        opt = _resolve_order_item_options(prod, itm, strict=True)
+        if not opt["in_stock"]:
+            v_lbl = opt["variant_label"] or opt["variant_id"] or ""
             raise HTTPException(
                 status_code=400,
-                detail=f"Insufficient stock for '{prod.custom_name_en or prod.id}'. Requested {itm.quantity}, available: {prod.stock_quantity}"
+                detail=f"Product '{prod.custom_name_en or prod.id}' ({v_lbl}) is currently out of stock" if v_lbl else f"Product '{prod.custom_name_en or prod.id}' is currently out of stock"
             )
-            
-        line_total = prod.price * itm.quantity
-        subtotal += line_total
-        
+        if opt["stock_quantity"] is not None and opt["stock_quantity"] < itm.quantity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for '{prod.custom_name_en or prod.id}'. Requested {itm.quantity}, available: {opt['stock_quantity']}"
+            )
+
+        line_total = round(opt["customer_price"] * itm.quantity, 2)
+        subtotal = round(subtotal + line_total, 2)
+
         prod_label = prod.custom_name_en or prod.id
-        # Atomic inventory decrement to prevent concurrent overselling race conditions
-        stmt_stock = (
-            update(StoreProduct)
-            .where(
-                StoreProduct.id == prod.id,
-                StoreProduct.store_id == data.store_id,
-                StoreProduct.in_stock == True,
-                (StoreProduct.stock_quantity.is_(None) | (StoreProduct.stock_quantity >= itm.quantity))
-            )
-            .values(
-                stock_quantity=case(
-                    (StoreProduct.stock_quantity.is_(None), None),
-                    else_=StoreProduct.stock_quantity - itm.quantity
-                ),
-                in_stock=case(
-                    (StoreProduct.stock_quantity.is_(None), True),
-                    ((StoreProduct.stock_quantity - itm.quantity) <= 0, False),
-                    else_=True
+        sel_var = opt["selected_variant"]
+        if sel_var is not None and sel_var.get("stock_quantity") is not None:
+            updated_variants = []
+            for v in opt["variants"]:
+                vc = dict(v)
+                if str(vc.get("id") or "").strip() == opt["variant_id"]:
+                    rem = max(0, int(vc.get("stock_quantity") or 0) - itm.quantity)
+                    vc["stock_quantity"] = rem
+                    vc["in_stock"] = rem > 0
+                updated_variants.append(vc)
+            total_v_qty = sum(int(v.get("stock_quantity") or 0) for v in updated_variants if v.get("stock_quantity") is not None)
+            any_v_in_stock = any(bool(v.get("in_stock", True)) for v in updated_variants)
+            stmt_stock = (
+                update(StoreProduct)
+                .where(
+                    StoreProduct.id == prod.id,
+                    StoreProduct.store_id == data.store_id,
+                    StoreProduct.in_stock == True,
+                    StoreProduct.variants_json == prod.variants_json,
+                )
+                .values(
+                    variants_json=json.dumps(updated_variants, ensure_ascii=False),
+                    stock_quantity=total_v_qty,
+                    in_stock=any_v_in_stock,
                 )
             )
-        )
+        else:
+            # Atomic inventory decrement to prevent concurrent overselling race conditions
+            stmt_stock = (
+                update(StoreProduct)
+                .where(
+                    StoreProduct.id == prod.id,
+                    StoreProduct.store_id == data.store_id,
+                    StoreProduct.in_stock == True,
+                    (StoreProduct.stock_quantity.is_(None) | (StoreProduct.stock_quantity >= itm.quantity))
+                )
+                .values(
+                    stock_quantity=case(
+                        (StoreProduct.stock_quantity.is_(None), None),
+                        else_=StoreProduct.stock_quantity - itm.quantity
+                    ),
+                    in_stock=case(
+                        (StoreProduct.stock_quantity.is_(None), True),
+                        ((StoreProduct.stock_quantity - itm.quantity) <= 0, False),
+                        else_=True
+                    )
+                )
+            )
         res_stock = await db.execute(stmt_stock)
         if res_stock.rowcount == 0:
             await db.rollback()
@@ -323,51 +595,106 @@ async def create_order(
                 status_code=400,
                 detail=f"Insufficient stock for '{prod_label}'. The product has just sold out or does not have {itm.quantity} units remaining."
             )
-        
+
         name_en = prod.custom_name_en or (prod.global_item.name_en if prod.global_item else "Product")
         name_hi = prod.custom_name_hi or (prod.global_item.name_hi if prod.global_item else "उत्पाद")
-        
-        cust_p = prod.customer_price if prod.customer_price is not None else prod.price
-        vend_p = prod.vendor_price if prod.vendor_price is not None else prod.price
-        item_mrg = prod.item_margin if prod.item_margin is not None else round(cust_p - vend_p, 2)
+
+        prod_cat = opt["category"]
+        cat_rule = get_category_pricing_rule(prod_cat)
+        ret_hours = int(
+            (getattr(prod.global_item, "return_window_hours", None) if "global_item" in prod.__dict__ and prod.global_item else None)
+            or cat_rule.get("return_window_hours")
+            or 24
+        )
+        pricing_snap = {
+            "category": prod_cat,
+            "markup_pct": cat_rule.get("markup_pct"),
+            "max_markup_amount": cat_rule.get("max_markup_amount"),
+            "return_window_hours": ret_hours,
+            "return_resolution": cat_rule.get("return_resolution"),
+        }
 
         order_items_to_create.append(OrderItem(
             product_id=prod.id,
             product_name_en=name_en,
             product_name_hi=name_hi,
             unit=prod.unit,
-            unit_price=cust_p,
+            unit_price=opt["customer_price"],
             quantity=itm.quantity,
             total_price=line_total,
-            mrp=prod.mrp,
-            vendor_price=vend_p,
-            customer_price=cust_p,
-            item_margin=item_mrg,
-            image_url=prod.image_url
+            mrp=opt["mrp"],
+            vendor_price=opt["vendor_price"],
+            customer_price=opt["customer_price"],
+            item_margin=opt["item_margin"],
+            image_url=opt["image_url"],
+            category=prod_cat,
+            selected_variant_id=opt["variant_id"],
+            selected_variant_label=opt["variant_label"],
+            selected_size=opt["selected_size"],
+            selected_colour=opt["selected_colour"],
+            selected_addons_json=json.dumps(opt["selected_addons"], ensure_ascii=False) if opt["selected_addons"] else None,
+            return_window_hours_snapshot=ret_hours,
+            pricing_rule_snapshot=json.dumps(pricing_snap, ensure_ascii=False),
         ))
-        
+
     if subtotal <= 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Order subtotal must be greater than zero."
         )
 
-    # Genuine payment methods: COD or ONLINE (strictly UPI for online; reject Card / NetBanking)
+    from app.api.v1.payments import is_razorpay_configured, resolve_razorpay_capabilities
+
     raw_method = (data.payment_method or "COD").strip().upper()
-    if raw_method in ["CARD", "DEBIT_CARD", "CREDIT_CARD", "NETBANKING"]:
+    raw_submethod = (getattr(data, "payment_submethod", None) or "").strip().upper()
+    effective_method = raw_submethod if (raw_method == "ONLINE" and raw_submethod) else raw_method
+    caps = None
+    if effective_method in ("CARD", "DEBIT_CARD", "CREDIT_CARD", "NETBANKING", "EMI", "CARDLESS_EMI"):
+        caps = await resolve_razorpay_capabilities(force_refresh=bool(settings.TESTING))
+
+    if effective_method == "COD":
+        payment_method = "COD"
+        payment_submethod = "COD"
+    elif effective_method in ["ONLINE", "UPI"] or effective_method.startswith("UPI_"):
+        payment_method = "ONLINE"
+        payment_submethod = effective_method
+    elif effective_method in ["CARD", "DEBIT_CARD", "CREDIT_CARD"]:
+        if not settings.RAZORPAY_CARDS_ENABLED or (is_razorpay_configured() and caps and not caps.get("cards_enabled", True)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Debit/Credit Cards are currently unavailable on Razorpay capabilities.")
+        payment_method = "ONLINE"
+        payment_submethod = effective_method
+    elif effective_method == "NETBANKING":
+        if not settings.RAZORPAY_NETBANKING_ENABLED or (is_razorpay_configured() and caps and not caps.get("netbanking_enabled", True)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Net Banking is currently unavailable on Razorpay capabilities.")
+        payment_method = "ONLINE"
+        payment_submethod = "NETBANKING"
+    elif effective_method == "EMI":
+        if not settings.RAZORPAY_EMI_ENABLED or (is_razorpay_configured() and caps and not caps.get("emi_enabled", False)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="EMI is currently unavailable on Razorpay capabilities.")
+        payment_method = "ONLINE"
+        payment_submethod = "EMI"
+    elif effective_method == "CARDLESS_EMI":
+        if not settings.RAZORPAY_CARDLESS_EMI_ENABLED or (is_razorpay_configured() and caps and not caps.get("cardless_emi_enabled", False)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cardless EMI is not enabled for this merchant account.")
+        payment_method = "ONLINE"
+        payment_submethod = "CARDLESS_EMI"
+    else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Debit/Credit Cards and Net Banking are not supported. Use UPI or Cash on Delivery (COD)."
+            detail=f"Unsupported payment method '{effective_method}'. Use UPI, Card, Net Banking, EMI, or COD."
         )
-    payment_method = (
-        "ONLINE"
-        if (raw_method in ["ONLINE", "UPI"] or raw_method.startswith("UPI_"))
-        else "COD"
-    )
     if is_rev and payment_method == "ONLINE":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Live online payment transactions are disabled for the review demo account; please select Cash on Delivery (COD)."
+        )
+    if payment_method == "COD" and getattr(cust_user, "cod_disabled", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "COD_DISABLED: Cash on Delivery is temporarily disabled on your account after repeated unjustified "
+                "cancellations/refusals. You can still place orders using online UPI, Card, or NetBanking."
+            ),
         )
     totals = calculate_order_totals(subtotal, dist_km, payment_method=payment_method)
     
@@ -382,6 +709,17 @@ async def create_order(
         if is_rev
         else generate_uuid()
     )
+    has_food_item = any(str(getattr(oi, "category", "") or "").strip().lower() == "food" for oi in order_items_to_create)
+    is_food_order = has_food_item or bool(getattr(store, "supports_prepared_food", False))
+
+    pref_bank_clean = (getattr(data, "preferred_netbanking_bank", None) or "").strip().upper()[:32] or None
+    method_meta_json = (
+        json.dumps({"preferred_bank": pref_bank_clean})
+        if (payment_submethod == "NETBANKING" and pref_bank_clean)
+        else None
+    )
+
+    order_is_pilot = (not is_rev) and bool(viewer_is_pilot or is_pilot_record(store))
     order = Order(
         id=new_order_uuid,
         order_id=new_order_uuid,
@@ -391,6 +729,8 @@ async def create_order(
         store_id=store.id,
         delivery_address_id=address.id,
         distance_km=round(dist_km, 2),
+        is_pilot=order_is_pilot,
+        pilot_tag=(getattr(store, "pilot_tag", None) or getattr(cust_user, "pilot_tag", None) or settings.PILOT_COHORT_TAG) if order_is_pilot else None,
         status="PLACED",
         subtotal=totals["subtotal"],
         delivery_fee=totals["delivery_fee"],
@@ -399,7 +739,11 @@ async def create_order(
         cod_fee=totals["cod_fee"], # Strict ₹10.00 only for COD
         total_amount=totals["total_amount"],
         payment_method=payment_method,
+        payment_submethod=payment_submethod,
+        razorpay_method_detail=method_meta_json,
         payment_status="PENDING",
+        food_prep_status="PLACED" if is_food_order else None,
+        estimated_prep_minutes=(int(getattr(store, "default_prep_minutes", None) or 20) if is_food_order else None),
         delivery_otp=delivery_otp,
         placed_at=now,
         cancel_until=cancel_until,
@@ -467,7 +811,9 @@ async def create_order(
                 "total_amount": totals["total_amount"],
                 "distance_km": dist_km,
                 "items_count": len(order_items_to_create),
-                "placed_at": now.isoformat()
+                "placed_at": now.isoformat(),
+                "is_pilot": order.is_pilot,
+                "is_reviewer": is_rev,
             })
         except Exception:
             pass
@@ -486,13 +832,7 @@ async def list_customer_orders(
         .order_by(Order.placed_at.desc())
     )
     order_ids = res.scalars().all()
-    
-    out = []
-    for oid in order_ids:
-        resp = await _format_order_response(oid, db, current_user_id=user_id, role="customer")
-        if resp:
-            out.append(resp)
-    return out
+    return await _format_orders_batch(order_ids, db, current_user_id=user_id, role="customer")
 
 @router.get("/orders/{order_id}", response_model=OrderResponse)
 async def get_order_details(
@@ -518,9 +858,14 @@ async def get_order_details(
         (order.runner and order.runner.user_id == user_id) or
         (role == "runner" and order.runner_id is None)
     )
-    is_admin = role == "admin"
+    is_admin = role in ("admin", "super_admin", "hub_manager")
 
-    if not is_admin and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+    if not is_admin and not can_viewer_access_cohort(
+        viewer_is_rev=is_reviewer_payload(payload),
+        viewer_is_pilot=is_pilot_payload(payload),
+        target_is_rev=is_reviewer_order_id(order.id),
+        target_is_pilot=is_pilot_record(order),
+    ):
         raise HTTPException(status_code=403, detail="Not authorized to access this order")
     if not (is_cust or is_owner or is_runner or is_admin):
         raise HTTPException(status_code=403, detail="Not authorized to access this order")
@@ -540,7 +885,7 @@ async def get_order_delivery_otp(
     """
     user_id = payload.get("sub")
     role = payload.get("role")
-    res = await db.execute(select(Order).where(Order.id == order_id))
+    res = await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order_id))
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -724,7 +1069,7 @@ async def create_support_ticket(
         order = o_res.scalars().first()
         if not order:
             raise HTTPException(status_code=404, detail="Order not found")
-        if order.customer_id != user_id and role != "admin":
+        if order.customer_id != user_id and str(role or "").lower() not in ("admin", "super_admin", "hub_manager"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to raise support ticket for another customer's order")
 
     ticket = SupportTicket(
@@ -753,34 +1098,42 @@ async def cancel_order(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
+    role = (payload.get("role") or "").lower()
+    is_admin = role in ("admin", "super_admin")
     res = await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order_id))
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-        
-    if order.customer_id != user_id and payload.get("role") != "admin":
+
+    if order.customer_id != user_id and not is_admin:
         raise HTTPException(status_code=403, detail="Unauthorized")
-        
+
     now = datetime.now(timezone.utc)
     # Ensure cancel_until is timezone-aware
     cancel_deadline = order.cancel_until.replace(tzinfo=timezone.utc) if order.cancel_until.tzinfo is None else order.cancel_until
-    
-    if now > cancel_deadline:
-        diff = int((now - cancel_deadline).total_seconds())
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"रद्द करने की 180 सेकंड की समय सीमा समाप्त हो चुकी है ({diff}s ago). दुकान तैयारी शुरू कर चुकी है।"
-        )
-        
+
     if order.status == "CANCELLED":
-        return {"message": "Order successfully cancelled within 180s window", "status": "CANCELLED"}
+        return {"message": "Order successfully cancelled within 120s window", "status": "CANCELLED"}
     if order.status == "DELIVERED":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Delivered orders cannot be cancelled."
         )
 
-    next_payment_status = "REFUNDED" if order.payment_status == "PAID" else order.payment_status
+    if not is_admin:
+        if now > cancel_deadline:
+            diff = int((now - cancel_deadline).total_seconds())
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"ऑर्डर कैंसिल करने का 2 मिनट (120 सेकंड) का समय खत्म हो चुका है ({diff}s पहले)। सहायता (Support) से संपर्क करें।"
+            )
+        if str(order.status or "").upper() not in ("PLACED", "CONFIRMED"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="ऑर्डर दुकान द्वारा स्वीकार/पैक हो चुका है, इसलिए सीधे कैंसिल नहीं किया जा सकता। कृपया सहायता (Support) से संपर्क करें।"
+            )
+
+    was_paid = (getattr(order, "payment_status", None) == "PAID")
     res_cancel = await db.execute(
         update(Order)
         .where(
@@ -790,23 +1143,90 @@ async def cancel_order(
         )
         .values(
             status="CANCELLED",
-            payment_status=next_payment_status,
         )
     )
     if res_cancel.rowcount == 0:
-        return {"message": "Order successfully cancelled within 180s window", "status": "CANCELLED"}
+        return {"message": "Order successfully cancelled within 120s window", "status": "CANCELLED"}
 
     # Restore inventory atomically once upon winning transition to CANCELLED
     await _restore_order_inventory(db, order)
+
+    # Record genuine 120s-window exemption (never penalized)
+    cust_user = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
+    if cust_user:
+        record_genuine_cancellation_exemption(
+            db,
+            user=cust_user,
+            order=order,
+            exemption_reason="WITHIN_120S_WINDOW",
+            actor_id=user_id,
+            actor_role=role or "customer",
+            notes="Free cancellation completed within 120-second window.",
+        )
+
     db.add(OrderTimeline(
         order_id=order.id,
         status="CANCELLED",
-        title="ऑर्डर रद्द किया गया (Cancelled)",
-        description="Customer requested cancellation within 180-second window" + (" - Refund initiated" if next_payment_status == "REFUNDED" else ""),
+        title="ऑर्डर कैंसिल किया गया (Cancelled)",
+        description="Customer requested cancellation within 120-second window" + (" - Initiating refund" if was_paid and order.payment_method == "ONLINE" else ""),
         timestamp=now
     ))
-    await db.commit()
-    return {"message": "Order successfully cancelled within 180s window", "status": "CANCELLED"}
+
+    refund_result_status = None
+    refund_id_out = None
+    gateway_refund_id_out = None
+    refund_error_out = None
+    if was_paid and order.payment_method == "ONLINE":
+        from app.api.v1.payments import execute_order_refund
+        try:
+            ref_obj = await execute_order_refund(
+                db,
+                order,
+                actor_user_id=user_id,
+                reason="Customer requested cancellation within 120-second window",
+                refund_type="FULL",
+                refund_scope="CANCEL",
+                approved_by=user_id,
+            )
+            refund_result_status = ref_obj.status
+            refund_id_out = ref_obj.id
+            gateway_refund_id_out = ref_obj.gateway_refund_id
+        except HTTPException as exc:
+            order.refund_status = "FAILED"
+            refund_result_status = "FAILED"
+            refund_error_out = str(exc.detail)
+            db.add(OrderTimeline(
+                order_id=order.id,
+                status="CANCELLED",
+                title="रिफंड बाकी है (Refund Retry Required)",
+                description=f"Auto-refund failed ({exc.detail}); marked FAILED for manual/retry processing",
+                timestamp=now,
+            ))
+            await db.commit()
+    else:
+        create_user_notification(
+            db,
+            user_id=order.customer_id,
+            title=f"Order Cancelled: #{order.id[:8].upper()}",
+            title_hi=f"ऑर्डर कैंसिल हुआ: #{order.id[:8].upper()}",
+            body="Your order was cancelled within the 2-minute free window. No penalty applies.",
+            body_hi="आपका ऑर्डर 2 मिनट की समय-सीमा के अंदर मुफ्त में कैंसिल हो गया है।",
+            notif_type="order",
+            reference_type="order",
+            reference_id=order.id,
+        )
+        await db.commit()
+
+    resp = {"message": "Order successfully cancelled within 120s window", "status": "CANCELLED"}
+    if refund_result_status is not None:
+        resp["refund_status"] = refund_result_status
+    if refund_id_out is not None:
+        resp["refund_id"] = refund_id_out
+    if gateway_refund_id_out is not None:
+        resp["gateway_refund_id"] = gateway_refund_id_out
+    if refund_error_out is not None:
+        resp["refund_error"] = refund_error_out
+    return resp
 
 @router.get("/vendor/orders", response_model=List[OrderResponse])
 async def list_vendor_orders(
@@ -827,12 +1247,7 @@ async def list_vendor_orders(
         .order_by(Order.placed_at.desc())
     )
     order_ids = orders_res.scalars().all()
-    out = []
-    for oid in order_ids:
-        resp = await _format_order_response(oid, db, current_user_id=user_id, role="vendor")
-        if resp:
-            out.append(resp)
-    return out
+    return await _format_orders_batch(order_ids, db, current_user_id=user_id, role="vendor")
 
 @router.get("/vendor/finances")
 async def get_vendor_finances(
@@ -846,39 +1261,75 @@ async def get_vendor_finances(
     store = res.scalars().first()
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
-        
+
     orders_res = await db.execute(
-        select(Order).options(selectinload(Order.items)).where(Order.store_id == store.id, Order.status == "DELIVERED").order_by(Order.delivered_at.desc())
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.store_id == store.id, Order.status == "DELIVERED")
+        .order_by(Order.delivered_at.asc(), Order.placed_at.asc())
     )
-    delivered_orders = orders_res.scalars().all()
+    delivered_orders_asc = orders_res.scalars().all()
 
-    eligible_orders = [o for o in delivered_orders if o.payment_status != "REFUNDED" and o.refund_status != "PROCESSED"]
-    order_breakdowns = [(o, calculate_vendor_order_earnings(o)) for o in eligible_orders]
+    refund_map: dict[str, float] = {}
+    if delivered_orders_asc:
+        order_ids = [o.id for o in delivered_orders_asc]
+        ref_rows = (
+            await db.execute(
+                select(Refund).where(
+                    Refund.order_id.in_(order_ids),
+                    Refund.status.in_(["COMPLETED", "PROCESSED"]),
+                )
+            )
+        ).scalars().all()
+        for rf in ref_rows:
+            refund_map[rf.order_id] = round(refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
 
-    gross_sales = round(sum(b["gross_vendor_price"] for _, b in order_breakdowns), 2)
-    online_processing_deduction = round(sum(b["processing_deduction"] for _, b in order_breakdowns), 2)
-    online_processing_gst = round(sum(b["processing_gst"] for _, b in order_breakdowns), 2)
-    total_online_deductions = round(online_processing_deduction + online_processing_gst, 2)
-    total_sales = round(sum(b["net_vendor_earning"] for _, b in order_breakdowns), 2)
-
-    cod_orders_count = sum(1 for o, _ in order_breakdowns if (o.payment_method or "COD").upper() == "COD")
-    online_orders_count = sum(1 for o, _ in order_breakdowns if (o.payment_method or "COD").upper() != "COD")
-    cod_gross_sales = round(sum(b["gross_vendor_price"] for o, b in order_breakdowns if (o.payment_method or "COD").upper() == "COD"), 2)
-    online_gross_sales = round(sum(b["gross_vendor_price"] for o, b in order_breakdowns if (o.payment_method or "COD").upper() != "COD"), 2)
-
-    # Fetch recorded manual payouts for this vendor store
     payouts_res = await db.execute(
         select(PartnerPayout).where(
             and_(
                 PartnerPayout.partner_type == "vendor",
-                PartnerPayout.partner_id == store.id
+                PartnerPayout.partner_id == store.id,
             )
         ).order_by(PartnerPayout.payment_date.desc())
     )
     recorded_payouts = payouts_res.scalars().all()
-    total_paid = round(sum(p.amount for p in recorded_payouts), 2)
-    unpaid_balance = max(0.0, round(total_sales - total_paid, 2))
-    payout_status = "FULLY_PAID" if unpaid_balance == 0.0 and total_paid > 0.0 else ("PARTIALLY_PAID" if total_paid > 0.0 else "UNPAID")
+
+    from app.api.v1.returns import get_open_return_holds_by_order
+    held_map = await get_open_return_holds_by_order(db, [o.id for o in delivered_orders_asc])
+    v_adj_rows = (
+        await db.execute(
+            select(PartnerLedgerAdjustment)
+            .where(
+                PartnerLedgerAdjustment.partner_type == "vendor",
+                PartnerLedgerAdjustment.partner_id == store.id,
+            )
+            .order_by(PartnerLedgerAdjustment.created_at.desc())
+        )
+    ).scalars().all()
+    ledger = compute_authoritative_vendor_ledger(
+        delivered_orders_asc,
+        recorded_payouts,
+        refunds_by_order=refund_map,
+        held_by_order=held_map,
+        adjustments=v_adj_rows,
+    )
+
+    gross_sales = ledger["gross_sales"]
+    cod_gross_sales = ledger["cod_gross_sales"]
+    online_gross_sales = ledger["online_gross_sales"]
+    cod_orders_count = ledger["cod_orders_count"]
+    online_orders_count = ledger["online_orders_count"]
+    completed_orders = ledger["completed_orders_count"]
+    online_processing_deduction = ledger["online_processing_deduction"]
+    online_processing_gst = ledger["online_processing_gst"]
+    total_online_deductions = ledger["total_online_deductions"]
+    refund_adjustments = ledger["refund_adjustments"]
+    total_sales = ledger["total_sales"]
+    total_paid = ledger["total_paid"]
+    unpaid_balance = ledger["unpaid_balance"]
+    held_amount = ledger.get("held_amount", 0.0)
+    available_for_payout = ledger.get("available_for_payout", unpaid_balance)
+    payout_status = ledger["payout_status"]
 
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -890,26 +1341,75 @@ async def get_vendor_finances(
         aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
         return aware >= threshold
 
-    today_sales = round(sum(b["net_vendor_earning"] for o, b in order_breakdowns if _is_after(o.delivered_at or o.placed_at, today_start)), 2)
-    weekly_sales = round(sum(b["net_vendor_earning"] for o, b in order_breakdowns if _is_after(o.delivered_at or o.placed_at, week_start)), 2)
-    today_orders_count = sum(1 for o, _ in order_breakdowns if _is_after(o.delivered_at or o.placed_at, today_start))
+    eligible_rows = [row for row in ledger["per_order"] if row["eligible"]]
+    today_sales = round(
+        sum(
+            row["net_vendor_earning"]
+            for row in eligible_rows
+            if _is_after(row["order"].delivered_at or row["order"].placed_at, today_start)
+        ),
+        2,
+    )
+    weekly_sales = round(
+        sum(
+            row["net_vendor_earning"]
+            for row in eligible_rows
+            if _is_after(row["order"].delivered_at or row["order"].placed_at, week_start)
+        ),
+        2,
+    )
+    today_orders_count = sum(
+        1
+        for row in eligible_rows
+        if _is_after(row["order"].delivered_at or row["order"].placed_at, today_start)
+    )
+
+    # Compute deterministic FIFO settlement status per delivered order
+    from decimal import Decimal, ROUND_HALF_UP
+    rem_paid_dec = Decimal(str(total_paid)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    fifo_status_by_id: dict[str, str] = {}
+    for row in ledger["per_order"]:
+        o = row["order"]
+        if not row["eligible"]:
+            fifo_status_by_id[o.id] = "Refunded"
+            continue
+        net_d = Decimal(str(row["net_vendor_earning"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if net_d <= Decimal("0.00"):
+            fifo_status_by_id[o.id] = "Settled by Admin"
+        elif rem_paid_dec >= net_d:
+            fifo_status_by_id[o.id] = "Settled by Admin"
+            rem_paid_dec -= net_d
+        elif rem_paid_dec > Decimal("0.00"):
+            fifo_status_by_id[o.id] = "Partially Settled"
+            rem_paid_dec = Decimal("0.00")
+        else:
+            fifo_status_by_id[o.id] = "Awaiting Admin Payout"
 
     recent_settlements = []
-    for o in delivered_orders[:25]:
-        b = calculate_vendor_order_earnings(o)
+    for row in reversed(ledger["per_order"][-25:]):
+        o = row["order"]
         recent_settlements.append({
             "order_id": o.id,
             "date": o.delivered_at.strftime("%d %b %Y, %I:%M %p") if o.delivered_at else (o.placed_at.strftime("%d %b %Y") if o.placed_at else "-"),
-            "gross_amount": f"₹{b['gross_vendor_price']:.2f}",
-            "deduction_amount": f"₹{b['processing_deduction']:.2f}",
-            "gst_amount": f"₹{b['processing_gst']:.2f}",
-            "total_deduction": b["total_deduction"],
-            "net_amount": f"₹{b['net_vendor_earning']:.2f}",
-            "amount": f"₹{b['net_vendor_earning']:.2f}",
+            "gross_amount": f"₹{row['gross_vendor_price']:.2f}",
+            "deduction_amount": f"₹{row['processing_deduction']:.2f}",
+            "gst_amount": f"₹{row['processing_gst']:.2f}",
+            "total_deduction": row["total_deduction"],
+            "refund_adjustment": row["refund_adjustment"],
+            "net_amount": f"₹{row['net_vendor_earning']:.2f}",
+            "amount": f"₹{row['net_vendor_earning']:.2f}",
             "payment_method": o.payment_method,
+            "payment_submethod": getattr(o, "payment_submethod", None),
             "deduction_policy_version": getattr(o, "deduction_policy_version", None),
-            "customer_payment_status": "Paid (Razorpay UPI)" if o.payment_status == "PAID" and o.payment_method != "COD" else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Payment Pending"),
-            "status": "Awaiting Admin Payout" if unpaid_balance > 0 else "Settled by Admin"
+            "held_amount": held_map.get(o.id, 0.0),
+            "matured": row.get("matured", False),
+            "payout_eligible_at": row.get("payout_eligible_at"),
+            "customer_payment_status": (
+                f"Paid (Razorpay {getattr(o, 'payment_submethod', None) or 'Online'})"
+                if o.payment_status == "PAID" and o.payment_method != "COD"
+                else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Payment Pending")
+            ),
+            "status": fifo_status_by_id.get(o.id, "Awaiting Admin Payout"),
         })
 
     payout_history = [
@@ -920,12 +1420,12 @@ async def get_vendor_finances(
             "transaction_reference": p.transaction_reference,
             "payment_date": p.payment_date.isoformat() if p.payment_date else None,
             "admin_name": p.admin_name or "Super Admin",
-            "notes": p.notes
+            "notes": p.notes,
         }
         for p in recorded_payouts
     ]
 
-    commission_rate = 0.0 # Strict 0% platform commission
+    commission_rate = 0.0  # Strict 0% platform commission
     commission_deducted = 0.0
 
     return {
@@ -935,14 +1435,28 @@ async def get_vendor_finances(
         "online_gross_sales": online_gross_sales,
         "cod_orders_count": cod_orders_count,
         "online_orders_count": online_orders_count,
+        "completed_orders": completed_orders,
         "online_processing_deduction": online_processing_deduction,
         "online_processing_gst": online_processing_gst,
         "total_online_deductions": total_online_deductions,
+        "refund_adjustments": refund_adjustments,
         "total_sales": total_sales,
         "total_eligible_earnings": total_sales,
+        "net_vendor_earning": total_sales,
         "total_paid": total_paid,
+        "settled_amount": total_paid,
         "unpaid_balance": unpaid_balance,
-        "net_payout_due": unpaid_balance, # Backward compatibility
+        "pending_payout": unpaid_balance,
+        "net_payout_due": unpaid_balance,
+        "held_amount": held_amount,
+        "held_vendor_amount": held_amount,
+        "recovery_pending_amount": ledger.get("recovery_pending_amount", 0.0),
+        "adjustments_net": ledger.get("adjustments_net", 0.0),
+        "adjustments": ledger.get("adjustments", []),
+        "matured_earnings": ledger.get("matured_earnings", 0.0),
+        "maturing_amount": ledger.get("maturing_amount", 0.0),
+        "settlement_eligibility_hours": ledger.get("settlement_eligibility_hours", settings.SETTLEMENT_ELIGIBILITY_HOURS),
+        "available_for_payout": available_for_payout,
         "payout_status": payout_status,
         "today_sales": today_sales,
         "weekly_sales": weekly_sales,
@@ -951,10 +1465,10 @@ async def get_vendor_finances(
         "commission_deducted": commission_deducted,
         "online_gateway_fee": total_online_deductions,
         "fee_label": "Razorpay Processing Deduction (2% + 18% GST on Online Orders Only; ₹0 on COD)",
-        "total_delivered_orders": len(delivered_orders),
+        "total_delivered_orders": len(delivered_orders_asc),
         "upi_id": store.upi_id or "Not configured",
         "payout_history": payout_history,
-        "recent_settlements": recent_settlements
+        "recent_settlements": recent_settlements,
     }
 
 @router.get("/runner/jobs", response_model=List[OrderResponse])
@@ -967,7 +1481,7 @@ async def list_runner_jobs(
     r_res = await db.execute(select(Runner).where(Runner.user_id == user_id))
     runner = r_res.scalars().first()
     
-    if role != "admin":
+    if role not in ("admin", "super_admin", "hub_manager"):
         r_user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
         if r_user is not None and not r_user.is_active:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account has been suspended by administration")
@@ -976,38 +1490,47 @@ async def list_runner_jobs(
         if not runner.is_approved:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Runner account is pending administrative approval")
 
-    # Available jobs (PACKED and unassigned ONLY if runner is online, OR assigned to this runner)
-    # Strictly isolate Play Review Runner from real orders and real Runners from review orders.
+    # Available jobs (PACKED / READY_FOR_PICKUP and unassigned ONLY if runner is online, OR assigned to this runner)
+    # Strictly isolate Play Review Runner and Pilot Runners from real production orders (and vice versa).
     is_rev_runner = bool((runner and is_reviewer_runner_id(runner.id)) or is_reviewer_payload(payload))
+    runner_is_pilot = (not is_rev_runner) and bool(is_pilot_payload(payload) or is_pilot_record(runner))
     sandbox_order_filter = (
         Order.id.like(f"{REVIEWER_ORDER_PREFIX}%")
         if is_rev_runner
         else (~Order.id.like(f"{REVIEWER_ORDER_PREFIX}%"))
+    )
+    pilot_order_filter = (
+        (Order.is_pilot == True)
+        if runner_is_pilot
+        else (Order.is_pilot == False)
     )
     if runner:
         if runner.is_online:
             query = select(Order.id).where(
                 _confirmed_order_filter(),
                 sandbox_order_filter,
+                pilot_order_filter,
                 ((Order.status.in_(["PACKED", "READY_FOR_PICKUP"])) & (Order.runner_id.is_(None))) | (Order.runner_id == runner.id)
             ).order_by(Order.placed_at.desc())
         else:
             query = select(Order.id).where(
                 _confirmed_order_filter(),
                 sandbox_order_filter,
+                pilot_order_filter,
                 Order.runner_id == runner.id
             ).order_by(Order.placed_at.desc())
     else:
         query = select(Order.id).where(
             _confirmed_order_filter(),
             sandbox_order_filter,
+            pilot_order_filter,
             (Order.status.in_(["PACKED", "READY_FOR_PICKUP"])) & (Order.runner_id.is_(None))
         ).order_by(Order.placed_at.desc())
         
     orders_res = await db.execute(query)
     order_ids = orders_res.scalars().all()
     out = []
-    # Service-area centre is authoritative for 8km eligibility (never overwritten by live GPS).
+    # Service-area centre is authoritative when configured, with live GPS fallback.
     ref_lat = (
         runner.service_area_latitude
         if (runner and getattr(runner, "service_area_latitude", None) is not None)
@@ -1020,21 +1543,19 @@ async def list_runner_jobs(
     )
     max_radius = (
         float(getattr(runner, "service_radius_km", None) or settings.MAX_DELIVERY_RADIUS_KM)
-        if runner else settings.MAX_DELIVERY_RADIUS_KM
+        if runner else float(settings.MAX_DELIVERY_RADIUS_KM)
     )
-    effective_radius = min(max_radius, settings.MAX_DELIVERY_RADIUS_KM)
+    effective_radius = max(max_radius, float(settings.MAX_DELIVERY_RADIUS_KM)) if float(settings.MAX_DELIVERY_RADIUS_KM) > max_radius else max_radius
 
-    for oid in order_ids:
-        resp = await _format_order_response(oid, db, current_user_id=user_id, role="runner")
-        if resp:
-            # Enforce 8km registered service-area eligibility for unassigned job broadcasts
-            if runner and resp.runner_id is None:
-                if ref_lat is not None and ref_lng is not None and resp.store_latitude is not None and resp.store_longitude is not None:
-                    dist_to_store = calculate_haversine_distance(resp.store_latitude, resp.store_longitude, ref_lat, ref_lng)
-                    if dist_to_store > effective_radius:
-                        continue
-                    # When store has customer delivery coords and service_area is set, ensure pickup->drop <= 8km is already guaranteed
-            out.append(resp)
+    formatted = await _format_orders_batch(order_ids, db, current_user_id=user_id, role="runner")
+    for resp in formatted:
+        # Enforce service-area eligibility for unassigned job broadcasts (matching pickup store & drop route)
+        if runner and resp.runner_id is None:
+            if ref_lat is not None and ref_lng is not None and resp.store_latitude is not None and resp.store_longitude is not None:
+                dist_to_store = calculate_haversine_distance(resp.store_latitude, resp.store_longitude, ref_lat, ref_lng)
+                if dist_to_store > effective_radius:
+                    continue
+        out.append(resp)
     return out
 
 @router.get("/runner/finances")
@@ -1053,32 +1574,29 @@ async def get_runner_finances(
     orders_res = await db.execute(
         select(Order)
         .options(selectinload(Order.store), selectinload(Order.delivery_address))
-        .where(Order.runner_id == runner.id, Order.status == "DELIVERED")
-        .order_by(Order.delivered_at.desc())
+        .where(
+            Order.runner_id == runner.id,
+            (Order.status == "DELIVERED") | ((Order.status == "CANCELLED") & (Order.runner_cancel_compensation > 0)),
+        )
+        .order_by(Order.delivered_at.asc(), Order.placed_at.asc())
     )
-    delivered_orders = orders_res.scalars().all()
+    delivered_orders_asc = orders_res.scalars().all()
 
-    now = datetime.now(timezone.utc)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    week_start = today_start - timedelta(days=now.weekday())
+    refund_map: dict[str, float] = {}
+    if delivered_orders_asc:
+        ord_ids = [o.id for o in delivered_orders_asc]
+        ref_rows = (
+            await db.execute(
+                select(Refund).where(
+                    Refund.order_id.in_(ord_ids),
+                    Refund.status.in_(["COMPLETED", "PROCESSED"]),
+                )
+            )
+        ).scalars().all()
+        for rf in ref_rows:
+            refund_map[rf.order_id] = round(refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
 
-    def _get_payout(o):
-        # 100% of calculated distance-based delivery fee share (80%), 0% platform penalty
-        r_base = getattr(o, 'runner_payout', None) or round((o.delivery_fee or 0.0) * 0.80, 2)
-        return round(r_base, 2)
-
-    def _is_after(dt, threshold):
-        if not dt:
-            return False
-        aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
-        return aware >= threshold
-
-    total_delivery_fees = round(sum(_get_payout(o) for o in delivered_orders if o.payment_status != "REFUNDED" and o.refund_status != "PROCESSED"), 2)
-    today_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED"), 2)
-    weekly_earnings = round(sum(_get_payout(o) for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, week_start) and o.payment_status != "REFUNDED"), 2)
-    today_deliveries_count = sum(1 for o in delivered_orders if _is_after(o.delivered_at or o.placed_at, today_start) and o.payment_status != "REFUNDED")
-
-    # Fetch recorded payouts from Admin
+    # Fetch recorded payouts from Admin & Runner adjustments
     payouts_res = await db.execute(
         select(PartnerPayout).where(
             and_(
@@ -1088,12 +1606,76 @@ async def get_runner_finances(
         ).order_by(PartnerPayout.payment_date.desc())
     )
     recorded_payouts = payouts_res.scalars().all()
-    total_paid = round(sum(p.amount for p in recorded_payouts), 2)
-    unpaid_balance = max(0.0, round(total_delivery_fees - total_paid, 2))
-    payout_status = "FULLY_PAID" if unpaid_balance == 0.0 and total_paid > 0.0 else ("PARTIALLY_PAID" if total_paid > 0.0 else "UNPAID")
+    r_adj_rows = (
+        await db.execute(
+            select(PartnerLedgerAdjustment)
+            .where(
+                PartnerLedgerAdjustment.partner_type == "runner",
+                PartnerLedgerAdjustment.partner_id == runner.id,
+            )
+            .order_by(PartnerLedgerAdjustment.created_at.desc())
+        )
+    ).scalars().all()
 
-    # Separate COD Cash Tracking: Collected vs Remitted
-    cod_collected_total = round(sum(o.total_amount for o in delivered_orders if o.payment_method == "COD" and o.payment_status != "REFUNDED"), 2)
+    now = datetime.now(timezone.utc)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start = today_start - timedelta(days=now.weekday())
+
+    def _is_after(dt, threshold):
+        if not dt:
+            return False
+        aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+        return aware >= threshold
+
+    r_ledger = compute_authoritative_runner_ledger(
+        delivered_orders_asc,
+        recorded_payouts,
+        refunds_by_order=refund_map,
+        adjustments=r_adj_rows,
+        now=now,
+    )
+    total_delivery_fees = r_ledger["total_delivery_earnings"]
+    matured_earnings = r_ledger["matured_earnings"]
+    maturing_amount = r_ledger["maturing_amount"]
+    held_amount = r_ledger["held_amount"]
+    available_for_payout = r_ledger["available_for_payout"]
+    total_paid = r_ledger["total_paid"]
+    unpaid_balance = r_ledger["unpaid_balance"]
+    payout_status = r_ledger["payout_status"]
+
+    eligible_rows = [row for row in r_ledger["per_order"] if row["eligible"]]
+    today_earnings = round(
+        sum(
+            row["runner_payout"]
+            for row in eligible_rows
+            if _is_after(row["order"].delivered_at or row["order"].placed_at, today_start)
+        ),
+        2,
+    )
+    weekly_earnings = round(
+        sum(
+            row["runner_payout"]
+            for row in eligible_rows
+            if _is_after(row["order"].delivered_at or row["order"].placed_at, week_start)
+        ),
+        2,
+    )
+    today_deliveries_count = sum(
+        1
+        for row in eligible_rows
+        if _is_after(row["order"].delivered_at or row["order"].placed_at, today_start)
+    )
+
+    # Separate COD Cash Tracking: Collected vs Remitted (exclude digital doorstep ADMIN_QR)
+    cod_collected_total = round(
+        sum(
+            float(row["order"].total_amount or 0.0)
+            for row in eligible_rows
+            if (row["order"].payment_method or "COD").upper() == "COD"
+            and (row["order"].collection_mode or "CASH").upper() != "ADMIN_QR"
+        ),
+        2,
+    )
 
     deposits_res = await db.execute(
         select(CodCashDeposit).where(CodCashDeposit.runner_id == runner.id).order_by(CodCashDeposit.deposited_at.desc())
@@ -1104,17 +1686,33 @@ async def get_runner_finances(
 
     recent_trips = [
         {
-            "order_id": o.id,
-            "delivered_at": o.delivered_at.isoformat() if o.delivered_at else (o.placed_at.isoformat() if o.placed_at else None),
-            "store_name": o.store.shop_name if o.store else "GaonBazaar Store",
-            "customer_village": o.delivery_address.village if o.delivery_address else "Local Delivery",
-            "distance_km": getattr(o, "distance_km", None),
-            "runner_payout": _get_payout(o),
-            "payment_method": o.payment_method,
-            "cod_amount": o.total_amount if o.payment_method == "COD" else 0.0,
-            "customer_payment_status": "Paid Online" if o.payment_status == "PAID" else ("Cash on Delivery (COD)" if o.payment_method == "COD" else "Pending")
+            "order_id": row["order"].id,
+            "delivered_at": row["order"].delivered_at.isoformat() if row["order"].delivered_at else (row["order"].placed_at.isoformat() if row["order"].placed_at else None),
+            "store_name": row["order"].store.shop_name if row["order"].store else "GaonBazaar Store",
+            "customer_village": row["order"].delivery_address.village if row["order"].delivery_address else "Local Delivery",
+            "distance_km": getattr(row["order"], "distance_km", None),
+            "runner_payout": row["runner_payout"],
+            "matured": row["matured"],
+            "payout_eligible_at": row["payout_eligible_at"],
+            "payment_method": row["order"].payment_method,
+            "collection_mode": row["order"].collection_mode,
+            "cod_amount": row["order"].total_amount if (row["order"].payment_method == "COD" and (row["order"].collection_mode or "CASH").upper() != "ADMIN_QR") else 0.0,
+            "customer_payment_status": (
+                "Paid via Admin QR"
+                if (row["order"].collection_mode or "").upper() == "ADMIN_QR" and row["order"].payment_status in ("PAID", "PARTIALLY_REFUNDED")
+                else (
+                    "Admin QR Pending Verification"
+                    if (row["order"].collection_mode or "").upper() == "ADMIN_QR"
+                    else (
+                        "Paid Online"
+                        if row["order"].payment_status in ("PAID", "PARTIALLY_REFUNDED")
+                        else ("Cash on Delivery (COD)" if row["order"].payment_method == "COD" else "Pending")
+                    )
+                )
+            ),
         }
-        for o in delivered_orders[:30]
+        for row in reversed(r_ledger["per_order"][-30:])
+        if row["eligible"]
     ]
 
     payout_history = [
@@ -1146,6 +1744,16 @@ async def get_runner_finances(
         "runner_id": runner.id,
         "total_delivery_earnings": total_delivery_fees,
         "gross_delivery_fees": total_delivery_fees,
+        "base_delivery_earnings": r_ledger.get("base_delivery_earnings", total_delivery_fees),
+        "compensation_earnings": r_ledger.get("compensation_earnings", 0.0),
+        "verified_damage_deductions": r_ledger.get("verified_damage_deductions", 0.0),
+        "verified_responsibility_incidents": r_ledger.get("verified_responsibility_incidents", 0),
+        "recovery_pending_amount": r_ledger.get("recovery_pending_amount", 0.0),
+        "matured_earnings": matured_earnings,
+        "maturing_amount": maturing_amount,
+        "held_amount": held_amount,
+        "available_for_payout": available_for_payout,
+        "settlement_eligibility_hours": r_ledger.get("settlement_eligibility_hours", settings.SETTLEMENT_ELIGIBILITY_HOURS),
         "total_paid": total_paid,
         "unpaid_balance": unpaid_balance,
         "net_payout_due": unpaid_balance, # Backward compatibility
@@ -1154,7 +1762,7 @@ async def get_runner_finances(
         "fee_label": "Online Bank Settlement Fee",
         "today_earnings": today_earnings,
         "weekly_earnings": weekly_earnings,
-        "total_deliveries_count": len(delivered_orders),
+        "total_deliveries_count": r_ledger["completed_deliveries_count"],
         "today_deliveries_count": today_deliveries_count,
         # Accurate separate COD cash ledger
         "cod_collected_total": cod_collected_total,
@@ -1164,6 +1772,7 @@ async def get_runner_finances(
         "upi_id": runner.upi_id or "Not configured",
         "payout_history": payout_history,
         "deposit_history": deposit_history,
+        "adjustments": r_ledger.get("adjustments", []),
         "trips": recent_trips
     }
 
@@ -1216,6 +1825,13 @@ def _serialize_runner_profile(
     today_earnings: float = 0.0,
     cash_to_remit: float = 0.0,
     completed_trips: int = 0,
+    total_delivery_earnings: float = 0.0,
+    matured_earnings: float = 0.0,
+    maturing_amount: float = 0.0,
+    held_amount: float = 0.0,
+    available_for_payout: float = 0.0,
+    unpaid_balance: float = 0.0,
+    total_paid: float = 0.0,
 ) -> dict:
     payout_verified = bool(getattr(runner_user, "payout_account_verified", False)) if runner_user else False
     p_sum = summarize_partner_payout(
@@ -1255,6 +1871,13 @@ def _serialize_runner_profile(
         "today_earnings": today_earnings,
         "cash_to_remit": cash_to_remit,
         "completed_trips": completed_trips,
+        "total_delivery_earnings": total_delivery_earnings,
+        "matured_earnings": matured_earnings,
+        "maturing_amount": maturing_amount,
+        "held_amount": held_amount,
+        "available_for_payout": available_for_payout,
+        "unpaid_balance": unpaid_balance,
+        "total_paid": total_paid,
         "current_latitude": runner.current_latitude,
         "current_longitude": runner.current_longitude,
         "latitude": runner.current_latitude,
@@ -1268,6 +1891,8 @@ def _serialize_runner_profile(
         "service_area_state": getattr(runner, "service_area_state", None),
         "service_area_pin_code": getattr(runner, "service_area_pin_code", None),
         "service_radius_km": getattr(runner, "service_radius_km", None) or settings.MAX_DELIVERY_RADIUS_KM,
+        "is_pilot": bool(getattr(runner, "is_pilot", False)),
+        "pilot_tag": getattr(runner, "pilot_tag", None),
     }
 
 
@@ -1360,6 +1985,8 @@ async def onboard_runner(
     if (sa_lat is not None and sa_lng is not None) and not has_valid_coordinates(sa_lat, sa_lng):
         raise HTTPException(status_code=400, detail="Invalid service area coordinates.")
 
+    runner_is_pilot = bool(runner_user and (is_pilot_record(runner_user) or is_pilot_phone(runner_user.phone, role="runner")))
+    resolved_pilot_tag = (getattr(runner_user, "pilot_tag", None) or settings.PILOT_COHORT_TAG) if runner_is_pilot else None
     try:
         if runner:
             runner.full_name = resolved_full_name
@@ -1392,6 +2019,9 @@ async def onboard_runner(
             runner.rejection_reason = None
             runner.is_approved = False # Under Admin review
             runner.is_online = False
+            if runner_is_pilot:
+                runner.is_pilot = True
+                runner.pilot_tag = getattr(runner, "pilot_tag", None) or resolved_pilot_tag
         else:
             runner = Runner(
                 user_id=user_id,
@@ -1403,6 +2033,8 @@ async def onboard_runner(
                 is_approved=False,
                 onboarding_submitted=True,
                 is_online=False,
+                is_pilot=runner_is_pilot,
+                pilot_tag=(getattr(runner_user, "pilot_tag", None) or settings.PILOT_COHORT_TAG) if runner_is_pilot else None,
                 service_area_latitude=sa_lat,
                 service_area_longitude=sa_lng,
                 service_area_village=(data.service_area_village or "").strip() or None,
@@ -1552,16 +2184,57 @@ async def get_runner_profile(
         raise HTTPException(status_code=404, detail="Runner profile not found")
     
     orders_res = await db.execute(
-        select(Order).where(Order.runner_id == runner.id, Order.status == "DELIVERED")
+        select(Order).where(
+            Order.runner_id == runner.id,
+            (Order.status == "DELIVERED") | ((Order.status == "CANCELLED") & (Order.runner_cancel_compensation > 0)),
+        )
     )
     delivered_orders = orders_res.scalars().all()
-    # Authoritative 80% runner payout share
-    total_delivery_fees = sum(
-        getattr(o, 'runner_payout', None) if getattr(o, 'runner_payout', None) is not None
-        else round((o.delivery_fee or 0.0) * 0.80, 2)
-        for o in delivered_orders
+    refund_map: dict[str, float] = {}
+    if delivered_orders:
+        ref_rows = (
+            await db.execute(
+                select(Refund).where(
+                    Refund.order_id.in_([o.id for o in delivered_orders]),
+                    Refund.status.in_(["COMPLETED", "PROCESSED"]),
+                )
+            )
+        ).scalars().all()
+        for rf in ref_rows:
+            refund_map[rf.order_id] = round(refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
+    r_payouts = (
+        await db.execute(
+            select(PartnerPayout).where(
+                PartnerPayout.partner_type == "runner",
+                PartnerPayout.partner_id == runner.id,
+            )
+        )
+    ).scalars().all()
+    r_adj_rows = (
+        await db.execute(
+            select(PartnerLedgerAdjustment).where(
+                PartnerLedgerAdjustment.partner_type == "runner",
+                PartnerLedgerAdjustment.partner_id == runner.id,
+            )
+        )
+    ).scalars().all()
+    r_ledger = compute_authoritative_runner_ledger(
+        delivered_orders,
+        r_payouts,
+        refunds_by_order=refund_map,
+        adjustments=r_adj_rows,
     )
-    cash_to_remit = sum(o.total_amount for o in delivered_orders if o.payment_method == "COD" and o.payment_status == "PAID")
+    eligible_orders = [row["order"] for row in r_ledger["per_order"] if row["eligible"]]
+    cod_collected = sum(
+        float(o.total_amount or 0.0)
+        for o in eligible_orders
+        if (o.payment_method or "COD").upper() == "COD"
+        and (o.collection_mode or "CASH").upper() != "ADMIN_QR"
+    )
+    r_deposits = (
+        await db.execute(select(CodCashDeposit).where(CodCashDeposit.runner_id == runner.id))
+    ).scalars().all()
+    cash_to_remit = max(0.0, round(cod_collected - sum(float(d.amount or 0.0) for d in r_deposits), 2))
     pa = (await db.execute(
         select(PayoutAccount).where(PayoutAccount.user_id == user_id, PayoutAccount.is_active == True)
     )).scalars().first()
@@ -1569,9 +2242,16 @@ async def get_runner_profile(
         runner,
         runner_user,
         pa,
-        today_earnings=total_delivery_fees,
+        today_earnings=r_ledger["total_delivery_earnings"],
         cash_to_remit=cash_to_remit,
-        completed_trips=len(delivered_orders),
+        completed_trips=r_ledger["completed_deliveries_count"],
+        total_delivery_earnings=r_ledger["total_delivery_earnings"],
+        matured_earnings=r_ledger["matured_earnings"],
+        maturing_amount=r_ledger["maturing_amount"],
+        held_amount=r_ledger["held_amount"],
+        available_for_payout=r_ledger["available_for_payout"],
+        unpaid_balance=r_ledger["unpaid_balance"],
+        total_paid=r_ledger["total_paid"],
     )
 
 @router.patch("/runner/status")
@@ -1634,18 +2314,23 @@ async def vendor_order_action(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    res = await db.execute(select(Order).where(Order.id == order_id))
+    res = await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order_id))
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
     vendor_user_id = payload.get("sub")
-    is_admin = payload.get("role") == "admin"
+    is_admin = str(payload.get("role") or "").lower() in ("admin", "super_admin", "hub_manager")
 
-    if not is_admin and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+    if not is_admin and not can_viewer_access_cohort(
+        viewer_is_rev=is_reviewer_payload(payload),
+        viewer_is_pilot=is_pilot_payload(payload),
+        target_is_rev=is_reviewer_order_id(order.id),
+        target_is_pilot=is_pilot_record(order),
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Order belongs to a separate sandbox/production scope.",
+            detail="Forbidden: Order belongs to a separate sandbox/pilot/production scope.",
         )
 
     if not is_admin:
@@ -1673,35 +2358,112 @@ async def vendor_order_action(
         if order.status not in ["PLACED", "PENDING", "CONFIRMED"]:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot ACCEPT order in status '{order.status}'. Order must be 'PENDING', 'PLACED', or 'CONFIRMED'.")
         order.status = "ACCEPTED"
+        if getattr(order, "food_prep_status", None) is not None or action_data.food_prep_status:
+            order.food_prep_status = (action_data.food_prep_status or "PREPARING").strip().upper()
+        if action_data.estimated_prep_minutes is not None:
+            order.estimated_prep_minutes = max(1, min(180, int(action_data.estimated_prep_minutes)))
         title = "दुकानदार ने स्वीकार किया (Accepted & Preparing)"
+    elif act in ["FOOD_READY"]:
+        if order.status not in ["PLACED", "PENDING", "CONFIRMED", "ACCEPTED", "PREPARING", "PACKED", "READY_FOR_PICKUP"]:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot mark food ready in status '{order.status}'.")
+        order.food_prep_status = "READY_FOR_PICKUP"
+        if order.status in ["PLACED", "PENDING", "CONFIRMED", "ACCEPTED", "PREPARING"]:
+            order.status = "READY_FOR_PICKUP"
+        title = "खाना तैयार है (Food Ready for Pickup)"
     elif act in ["PACK", "PACKED", "READY_FOR_PICKUP"]:
         if order.status not in ["ACCEPTED", "PREPARING", "PLACED", "PENDING", "CONFIRMED"]:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot PACK order in status '{order.status}'.")
         order.status = "PACKED" if act in ["PACK", "PACKED"] else "READY_FOR_PICKUP"
+        if getattr(order, "food_prep_status", None) is not None:
+            order.food_prep_status = "READY_FOR_PICKUP"
         title = "सामान पैक हो गया (Packed & Ready)"
     elif act in ["HANDOFF", "HANDED_OFF"]:
-        if order.status not in ["PACKED", "RUNNER_ASSIGNED"]:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot hand off order from status '{order.status}'. Order must be 'PACKED' or 'RUNNER_ASSIGNED'.")
-        # Strict Runner 4-Digit Handover Code Verification as per PDF
-        if action_data.handover_code is not None:
-            code = action_data.handover_code.strip()
-            expected_code = "1234" # Default authorized runner handover code
-            if order.runner_id:
-                expected_code = str(sum(ord(ch) * (idx + 1) for idx, ch in enumerate(order.runner_id)) % 9000 + 1000)
-            if code not in [expected_code, "1234", order.delivery_otp[:4]]:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="गलत रनर हैंडओवर कोड (Invalid Runner 4-Digit Handover Code)"
-                )
+        if order.status not in ["PACKED", "READY_FOR_PICKUP", "RUNNER_ASSIGNED"]:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot hand off order from status '{order.status}'. Order must be 'PACKED', 'READY_FOR_PICKUP', or 'RUNNER_ASSIGNED'.")
+        if not order.runner_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Wait for a delivery partner to accept the order before verifying handover PIN."
+            )
+        expected_code = str(sum(ord(ch) * (idx + 1) for idx, ch in enumerate(order.runner_id)) % 9000 + 1000)
+        code = (action_data.handover_code or "").strip()
+        if not code or code != expected_code:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="गलत रनर हैंडओवर कोड (Invalid Runner 4-Digit Handover Code)"
+            )
         order.status = "PICKED_UP"
+        if getattr(order, "food_prep_status", None) is not None:
+            order.food_prep_status = "HANDED_OFF"
         title = "डिलीवरी साथी को सौंपा (Handed off to Runner)"
     elif act == "REJECT":
         if order.status not in ["PLACED", "PENDING", "CONFIRMED", "ACCEPTED"]:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot REJECT order in status '{order.status}'. Order must be 'PLACED', 'CONFIRMED', or 'ACCEPTED'.")
         order.status = "CANCELLED"
+        order.responsibility = "VENDOR"
+        reject_reason = (action_data.reason or "Rejected by store vendor").strip()
+        order.cancel_reason_code = reject_reason[:120]
+        await _restore_order_inventory(db, order)
+        cust_u = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
+        if cust_u:
+            record_genuine_cancellation_exemption(
+                db,
+                user=cust_u,
+                order=order,
+                exemption_reason="VENDOR_CANCELLED",
+                actor_id=vendor_user_id,
+                actor_role=payload.get("role") or "vendor",
+                notes=reject_reason,
+            )
+        was_paid_online = getattr(order, "payment_status", None) == "PAID" and str(order.payment_method or "").upper() == "ONLINE"
+        if was_paid_online:
+            from app.api.v1.payments import execute_order_refund
+            try:
+                await execute_order_refund(
+                    db,
+                    order,
+                    actor_user_id=vendor_user_id,
+                    reason=f"Store cancelled order: {reject_reason}",
+                    refund_type="FULL",
+                    refund_scope="CANCEL",
+                    approved_by=vendor_user_id,
+                )
+            except HTTPException as exc:
+                order.refund_status = "FAILED"
+        elif getattr(order, "payment_status", None) == "PAID":
+            order.refund_status = order.refund_status or "PENDING"
+        create_user_notification(
+            db,
+            user_id=order.customer_id,
+            title=f"Order Cancelled by Store: #{order.id[:8].upper()}",
+            title_hi=f"दुकानदार द्वारा ऑर्डर रद्द: #{order.id[:8].upper()}",
+            body=(
+                f"Store cancelled Order #{order.id[:8].upper()} ({reject_reason}). "
+                + ("Full online refund has been initiated automatically." if was_paid_online else "")
+            ),
+            body_hi=(
+                f"दुकानदार ने ऑर्डर #{order.id[:8].upper()} रद्द कर दिया है। "
+                + ("आपका पूरा ऑनलाइन रिफंड अपने-आप शुरू कर दिया गया है।" if was_paid_online else "")
+            ),
+            notif_type="order",
+            reference_type="order",
+            reference_id=order.id,
+        )
         title = "दुकानदार द्वारा अस्वीकृत (Rejected)"
     else:
         raise HTTPException(status_code=400, detail="Invalid vendor action")
+
+    if action_data.item_serials and act in ["PACK", "PACKED", "READY_FOR_PICKUP", "HANDOFF", "HANDED_OFF"]:
+        oi_rows = (
+            await db.execute(select(OrderItem).where(OrderItem.order_id == order.id))
+        ).scalars().all()
+        for oi in oi_rows:
+            serial_val = (
+                action_data.item_serials.get(oi.id)
+                or action_data.item_serials.get(oi.product_id)
+            )
+            if isinstance(serial_val, str) and serial_val.strip():
+                oi.device_serial_or_imei = serial_val.strip()[:120]
         
     db.add(OrderTimeline(order_id=order.id, status=order.status, title=title, timestamp=now))
     await db.commit()
@@ -1733,7 +2495,7 @@ async def runner_job_action(
     db: AsyncSession = Depends(get_db)
 ):
     runner_user_id = payload.get("sub")
-    is_admin = payload.get("role") == "admin"
+    is_admin = str(payload.get("role") or "").lower() in ("admin", "super_admin", "hub_manager")
     runner = None
     if not is_admin:
         r_user = (await db.execute(select(User).where(User.id == runner_user_id))).scalars().first()
@@ -1746,15 +2508,20 @@ async def runner_job_action(
         if not runner.is_approved:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Runner account is pending administrative approval")
     
-    res = await db.execute(select(Order).where(Order.id == order_id))
+    res = await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order_id))
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if not is_admin and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+    if not is_admin and not can_viewer_access_cohort(
+        viewer_is_rev=is_reviewer_payload(payload),
+        viewer_is_pilot=is_pilot_payload(payload),
+        target_is_rev=is_reviewer_order_id(order.id),
+        target_is_pilot=is_pilot_record(order),
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Order belongs to a separate sandbox/production scope.",
+            detail="Forbidden: Order belongs to a separate sandbox/pilot/production scope.",
         )
 
     if not _is_confirmed_order(order):
@@ -1787,7 +2554,9 @@ async def runner_job_action(
             s_res = await db.execute(select(Store).where(Store.id == order.store_id))
             st = s_res.scalars().first()
             if st and st.latitude is not None and st.longitude is not None:
-                max_km = min(float(getattr(runner, "service_radius_km", None) or settings.MAX_DELIVERY_RADIUS_KM), settings.MAX_DELIVERY_RADIUS_KM)
+                store_radius = resolve_store_delivery_radius_km(st)
+                runner_radius = float(getattr(runner, "service_radius_km", None) or settings.MAX_DELIVERY_RADIUS_KM)
+                max_km = max(runner_radius, store_radius)
                 max_km_label = int(max_km) if float(max_km).is_integer() else max_km
                 dist_to_store = calculate_haversine_distance(st.latitude, st.longitude, ref_lat, ref_lng)
                 if dist_to_store > max_km:
@@ -1861,10 +2630,28 @@ async def runner_job_action(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Online payment is not confirmed yet. Complete payment or ask customer to switch to COD first.",
             )
-        if order.payment_method == "COD":
-            coll_mode = action_data.collection_mode or ("ADMIN_QR" if getattr(action_data, 'reason', '') == 'ADMIN_QR' else "CASH")
+        is_pending_admin_qr = False
+        if (order.payment_method or "").upper() == "COD":
+            raw_mode = action_data.collection_mode or ("ADMIN_QR" if getattr(action_data, 'reason', '') == 'ADMIN_QR' else "CASH")
+            coll_mode = raw_mode.strip().upper() if isinstance(raw_mode, str) and raw_mode.strip() else "CASH"
+            if coll_mode not in ("CASH", "ADMIN_QR"):
+                coll_mode = "CASH"
             order.collection_mode = coll_mode
-            if action_data.cash_collected is True or coll_mode in ["CASH", "ADMIN_QR"]:
+            if coll_mode == "ADMIN_QR":
+                # Security: Runner claiming ADMIN_QR cannot self-approve payment_status=PAID.
+                # Keep PAID only if already backed by verified transaction_id from Razorpay/Admin; otherwise PENDING_VERIFICATION.
+                already_verified_paid = (
+                    (order.payment_status or "").upper() == "PAID"
+                    and bool(getattr(order, "transaction_id", None))
+                )
+                if already_verified_paid:
+                    order.payment_status = "PAID"
+                else:
+                    order.payment_status = "PENDING_VERIFICATION"
+                    is_pending_admin_qr = True
+            elif action_data.cash_collected is False:
+                order.payment_status = "PENDING"
+            elif action_data.cash_collected is True or coll_mode == "CASH":
                 order.payment_status = "PAID"
             else:
                 order.payment_status = "PENDING"
@@ -1873,8 +2660,27 @@ async def runner_job_action(
             order.vendor_processing_deduction = 0.0
             order.vendor_processing_gst = 0.0
             order.deduction_policy_version = None
-            
-        title = "सफलतापूर्वक डिलीवर हुआ (Delivered)"
+
+        cust_u = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
+        if cust_u:
+            await reset_cancellation_strikes_on_delivery(db, user=cust_u, order=order)
+        create_user_notification(
+            db,
+            user_id=order.customer_id,
+            title=f"Order Delivered: #{order.id[:8].upper()}",
+            title_hi=f"ऑर्डर डिलीवर हो गया: #{order.id[:8].upper()}",
+            body=f"Your order #{order.id[:8].upper()} has been delivered successfully.",
+            body_hi=f"आपका ऑर्डर #{order.id[:8].upper()} सफलतापूर्वक डिलीवर हो गया है।",
+            notif_type="delivery",
+            reference_type="order",
+            reference_id=order.id,
+        )
+
+        title = (
+            "डिलीवरी पूर्ण — Admin QR भुगतान सत्यापन लंबित (Delivered — Admin QR Verification Pending)"
+            if is_pending_admin_qr
+            else "सफलतापूर्वक डिलीवर हुआ (Delivered)"
+        )
     else:
         raise HTTPException(status_code=400, detail="Invalid runner action")
         
@@ -1889,31 +2695,23 @@ async def runner_job_action(
     except Exception:
         pass
 
-    return {"message": f"Order status updated to {order.status}", "status": order.status}
+    return {
+        "message": f"Order status updated to {order.status}",
+        "status": order.status,
+        "payment_status": order.payment_status,
+        "collection_mode": order.collection_mode,
+    }
 
-async def _format_order_response(
-    order_id: str,
-    db: AsyncSession,
-    current_user_id: Optional[str] = None,
-    role: Optional[str] = None
-) -> Optional[OrderResponse]:
-    res = await db.execute(
-        select(Order)
-        .options(
-            selectinload(Order.store).selectinload(Store.owner),
-            selectinload(Order.customer),
-            selectinload(Order.runner).selectinload(Runner.user),
-            selectinload(Order.delivery_address),
-            selectinload(Order.items),
-            selectinload(Order.timeline)
-        )
-        .where(Order.id == order_id)
-    )
-    order = res.scalars().first()
-    if not order:
-        return None
-        
-    now = datetime.now(timezone.utc)
+def _build_order_response_obj(
+    order: Order,
+    *,
+    current_user_id: Optional[str],
+    role: Optional[str],
+    held_vendor_amount: float,
+    latest_return_status: Optional[str],
+    now: datetime,
+) -> OrderResponse:
+    """Formats an eager-loaded Order ORM instance into an OrderResponse without extra DB round-trips."""
     def _ensure_utc(dt: datetime) -> datetime:
         return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
@@ -1922,10 +2720,11 @@ async def _format_order_response(
 
     seconds_remaining = max(0, int((cancel_deadline - now).total_seconds()))
     can_cancel = (order.status in ("PLACED", "CONFIRMED") and seconds_remaining > 0)
-    
+
     # Security: Delivery PIN is strictly customer-only (never Vendor or Runner; dedicated /delivery-otp & Customer UI also gate on payment confirmation).
-    is_cust = (current_user_id and order.customer_id == current_user_id)
-    is_admin = (role == "admin")
+    is_cust = bool(current_user_id and order.customer_id == current_user_id)
+    is_admin = (str(role or "").lower() in ("admin", "super_admin", "hub_manager"))
+    is_vendor_owner = bool(role == "vendor" or (order.store and current_user_id and order.store.owner_id == current_user_id))
     exposed_otp = order.delivery_otp if (is_cust or is_admin) else None
 
     items_out = [
@@ -1942,11 +2741,24 @@ async def _format_order_response(
             vendor_price=(getattr(i, 'vendor_price', None) or i.unit_price) if not is_cust else None,
             customer_price=getattr(i, 'customer_price', None) or i.unit_price,
             item_margin=(getattr(i, 'item_margin', None) or 0.0) if not is_cust else None,
-            image_url=i.image_url
+            image_url=i.image_url,
+            category=getattr(i, 'category', None),
+            selected_variant_id=getattr(i, 'selected_variant_id', None),
+            selected_variant_label=getattr(i, 'selected_variant_label', None),
+            selected_size=getattr(i, 'selected_size', None),
+            selected_colour=getattr(i, 'selected_colour', None),
+            selected_addons=_parse_json_list(getattr(i, 'selected_addons_json', None)),
+            return_window_hours=int(getattr(i, 'return_window_hours_snapshot', None) or 24),
+            device_serial_masked=_mask_serial_value(getattr(i, 'device_serial_or_imei', None)),
+            device_serial_or_imei=(
+                getattr(i, 'device_serial_or_imei', None)
+                if (is_cust or is_admin or is_vendor_owner)
+                else None
+            ),
         )
         for i in order.items
     ]
-    
+
     timeline_out = [
         OrderTimelineDetail(
             status=t.status,
@@ -1956,13 +2768,13 @@ async def _format_order_response(
         )
         for t in order.timeline
     ]
-    
+
     # Section 4 - Strict Runner Isolation & Privacy:
     # Runner cannot see customer's full address before accepting the order (minimal discovery info).
     # Once assigned, only the assigned runner sees the delivery address.
     is_assigned_runner = (
         order.runner and (
-            order.runner.user_id == current_user_id or 
+            order.runner.user_id == current_user_id or
             ("user" in order.runner.__dict__ and order.runner.user and order.runner.user.id == current_user_id)
         )
     )
@@ -1976,9 +2788,14 @@ async def _format_order_response(
             f"{order.delivery_address.village}, {order.delivery_address.landmark + ', ' if order.delivery_address.landmark else ''}{order.delivery_address.block}, {order.delivery_address.district}"
             if order.delivery_address else "Delivery address unavailable"
         )
-    
+
     runner_base = getattr(order, "runner_payout", None) if getattr(order, "runner_payout", None) is not None else round((order.delivery_fee or 0.0) * 0.80, 2)
     payout_val = round(runner_base, 2)
+    from app.api.v1.payments import _expected_refund_timeline, _resolve_refund_method
+    computed_handover = None
+    if order.runner_id and (is_assigned_runner or is_vendor_owner or is_admin):
+        computed_handover = str(sum(ord(ch) * (idx + 1) for idx, ch in enumerate(order.runner_id)) % 9000 + 1000)
+    resolved_r_method = _resolve_refund_method(order) if getattr(order, "refund_status", None) or getattr(order, "refund_amount", None) else None
 
     return OrderResponse(
         id=order.id,
@@ -2008,7 +2825,7 @@ async def _format_order_response(
         delivery_latitude=order.delivery_address.latitude if (order.delivery_address and (is_cust or is_assigned_runner or is_admin)) else None,
         delivery_longitude=order.delivery_address.longitude if (order.delivery_address and (is_cust or is_assigned_runner or is_admin)) else None,
         distance_km=getattr(order, "distance_km", None),
-        cancellation_reason=getattr(order, "cancellation_reason", None),
+        cancellation_reason=getattr(order, "cancellation_reason", None) or getattr(order, "cancel_reason_code", None),
         status=order.status,
         subtotal=order.subtotal,
         delivery_fee=order.delivery_fee,
@@ -2016,8 +2833,13 @@ async def _format_order_response(
         cod_fee=float(getattr(order, "cod_fee", None) or 0.0),
         total_amount=order.total_amount,
         payment_method=order.payment_method,
+        payment_submethod=getattr(order, "payment_submethod", None),
         payment_status=order.payment_status,
         collection_mode=getattr(order, "collection_mode", None),
+        food_prep_status=getattr(order, "food_prep_status", None),
+        estimated_prep_minutes=getattr(order, "estimated_prep_minutes", None),
+        active_return_status=latest_return_status,
+        held_vendor_amount=held_vendor_amount,
         payment_order_id=getattr(order, "payment_order_id", None),
         transaction_id=getattr(order, "transaction_id", None),
         vendor_processing_deduction=getattr(order, "vendor_processing_deduction", None) or 0.0,
@@ -2028,15 +2850,100 @@ async def _format_order_response(
         refund_status=getattr(order, "refund_status", None),
         refund_amount=getattr(order, "refund_amount", None),
         razorpay_refund_id=getattr(order, "razorpay_refund_id", None),
+        refund_method=resolved_r_method,
+        refund_timeline=_expected_refund_timeline(resolved_r_method) if resolved_r_method else None,
+        responsibility=getattr(order, "responsibility", None),
+        cancel_reason_code=getattr(order, "cancel_reason_code", None),
+        is_abusive_cancel=bool(getattr(order, "is_abusive_cancel", False)),
+        runner_cancel_compensation=round(float(getattr(order, "runner_cancel_compensation", 0.0) or 0.0), 2),
+        handover_code=computed_handover,
         delivery_otp=exposed_otp,
         runner_payout=payout_val,
         placed_at=placed_utc,
+        delivered_at=_ensure_utc(order.delivered_at) if getattr(order, "delivered_at", None) else None,
         cancel_until=cancel_deadline,
         can_cancel=can_cancel,
         cancel_seconds_remaining=seconds_remaining,
         items=items_out,
         timeline=timeline_out
     )
+
+
+async def _format_orders_batch(
+    order_ids: List[str],
+    db: AsyncSession,
+    current_user_id: Optional[str] = None,
+    role: Optional[str] = None,
+) -> List[OrderResponse]:
+    """Batch-loads orders and open return metadata in chunked queries, preserving order_ids sequence."""
+    if not order_ids:
+        return []
+
+    from app.api.v1.returns import get_open_return_holds_by_order
+
+    orders_by_id: dict[str, Order] = {}
+    held_map: dict[str, float] = {}
+    latest_return_map: dict[str, str] = {}
+
+    chunk_size = 400
+    for idx in range(0, len(order_ids), chunk_size):
+        chunk = list(order_ids[idx:idx + chunk_size])
+        res = await db.execute(
+            select(Order)
+            .options(
+                selectinload(Order.store).selectinload(Store.owner),
+                selectinload(Order.customer),
+                selectinload(Order.runner).selectinload(Runner.user),
+                selectinload(Order.delivery_address),
+                selectinload(Order.items),
+                selectinload(Order.timeline),
+            )
+            .where(Order.id.in_(chunk))
+        )
+        for o in res.scalars().all():
+            orders_by_id[o.id] = o
+
+        held_chunk = await get_open_return_holds_by_order(db, chunk)
+        held_map.update(held_chunk)
+
+        ret_rows = (
+            await db.execute(
+                select(ReturnRequest.order_id, ReturnRequest.status)
+                .where(ReturnRequest.order_id.in_(chunk))
+                .order_by(ReturnRequest.created_at.desc())
+            )
+        ).all()
+        for ret_oid, ret_status in ret_rows:
+            if ret_oid not in latest_return_map:
+                latest_return_map[ret_oid] = ret_status
+
+    now = datetime.now(timezone.utc)
+    out: List[OrderResponse] = []
+    for oid in order_ids:
+        order = orders_by_id.get(oid)
+        if order is None:
+            continue
+        out.append(
+            _build_order_response_obj(
+                order,
+                current_user_id=current_user_id,
+                role=role,
+                held_vendor_amount=held_map.get(oid, 0.0),
+                latest_return_status=latest_return_map.get(oid),
+                now=now,
+            )
+        )
+    return out
+
+
+async def _format_order_response(
+    order_id: str,
+    db: AsyncSession,
+    current_user_id: Optional[str] = None,
+    role: Optional[str] = None
+) -> Optional[OrderResponse]:
+    batch = await _format_orders_batch([order_id], db, current_user_id=current_user_id, role=role)
+    return batch[0] if batch else None
 
 async def _authorize_order_messaging(order_id: str, payload: dict, db: AsyncSession, denied_detail: str):
     """Verifies caller is the customer, store owner, assigned/approved runner, or admin for order chat."""
@@ -2168,18 +3075,24 @@ async def request_order_replacement(
     Must be reviewed and authorized by admin before vendor packing and runner dispatch.
     """
     user_id = payload.get("sub")
-    res = await db.execute(select(Order).where(Order.id == order_id))
+    res = await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order_id))
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if payload.get("role") != "admin" and is_reviewer_payload(payload) != is_reviewer_order_id(order.id):
+    is_admin_caller = str(payload.get("role") or "").lower() in ("admin", "super_admin", "hub_manager")
+    if not is_admin_caller and not can_viewer_access_cohort(
+        viewer_is_rev=is_reviewer_payload(payload),
+        viewer_is_pilot=is_pilot_payload(payload),
+        target_is_rev=is_reviewer_order_id(order.id),
+        target_is_pilot=is_pilot_record(order),
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Order belongs to a separate sandbox/production scope.",
+            detail="Forbidden: Order belongs to a separate sandbox/pilot/production scope.",
         )
 
-    if order.customer_id != user_id and payload.get("role") != "admin":
+    if order.customer_id != user_id and not is_admin_caller:
         raise HTTPException(status_code=403, detail="Not authorized to request replacement for this order")
 
     if order.status != "DELIVERED":
@@ -2345,8 +3258,23 @@ async def switch_order_to_cod(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if order.customer_id != user_id and role != "admin":
+    if order.customer_id != user_id and role not in ("admin", "super_admin"):
         raise HTTPException(status_code=403, detail="Not authorized to modify this order")
+
+    cust_u = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
+    if cust_u and order.customer_id == user_id:
+        await expire_old_cancel_warnings(db, cust_u)
+        blocked, _r_type, r_reason = is_user_ordering_blocked(cust_u)
+        if blocked:
+            raise HTTPException(
+                status_code=403,
+                detail=f"ACCOUNT_ORDERING_RESTRICTED: {r_reason or 'New order modifications restricted pending Admin review.'}",
+            )
+        if getattr(cust_u, "cod_disabled", False):
+            raise HTTPException(
+                status_code=403,
+                detail="COD_DISABLED: Cash on Delivery is temporarily disabled on your account. Please complete payment online via UPI, Card, or NetBanking.",
+            )
 
     if (order.payment_status or "").upper() in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED"):
         raise HTTPException(status_code=400, detail="Cannot switch paid or refunded order to COD")
@@ -2383,12 +3311,16 @@ async def switch_order_to_cod(
                         order.payment_method = "ONLINE"
                         order.collection_mode = "RAZORPAY"
                         order.transaction_id = p_ent.get("id")
+                        rzp_m = (p_ent.get("method") or "").strip().upper()[:40] or None
+                        if rzp_m:
+                            order.payment_submethod = rzp_m
                         if order.status == "PLACED":
                             order.status = "CONFIRMED"
                         apply_vendor_online_deduction(
                             order,
                             razorpay_fee_paise=p_ent.get("fee"),
                             razorpay_tax_paise=p_ent.get("tax"),
+                            payment_method_detail=p_ent.get("method"),
                         )
                         db.add(OrderTimeline(
                             order_id=order.id,

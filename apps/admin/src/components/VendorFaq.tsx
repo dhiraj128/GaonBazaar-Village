@@ -45,25 +45,25 @@ const vendorFaqs: FaqItem[] = [
     id: 3,
     icon: AlertCircle,
     qEn: 'How should I manage out-of-stock items during rush hours?',
-    qHi: 'पीक आवर्स में आउट-ऑफ-स्टॉक सामान को कैसे प्रबंधित करें?',
+    qHi: 'भीड़ के समय सामान खत्म हो जाने पर क्या करें?',
     aEn: 'If any product sells out in your physical shop, immediately toggle its switch to "OUT OF STOCK" in the Dukaan app. This prevents unfulfillable customer orders, avoids cancellation penalties, and protects your merchant rating.',
-    aHi: 'यदि आपकी भौतिक दुकान में कोई उत्पाद समाप्त हो जाता है, तो तुरंत दुकान ऐप में उसका स्विच "OUT OF STOCK" कर दें। इससे ग्राहक ऑर्डर रद्द होने से बचते हैं और आपकी विक्रेता रेटिंग सुरक्षित रहती है।',
+    aHi: 'अगर आपकी दुकान में कोई सामान खत्म हो जाए, तो तुरंत दुकान ऐप में उसका बटन "OUT OF STOCK" कर दें। इससे ग्राहक गलत ऑर्डर नहीं देंगे और आपकी दुकान की रेटिंग अच्छी रहेगी।',
   },
   {
     id: 4,
     icon: CalendarCheck,
     qEn: 'What is the payout settlement schedule?',
-    qHi: 'बैंक/यूपीआई सेटलमेंट प्रक्रिया क्या है?',
-    aEn: 'All completed order earnings are manually reconciled and paid out by Super Admin directly to your verified bank account or UPI ID with 0% platform commission.',
-    aHi: 'सभी पूर्ण किए गए ऑर्डरों की कमाई सुपर एडमिन द्वारा आपके सत्यापित बैंक खाते या यूपीआई आईडी पर बिना किसी प्लेटफ़ॉर्म कमीशन के मैनुअल रूप से भेजी जाती है।',
+    qHi: 'बैंक या UPI में पैसे कब और कैसे आते हैं?',
+    aEn: 'All completed order earnings clear after 2 days (48 hours) from delivery (provided no open return dispute) and are paid out by Super Admin directly to your verified bank account or UPI ID with 0% platform commission.',
+    aHi: 'हर पूरे ऑर्डर की कमाई डिलीवरी के 2 दिन (48 घंटे) बाद (यदि कोई रिटर्न विवाद न हो) पेआउट के लिए तैयार हो जाती है। एडमिन 0% कमीशन के साथ सीधे आपके बैंक या UPI में पैसे भेजते हैं।',
   },
   {
     id: 5,
     icon: CreditCard,
     qEn: 'What are the deductions on Razorpay online orders vs COD?',
-    qHi: 'Razorpay ऑनलाइन ऑर्डर और COD पर कटौती नियम क्या हैं?',
+    qHi: 'ऑनलाइन ऑर्डर और COD पर क्या कटौती होती है?',
     aEn: 'For successful Razorpay online orders only, 2% of your original product price plus 18% GST on that 2% processing fee (e.g., ₹2.00 + ₹0.36 GST = ₹2.36 per ₹100) is deducted. Cash on Delivery (COD) orders have ₹0.00 Razorpay deduction, so you receive 100% of your product price.',
-    aHi: 'केवल सफल Razorpay ऑनलाइन ऑर्डर पर आपके मूल उत्पाद मूल्य का 2% और उस पर 18% GST (उदा. ₹100 पर ₹2.00 + ₹0.36 GST = ₹2.36) काटा जाता है। कैश ऑन डिलीवरी (COD) ऑर्डरों पर ₹0.00 ऑनलाइन कटौती होती है, इसलिए आपको पूरी उत्पाद राशि मिलती है।',
+    aHi: 'सिर्फ़ सफल Razorpay ऑनलाइन ऑर्डर पर आपके मूल दाम का 2% + उस पर 18% GST (जैसे ₹100 पर ₹2.36) कटता है। COD (नकद) ऑर्डर पर ₹0 कटता है, यानी पूरा दाम आपको मिलता है।',
     highlight: true,
   },
 ];
@@ -85,7 +85,7 @@ export const VendorFaq: React.FC<VendorFaqProps> = ({ lang = 'en' }) => {
           </div>
           <div>
             <h3 className="text-sm font-extrabold text-slate-900 flex items-center space-x-2">
-              <span>{lang === 'hi' ? 'दुकानदार सहायता एवं अक्सर पूछे जाने वाले प्रश्न' : 'Merchant Operations & FAQ'}</span>
+              <span>{lang === 'hi' ? 'दुकानदार मदद और आम सवाल-जवाब' : 'Merchant Operations & FAQ'}</span>
               <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />
                 5 Points
@@ -93,8 +93,8 @@ export const VendorFaq: React.FC<VendorFaqProps> = ({ lang = 'en' }) => {
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {lang === 'hi'
-                ? 'स्टॉक प्रबंधन, सुरक्षित पैकेजिंग और साप्ताहिक भुगतान से जुड़े महत्वपूर्ण नियम'
-                : 'Key guidelines on inventory, rural packaging, and payment settlements'}
+                ? 'स्टॉक अपडेट, सुरक्षित पैकिंग और 2-दिन (48 घंटे) बैंक पेमेंट के नियम'
+                : 'Key guidelines on inventory, rural packaging, and 2-day (48h) payment settlements'}
             </p>
           </div>
         </div>

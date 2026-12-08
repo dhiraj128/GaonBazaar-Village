@@ -39,12 +39,24 @@ class GBStore {
   final double rating;
   final String? bannerUrl;
   final double? distanceKm;
+  final double deliveryRadiusKm;
   final String? upiId;
   final String? payoutMethod;
   final String? payoutVerificationStatus;
   final String? payoutAccountSummary;
   final String? fssaiLicense;
+  final bool fssaiVerified;
+  final bool supportsPreparedFood;
+  final int defaultPrepMinutes;
   final String? gstNumber;
+  final String? gstVerificationStatus;
+  final Map<String, dynamic>? operatingHours;
+  final String? openTime;
+  final String? closeTime;
+  final List<String> weeklyHolidays;
+  final bool temporaryClosed;
+  final String? temporaryClosedReason;
+  final bool isPayoutVerified;
   final double commissionRate;
   final String kycStatus;
   final bool aadhaarVerified;
@@ -70,9 +82,9 @@ class GBStore {
     required this.village,
     this.panchayat,
     this.landmark,
-    this.block = 'Minapur',
-    this.district = 'Muzaffarpur',
-    this.state = 'Bihar',
+    this.block = '',
+    this.district = '',
+    this.state = '',
     this.pinCode,
     this.isOnline = true,
     this.isApproved = false,
@@ -83,12 +95,24 @@ class GBStore {
     this.rating = 4.8,
     this.bannerUrl,
     this.distanceKm,
+    this.deliveryRadiusKm = 8.0,
     this.upiId,
     this.payoutMethod,
     this.payoutVerificationStatus,
     this.payoutAccountSummary,
     this.fssaiLicense,
+    this.fssaiVerified = false,
+    this.supportsPreparedFood = false,
+    this.defaultPrepMinutes = 20,
     this.gstNumber,
+    this.gstVerificationStatus,
+    this.operatingHours,
+    this.openTime,
+    this.closeTime,
+    this.weeklyHolidays = const [],
+    this.temporaryClosed = false,
+    this.temporaryClosedReason,
+    this.isPayoutVerified = false,
     this.commissionRate = 0.0,
     this.kycStatus = 'unverified',
     this.aadhaarVerified = false,
@@ -112,7 +136,7 @@ class GBStore {
       landmark: json['landmark'] as String?,
       block: json['block'] as String? ?? '',
       district: json['district'] as String? ?? '',
-      state: json['state'] as String? ?? 'Bihar',
+      state: json['state'] as String? ?? '',
       pinCode: json['pin_code'] as String?,
       isOnline: json['is_online'] as bool? ?? true,
       isApproved: json['is_approved'] as bool? ?? false,
@@ -123,12 +147,30 @@ class GBStore {
       rating: (json['rating'] as num?)?.toDouble() ?? 4.8,
       bannerUrl: json['banner_url'] as String?,
       distanceKm: (json['distance_km'] as num?)?.toDouble(),
+      deliveryRadiusKm: (json['delivery_radius_km'] as num?)?.toDouble() ?? 8.0,
       upiId: json['upi_id'] as String?,
       payoutMethod: json['payout_method'] as String?,
       payoutVerificationStatus: json['payout_verification_status'] as String?,
       payoutAccountSummary: json['payout_account_summary'] as String?,
       fssaiLicense: json['fssai_license'] as String?,
+      fssaiVerified: json['fssai_verified'] as bool? ?? false,
+      supportsPreparedFood: json['supports_prepared_food'] as bool? ?? false,
+      defaultPrepMinutes: (json['default_prep_minutes'] as num?)?.toInt() ?? 20,
       gstNumber: json['gst_number'] as String?,
+      gstVerificationStatus: json['gst_verification_status'] as String?,
+      operatingHours: json['operating_hours'] is Map<String, dynamic>
+          ? Map<String, dynamic>.from(json['operating_hours'] as Map)
+          : null,
+      openTime: json['open_time'] as String? ??
+          (json['operating_hours'] is Map ? (json['operating_hours']['open_time']?.toString()) : null),
+      closeTime: json['close_time'] as String? ??
+          (json['operating_hours'] is Map ? (json['operating_hours']['close_time']?.toString()) : null),
+      weeklyHolidays: (json['weekly_holidays'] as List?)?.map((e) => e.toString()).toList() ??
+          const [],
+      temporaryClosed: json['temporary_closed'] as bool? ?? false,
+      temporaryClosedReason: json['temporary_closed_reason'] as String?,
+      isPayoutVerified: json['is_payout_verified'] as bool? ??
+          (json['payout_verification_status'] == 'VERIFIED'),
       commissionRate: (json['commission_rate'] as num?)?.toDouble() ?? 0.0,
       kycStatus: kycSt,
       aadhaarVerified: aadhaarVer,
@@ -161,12 +203,24 @@ class GBStore {
       'rating': rating,
       'banner_url': bannerUrl,
       'distance_km': distanceKm,
+      'delivery_radius_km': deliveryRadiusKm,
       'upi_id': upiId,
       'payout_method': payoutMethod,
       'payout_verification_status': payoutVerificationStatus,
       'payout_account_summary': payoutAccountSummary,
       'fssai_license': fssaiLicense,
+      'fssai_verified': fssaiVerified,
+      'supports_prepared_food': supportsPreparedFood,
+      'default_prep_minutes': defaultPrepMinutes,
       'gst_number': gstNumber,
+      'gst_verification_status': gstVerificationStatus,
+      'operating_hours': operatingHours,
+      'open_time': openTime,
+      'close_time': closeTime,
+      'weekly_holidays': weeklyHolidays,
+      'temporary_closed': temporaryClosed,
+      'temporary_closed_reason': temporaryClosedReason,
+      'is_payout_verified': isPayoutVerified,
       'commission_rate': commissionRate,
       'kyc_status': kycStatus,
       'aadhaar_verified': aadhaarVerified,
@@ -198,12 +252,24 @@ class GBStore {
     double? rating,
     String? bannerUrl,
     double? distanceKm,
+    double? deliveryRadiusKm,
     String? upiId,
     String? payoutMethod,
     String? payoutVerificationStatus,
     String? payoutAccountSummary,
     String? fssaiLicense,
+    bool? fssaiVerified,
+    bool? supportsPreparedFood,
+    int? defaultPrepMinutes,
     String? gstNumber,
+    String? gstVerificationStatus,
+    Map<String, dynamic>? operatingHours,
+    String? openTime,
+    String? closeTime,
+    List<String>? weeklyHolidays,
+    bool? temporaryClosed,
+    String? temporaryClosedReason,
+    bool? isPayoutVerified,
     double? commissionRate,
     String? kycStatus,
     bool? aadhaarVerified,
@@ -233,12 +299,24 @@ class GBStore {
       rating: rating ?? this.rating,
       bannerUrl: bannerUrl ?? this.bannerUrl,
       distanceKm: distanceKm ?? this.distanceKm,
+      deliveryRadiusKm: deliveryRadiusKm ?? this.deliveryRadiusKm,
       upiId: upiId ?? this.upiId,
       payoutMethod: payoutMethod ?? this.payoutMethod,
       payoutVerificationStatus: payoutVerificationStatus ?? this.payoutVerificationStatus,
       payoutAccountSummary: payoutAccountSummary ?? this.payoutAccountSummary,
       fssaiLicense: fssaiLicense ?? this.fssaiLicense,
+      fssaiVerified: fssaiVerified ?? this.fssaiVerified,
+      supportsPreparedFood: supportsPreparedFood ?? this.supportsPreparedFood,
+      defaultPrepMinutes: defaultPrepMinutes ?? this.defaultPrepMinutes,
       gstNumber: gstNumber ?? this.gstNumber,
+      gstVerificationStatus: gstVerificationStatus ?? this.gstVerificationStatus,
+      operatingHours: operatingHours ?? this.operatingHours,
+      openTime: openTime ?? this.openTime,
+      closeTime: closeTime ?? this.closeTime,
+      weeklyHolidays: weeklyHolidays ?? this.weeklyHolidays,
+      temporaryClosed: temporaryClosed ?? this.temporaryClosed,
+      temporaryClosedReason: temporaryClosedReason ?? this.temporaryClosedReason,
+      isPayoutVerified: isPayoutVerified ?? this.isPayoutVerified,
       commissionRate: commissionRate ?? this.commissionRate,
       kycStatus: kycStatus ?? this.kycStatus,
       aadhaarVerified: aadhaarVerified ?? this.aadhaarVerified,

@@ -18,6 +18,8 @@ from app.schemas.ration_list import (
     RationValidateCartItem
 )
 from app.core.security import get_current_user_payload
+from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
+from app.services.pilot_isolation import can_viewer_access_cohort, is_pilot_payload, is_pilot_record
 
 router = APIRouter(prefix="/ration-lists", tags=["Monthly Ration Lists"])
 
@@ -371,8 +373,10 @@ async def validate_ration_list_for_cart(
     Checks actual store inventory, live customer prices, stock flags, and marks unstocked items UNAVAILABLE.
     """
     from app.models.base import Address
-    from app.services.geo_service import is_within_service_radius
+    from app.services.geo_service import is_within_service_radius, resolve_store_delivery_radius_km
 
+    viewer_rev = is_reviewer_payload(payload)
+    viewer_pilot = is_pilot_payload(payload)
     user_id = payload.get("sub")
     query = (
         select(MonthlyRationList)
@@ -398,20 +402,37 @@ async def validate_ration_list_for_cart(
     target_store = None
     candidate_stores = []
     if store_id:
-        st_res = await db.execute(select(Store).where(Store.id == store_id, Store.is_approved == True))
+        st_res = await db.execute(select(Store).where(Store.id == store_id, Store.is_approved == True, Store.is_online == True))
         cand = st_res.scalars().first()
-        if cand and (latitude is None or longitude is None or is_within_service_radius(cand.latitude, cand.longitude, latitude, longitude)[0]):
-            target_store = cand
-            candidate_stores = [cand]
+        if cand and can_viewer_access_cohort(
+            viewer_is_rev=viewer_rev,
+            viewer_is_pilot=viewer_pilot,
+            target_is_rev=is_reviewer_store_id(cand.id),
+            target_is_pilot=is_pilot_record(cand),
+        ):
+            r_lim = resolve_store_delivery_radius_km(cand)
+            if latitude is None or longitude is None or is_within_service_radius(cand.latitude, cand.longitude, latitude, longitude, max_radius_km=r_lim)[0]:
+                target_store = cand
+                candidate_stores = [cand]
     else:
         st_res = await db.execute(select(Store).where(Store.is_approved == True, Store.is_online == True))
-        all_approved = st_res.scalars().all()
+        all_approved = [
+            s for s in st_res.scalars().all()
+            if can_viewer_access_cohort(
+                viewer_is_rev=viewer_rev,
+                viewer_is_pilot=viewer_pilot,
+                target_is_rev=is_reviewer_store_id(s.id),
+                target_is_pilot=is_pilot_record(s),
+            )
+        ]
         if latitude is not None and longitude is not None:
             ranked = []
             for s in all_approved:
                 if s.latitude is None or s.longitude is None:
                     continue
-                ok, dist = is_within_service_radius(s.latitude, s.longitude, latitude, longitude)
+                ok, dist = is_within_service_radius(
+                    s.latitude, s.longitude, latitude, longitude, max_radius_km=resolve_store_delivery_radius_km(s)
+                )
                 if ok:
                     ranked.append((dist, s))
             ranked.sort(key=lambda pair: pair[0])

@@ -61,7 +61,7 @@ async def test_dynamic_live_tracking_states_stale_unavailable_and_stop_on_delive
     """
     Task 1 & 4: /orders/{id}/tracking computes dynamic remaining distance & ETA from live Runner GPS,
     marks STALE when > 5 mins old, UNAVAILABLE when Runner coords missing, enforces strict ownership auth,
-    stops live GPS sharing when DELIVERED, and allows 180s cancel on CONFIRMED paid online orders.
+    stops live GPS sharing when DELIVERED, and allows 120s cancel on CONFIRMED paid online orders.
     """
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         c_headers = await issue_and_verify_test_token(client, "9800000000", "customer")
@@ -86,14 +86,14 @@ async def test_dynamic_live_tracking_states_stale_unavailable_and_stop_on_delive
         addr_id = addr_res.json()["id"]
         prod_id = (await client.get("/api/v1/stores/str_01/products")).json()[0]["id"]
 
-        # Reject Debit/Credit card & Net Banking on order creation
-        card_block = await client.post("/api/v1/orders", headers=c_headers, json={
+        # Unactivated Cardless EMI rejected cleanly on order creation; supported methods proceed
+        cardless_block = await client.post("/api/v1/orders", headers=c_headers, json={
             "store_id": "str_01",
             "delivery_address_id": addr_id,
-            "payment_method": "CARD",
+            "payment_method": "CARDLESS_EMI",
             "items": [{"product_id": prod_id, "quantity": 1}],
         })
-        assert card_block.status_code == 400
+        assert cardless_block.status_code == 400
 
         # Place ONLINE order & confirm via HMAC verification -> status becomes CONFIRMED
         ord_res = await client.post("/api/v1/orders", headers=c_headers, json={
@@ -121,7 +121,7 @@ async def test_dynamic_live_tracking_states_stale_unavailable_and_stop_on_delive
         })
         assert ver_res.status_code == 200
 
-        # Confirmed paid online order MUST retain 180s cancel eligibility while CONFIRMED
+        # Confirmed paid online order MUST retain 120s cancel eligibility while CONFIRMED
         confirmed_detail = (await client.get(f"/api/v1/orders/{order_id}", headers=c_headers)).json()
         assert confirmed_detail["status"] == "CONFIRMED"
         assert confirmed_detail["can_cancel"] is True

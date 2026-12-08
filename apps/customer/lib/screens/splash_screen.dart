@@ -13,24 +13,46 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> {
+  static const Duration _minSplashDuration = Duration(milliseconds: 2500);
+  static const int _maxInitWaitMs = 5000;
+  late final Future<void> _minDelay;
+  bool _hasStartedNavigation = false;
+  bool _hasNavigated = false;
+
   @override
   void initState() {
     super.initState();
-    _navigateAfterInit();
+    _minDelay = Future<void>.delayed(_minSplashDuration);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_hasStartedNavigation) {
+      _hasStartedNavigation = true;
+      _navigateAfterInit();
+    }
+  }
+
+  Future<void> _waitForInit(CustomerAppState state) async {
+    var waitedMs = 0;
+    while (!state.isInitialized && waitedMs < _maxInitWaitMs) {
+      await Future.delayed(const Duration(milliseconds: 50));
+      if (!mounted || _hasNavigated) return;
+      waitedMs += 50;
+    }
   }
 
   Future<void> _navigateAfterInit() async {
-    await Future.delayed(const Duration(milliseconds: 350));
-    if (!mounted) return;
     final state = AppStateProvider.of(context);
-    var waitedMs = 0;
-    while (!state.isInitialized && waitedMs < 3000) {
-      await Future.delayed(const Duration(milliseconds: 50));
-      waitedMs += 50;
-      if (!mounted) return;
-    }
-    if (!mounted) return;
-    if (state.currentUser != null) {
+    await Future.wait([_minDelay, _waitForInit(state)]);
+    if (!mounted || _hasNavigated) return;
+    _hasNavigated = true;
+
+    final hasSession = state.currentUser != null &&
+        ((state.authToken ?? '').trim().isNotEmpty ||
+            (state.refreshToken ?? '').trim().isNotEmpty);
+    if (hasSession) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const MainNavScreen()),
       );

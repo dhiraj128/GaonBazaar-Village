@@ -3,7 +3,9 @@ import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  ExternalLink,
   FileUp,
+  HelpCircle,
   KeyRound,
   Loader2,
   ShieldCheck,
@@ -15,6 +17,8 @@ import {
   type AadhaarQrVerifyResult,
   type PortalLang,
 } from './apiClient';
+
+export const UIDAI_EAADHAAR_DOWNLOAD_URL = 'https://myaadhaar.uidai.gov.in/genricDownloadAadhaar/en';
 
 export interface AadhaarManualResult {
   submitted: boolean;
@@ -81,6 +85,7 @@ export const AadhaarKycStep: React.FC<AadhaarKycStepProps> = ({
   const [shareCode, setShareCode] = useState('');
   const [needsPdfPassword, setNeedsPdfPassword] = useState(false);
   const [needsShareCode, setNeedsShareCode] = useState(false);
+  const [showQrHelp, setShowQrHelp] = useState(false);
 
   // Camera scanner state
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -370,7 +375,7 @@ export const AadhaarKycStep: React.FC<AadhaarKycStepProps> = ({
       <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
         <p className="font-extrabold flex items-center gap-1.5">
           <ShieldCheck className="w-4 h-4 text-amber-700" />
-          {isHi ? '18+ आयु एवं UIDAI आधार सत्यापन अनिवार्य' : 'Mandatory 18+ Age & Aadhaar KYC'}
+          {isHi ? 'उम्र 18+ और आधार से पहचान की जाँच ज़रूरी है' : 'Mandatory 18+ Age & Aadhaar KYC'}
         </p>
         <p className="leading-relaxed">
           {isHi
@@ -388,7 +393,7 @@ export const AadhaarKycStep: React.FC<AadhaarKycStepProps> = ({
         />
         <span>
           {isHi
-            ? 'मैं पार्टनर पंजीकरण और 18+ आयु सत्यापन हेतु अपने UIDAI हस्ताक्षरित आधार विवरण या दस्तावेज़ स्वेच्छा से साझा करने की सहमति देता हूँ।'
+            ? 'मैं अपनी मर्ज़ी से पार्टनर बनने और 18+ उम्र की जाँच के लिए अपनी आधार जानकारी या कागज़ात देने की इजाज़त देता हूँ।'
             : 'I voluntarily consent to share my UIDAI-signed Aadhaar QR/e-Aadhaar or document images solely for partner onboarding & 18+ verification.'}
         </span>
       </label>
@@ -528,6 +533,39 @@ export const AadhaarKycStep: React.FC<AadhaarKycStepProps> = ({
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
               {isHi ? 'आधार सत्यापित करें' : 'Verify Aadhaar Now'}
             </button>
+
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowQrHelp((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:underline"
+              >
+                <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                {isHi
+                  ? 'QR काम नहीं कर रहा? आधिकारिक e-Aadhaar PDF डाउनलोड करें'
+                  : 'QR not working? Download official e-Aadhaar PDF'}
+              </button>
+
+              {showQrHelp && (
+                <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                  <p className="text-slate-700 leading-relaxed">
+                    {isHi
+                      ? 'यदि पुराने आधार कार्ड का QR स्कैन नहीं हो रहा है, तो नीचे दिए लिंक से सीधे आधिकारिक UIDAI डाउनलोड पृष्ठ खोलकर अपना e-Aadhaar PDF डाउनलोड करें और ऊपर अपलोड करें।'
+                      : 'If your Aadhaar card QR fails to verify, open the direct UIDAI e-Aadhaar download page below, download your e-Aadhaar PDF, and upload it above.'}
+                  </p>
+                  <a
+                    href={UIDAI_EAADHAAR_DOWNLOAD_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-50 font-extrabold text-emerald-700 transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isHi ? 'आधार डाउनलोड करें' : 'Download Aadhaar'}</span>
+                  </a>
+                  <p className="text-[11px] text-blue-700 break-all">{UIDAI_EAADHAAR_DOWNLOAD_URL}</p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : (

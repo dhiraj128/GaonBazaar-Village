@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
 import '../state/app_state.dart';
+import 'home_tab.dart';
 import 'product_details_screen.dart';
 
 class StoreDetailsScreen extends StatefulWidget {
@@ -18,6 +19,10 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
   List<GBProduct> _products = [];
   bool _isLoading = true;
   String _selectedCategory = 'All';
+  String _searchQuery = '';
+  String _sortBy = 'featured';
+  bool _vegOnly = false;
+  final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -27,11 +32,22 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
     });
   }
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _fetchProducts() async {
     if (!mounted) return;
     setState(() => _isLoading = true);
     final state = AppStateProvider.of(context);
-    final res = await state.apiClient.getStoreProducts(widget.store.id);
+    final res = await state.apiClient.getStoreProducts(
+      widget.store.id,
+      query: _searchQuery.trim().isEmpty ? null : _searchQuery.trim(),
+      dietary: _vegOnly ? 'veg' : null,
+      sortBy: _sortBy == 'featured' ? null : _sortBy,
+    );
     if (res.isSuccess && res.data != null) {
       _products = res.data!;
     } else {
@@ -90,6 +106,34 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                                   : '${widget.store.rating}',
                               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                             ),
+                            if (widget.store.supportsPreparedFood) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.orange.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  '${widget.store.defaultPrepMinutes} min prep',
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.orange.shade900),
+                                ),
+                              ),
+                            ],
+                            if (widget.store.fssaiVerified) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: GBColors.success.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'FSSAI Verified',
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: GBColors.success),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ],
@@ -98,6 +142,91 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                 ],
               ),
             ),
+            // Search & Sort Filters inside Store
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchCtrl,
+                      onSubmitted: (_) => _fetchProducts(),
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                      decoration: InputDecoration(
+                        hintText: loc.isHindi ? 'दुकान में सामान खोजें...' : 'Search in store...',
+                        prefixIcon: const Icon(Icons.search, size: 18),
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_searchQuery.trim().isNotEmpty)
+                              IconButton(
+                                icon: const Icon(Icons.close, size: 18),
+                                tooltip: loc.isHindi ? 'साफ़ करें' : 'Clear',
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() => _searchQuery = '');
+                                  _fetchProducts();
+                                },
+                              ),
+                            GBVoiceMicButton(
+                              isListening: false,
+                              onTap: () async {
+                                final spoken = await showCustomerVoiceSearchSheet(
+                                  context,
+                                  isHindiUi: loc.isHindi,
+                                );
+                                if (!mounted || spoken == null || spoken.trim().isEmpty) return;
+                                final clean = spoken.trim();
+                                _searchCtrl.text = clean;
+                                _searchCtrl.selection = TextSelection.collapsed(offset: clean.length);
+                                setState(() => _searchQuery = clean);
+                                await _fetchProducts();
+                              },
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                        ),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  DropdownButton<String>(
+                    value: _sortBy,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      DropdownMenuItem(value: 'featured', child: Text(loc.isHindi ? 'प्रमुख' : 'Featured', style: const TextStyle(fontSize: 12))),
+                      DropdownMenuItem(value: 'price_asc', child: Text(loc.isHindi ? 'कम दाम' : 'Low-High', style: const TextStyle(fontSize: 12))),
+                      DropdownMenuItem(value: 'price_desc', child: Text(loc.isHindi ? 'ज़्यादा दाम' : 'High-Low', style: const TextStyle(fontSize: 12))),
+                    ],
+                    onChanged: (val) {
+                      if (val == null) return;
+                      setState(() => _sortBy = val);
+                      _fetchProducts();
+                    },
+                  ),
+                ],
+              ),
+            ),
+            if (widget.store.supportsPreparedFood || widget.store.category.toLowerCase() == 'food')
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                child: Row(
+                  children: [
+                    FilterChip(
+                      label: Text(loc.isHindi ? 'केवल शाकाहारी (Veg Only)' : 'Veg Only', style: const TextStyle(fontSize: 11.5)),
+                      selected: _vegOnly,
+                      selectedColor: GBColors.success.withValues(alpha: 0.16),
+                      onSelected: (sel) {
+                        setState(() => _vegOnly = sel);
+                        _fetchProducts();
+                      },
+                    ),
+                  ],
+                ),
+              ),
 
             // Category filter pills within store
             if (!_isLoading && _products.isNotEmpty) ...[
@@ -139,9 +268,18 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                   ? const Center(child: GBLoadingState())
                   : Builder(
                       builder: (context) {
-                        final filtered = _selectedCategory == 'All'
-                            ? _products
-                            : _products.where((p) => p.category.toLowerCase() == _selectedCategory.toLowerCase()).toList();
+                        final qLow = _searchQuery.trim().toLowerCase();
+                        final filtered = _products.where((p) {
+                          if (_selectedCategory != 'All' &&
+                              p.category.toLowerCase() != _selectedCategory.toLowerCase()) {
+                            return false;
+                          }
+                          if (qLow.isEmpty) return true;
+                          final hay =
+                              '${p.nameEn} ${p.nameHi} ${p.category} ${p.subcategory ?? ''} ${p.brand ?? ''} ${p.variant ?? ''} ${p.unit}'
+                                  .toLowerCase();
+                          return hay.contains(qLow);
+                        }).toList();
                         if (filtered.isEmpty) {
                           return Center(
                             child: GBEmptyState(
@@ -172,7 +310,7 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                               unit: product.unit,
                               price: product.price,
                               mrp: product.mrp,
-                              imageUrl: product.imageUrl,
+                              imageUrl: product.thumbnailUrl ?? product.imageUrl,
                               quantityInCart: qty,
                               onTap: () {
                                 Navigator.of(context).push(
@@ -186,13 +324,28 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                                   ),
                                 );
                               },
-                              onAdd: () => state.addToCartWithValidation(
-                                context,
-                                product,
-                                widget.store.shopName,
-                                storeLatitude: widget.store.latitude,
-                                storeLongitude: widget.store.longitude,
-                              ),
+                              onAdd: () {
+                                if (product.hasSelectableVariants) {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => ProductDetailsScreen(
+                                        product: product,
+                                        storeName: widget.store.shopName,
+                                        storeLatitude: widget.store.latitude,
+                                        storeLongitude: widget.store.longitude,
+                                      ),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                state.addToCartWithValidation(
+                                  context,
+                                  product,
+                                  widget.store.shopName,
+                                  storeLatitude: widget.store.latitude,
+                                  storeLongitude: widget.store.longitude,
+                                );
+                              },
                               onIncrement: () => state.incrementItem(product.id),
                               onDecrement: () => state.decrementItem(product.id),
                             );

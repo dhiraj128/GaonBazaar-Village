@@ -43,6 +43,7 @@ class GBUser {
   final String? primaryVillage;
   final String? primaryPanchayat;
   final String? preferredPaymentMethod;
+  final String? preferredNetbankingBank;
   final String? savedUpiId;
   final List<SavedUpiEntry> savedUpiIds;
   final bool isActive;
@@ -52,6 +53,15 @@ class GBUser {
   final String? aadhaarDob;
   final String? verifiedIdentityName;
   final bool payoutAccountVerified;
+  final int consecutiveAbusiveCancels;
+  final bool codDisabled;
+  final String? codDisabledReason;
+  final DateTime? codDisabledAt;
+  final bool orderingRestricted;
+  final String orderingRestrictionType;
+  final String? orderingRestrictionReason;
+  final DateTime? orderingRestrictedUntil;
+  final int warningsCount;
 
   GBUser({
     required this.id,
@@ -64,6 +74,7 @@ class GBUser {
     this.primaryVillage,
     this.primaryPanchayat,
     this.preferredPaymentMethod,
+    this.preferredNetbankingBank,
     this.savedUpiId,
     this.savedUpiIds = const [],
     this.isActive = true,
@@ -73,6 +84,15 @@ class GBUser {
     this.aadhaarDob,
     this.verifiedIdentityName,
     this.payoutAccountVerified = false,
+    this.consecutiveAbusiveCancels = 0,
+    this.codDisabled = false,
+    this.codDisabledReason,
+    this.codDisabledAt,
+    this.orderingRestricted = false,
+    this.orderingRestrictionType = 'NONE',
+    this.orderingRestrictionReason,
+    this.orderingRestrictedUntil,
+    this.warningsCount = 0,
   });
 
   factory GBUser.fromJson(Map<String, dynamic> json) {
@@ -97,6 +117,7 @@ class GBUser {
       primaryVillage: json['primary_village'] as String?,
       primaryPanchayat: json['primary_panchayat'] as String?,
       preferredPaymentMethod: json['preferred_payment_method'] as String?,
+      preferredNetbankingBank: json['preferred_netbanking_bank'] as String?,
       savedUpiId: json['saved_upi_id'] as String?,
       savedUpiIds: parsedUpis,
       isActive: json['is_active'] as bool? ?? true,
@@ -106,6 +127,19 @@ class GBUser {
       aadhaarDob: json['aadhaar_dob'] as String?,
       verifiedIdentityName: json['verified_identity_name'] as String?,
       payoutAccountVerified: json['payout_account_verified'] as bool? ?? false,
+      consecutiveAbusiveCancels: (json['consecutive_abusive_cancels'] as num?)?.toInt() ?? 0,
+      codDisabled: json['cod_disabled'] as bool? ?? false,
+      codDisabledReason: json['cod_disabled_reason'] as String?,
+      codDisabledAt: json['cod_disabled_at'] != null
+          ? DateTime.tryParse(json['cod_disabled_at'].toString())?.toLocal()
+          : null,
+      orderingRestricted: json['ordering_restricted'] as bool? ?? false,
+      orderingRestrictionType: (json['ordering_restriction_type'] as String?) ?? 'NONE',
+      orderingRestrictionReason: json['ordering_restriction_reason'] as String?,
+      orderingRestrictedUntil: json['ordering_restricted_until'] != null
+          ? DateTime.tryParse(json['ordering_restricted_until'].toString())?.toLocal()
+          : null,
+      warningsCount: (json['warnings_count'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -121,6 +155,7 @@ class GBUser {
       'primary_village': primaryVillage,
       'primary_panchayat': primaryPanchayat,
       'preferred_payment_method': preferredPaymentMethod,
+      'preferred_netbanking_bank': preferredNetbankingBank,
       'saved_upi_id': savedUpiId,
       'saved_upi_ids': savedUpiIds.map((e) => e.toJson()).toList(),
       'is_active': isActive,
@@ -130,6 +165,15 @@ class GBUser {
       'aadhaar_dob': aadhaarDob,
       'verified_identity_name': verifiedIdentityName,
       'payout_account_verified': payoutAccountVerified,
+      'consecutive_abusive_cancels': consecutiveAbusiveCancels,
+      'cod_disabled': codDisabled,
+      'cod_disabled_reason': codDisabledReason,
+      'cod_disabled_at': codDisabledAt?.toIso8601String(),
+      'ordering_restricted': orderingRestricted,
+      'ordering_restriction_type': orderingRestrictionType,
+      'ordering_restriction_reason': orderingRestrictionReason,
+      'ordering_restricted_until': orderingRestrictedUntil?.toIso8601String(),
+      'warnings_count': warningsCount,
     };
   }
 
@@ -141,7 +185,11 @@ class GBUser {
     String? primaryVillage,
     String? primaryPanchayat,
     String? preferredPaymentMethod,
+    bool clearPreferredPaymentMethod = false,
+    String? preferredNetbankingBank,
+    bool clearPreferredNetbankingBank = false,
     String? savedUpiId,
+    bool clearSavedUpiId = false,
     List<SavedUpiEntry>? savedUpiIds,
     bool? isActive,
     String? kycStatus,
@@ -150,6 +198,15 @@ class GBUser {
     String? aadhaarDob,
     String? verifiedIdentityName,
     bool? payoutAccountVerified,
+    int? consecutiveAbusiveCancels,
+    bool? codDisabled,
+    String? codDisabledReason,
+    DateTime? codDisabledAt,
+    bool? orderingRestricted,
+    String? orderingRestrictionType,
+    String? orderingRestrictionReason,
+    DateTime? orderingRestrictedUntil,
+    int? warningsCount,
   }) {
     return GBUser(
       id: id,
@@ -161,8 +218,9 @@ class GBUser {
       avatarUrl: avatarUrl ?? this.avatarUrl,
       primaryVillage: primaryVillage ?? this.primaryVillage,
       primaryPanchayat: primaryPanchayat ?? this.primaryPanchayat,
-      preferredPaymentMethod: preferredPaymentMethod ?? this.preferredPaymentMethod,
-      savedUpiId: savedUpiId ?? this.savedUpiId,
+      preferredPaymentMethod: clearPreferredPaymentMethod ? null : (preferredPaymentMethod ?? this.preferredPaymentMethod),
+      preferredNetbankingBank: clearPreferredPaymentMethod ? null : (clearPreferredNetbankingBank ? null : (preferredNetbankingBank ?? this.preferredNetbankingBank)),
+      savedUpiId: clearSavedUpiId ? null : (savedUpiId ?? this.savedUpiId),
       savedUpiIds: savedUpiIds ?? this.savedUpiIds,
       isActive: isActive ?? this.isActive,
       kycStatus: kycStatus ?? this.kycStatus,
@@ -171,6 +229,15 @@ class GBUser {
       aadhaarDob: aadhaarDob ?? this.aadhaarDob,
       verifiedIdentityName: verifiedIdentityName ?? this.verifiedIdentityName,
       payoutAccountVerified: payoutAccountVerified ?? this.payoutAccountVerified,
+      consecutiveAbusiveCancels: consecutiveAbusiveCancels ?? this.consecutiveAbusiveCancels,
+      codDisabled: codDisabled ?? this.codDisabled,
+      codDisabledReason: codDisabledReason ?? this.codDisabledReason,
+      codDisabledAt: codDisabledAt ?? this.codDisabledAt,
+      orderingRestricted: orderingRestricted ?? this.orderingRestricted,
+      orderingRestrictionType: orderingRestrictionType ?? this.orderingRestrictionType,
+      orderingRestrictionReason: orderingRestrictionReason ?? this.orderingRestrictionReason,
+      orderingRestrictedUntil: orderingRestrictedUntil ?? this.orderingRestrictedUntil,
+      warningsCount: warningsCount ?? this.warningsCount,
     );
   }
 }

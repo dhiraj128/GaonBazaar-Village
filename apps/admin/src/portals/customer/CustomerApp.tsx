@@ -5,11 +5,14 @@ import {
   ArrowLeft,
   CheckCircle2,
   ClipboardList,
+  Clock,
   Cookie,
+  Footprints,
   Globe,
   Grid,
   Home,
   LampDesk,
+  Laptop,
   Lightbulb,
   Loader2,
   MapPin,
@@ -21,10 +24,14 @@ import {
   Plug,
   Plus,
   RefreshCw,
+  Ruler,
   Search,
   Send,
+  ShieldCheck,
+  Shirt,
   ShoppingBag,
   ShoppingCart,
+  Smartphone,
   Sparkles,
   SquarePen,
   Star,
@@ -32,7 +39,9 @@ import {
   Sun,
   Trash2,
   Truck,
+  Tv,
   User,
+  Utensils,
   Volume2,
   VolumeX,
   X,
@@ -41,6 +50,7 @@ import {
   apiFetch,
   calculateDeliveryFeeClient,
   DEFAULT_COORDS,
+  fetchDeliveryConfig,
   formatInr,
   getRoleLang,
   getRoleUser,
@@ -49,6 +59,7 @@ import {
   haversineDistanceKm,
   MAX_DELIVERY_RADIUS_KM,
   PLATFORM_FEE_INR,
+  resolveMediaUrl,
   safeReadJson,
   safeWriteJson,
   setRoleLang,
@@ -57,11 +68,13 @@ import {
   type AiMatchedProduct,
   type AiQueryResponse,
   type CategoryItem,
+  type DeliveryConfigInfo,
   type OrderRecord,
   type PaymentGatewayStatus,
   type PortalLang,
   type PortalUser,
   type ProductItem,
+  type ProductVariantItem,
   type RationListRecord,
   type StoreItem,
 } from '../shared/apiClient';
@@ -120,13 +133,15 @@ const HINGLISH_SYNONYMS: string[][] = [
   ['potato', 'potatoes', 'aloo', 'alu', 'aalu', 'आलू'],
   ['onion', 'onions', 'pyaz', 'pyaaz', 'kanda', 'प्याज', 'प्याज़'],
   ['tomato', 'tomatoes', 'tamatar', 'टमाटर'],
-  ['chili', 'chilli', 'hari mirch', 'mirch', 'mirchi', 'dhaniya', 'हरी मिर्च'],
+  ['chili', 'chilli', 'hari mirch', 'mirch', 'mirchi', 'लाल मिर्च', 'हरी मिर्च', 'मिर्च'],
+  ['coriander', 'dhaniya', 'dhania', 'धनिया'],
   ['ginger', 'adrak', 'अदरक'],
   ['banana', 'kela', 'keela', 'केला'],
   ['apple', 'apples', 'seb', 'sev', 'सेब'],
   ['milk', 'doodh', 'dudh', 'amul', 'sudha', 'दूध'],
   ['paneer', 'panir', 'पनीर'],
   ['curd', 'dahi', 'yogurt', 'दही'],
+  ['ghee', 'desighee', 'घी', 'देसी घी'],
   ['atta', 'aata', 'wheat', 'flour', 'gehu', 'aashirvaad', 'आटा', 'गेहूं'],
   ['rice', 'chawal', 'sonam', 'basmati', 'चावल', 'सोनम'],
   ['sugar', 'cheeni', 'chini', 'shakkar', 'चीनी', 'शक्कर'],
@@ -144,22 +159,43 @@ const HINGLISH_SYNONYMS: string[][] = [
   ['namkeen', 'bhujia', 'haldiram', 'नमकीन'],
   ['colgate', 'toothpaste', 'paste', 'brush', 'manjan', 'कोलगेट', 'टूथपेस्ट'],
   ['bulb', 'led', 'philips', '9w', '12w', 'बल्ब'],
-  ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'चार्जर', 'केबल'],
+  ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'earbuds', 'powerbank', 'power bank', 'neckband', 'mobile cover', 'tempered glass', 'चार्जर', 'केबल', 'ईयरफोन', 'कवर'],
   ['agarbatti', 'diya', 'deepak', 'pooja', 'puja', 'अगरबत्ती', 'दीपक', 'पूजा'],
   ['notebook', 'copy', 'kopi', 'classmate', 'कॉपी'],
+  ['shirt', 'tshirt', 't-shirt', 'kurta', 'kurti', 'saree', 'sari', 'jeans', 'dress', 'suit', 'lehenga', 'kapda', 'kapde', 'fashion', 'कपड़े', 'शर्ट', 'साड़ी', 'कुर्ता', 'जींस'],
+  ['shoe', 'shoes', 'sandal', 'slipper', 'chappal', 'joota', 'jooti', 'footwear', 'sneaker', 'जूता', 'चप्पल', 'सैंडल'],
+  ['mobile', 'smartphone', 'phone', 'tablet', 'tab', '5g', 'मोबाइल', 'फ़ोन', 'टैबलेट'],
+  ['laptop', 'computer', 'ssd', 'ram', 'keyboard', 'mouse', 'लैपटॉप', 'कंप्यूटर'],
+  ['tv', 'television', 'smart tv', 'speaker', 'bluetooth', 'electronics', 'mixer', 'grinder', 'fan', 'cooler', 'iron', 'kettle', 'induction', 'appliance', 'मिक्सर', 'टीवी', 'पंखा', 'कूलर', 'इस्त्री'],
+  ['thali', 'biryani', 'samosa', 'momos', 'chowmein', 'roti', 'paratha', 'dosa', 'idli', 'pizza', 'burger', 'food', 'khana', 'nashta', 'थाली', 'बिरयानी', 'समोसा', 'खाना', 'नाश्ता'],
+  ['cream', 'lotion', 'lipstick', 'facewash', 'serum', 'kajal', 'shampoo', 'perfume', 'makeup', 'beauty', 'cosmetic', 'क्रीम', 'लोशन', 'शैम्पू', 'सौंदर्य'],
 ];
 
-// Exact 14 default categories from home_tab.dart
-const DEFAULT_CATEGORIES = [
+// Expanded marketplace categories aligned 1:1 with backend & Flutter apps
+const DEFAULT_CATEGORIES: Array<{
+  id: string;
+  name_hi: string;
+  name_en: string;
+  Icon: React.ComponentType<{ className?: string }>;
+  image_url?: string | null;
+}> = [
   { id: 'All', name_hi: 'सभी', name_en: 'All', Icon: Grid },
+  { id: 'Food', name_hi: 'तैयार भोजन', name_en: 'Food & Dining', Icon: Utensils },
   { id: 'Vegetables', name_hi: 'ताज़ी सब्ज़ी', name_en: 'Fresh Vegetables', Icon: Sparkles },
   { id: 'Fruits', name_hi: 'ताज़े फल', name_en: 'Fresh Fruits', Icon: Apple },
   { id: 'Grocery', name_hi: 'किराना व राशन', name_en: 'Grocery & Ration', Icon: ShoppingBag },
   { id: 'Dairy', name_hi: 'दूध व डेयरी', name_en: 'Dairy & Milk', Icon: Package },
-  { id: 'Snacks', name_hi: 'नाश्ता व स्नैक्स', name_en: 'Food & Snacks', Icon: Cookie },
+  { id: 'Fashion', name_hi: 'कपड़े व फ़ैशन', name_en: 'Fashion', Icon: Shirt },
+  { id: 'Footwear', name_hi: 'जूते व चप्पल', name_en: 'Footwear', Icon: Footprints },
+  { id: 'Mobiles', name_hi: 'मोबाइल व टैबलेट', name_en: 'Mobiles', Icon: Smartphone },
+  { id: 'Laptops', name_hi: 'लैपटॉप व कंप्यूटर', name_en: 'Laptops', Icon: Laptop },
+  { id: 'Electronics', name_hi: 'इलेक्ट्रॉनिक्स', name_en: 'Electronics', Icon: Tv },
+  { id: 'MobileAccessories', name_hi: 'मोबाइल एक्सेसरीज़', name_en: 'Mobile Acc.', Icon: Plug },
+  { id: 'HomeAppliances', name_hi: 'घरेलू उपकरण', name_en: 'Appliances', Icon: LampDesk },
+  { id: 'Beauty', name_hi: 'ब्यूटी व देखभाल', name_en: 'Beauty', Icon: Sparkles },
+  { id: 'Snacks', name_hi: 'नाश्ता व स्नैक्स', name_en: 'Snacks', Icon: Cookie },
   { id: 'Pooja', name_hi: 'पूजा सामग्री', name_en: 'Puja Items', Icon: Sun },
   { id: 'Electrical', name_hi: 'बिजली सामान', name_en: 'Electrical', Icon: Lightbulb },
-  { id: 'MobileAccessories', name_hi: 'मोबाइल एक्सेसरीज़', name_en: 'Mobile Acc.', Icon: Plug },
   { id: 'PersonalCare', name_hi: 'पर्सनल केयर', name_en: 'Personal Care', Icon: User },
   { id: 'Cleaning', name_hi: 'सफ़ाई सामग्री', name_en: 'Cleaning', Icon: Sparkles },
   { id: 'Household', name_hi: 'घरेलू सामान', name_en: 'Household', Icon: Home },
@@ -179,7 +215,10 @@ interface PendingVerificationOrder {
 function matchesSearchWithHinglish(p: ProductItem, rawQuery: string): boolean {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return true;
-  const hay = `${p.name_en} ${p.name_hi} ${p.category} ${p.brand || ''} ${p.unit}`.toLowerCase();
+  const variantText = (p.variants || [])
+    .map((v) => `${v.label || ''} ${v.size || ''} ${v.colour || ''} ${v.ram || ''} ${v.storage || ''}`)
+    .join(' ');
+  const hay = `${p.name_en} ${p.name_hi} ${p.category} ${p.subcategory || ''} ${p.brand || ''} ${p.unit} ${variantText}`.toLowerCase();
   if (hay.includes(q)) return true;
 
   const noise = new Set(['add', 'search', 'buy', 'show', 'kg', 'kilo', 'g', 'gm', 'gram', 'l', 'litre', 'liter', 'pack', 'packet', 'pcs', 'piece', 'karo', 'chahiye', 'do', 'ek', '1', '2', '3', '4', '5']);
@@ -229,13 +268,47 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [pendingVerifications, setPendingVerifications] = useState<PendingVerificationOrder[]>([]);
   const [gatewayStatus, setGatewayStatus] = useState<PaymentGatewayStatus | null>(null);
+  const [deliveryConfig, setDeliveryConfig] = useState<DeliveryConfigInfo | null>(null);
   const [notifications, setNotifications] = useState<NotificationItemData[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
 
   // Store & Product detail modals (exact StoreDetailsScreen & ProductDetailsScreen)
   const [detailStore, setDetailStore] = useState<StoreItem | null>(null);
   const [detailStoreCat, setDetailStoreCat] = useState<string>('All');
+  const [detailStoreQuery, setDetailStoreQuery] = useState<string>('');
+  const [detailStoreSort, setDetailStoreSort] = useState<'featured' | 'price_asc' | 'price_desc'>('featured');
+  const [detailStoreVegOnly, setDetailStoreVegOnly] = useState<boolean>(false);
   const [detailProduct, setDetailProduct] = useState<{ product: ProductItem; storeName: string } | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string>('');
+  const [selectedAddons, setSelectedAddons] = useState<Array<{ name: string; price: number }>>([]);
+  const [activeImageIdx, setActiveImageIdx] = useState<number>(0);
+  const [showSizeChart, setShowSizeChart] = useState<boolean>(false);
+
+  const openStoreDetail = useCallback(
+    (store: StoreItem) => {
+      setDetailStore(store);
+      setDetailStoreCat('All');
+      setDetailStoreQuery('');
+      if (!productsByStore[store.id]) {
+        void apiFetch<ProductItem[]>('customer', `/stores/${store.id}/products`)
+          .then((items) => {
+            setProductsByStore((prev) => ({ ...prev, [store.id]: Array.isArray(items) ? items : [] }));
+          })
+          .catch(() => {});
+      }
+    },
+    [productsByStore]
+  );
+
+  const openProductDetail = (product: ProductItem, storeName: string) => {
+    const vars = Array.isArray(product.variants) ? product.variants : [];
+    const singleAvail = vars.length === 1 && vars[0].in_stock && vars[0].stock_quantity > 0 ? vars[0].id : '';
+    setSelectedVariantId(singleAvail);
+    setSelectedAddons([]);
+    setActiveImageIdx(0);
+    setShowSizeChart(false);
+    setDetailProduct({ product, storeName });
+  };
 
   // AI Assistant state (strictly AI Shopping Assistant — Monthly Ration moved to Orders)
   const [aiMessages, setAiMessages] = useState<
@@ -335,8 +408,11 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     setLoadingCatalog(true);
     setCatalogError(null);
     try {
-      const catsPromise = apiFetch<CategoryItem[]>('customer', '/categories', { auth: false }).catch(() => []);
-      const gwPromise = apiFetch<PaymentGatewayStatus>('customer', '/payments/status', { auth: false }).catch(() => null);
+      const catsPromise = apiFetch<CategoryItem[]>('customer', '/categories').catch(() => []);
+      const gwPromise = apiFetch<PaymentGatewayStatus>('customer', '/payments/status').catch(() => null);
+      const cfg = await fetchDeliveryConfig('customer').catch(() => null);
+      if (cfg) setDeliveryConfig(cfg);
+      const queryRadiusKm = cfg?.max_delivery_radius_km || MAX_DELIVERY_RADIUS_KM;
 
       if (!hasConfirmedLocation) {
         const [cats, gw] = await Promise.all([catsPromise, gwPromise]);
@@ -351,8 +427,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         catsPromise,
         apiFetch<StoreItem[]>(
           'customer',
-          `/stores/nearby?latitude=${activeLoc.lat}&longitude=${activeLoc.lng}&radius_km=${MAX_DELIVERY_RADIUS_KM}`,
-          { auth: false }
+          `/stores/nearby?latitude=${activeLoc.lat}&longitude=${activeLoc.lng}&radius_km=${queryRadiusKm}`
         ),
         gwPromise,
       ]);
@@ -366,19 +441,22 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
 
       if (storeList.length > 0) {
         setLoadingProducts(true);
-        const prodsEntries = await Promise.all(
-          storeList.slice(0, 10).map(async (st) => {
-            try {
-              const items = await apiFetch<ProductItem[]>('customer', `/stores/${st.id}/products`, { auth: false });
-              return [st.id, Array.isArray(items) ? items : []] as const;
-            } catch {
-              return [st.id, [] as ProductItem[]] as const;
-            }
-          })
-        );
         const map: Record<string, ProductItem[]> = {};
-        for (const [sid, list] of prodsEntries) {
-          map[sid] = list;
+        for (let i = 0; i < storeList.length; i += 10) {
+          const chunk = storeList.slice(i, i + 10);
+          const prodsEntries = await Promise.all(
+            chunk.map(async (st) => {
+              try {
+                const items = await apiFetch<ProductItem[]>('customer', `/stores/${st.id}/products`);
+                return [st.id, Array.isArray(items) ? items : []] as const;
+              } catch {
+                return [st.id, [] as ProductItem[]] as const;
+              }
+            })
+          );
+          for (const [sid, list] of prodsEntries) {
+            map[sid] = list;
+          }
         }
         setProductsByStore(map);
         setLoadingProducts(false);
@@ -397,7 +475,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     if (stage === 'home') {
       void loadStoresAndProducts();
     }
-  }, [stage, hasConfirmedLocation, activeLoc.lat, activeLoc.lng, loadStoresAndProducts]);
+  }, [stage, user?.id, hasConfirmedLocation, activeLoc.lat, activeLoc.lng, loadStoresAndProducts]);
 
   const loadAuthenticatedUserData = useCallback(async () => {
     if (!user) {
@@ -447,6 +525,16 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     }
   }, [stage, user, loadAuthenticatedUserData]);
 
+  useEffect(() => {
+    if (!user || stage !== 'home') return;
+    const id = window.setInterval(() => {
+      apiFetch<NotificationItemData[]>('customer', '/notifications')
+        .then((n) => setNotifications(Array.isArray(n) ? n : []))
+        .catch(() => null);
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, [user, stage]);
+
   const markAllNotificationsRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
     try {
@@ -456,10 +544,54 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     }
   };
 
-  // Cart helpers
-  const addProductToCart = (prod: ProductItem | AiMatchedProduct, storeName: string, qtyDelta = 1) => {
+  const markSingleNotificationRead = async (id: string, item?: NotificationItemData) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    try {
+      await apiFetch('customer', `/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' });
+    } catch {
+      // non-fatal
+    }
+    if (item?.reference_type === 'order' && item.reference_id) {
+      const matched = orders.find((o) => o.id === item.reference_id);
+      if (matched) {
+        setNotifOpen(false);
+        setSelectedOrder(matched);
+      }
+    }
+  };
+
+  // Cart helpers supporting product variants (Size/Colour/Portion/RAM) & Food Add-ons
+  const buildCartKey = (
+    productId: string,
+    variantId?: string,
+    addons?: Array<{ name: string; price: number }>
+  ): string => {
+    const ak = addons && addons.length > 0 ? addons.map((a) => a.name).sort().join('|') : '';
+    return `${productId}__${variantId || 'base'}__${ak}`;
+  };
+
+  const addProductToCart = (
+    prod: ProductItem | AiMatchedProduct,
+    storeName: string,
+    qtyDelta = 1,
+    opts?: {
+      variant?: ProductVariantItem;
+      addons?: Array<{ name: string; price: number }>;
+      cartKeyOverride?: string;
+    }
+  ) => {
     const storeId = prod.store_id || '';
     if (!storeId) return;
+
+    const selVar = opts?.variant;
+    const addons = opts?.addons || [];
+    const addonTotal = addons.reduce((s, a) => s + Number(a.price || 0), 0);
+    const baseUnitPrice = selVar
+      ? Number(selVar.customer_price ?? selVar.price ?? selVar.vendor_price)
+      : Number(('customer_price' in prod && prod.customer_price != null ? prod.customer_price : prod.price) || 0);
+    const unitPrice = Number((baseUnitPrice + addonTotal).toFixed(2));
+    const maxStock = Math.max(1, selVar ? selVar.stock_quantity || 1 : prod.stock_quantity || 20);
+    const key = opts?.cartKeyOverride || buildCartKey(prod.id, selVar?.id, addons);
 
     setCart((prev) => {
       if (prev.length > 0 && prev[0].storeId !== storeId) {
@@ -471,46 +603,58 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         if (!confirmSwitch) return prev;
         return [
           {
+            cartKey: key,
             productId: prod.id,
             storeId,
             storeName,
             nameEn: prod.name_en,
             nameHi: prod.name_hi,
             unit: prod.unit,
-            price: Number(('customer_price' in prod && prod.customer_price != null ? prod.customer_price : prod.price) || 0),
-            imageUrl: prod.image_url,
+            price: unitPrice,
+            imageUrl: selVar?.image_url || prod.image_url,
             quantity: Math.max(1, qtyDelta),
-            maxStock: Math.max(1, prod.stock_quantity || 20),
+            maxStock,
+            variantId: selVar?.id,
+            variantLabel: selVar?.label,
+            selectedSize: selVar?.size || undefined,
+            selectedColour: selVar?.colour || undefined,
+            selectedAddons: addons.length > 0 ? addons : undefined,
           },
         ];
       }
 
-      const idx = prev.findIndex((c) => c.productId === prod.id);
+      const idx = prev.findIndex((c) => (c.cartKey || c.productId) === key || (key.endsWith('__base__') && c.productId === prod.id && !c.variantId));
       if (idx === -1) {
         if (qtyDelta <= 0) return prev;
         return [
           ...prev,
           {
+            cartKey: key,
             productId: prod.id,
             storeId,
             storeName,
             nameEn: prod.name_en,
             nameHi: prod.name_hi,
             unit: prod.unit,
-            price: Number(('customer_price' in prod && prod.customer_price != null ? prod.customer_price : prod.price) || 0),
-            imageUrl: prod.image_url,
+            price: unitPrice,
+            imageUrl: selVar?.image_url || prod.image_url,
             quantity: qtyDelta,
-            maxStock: Math.max(1, prod.stock_quantity || 20),
+            maxStock,
+            variantId: selVar?.id,
+            variantLabel: selVar?.label,
+            selectedSize: selVar?.size || undefined,
+            selectedColour: selVar?.colour || undefined,
+            selectedAddons: addons.length > 0 ? addons : undefined,
           },
         ];
       }
 
       const nextQty = prev[idx].quantity + qtyDelta;
       if (nextQty <= 0) {
-        return prev.filter((c) => c.productId !== prod.id);
+        return prev.filter((_, i) => i !== idx);
       }
       if (nextQty > prev[idx].maxStock) {
-        showToast(isHi ? `अधिकतम उपलब्ध स्टॉक (${prev[idx].maxStock}) तक पहुँच गए` : `Maximum available stock (${prev[idx].maxStock}) reached.`);
+        showToast(isHi ? `दुकान में इतना ही सामान (${prev[idx].maxStock}) बचा है` : `Maximum available stock (${prev[idx].maxStock}) reached.`);
         return prev;
       }
       return prev.map((c, i) => (i === idx ? { ...c, quantity: nextQty } : c));
@@ -519,7 +663,10 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
 
   const cartQtyMap = useMemo(() => {
     const m: Record<string, number> = {};
-    for (const c of cart) m[c.productId] = c.quantity;
+    for (const c of cart) {
+      m[c.productId] = (m[c.productId] || 0) + c.quantity;
+      if (c.cartKey) m[c.cartKey] = c.quantity;
+    }
     return m;
   }, [cart]);
 
@@ -540,24 +687,28 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     return null;
   }, [hasConfirmedLocation, cartStore, activeLoc.lat, activeLoc.lng]);
 
+  const activePlatformFee = deliveryConfig?.platform_fee ?? PLATFORM_FEE_INR;
   const cartDeliveryFee = useMemo(() => (cartDistanceKm != null ? calculateDeliveryFeeClient(cartDistanceKm) : null), [cartDistanceKm]);
   const cartTotal = useMemo(
-    () => (cartDeliveryFee != null ? cartSubtotal + cartDeliveryFee + PLATFORM_FEE_INR : null),
-    [cartSubtotal, cartDeliveryFee]
+    () => (cartDeliveryFee != null ? cartSubtotal + cartDeliveryFee + activePlatformFee : null),
+    [cartSubtotal, cartDeliveryFee, activePlatformFee]
   );
 
-  // Category resolution matching home_tab.dart
+  // Category resolution matching home_tab.dart & backend Category IDs
   const resolvedCategories = useMemo(() => {
     if (categories.length === 0) return DEFAULT_CATEGORIES;
     const defaultAll = DEFAULT_CATEGORIES[0];
     return [
       defaultAll,
-      ...categories.map((c) => {
-        const match = DEFAULT_CATEGORIES.find((d) => d.id.toLowerCase() === (c.name_en || c.id).toLowerCase());
+      ...categories.filter((c) => c.is_active !== false).map((c) => {
+        const match =
+          DEFAULT_CATEGORIES.find((d) => d.id.toLowerCase() === c.id.toLowerCase()) ||
+          DEFAULT_CATEGORIES.find((d) => d.id.toLowerCase() === (c.name_en || '').toLowerCase());
         return {
-          id: c.name_en || c.id,
+          id: c.id || c.name_en,
           name_hi: c.name_hi,
           name_en: c.name_en,
+          image_url: c.image_url || undefined,
           Icon: match?.Icon || Package,
         };
       }),
@@ -610,7 +761,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   );
 
   // Voice Search / Assistant
-  const startVoiceSearch = (target: 'home' | 'ai') => {
+  const startVoiceSearch = (target: 'home' | 'ai' | 'store') => {
     setVoiceNotice(null);
     const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -637,6 +788,8 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         if (target === 'ai') {
           setAiInput(transcript);
           void sendAiPrompt(transcript);
+        } else if (target === 'store') {
+          setDetailStoreQuery(transcript);
         } else {
           setSearchQuery(transcript);
         }
@@ -729,7 +882,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       });
       const matched = (res.matched_items || []).filter((m) => m.in_stock !== false);
       if (matched.length === 0) {
-        showToast(isHi ? 'चुनी हुई दुकान में इस सूची के आइटम उपलब्ध नहीं मिले' : 'No matching in-stock items in selected store');
+        showToast(isHi ? 'चुनी दुकान में अभी इस लिस्ट का कोई सामान स्टॉक में नहीं मिला' : 'No matching in-stock items in selected store');
         return;
       }
       for (const m of matched) {
@@ -767,14 +920,14 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       showToast(
         ps === 'PAID'
           ? isHi
-            ? 'भुगतान पुष्ट हो गया! ऑर्डर सक्रिय है।'
+            ? 'पेमेंट पक्का हो गया! आपका ऑर्डर चालू है।'
             : 'Payment confirmed! Your order is active.'
           : isHi
-          ? `भुगतान स्थिति: ${ps}`
+          ? `पेमेंट की स्थिति: ${ps}`
           : `Current payment status: ${ps}`
       );
     } catch {
-      showToast(isHi ? 'भुगतान स्थिति की जांच नहीं हो सकी' : 'Could not check payment status');
+      showToast(isHi ? 'पेमेंट की स्थिति अभी नहीं दिख सकी' : 'Could not check payment status');
     }
   };
 
@@ -833,16 +986,30 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     const unitPrice = p.customer_price ?? p.price;
     const qty = cartQtyMap[p.id] || 0;
     const outOfStock = !p.in_stock || p.stock_quantity <= 0;
+    const hasVariants = Array.isArray(p.variants) && p.variants.length > 0;
 
     return (
       <div
         key={p.id}
         className="bg-white rounded-[12px] border border-[#E5E7EB] p-2.5 flex flex-col justify-between shadow-2xs hover:shadow-sm transition cursor-pointer"
-        onClick={() => setDetailProduct({ product: p, storeName: stName })}
+        onClick={() => openProductDetail(p, stName)}
       >
         <div>
-          <div className="w-full h-28 sm:h-32 rounded-lg overflow-hidden bg-white flex items-center justify-center">
-            <ProductThumbnail src={p.image_url} alt={isHi ? p.name_hi : p.name_en} className="w-full h-full" />
+          <div
+            className={`w-full rounded-lg overflow-hidden bg-white flex items-center justify-center relative ${
+              (p.category || '').toLowerCase() === 'fashion' ? 'aspect-[3/4] max-h-36' : 'h-28 sm:h-32'
+            }`}
+          >
+            <ProductThumbnail
+              src={p.thumbnail_url || p.image_url}
+              alt={isHi ? p.name_hi : p.name_en}
+              className="w-full h-full"
+            />
+            {hasVariants && (
+              <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-slate-900/75 text-white text-[9px] font-bold">
+                {p.variants!.length} {isHi ? 'विकल्प' : 'Options'}
+              </span>
+            )}
           </div>
           <div className="mt-2 text-[11px] font-medium text-[#9CA3AF] truncate">{p.unit}</div>
           <div className="text-[13px] font-semibold text-[#111827] line-clamp-2 leading-tight min-h-[32px]">
@@ -869,6 +1036,14 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
             <span className="px-2 py-1 rounded-md bg-slate-100 text-[10px] font-bold text-[#9CA3AF]">
               {isHi ? 'समाप्त' : 'Out'}
             </span>
+          ) : hasVariants ? (
+            <button
+              type="button"
+              onClick={() => openProductDetail(p, stName)}
+              className="px-2.5 py-1.5 rounded-lg border-[1.5px] border-[#0C8346] text-[#0C8346] hover:bg-[#0C8346] hover:text-white text-[11px] font-extrabold transition"
+            >
+              {qty > 0 ? (isHi ? `कार्ट (${qty})` : `Options (${qty})`) : (isHi ? 'चुनें' : 'Select')}
+            </button>
           ) : qty === 0 ? (
             <button
               type="button"
@@ -1142,13 +1317,17 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       }`}
                     >
                       <div
-                        className={`w-11 h-11 rounded-full flex items-center justify-center mb-1.5 border ${
+                        className={`w-11 h-11 rounded-full flex items-center justify-center mb-1.5 border overflow-hidden ${
                           isSelected
                             ? 'bg-white border-[#0C8346] text-[#0C8346]'
                             : 'bg-white border-[#E5E7EB] text-[#4B5563]'
                         }`}
                       >
-                        <cat.Icon className="w-5 h-5" />
+                        {cat.image_url ? (
+                          <ProductThumbnail src={cat.image_url} alt={cat.name_en} className="w-full h-full object-cover" />
+                        ) : (
+                          <cat.Icon className="w-5 h-5" />
+                        )}
                       </div>
                       <span
                         className={`text-[11.5px] whitespace-nowrap leading-tight ${
@@ -1184,11 +1363,15 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       }`}
                     >
                       <div
-                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 overflow-hidden ${
                           isSelected ? 'bg-[#0C8346] text-white' : 'bg-[#F8F9FA] text-[#4B5563]'
                         }`}
                       >
-                        <cat.Icon className="w-4 h-4" />
+                        {cat.image_url ? (
+                          <ProductThumbnail src={cat.image_url} alt={cat.name_en} className="w-full h-full object-cover" />
+                        ) : (
+                          <cat.Icon className="w-4 h-4" />
+                        )}
                       </div>
                       <span className="text-xs truncate">{isHi ? cat.name_hi : cat.name_en}</span>
                     </button>
@@ -1254,7 +1437,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                 </h3>
                 <p className="text-xs text-[#4B5563] max-w-sm mx-auto">
                   {isHi
-                    ? 'आपके चुने गए पते के 8 किमी दायरे में कोई सक्रिय स्वीकृत दुकान नहीं मिली।'
+                    ? 'आपके चुने पते के 8 किमी के अंदर अभी कोई खुली दुकान नहीं मिली।'
                     : 'No approved online stores found within 8.0 km of your selected address.'}
                 </p>
                 <button
@@ -1272,7 +1455,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                   <section className="pt-1 space-y-2.5">
                     <div className="px-4 md:px-0 flex items-center justify-between">
                       <h2 className="text-[16px] md:text-lg font-extrabold text-[#111827]">
-                        {isHi ? `उपलब्ध दुकानें (${filteredStores.length})` : `Available Stores (${filteredStores.length})`}
+                        {isHi ? `पास की दुकानें (${filteredStores.length})` : `Available Stores (${filteredStores.length})`}
                       </h2>
                       {selectedCategory !== 'All' && (
                         <button
@@ -1290,16 +1473,13 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                         <button
                           key={st.id}
                           type="button"
-                          onClick={() => {
-                            setDetailStore(st);
-                            setDetailStoreCat('All');
-                          }}
+                          onClick={() => openStoreDetail(st)}
                           className="w-[176px] md:w-full shrink-0 bg-white rounded-[12px] border border-[#E5E7EB] p-2.5 md:p-3 text-left shadow-2xs hover:shadow-md hover:border-[#0C8346]/40 transition"
                         >
                           <div className="relative h-[72px] md:h-24 w-full rounded-lg bg-[#0C8346]/12 overflow-hidden flex items-center justify-center">
-                            {st.banner_url && !brokenBanners[st.id] ? (
+                            {resolveMediaUrl(st.banner_url) && !brokenBanners[st.id] ? (
                               <img
-                                src={st.banner_url}
+                                src={resolveMediaUrl(st.banner_url)}
                                 alt={st.shop_name}
                                 onError={() => setBrokenBanners((prev) => ({ ...prev, [st.id]: true }))}
                                 className="w-full h-full object-cover"
@@ -1384,10 +1564,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            setDetailStore(store);
-                            setDetailStoreCat('All');
-                          }}
+                          onClick={() => openStoreDetail(store)}
                           className="text-xs font-bold text-[#0C8346] hover:underline shrink-0"
                         >
                           {isHi ? 'दुकान खोलें' : 'View Store'}
@@ -1672,13 +1849,20 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     <div className="space-y-3">
                       {cart.map((it) => (
                         <div
-                          key={it.productId}
+                          key={it.cartKey || it.productId}
                           className="bg-white rounded-[12px] border border-[#E5E7EB] p-3.5 flex items-center gap-3.5 shadow-2xs"
                         >
                           <ProductThumbnail src={it.imageUrl} alt={it.nameEn} className="w-[54px] h-[54px] rounded-lg shrink-0" />
                           <div className="min-w-0 flex-1">
                             <div className="text-sm font-bold text-[#111827] truncate">{isHi ? it.nameHi : it.nameEn}</div>
-                            <div className="text-xs text-[#9CA3AF]">{it.unit}</div>
+                            <div className="text-xs text-[#9CA3AF]">
+                              {it.variantLabel ? `${it.unit} • ${it.variantLabel}` : it.unit}
+                            </div>
+                            {it.selectedAddons && it.selectedAddons.length > 0 && (
+                              <div className="text-[11px] text-slate-500 truncate">
+                                + {it.selectedAddons.map((a) => a.name).join(', ')}
+                              </div>
+                            )}
                             <div className="text-sm font-extrabold text-[#0C8346] mt-0.5">{formatInr(it.price)}</div>
                           </div>
                           <div className="flex items-center gap-1.5 bg-[#0C8346] text-white rounded-lg px-2 py-1 shrink-0">
@@ -1697,7 +1881,8 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                                     in_stock: true,
                                   },
                                   it.storeName,
-                                  -1
+                                  -1,
+                                  { cartKeyOverride: it.cartKey || buildCartKey(it.productId, it.variantId, it.selectedAddons) }
                                 )
                               }
                               className="w-5 h-5 flex items-center justify-center font-bold"
@@ -1720,7 +1905,8 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                                     in_stock: true,
                                   },
                                   it.storeName,
-                                  1
+                                  1,
+                                  { cartKeyOverride: it.cartKey || buildCartKey(it.productId, it.variantId, it.selectedAddons) }
                                 )
                               }
                               className="w-5 h-5 flex items-center justify-center font-bold"
@@ -1760,7 +1946,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
 
                     <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-2.5 shadow-2xs">
                       <h3 className="text-[15px] font-extrabold text-[#111827]">
-                        {isHi ? 'बिल विवरण' : 'Bill Details'}
+                        {isHi ? 'बिल का हिसाब' : 'Bill Details'}
                       </h3>
                       <div className="flex justify-between text-xs text-[#4B5563]">
                         <span>{isHi ? 'सामान कुल' : 'Items Subtotal'}</span>
@@ -1768,7 +1954,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       </div>
                       <div className="flex justify-between text-xs text-[#4B5563]">
                         <span>
-                          {isHi ? 'डिलीवरी शुल्क' : 'Delivery Fee'}
+                          {isHi ? 'डिलीवरी चार्ज' : 'Delivery Fee'}
                           {cartDistanceKm != null ? ` (${cartDistanceKm.toFixed(1)} km)` : ''}
                         </span>
                         <span className="font-bold text-[#111827]">
@@ -1776,13 +1962,13 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                         </span>
                       </div>
                       <div className="flex justify-between text-xs text-[#4B5563]">
-                        <span>{isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee'}</span>
-                        <span className="font-bold text-[#111827]">{formatInr(PLATFORM_FEE_INR)}</span>
+                        <span>{isHi ? 'प्लेटफ़ॉर्म चार्ज' : 'Platform Fee'}</span>
+                        <span className="font-bold text-[#111827]">{formatInr(activePlatformFee)}</span>
                       </div>
                       <div className="border-t border-[#E5E7EB] pt-2.5 flex justify-between items-center">
-                        <span className="text-base font-extrabold text-[#111827]">{isHi ? 'कुल देय' : 'Total to Pay'}</span>
+                        <span className="text-base font-extrabold text-[#111827]">{isHi ? 'कुल बिल' : 'Total to Pay'}</span>
                         <span className="text-lg font-black text-[#0C8346]">
-                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + PLATFORM_FEE_INR)}
+                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + activePlatformFee)}
                         </span>
                       </div>
                     </div>
@@ -1790,15 +1976,24 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 flex items-center justify-between gap-4 shadow-2xs">
                       <div>
                         <div className="text-lg font-black text-[#111827]">
-                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + PLATFORM_FEE_INR)}
+                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + activePlatformFee)}
                         </div>
-                        <div className="text-[11px] text-[#9CA3AF]">{isHi ? 'कुल राशि' : 'Total Bill'}</div>
+                        <div className="text-[11px] text-[#9CA3AF]">{isHi ? 'कुल बिल' : 'Total Bill'}</div>
                       </div>
                       <button
                         type="button"
+                        disabled={Boolean(user?.ordering_restricted)}
                         onClick={() => {
                           if (!user) {
                             setStage('login');
+                            return;
+                          }
+                          if (user.ordering_restricted) {
+                            showToast(
+                              isHi
+                                ? 'नए ऑर्डर पर अस्थायी रोक है — पुराने ऑर्डर व रिफंड चालू हैं।'
+                                : 'New orders temporarily restricted — active orders & refunds open.'
+                            );
                             return;
                           }
                           if (!hasConfirmedLocation) {
@@ -1807,9 +2002,15 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                           }
                           setCheckoutOpen(true);
                         }}
-                        className="flex-1 py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold"
+                        className="flex-1 py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold disabled:opacity-50"
                       >
-                        {isHi ? 'चेकआउट करें' : 'Proceed to Checkout'}
+                        {user?.ordering_restricted
+                          ? isHi
+                            ? 'नए ऑर्डर बंद (समीक्षा)'
+                            : 'Ordering Restricted'
+                          : isHi
+                          ? 'चेकआउट करें'
+                          : 'Proceed to Checkout'}
                       </button>
                     </div>
                   </div>
@@ -1847,10 +2048,41 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                 </button>
               </div>
 
+              {(user?.ordering_restricted || user?.cod_disabled || (user?.consecutive_abusive_cancels ?? 0) > 0) && (
+                <div className="mx-4 md:mx-6 mb-3 p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900 space-y-1">
+                  <div className="font-extrabold">
+                    {user?.ordering_restricted
+                      ? isHi
+                        ? 'नए ऑर्डर पर अस्थायी रोक (अंडर रिव्यू)'
+                        : 'Ordering Temporarily Restricted (Account Under Review)'
+                      : user?.cod_disabled
+                      ? isHi
+                        ? 'कैश ऑन डिलीवरी (COD) अस्थायी रूप से बंद है'
+                        : 'Cash on Delivery (COD) Disabled — Online Payment Active'
+                      : isHi
+                      ? `ऑर्डर कैंसिलेशन चेतावनी (${user?.consecutive_abusive_cancels}/3)`
+                      : `Cancellation Warning Notice (${user?.consecutive_abusive_cancels}/3)`}
+                  </div>
+                  <p className="text-[11px] leading-relaxed">
+                    {user?.ordering_restricted
+                      ? isHi
+                        ? 'बार-बार ऑर्डर कैंसिल होने के कारण नए ऑर्डर अस्थायी रूप से रोके गए हैं। आपके पुराने ऑर्डर, रिफंड और ग्राहक सहायता पहले की तरह चालू हैं।'
+                        : 'New orders are paused pending review due to repeated abusive cancellations. Your existing orders, refunds, and customer support remain fully active.'
+                      : user?.cod_disabled
+                      ? isHi
+                        ? 'आप अभी भी UPI, कार्ड, नेट बैंकिंग या EMI से ऑर्डर कर सकते हैं और अपने सभी पुराने ऑर्डर व रिफंड देख सकते हैं।'
+                        : 'You can continue placing orders using online payment (UPI, Card, Net Banking, or EMI) and track all existing orders and refunds.'
+                      : isHi
+                      ? 'ऑर्डर देने के 120 सेकंड बाद बार-बार कैंसिल करने से बचें ताकि COD और ऑर्डर सुविधा बनी रहे।'
+                      : 'Avoid cancelling orders repeatedly after the 120s window to keep COD and ordering enabled.'}
+                  </p>
+                </div>
+              )}
+
               {/* 3 Sub-Tabs */}
               <div className="grid grid-cols-3 border-t border-[#E5E7EB] max-w-3xl">
                 {[
-                  { id: 'current' as const, label: `${isHi ? 'वर्तमान ऑर्डर' : 'Current Orders'} (${activeOrders.length})` },
+                  { id: 'current' as const, label: `${isHi ? 'चालू ऑर्डर' : 'Current Orders'} (${activeOrders.length})` },
                   { id: 'past' as const, label: `${isHi ? 'पुराने ऑर्डर' : 'Past Orders'} (${pastOrders.length})` },
                   { id: 'ration' as const, label: isHi ? 'मासिक राशन' : 'Monthly Ration List' },
                 ].map((sub) => {
@@ -1879,11 +2111,11 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     return (
                       <div key={oid || idx} className="p-4 rounded-[14px] bg-amber-50 border border-amber-300 space-y-2">
                         <div className="text-sm font-extrabold text-amber-900">
-                          {isHi ? 'भुगतान पुष्टि लंबित' : 'Payment Verification Pending'}
+                          {isHi ? 'पेमेंट की जाँच बाकी है' : 'Payment Verification Pending'}
                         </div>
                         <p className="text-xs text-amber-800">
                           {isHi
-                            ? `प्रयास #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — बैंक/UPI पुष्टि की प्रतीक्षा है।`
+                            ? `कोशिश #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — बैंक या UPI कन्फर्म होने का इंतज़ार है।`
                             : `Attempt #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — awaiting Razorpay/UPI confirmation.`}
                         </p>
                         {oid && (
@@ -1892,7 +2124,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                             onClick={() => void reconcilePendingOrder(oid)}
                             className="px-4 py-2 rounded-lg border border-amber-700 text-amber-900 text-xs font-bold"
                           >
-                            {isHi ? 'भुगतान स्थिति जांचें' : 'Check Payment Status'}
+                            {isHi ? 'पेमेंट स्थिति देखें' : 'Check Payment Status'}
                           </button>
                         )}
                       </div>
@@ -1903,7 +2135,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3 max-w-lg mx-auto">
                       <ClipboardList className="w-10 h-10 text-[#0C8346] mx-auto" />
                       <div className="text-sm font-extrabold text-[#111827]">
-                        {isHi ? 'कोई सक्रिय ऑर्डर नहीं है' : 'No Active Orders'}
+                        {isHi ? 'अभी कोई चालू ऑर्डर नहीं है' : 'No Active Orders'}
                       </div>
                       <p className="text-xs text-[#4B5563]">
                         {isHi ? 'आपके द्वारा दिए गए नए ऑर्डर यहाँ दिखाई देंगे।' : 'New orders will appear here while in progress.'}
@@ -2138,7 +2370,19 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                 <Store className="w-7 h-7" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[15px] md:text-lg font-extrabold text-[#111827] truncate">{detailStore.shop_name}</div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="text-[15px] md:text-lg font-extrabold text-[#111827] truncate">{detailStore.shop_name}</div>
+                  {detailStore.fssai_verified && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3" /> FSSAI Verified
+                    </span>
+                  )}
+                  {detailStore.supports_prepared_food && (
+                    <span className="px-2 py-0.5 rounded-full bg-orange-50 text-orange-800 border border-orange-200 text-[10px] font-bold flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> ~{detailStore.default_prep_minutes || 20} min prep
+                    </span>
+                  )}
+                </div>
                 <div className="text-xs text-[#9CA3AF] truncate">
                   {detailStore.village}, {detailStore.block}
                 </div>
@@ -2153,13 +2397,76 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
             {(() => {
               const allStoreProds = productsByStore[detailStore.id] || [];
               const storeCats = ['All', ...Array.from(new Set(allStoreProds.map((p) => p.category)))];
-              const filtered =
-                detailStoreCat === 'All'
-                  ? allStoreProds
-                  : allStoreProds.filter((p) => p.category.toLowerCase() === detailStoreCat.toLowerCase());
+              const filtered = allStoreProds
+                .filter((p) => detailStoreCat === 'All' || p.category.toLowerCase() === detailStoreCat.toLowerCase())
+                .filter((p) => matchesSearchWithHinglish(p, detailStoreQuery))
+                .filter((p) => !detailStoreVegOnly || String((p.specifications || {}).dietary || '').toLowerCase() === 'veg')
+                .sort((a, b) => {
+                  const pa = a.customer_price ?? a.price;
+                  const pb = b.customer_price ?? b.price;
+                  if (detailStoreSort === 'price_asc') return pa - pb;
+                  if (detailStoreSort === 'price_desc') return pb - pa;
+                  return 0;
+                });
 
               return (
                 <div className="p-4 md:px-0 space-y-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 min-w-[180px] flex items-center">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={detailStoreQuery}
+                        onChange={(e) => setDetailStoreQuery(e.target.value)}
+                        placeholder={isHi ? 'दुकान में सामान खोजें...' : 'Search products in store...'}
+                        className="w-full pl-9 pr-16 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium outline-none focus:border-[#0C8346]"
+                      />
+                      <div className="absolute right-2 flex items-center gap-1">
+                        {detailStoreQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setDetailStoreQuery('')}
+                            aria-label={isHi ? 'खोज साफ़ करें' : 'Clear search'}
+                            className="p-1 text-slate-400 hover:text-slate-700"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => startVoiceSearch('store')}
+                          title={isHi ? 'बोलकर खोजें' : 'Voice search'}
+                          className={`p-1 rounded-lg transition ${
+                            listening ? 'bg-red-100 text-[#DC2626]' : 'bg-[#0C8346]/10 text-[#0C8346] hover:bg-[#0C8346]/20'
+                          }`}
+                        >
+                          <Mic className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <select
+                      value={detailStoreSort}
+                      onChange={(e) => setDetailStoreSort(e.target.value as 'featured' | 'price_asc' | 'price_desc')}
+                      className="px-3 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-bold"
+                    >
+                      <option value="featured">{isHi ? 'प्रमुख' : 'Featured'}</option>
+                      <option value="price_asc">{isHi ? 'दाम: कम से ज़्यादा' : 'Price: Low to High'}</option>
+                      <option value="price_desc">{isHi ? 'दाम: ज़्यादा से कम' : 'Price: High to Low'}</option>
+                    </select>
+                    {(detailStore.supports_prepared_food || detailStore.category?.toLowerCase() === 'food') && (
+                      <button
+                        type="button"
+                        onClick={() => setDetailStoreVegOnly((v) => !v)}
+                        className={`px-3 py-2 rounded-xl text-xs font-bold border ${
+                          detailStoreVegOnly
+                            ? 'bg-emerald-50 border-emerald-600 text-emerald-700'
+                            : 'bg-white border-[#E5E7EB] text-[#4B5563]'
+                        }`}
+                      >
+                        {isHi ? 'केवल Veg' : 'Veg Only'}
+                      </button>
+                    )}
+                  </div>
                   {storeCats.length > 2 && (
                     <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                       {storeCats.map((cat) => (
@@ -2195,140 +2502,359 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         </div>
       )}
 
-      {/* Product Details Modal */}
-      {detailProduct && (
-        <div className="fixed inset-0 z-50 bg-[#F8F9FA] overflow-y-auto flex flex-col">
-          <div className="bg-white border-b border-[#E5E7EB] px-4 lg:px-8 py-3 sticky top-0 z-10">
-            <div className="max-w-5xl mx-auto flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setDetailProduct(null)}
-                className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#111827]"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <h2 className="text-[16px] md:text-lg font-extrabold text-[#111827] truncate">
-                {isHi ? detailProduct.product.name_hi : detailProduct.product.name_en}
-              </h2>
-            </div>
-          </div>
+      {/* Product Details Modal (Multi-Gallery, VariantsMatrix, SizeChart, Food Addons, Electronics Specs, Policy) */}
+      {detailProduct && (() => {
+        const dp = detailProduct.product;
+        const vars = Array.isArray(dp.variants) ? dp.variants : [];
+        const selVar = vars.find((v) => v.id === selectedVariantId) || null;
+        const needsVarPick = vars.length > 0 && !selVar;
+        const specs = (dp.specifications || {}) as Record<string, unknown>;
+        const rawAddons = Array.isArray(specs.addons) ? (specs.addons as Array<{ name?: string; price?: number; vendor_price?: number }>) : [];
+        const addonExtra = selectedAddons.reduce((s, a) => s + Number(a.price || 0), 0);
+        const effPrice = Number(((selVar ? (selVar.customer_price ?? selVar.price) : (dp.customer_price ?? dp.price)) + addonExtra).toFixed(2));
+        const effMrp = selVar?.mrp ?? dp.mrp;
+        const effInStock = selVar ? (selVar.in_stock && selVar.stock_quantity > 0) : (dp.in_stock && dp.stock_quantity > 0);
+        const effStock = selVar ? selVar.stock_quantity : dp.stock_quantity;
+        const gallery = Array.from(
+          new Set(
+            [selVar?.image_url, dp.image_url, ...(Array.isArray(dp.gallery_urls) ? dp.gallery_urls : [])]
+              .map((u) => (u || '').trim())
+              .filter(Boolean)
+          )
+        );
+        const activeImg = gallery[activeImageIdx] || gallery[0] || dp.image_url;
+        const isApparelFootwear = ['fashion', 'footwear'].includes((dp.category || '').toLowerCase());
+        const dietary = specs.dietary ? String(specs.dietary) : '';
+        const specRows = Object.entries(specs).filter(
+          ([k, v]) => !['addons', 'dietary', 'prep_minutes', 'allergens'].includes(k) && v != null && String(v).trim() !== ''
+        );
+        const targetCartKey = buildCartKey(dp.id, selVar?.id, selectedAddons);
+        const qtyForSelection = cartQtyMap[targetCartKey] || 0;
 
-          <div className="max-w-5xl w-full mx-auto p-5 md:py-8 flex-1 md:grid md:grid-cols-12 md:gap-8 items-start space-y-4 md:space-y-0">
-            <div className="md:col-span-5 bg-white rounded-2xl border border-[#E5E7EB] p-6 h-56 md:h-80 flex items-center justify-center shadow-2xs">
-              <ProductThumbnail
-                src={detailProduct.product.image_url}
-                alt={detailProduct.product.name_en}
-                className="w-full h-full"
-              />
-            </div>
-
-            <div className="md:col-span-7 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="px-2.5 py-1 rounded-md bg-[#0C8346]/10 text-[#0C8346] text-xs font-bold">
-                  {detailProduct.product.category}
-                </span>
-                <span
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1 ${
-                    detailProduct.product.in_stock && detailProduct.product.stock_quantity > 0
-                      ? 'bg-emerald-50 text-[#16A34A]'
-                      : 'bg-red-50 text-[#DC2626]'
-                  }`}
-                >
-                  {detailProduct.product.in_stock && detailProduct.product.stock_quantity > 0
-                    ? isHi
-                      ? `उपलब्ध (${detailProduct.product.stock_quantity})`
-                      : `In Stock (${detailProduct.product.stock_quantity})`
-                    : isHi
-                    ? 'स्टॉक समाप्त'
-                    : 'Out of Stock'}
-                </span>
-              </div>
-
-              <div>
-                <h1 className="text-[22px] md:text-[28px] font-black text-[#111827]">
-                  {isHi ? detailProduct.product.name_hi : detailProduct.product.name_en}
-                </h1>
-                <p className="text-[13px] md:text-sm text-[#9CA3AF] mt-1">
-                  {isHi
-                    ? `इकाई: ${detailProduct.product.unit} • दुकान: ${detailProduct.storeName}`
-                    : `Unit: ${detailProduct.product.unit} • Store: ${detailProduct.storeName}`}
-                </p>
-                <div className="flex items-center gap-2.5 mt-3">
-                  <span className="text-[26px] md:text-[30px] font-black text-[#0C8346]">
-                    {formatInr(detailProduct.product.customer_price ?? detailProduct.product.price)}
-                  </span>
-                  {detailProduct.product.mrp &&
-                    detailProduct.product.mrp > (detailProduct.product.customer_price ?? detailProduct.product.price) && (
-                      <span className="text-base text-[#9CA3AF] line-through">
-                        {formatInr(detailProduct.product.mrp)}
-                      </span>
-                    )}
-                </div>
-              </div>
-
-              {/* Desktop inline CTA */}
-              <div className="hidden md:flex items-center gap-4 pt-2">
+        return (
+          <div className="fixed inset-0 z-50 bg-[#F8F9FA] overflow-y-auto flex flex-col">
+            <div className="bg-white border-b border-[#E5E7EB] px-4 lg:px-8 py-3 sticky top-0 z-10">
+              <div className="max-w-5xl mx-auto flex items-center gap-3">
                 <button
                   type="button"
-                  disabled={!detailProduct.product.in_stock || detailProduct.product.stock_quantity <= 0}
+                  onClick={() => setDetailProduct(null)}
+                  className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#111827]"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <h2 className="text-[16px] md:text-lg font-extrabold text-[#111827] truncate">
+                  {isHi ? dp.name_hi : dp.name_en}
+                </h2>
+              </div>
+            </div>
+
+            <div className="max-w-5xl w-full mx-auto p-5 md:py-8 flex-1 md:grid md:grid-cols-12 md:gap-8 items-start space-y-4 md:space-y-0">
+              <div className="md:col-span-5 space-y-2.5">
+                <div
+                  className={`bg-white rounded-2xl border border-[#E5E7EB] p-4 flex items-center justify-center shadow-2xs ${
+                    (dp.category || '').toLowerCase() === 'fashion'
+                      ? 'aspect-[3/4] max-h-[420px] mx-auto w-full'
+                      : 'h-56 md:h-80'
+                  }`}
+                >
+                  <ProductThumbnail
+                    src={activeImg}
+                    alt={dp.name_en}
+                    className="w-full h-full"
+                  />
+                </div>
+                {gallery.length > 1 && (
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {gallery.map((g, idx) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setActiveImageIdx(idx)}
+                        className={`w-14 h-14 rounded-xl border-2 p-1 bg-white shrink-0 ${
+                          activeImageIdx === idx ? 'border-[#0C8346]' : 'border-[#E5E7EB]'
+                        }`}
+                      >
+                        <ProductThumbnail src={g} alt={`${dp.name_en} ${idx + 1}`} className="w-full h-full" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="md:col-span-7 space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {dietary && (
+                      <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                        dietary.toLowerCase().includes('non') ? 'border-red-500 text-red-700 bg-red-50' : 'border-emerald-600 text-emerald-700 bg-emerald-50'
+                      }`}>
+                        {dietary}
+                      </span>
+                    )}
+                    <span className="px-2.5 py-1 rounded-md bg-[#0C8346]/10 text-[#0C8346] text-xs font-bold">
+                      {dp.category}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-md bg-teal-50 text-teal-800 text-[11px] font-bold">
+                      {dp.return_window_hours || 24}h Return
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-md text-xs font-bold ${
+                      effInStock ? 'bg-emerald-50 text-[#16A34A]' : 'bg-red-50 text-[#DC2626]'
+                    }`}
+                  >
+                    {effInStock
+                      ? isHi ? `स्टॉक में (${effStock})` : `In Stock (${effStock})`
+                      : isHi ? 'स्टॉक खत्म' : 'Out of Stock'}
+                  </span>
+                </div>
+
+                <div>
+                  <h1 className="text-[22px] md:text-[28px] font-black text-[#111827]">
+                    {isHi ? dp.name_hi : dp.name_en}
+                  </h1>
+                  <p className="text-[13px] md:text-sm text-[#9CA3AF] mt-1">
+                    {isHi
+                      ? `माप: ${dp.unit} • दुकान: ${detailProduct.storeName}`
+                      : `Unit: ${dp.unit} • Seller: ${detailProduct.storeName}`}
+                  </p>
+                  <div className="flex items-center gap-2.5 mt-3">
+                    <span className="text-[26px] md:text-[30px] font-black text-[#0C8346]">
+                      {formatInr(effPrice)}
+                    </span>
+                    {effMrp && effMrp > effPrice && (
+                      <span className="text-base text-[#9CA3AF] line-through">
+                        {formatInr(effMrp)}
+                      </span>
+                    )}
+                  </div>
+                  {(gatewayStatus?.emi_enabled || gatewayStatus?.cardless_emi_enabled) &&
+                    effPrice >= (gatewayStatus?.emi_min_amount_inr || 3000) && (
+                      <div className="mt-2.5 p-2.5 rounded-xl bg-teal-50/70 border border-teal-200 space-y-0.5">
+                        <div className="text-xs font-extrabold text-teal-800">
+                          {(() => {
+                            const modes = [
+                              gatewayStatus?.credit_card_emi_enabled
+                                ? isHi
+                                  ? 'क्रेडिट कार्ड EMI'
+                                  : 'Credit Card EMI'
+                                : null,
+                              gatewayStatus?.debit_card_emi_enabled
+                                ? isHi
+                                  ? 'डेबिट कार्ड EMI'
+                                  : 'Debit Card EMI'
+                                : null,
+                              gatewayStatus?.cardless_emi_enabled &&
+                              (gatewayStatus?.cardless_emi_providers?.length || 0) > 0
+                                ? isHi
+                                  ? 'कार्डलेस EMI'
+                                  : 'Cardless EMI'
+                                : null,
+                              gatewayStatus?.no_cost_emi_enabled ? 'No Cost EMI' : null,
+                            ].filter(Boolean);
+                            const label = modes.length > 0 ? modes.join(' • ') : isHi ? 'योग्य कार्ड EMI' : 'Eligible Card EMI';
+                            return isHi ? `EMI उपलब्ध: ${label}` : `EMI Available: ${label}`;
+                          })()}
+                        </div>
+                        <p className="text-[11px] text-teal-900">
+                          {isHi
+                            ? 'बैंक और प्रदाता के अनुसार सटीक किस्त और ब्याज दर Razorpay चेकआउट पर दिखेंगे।'
+                            : 'Exact bank tenure, monthly installment & interest details display inside Razorpay Checkout.'}
+                        </p>
+                      </div>
+                    )}
+                </div>
+
+                {/* Variants & Size Chart */}
+                {vars.length > 0 && (
+                  <div className="bg-white rounded-xl border border-[#E5E7EB] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                        {isHi ? 'साइज या विकल्प चुनें' : 'Select Size / Variant'}
+                      </span>
+                      {isApparelFootwear && (
+                        <button
+                          type="button"
+                          onClick={() => setShowSizeChart((s) => !s)}
+                          className="text-xs font-bold text-[#0C8346] flex items-center gap-1 hover:underline"
+                        >
+                          <Ruler className="w-3.5 h-3.5" />
+                          {isHi ? 'साइज चार्ट देखें' : 'Size Chart'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {vars.map((v) => {
+                        const avail = v.in_stock && v.stock_quantity > 0;
+                        const picked = selectedVariantId === v.id;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            disabled={!avail}
+                            onClick={() => {
+                              setSelectedVariantId(v.id);
+                              setActiveImageIdx(0);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                              !avail
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 line-through cursor-not-allowed'
+                                : picked
+                                ? 'bg-[#0C8346] border-[#0C8346] text-white'
+                                : 'bg-white border-[#E5E7EB] text-slate-800 hover:border-[#0C8346]'
+                            }`}
+                          >
+                            {v.label} • {formatInr(v.customer_price ?? v.price)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {showSizeChart && isApparelFootwear && (
+                      <div className="mt-2 p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
+                        {(dp.category || '').toLowerCase() === 'footwear' ? (
+                          <div className="grid grid-cols-3 gap-1 font-medium">
+                            <span className="font-bold">IND/UK</span><span className="font-bold">Foot (cm)</span><span className="font-bold">EU</span>
+                            <span>6</span><span>24.5 cm</span><span>40</span>
+                            <span>7</span><span>25.4 cm</span><span>41</span>
+                            <span>8</span><span>26.2 cm</span><span>42</span>
+                            <span>9</span><span>27.1 cm</span><span>43</span>
+                            <span>10</span><span>27.9 cm</span><span>44</span>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-3 gap-1 font-medium">
+                            <span className="font-bold">Size</span><span className="font-bold">Chest</span><span className="font-bold">Length</span>
+                            <span>S</span><span>36-38"</span><span>26"</span>
+                            <span>M</span><span>38-40"</span><span>27"</span>
+                            <span>L</span><span>40-42"</span><span>28"</span>
+                            <span>XL</span><span>42-44"</span><span>29"</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Prepared Food Add-ons */}
+                {rawAddons.length > 0 && (
+                  <div className="bg-white rounded-xl border border-[#E5E7EB] p-4 space-y-2">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                      {isHi ? 'अतिरिक्त विकल्प (Add-ons)' : 'Customize / Add-ons (Optional)'}
+                    </div>
+                    {rawAddons.map((a) => {
+                      const aname = String(a.name || '');
+                      const aprice = Number(a.price ?? a.vendor_price ?? 0);
+                      const checked = selectedAddons.some((x) => x.name === aname);
+                      return (
+                        <label key={aname} className="flex items-center justify-between text-xs py-1 cursor-pointer">
+                          <span className="flex items-center gap-2 font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) setSelectedAddons((prev) => [...prev, { name: aname, price: aprice }]);
+                                else setSelectedAddons((prev) => prev.filter((x) => x.name !== aname));
+                              }}
+                            />
+                            {aname}
+                          </span>
+                          <span className="font-bold text-[#0C8346]">+{formatInr(aprice)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Specifications & Warranty */}
+                {(specRows.length > 0 || dp.warranty_info || dp.requires_serial_tracking) && (
+                  <div className="bg-white rounded-xl border border-[#E5E7EB] p-4 space-y-2 text-xs">
+                    <div className="font-extrabold text-[#111827]">{isHi ? 'विशिष्टता व वारंटी' : 'Specifications & Warranty'}</div>
+                    {specRows.map(([k, v]) => (
+                      <div key={k} className="flex justify-between border-b border-slate-100 pb-1 last:border-b-0">
+                        <span className="text-slate-500 capitalize">{k.replace(/_/g, ' ')}</span>
+                        <span className="font-bold text-slate-800">{String(v)}</span>
+                      </div>
+                    ))}
+                    {dp.warranty_info && (
+                      <div className="font-bold text-[#0C8346]">Warranty: {dp.warranty_info}</div>
+                    )}
+                    {dp.requires_serial_tracking && (
+                      <div className="text-[11px] text-slate-500">
+                        {isHi ? 'पैकिंग पर सीरियल / IMEI दर्ज की जाएगी।' : 'Serial / IMEI recorded on dispatch for warranty & safety.'}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Desktop inline CTA */}
+                <div className="hidden md:flex items-center gap-4 pt-2">
+                  <button
+                    type="button"
+                    disabled={!effInStock || needsVarPick}
+                    onClick={() => {
+                      addProductToCart(dp, detailProduct.storeName, 1, {
+                        variant: selVar || undefined,
+                        addons: selectedAddons,
+                      });
+                      showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
+                    }}
+                    className="px-8 py-3.5 rounded-[12px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-extrabold disabled:opacity-50 shadow-xs"
+                  >
+                    {needsVarPick
+                      ? isHi ? 'पहले साइज या विकल्प चुनें' : 'Select Size / Variant Above'
+                      : qtyForSelection > 0
+                      ? isHi ? `कार्ट में (${qtyForSelection}) • +1 जोड़ें` : `In Cart (${qtyForSelection}) • Add +1`
+                      : isHi ? 'कार्ट में डालें' : 'Add to Cart'}
+                  </button>
+                </div>
+
+                <div className="bg-white rounded-xl border border-[#E5E7EB] p-4 space-y-2">
+                  <div className="text-[13px] font-extrabold text-[#111827]">
+                    {isHi ? 'गाँव बाज़ार का भरोसा' : 'GaonBazaar Rural Guarantee'}
+                  </div>
+                  <p className="text-xs text-[#4B5563] leading-relaxed whitespace-pre-line">
+                    {dp.return_policy_summary ||
+                      (isHi
+                        ? '• जाँचा-परखा सामान सीधे स्थानीय दुकानदार से।\n• आपके पते के 8.0 किमी के अंदर गाँव डिलीवरी।\n• सिर्फ ₹3.00 प्लेटफ़ॉर्म चार्ज व 2 मिनट (120 सेकंड) में ऑर्डर कैंसिल सुरक्षा।'
+                        : '• Authentic items fulfilled directly by the local seller.\n• Local doorstep delivery within 8.0 km of your store.\n• Flat ₹3.00 platform fee with 120s (2-minute) cancellation & category return support.')}
+                  </p>
+                  <a href="https://www.apnagaonbazaar.in/terms#refunds" target="_blank" rel="noreferrer" className="inline-block text-xs font-bold text-[#0C8346] underline">
+                    {isHi ? 'वापसी और पेमेंट नियम पढ़ें →' : 'View Return, Exchange & Payment Policies →'}
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <div className="md:hidden bg-white border-t border-[#E5E7EB] p-4 sticky bottom-0">
+              <div className="max-w-xl mx-auto flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xl font-black text-[#111827]">
+                    {formatInr(effPrice)}
+                  </div>
+                  <div className="text-[11px] text-[#9CA3AF]">{selVar ? selVar.label : dp.unit}</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!effInStock || needsVarPick}
                   onClick={() => {
-                    addProductToCart(detailProduct.product, detailProduct.storeName, 1);
+                    addProductToCart(dp, detailProduct.storeName, 1, {
+                      variant: selVar || undefined,
+                      addons: selectedAddons,
+                    });
                     showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
                   }}
-                  className="px-8 py-3.5 rounded-[12px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-extrabold disabled:opacity-50 shadow-xs"
+                  className="px-6 py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold disabled:opacity-50"
                 >
-                  {(cartQtyMap[detailProduct.product.id] || 0) > 0
-                    ? isHi
-                      ? `कार्ट में (${cartQtyMap[detailProduct.product.id]}) • +1 जोड़ें`
-                      : `In Cart (${cartQtyMap[detailProduct.product.id]}) • Add +1`
-                    : isHi
-                    ? 'कार्ट में जोड़ें'
-                    : 'Add to Cart'}
+                  {needsVarPick
+                    ? isHi ? 'विकल्प चुनें' : 'Select Option'
+                    : qtyForSelection > 0
+                    ? isHi ? `कार्ट में (${qtyForSelection}) • +1 जोड़ें` : `In Cart (${qtyForSelection}) • Add +1`
+                    : isHi ? 'कार्ट में जोड़ें' : 'Add to Cart'}
                 </button>
               </div>
-
-              <div className="bg-white rounded-xl border border-[#E5E7EB] p-4 space-y-2">
-                <div className="text-[13px] font-extrabold text-[#111827]">
-                  {isHi ? 'गाँव बाज़ार सेवा गारंटी' : 'GaonBazaar Rural Guarantee'}
-                </div>
-                <p className="text-xs text-[#4B5563] leading-relaxed whitespace-pre-line">
-                  {isHi
-                    ? '• ताज़ा एवं जाँचा-परखा सामान सीधे स्थानीय गाँव की दुकान से।\n• आपके डिलीवरी स्थान के 8.0 किमी दायरे में गाँव डिलीवरी।\n• केवल ₹3.00 प्लेटफ़ॉर्म शुल्क व 180 सेकंड रद्दीकरण सुरक्षा।'
-                    : '• Fresh, quality-checked items directly from local village stores.\n• Local doorstep delivery within 8.0 km of your store.\n• Flat ₹3.00 platform fee with 180s cancellation protection.'}
-                </p>
-              </div>
             </div>
           </div>
-
-          <div className="md:hidden bg-white border-t border-[#E5E7EB] p-4 sticky bottom-0">
-            <div className="max-w-xl mx-auto flex items-center justify-between gap-4">
-              <div>
-                <div className="text-xl font-black text-[#111827]">
-                  {formatInr(detailProduct.product.customer_price ?? detailProduct.product.price)}
-                </div>
-                <div className="text-[11px] text-[#9CA3AF]">{detailProduct.product.unit}</div>
-              </div>
-              <button
-                type="button"
-                disabled={!detailProduct.product.in_stock || detailProduct.product.stock_quantity <= 0}
-                onClick={() => {
-                  addProductToCart(detailProduct.product, detailProduct.storeName, 1);
-                  showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
-                }}
-                className="px-6 py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold disabled:opacity-50"
-              >
-                {(cartQtyMap[detailProduct.product.id] || 0) > 0
-                  ? isHi
-                    ? `कार्ट में (${cartQtyMap[detailProduct.product.id]}) • +1 जोड़ें`
-                    : `In Cart (${cartQtyMap[detailProduct.product.id]}) • Add +1`
-                  : isHi
-                  ? 'कार्ट में जोड़ें'
-                  : 'Add to Cart'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modals */}
       <NotificationSheetModal
@@ -2337,6 +2863,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         notifications={notifications}
         onClose={() => setNotifOpen(false)}
         onMarkAllRead={() => void markAllNotificationsRead()}
+        onMarkOneRead={(id, item) => void markSingleNotificationRead(id, item)}
       />
 
       <CustomerLocationModal
@@ -2388,6 +2915,10 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         order={selectedOrder}
         lang={lang}
         onClose={() => setSelectedOrder(null)}
+        onOpenSupport={() => {
+          setSelectedOrder(null);
+          setTab('account');
+        }}
         onOrderUpdated={() => {
           void loadAuthenticatedUserData().then(() => {
             if (selectedOrder) {

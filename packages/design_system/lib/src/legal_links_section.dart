@@ -5,6 +5,10 @@ import 'colors.dart';
 class GBLegalUrls {
   static const String privacyPolicy = 'https://www.apnagaonbazaar.in/privacy-policy';
   static const String terms = 'https://www.apnagaonbazaar.in/terms';
+  static const String refundPolicy = 'https://www.apnagaonbazaar.in/refund-policy';
+  static const String cancellationPolicy = 'https://www.apnagaonbazaar.in/cancellation-policy';
+  static const String paymentPolicy = 'https://www.apnagaonbazaar.in/payment-policy';
+  static const String vendorSettlementPolicy = 'https://www.apnagaonbazaar.in/vendor-settlement-policy';
   static const String deleteAccount = 'https://www.apnagaonbazaar.in/delete-account';
   static const String contactSupport = 'https://www.apnagaonbazaar.in/contact';
 }
@@ -51,7 +55,7 @@ class GBLegalAuthFooter extends StatelessWidget {
         children: [
           Text(
             isHindi
-                ? 'आगे बढ़कर आप हमारी सेवा शर्तों व गोपनीयता नीति से सहमत होते हैं।'
+                ? 'आगे बढ़कर आप हमारी नियम और शर्तें व प्राइवेसी पॉलिसी से सहमत होते हैं।'
                 : 'By continuing, you agree to our Terms & Conditions and Privacy Policy.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11.5, color: mutedColor),
@@ -62,11 +66,11 @@ class GBLegalAuthFooter extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 4,
             children: [
-              linkBtn(isHindi ? 'गोपनीयता नीति' : 'Privacy Policy', GBLegalUrls.privacyPolicy),
+              linkBtn(isHindi ? 'प्राइवेसी पॉलिसी' : 'Privacy Policy', GBLegalUrls.privacyPolicy),
               Text('•', style: TextStyle(color: mutedColor, fontSize: 12)),
-              linkBtn(isHindi ? 'सेवा शर्तें' : 'Terms', GBLegalUrls.terms),
+              linkBtn(isHindi ? 'नियम और शर्तें' : 'Terms', GBLegalUrls.terms),
               Text('•', style: TextStyle(color: mutedColor, fontSize: 12)),
-              linkBtn(isHindi ? 'संपर्क सहायता' : 'Support', GBLegalUrls.contactSupport),
+              linkBtn(isHindi ? 'मदद और संपर्क' : 'Support', GBLegalUrls.contactSupport),
             ],
           ),
         ],
@@ -103,7 +107,7 @@ class GBLegalLinksCard extends StatelessWidget {
             dense: true,
             leading: const Icon(Icons.privacy_tip_outlined, color: GBColors.primary, size: 20),
             title: Text(
-              isHindi ? 'ऑनलाइन गोपनीयता नीति' : 'Privacy Policy (Web)',
+              isHindi ? 'ऑनलाइन प्राइवेसी पॉलिसी' : 'Privacy Policy (Web)',
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
             ),
             trailing: const Icon(Icons.open_in_new_rounded, size: 17, color: Colors.grey),
@@ -114,7 +118,7 @@ class GBLegalLinksCard extends StatelessWidget {
             dense: true,
             leading: const Icon(Icons.gavel_outlined, color: GBColors.primary, size: 20),
             title: Text(
-              isHindi ? 'सेवा एवं उपयोग शर्तें' : 'Terms & Conditions',
+              isHindi ? 'नियम और शर्तें' : 'Terms & Conditions',
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
             ),
             trailing: const Icon(Icons.open_in_new_rounded, size: 17, color: Colors.grey),
@@ -123,9 +127,42 @@ class GBLegalLinksCard extends StatelessWidget {
           Divider(height: 1, indent: 52, color: borderColor),
           ListTile(
             dense: true,
+            leading: const Icon(Icons.currency_rupee_outlined, color: GBColors.primary, size: 20),
+            title: Text(
+              isHindi ? 'रिफंड और वापसी नीति' : 'Refund & Return Policy',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            trailing: const Icon(Icons.open_in_new_rounded, size: 17, color: Colors.grey),
+            onTap: () => onOpenUrl(GBLegalUrls.refundPolicy),
+          ),
+          Divider(height: 1, indent: 52, color: borderColor),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.cancel_outlined, color: GBColors.primary, size: 20),
+            title: Text(
+              isHindi ? 'ऑर्डर कैंसिलेशन नीति' : 'Cancellation Policy',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            trailing: const Icon(Icons.open_in_new_rounded, size: 17, color: Colors.grey),
+            onTap: () => onOpenUrl(GBLegalUrls.cancellationPolicy),
+          ),
+          Divider(height: 1, indent: 52, color: borderColor),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.account_balance_wallet_outlined, color: GBColors.primary, size: 20),
+            title: Text(
+              isHindi ? 'भुगतान और दुकानदार पेआउट नीति' : 'Payment & Settlement Policy',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            trailing: const Icon(Icons.open_in_new_rounded, size: 17, color: Colors.grey),
+            onTap: () => onOpenUrl(GBLegalUrls.paymentPolicy),
+          ),
+          Divider(height: 1, indent: 52, color: borderColor),
+          ListTile(
+            dense: true,
             leading: const Icon(Icons.support_agent_outlined, color: GBColors.primary, size: 20),
             title: Text(
-              isHindi ? 'संपर्क और सहायता केंद्र' : 'Contact & Support Desk',
+              isHindi ? 'मदद और संपर्क केंद्र' : 'Contact & Support Desk',
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
             ),
             trailing: const Icon(Icons.open_in_new_rounded, size: 17, color: Colors.grey),
@@ -136,7 +173,7 @@ class GBLegalLinksCard extends StatelessWidget {
             dense: true,
             leading: const Icon(Icons.delete_sweep_outlined, color: GBColors.error, size: 20),
             title: Text(
-              isHindi ? 'खाता विलोपन पोर्टल (वेब)' : 'Online Account Deletion Portal',
+              isHindi ? 'अकाउंट डिलीट पोर्टल (वेब)' : 'Online Account Deletion Portal',
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
             ),
             trailing: const Icon(Icons.open_in_new_rounded, size: 17, color: Colors.grey),

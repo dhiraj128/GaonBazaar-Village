@@ -455,7 +455,7 @@ class _RunnerServiceAreaPickerScreenState
                       circles: [
                         CircleMarker(
                           point: osm.LatLng(_lat, _lng),
-                          radius: 8000, // 8 km delivery service radius
+                          radius: RunnerStateProvider.of(context).serviceAreaRadiusKm * 1000.0,
                           useRadiusInMeter: true,
                           color: const Color(0xFF1E3A8A).withValues(alpha: 0.14),
                           borderColor: const Color(0xFF1E3A8A),
@@ -498,13 +498,19 @@ class _RunnerServiceAreaPickerScreenState
                           const Icon(Icons.radar_rounded, size: 15, color: Color(0xFF1E3A8A)),
                           const SizedBox(width: 6),
                           Flexible(
-                            child: Text(
-                              isHi
-                                  ? '$areaLabel के 8 किमी दायरे में डिलीवरी'
-                                  : 'Deliver within 8 km of $areaLabel',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                            child: Builder(
+                              builder: (context) {
+                                final rKm = RunnerStateProvider.of(context).serviceAreaRadiusKm;
+                                final rStr = rKm == rKm.roundToDouble() ? rKm.toStringAsFixed(0) : rKm.toStringAsFixed(1);
+                                return Text(
+                                  isHi
+                                      ? '$areaLabel के $rStr किमी दायरे में डिलीवरी'
+                                      : 'Deliver within $rStr km of $areaLabel',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                                );
+                              },
                             ),
                           ),
                           if (_isReverseGeocoding) ...[

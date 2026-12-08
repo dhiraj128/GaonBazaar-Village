@@ -1,10 +1,17 @@
 import re
+from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Any, List, Dict
 
 class SendOTPRequest(BaseModel):
     phone: str = Field(..., min_length=10, max_length=10, description="10-digit Indian mobile number", pattern=r"^[6-9]\d{9}$")
     role: str = Field("customer", max_length=16, pattern=r"^(customer|vendor|runner)$", description="customer, vendor, runner")
+    client_request_id: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_.:-]{1,64}$",
+        description="Optional client retry idempotency key to prevent duplicate SMS dispatch",
+    )
 
     @field_validator("phone", mode="before")
     @classmethod
@@ -25,6 +32,8 @@ class SendOTPResponse(BaseModel):
     message: str
     session_id: str
     expires_in: int = 300
+    cooldown_seconds: Optional[int] = 30
+    idempotent_replay: bool = False
     delivery_status: Optional[str] = "dispatched"
     delivery_channel: Optional[str] = "sms"
     mock_otp: Optional[str] = None # For dev/testing environments
@@ -70,6 +79,7 @@ class UserInfo(BaseModel):
     primary_village: Optional[str] = None
     primary_panchayat: Optional[str] = None
     preferred_payment_method: Optional[str] = None
+    preferred_netbanking_bank: Optional[str] = None
     saved_upi_id: Optional[str] = None
     saved_upi_ids: List[Dict[str, Any]] = Field(default_factory=list)
     is_active: bool
@@ -79,6 +89,17 @@ class UserInfo(BaseModel):
     aadhaar_dob: Optional[str] = None
     verified_identity_name: Optional[str] = None
     payout_account_verified: bool = False
+    consecutive_abusive_cancels: int = 0
+    cod_disabled: bool = False
+    cod_disabled_reason: Optional[str] = None
+    cod_disabled_at: Optional[datetime] = None
+    ordering_restricted: bool = False
+    ordering_restriction_type: str = "NONE"
+    ordering_restriction_reason: Optional[str] = None
+    ordering_restricted_until: Optional[datetime] = None
+    warnings_count: int = 0
+    is_pilot: bool = False
+    pilot_tag: Optional[str] = None
 
 class UpdateProfileRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)
@@ -88,7 +109,9 @@ class UpdateProfileRequest(BaseModel):
     primary_village: Optional[str] = None
     primary_panchayat: Optional[str] = None
     preferred_payment_method: Optional[str] = None
+    preferred_netbanking_bank: Optional[str] = None
     saved_upi_id: Optional[str] = None
+    saved_upi_ids: Optional[List[Dict[str, Any]]] = None
 
 class UploadAvatarRequest(BaseModel):
     avatar_data: str

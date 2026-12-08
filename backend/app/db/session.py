@@ -25,12 +25,19 @@ if "pooler.supabase.com" in settings.ASYNC_DATABASE_URL or "supabase.co" in sett
         ssl_ctx = ssl.create_default_context(cafile=certifi.where())
     ssl_ctx.check_hostname = True
     ssl_ctx.verify_mode = ssl.CERT_REQUIRED
-    async_engine_kwargs["connect_args"] = {
-        "statement_cache_size": 0,
-        "prepared_statement_cache_size": 0,
-        "ssl": ssl_ctx,
-        "command_timeout": 15,
-    }
+    async_engine_kwargs.update({
+        "pool_size": 5,
+        "max_overflow": 10,
+        "pool_timeout": 10,
+        "pool_recycle": 300,
+        "connect_args": {
+            "statement_cache_size": 0,
+            "prepared_statement_cache_size": 0,
+            "ssl": ssl_ctx,
+            "timeout": 6,
+            "command_timeout": 15,
+        },
+    })
 
 async_engine = create_async_engine(
     settings.ASYNC_DATABASE_URL,

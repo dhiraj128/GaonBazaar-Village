@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
+import 'package:shared_models/shared_models.dart' show parseApiDateTimeToLocal;
 import '../state/app_state.dart';
 
 class TicketDetailsScreen extends StatefulWidget {
@@ -253,6 +254,32 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
                               _ticket!['subject'] ?? '',
                               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                             ),
+                            if (_ticket!['attachment_url'] != null && _ticket!['attachment_url'].toString().trim().isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Builder(
+                                builder: (context) {
+                                  final state = AppStateProvider.of(context);
+                                  final resolved = GBProductImage.resolveUrl(_ticket!['attachment_url'].toString());
+                                  if (resolved.isEmpty) return const SizedBox.shrink();
+                                  return ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Image.network(
+                                      resolved,
+                                      height: 120,
+                                      width: 160,
+                                      fit: BoxFit.cover,
+                                      headers: state.authToken != null
+                                          ? {'Authorization': 'Bearer ${state.authToken}'}
+                                          : null,
+                                      errorBuilder: (_, __, ___) => Text(
+                                        isHi ? 'अटैच की गई फ़ोटो उपलब्ध नहीं' : 'Attached evidence preview unavailable',
+                                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
                             if (_ticket!['resolution_notes'] != null && _ticket!['resolution_notes'].toString().isNotEmpty) ...[
                               const SizedBox(height: 8),
                               Container(
@@ -291,9 +318,15 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
                             final senderRole = m['sender_role'] as String? ?? 'customer';
                             final isAdmin = senderRole == 'admin' || senderRole == 'support';
                             final msgText = m['message'] as String? ?? '';
-                            final timeStr = m['created_at'] != null && m['created_at'].toString().length >= 16
-                                ? m['created_at'].toString().substring(11, 16)
-                                : '';
+                            String timeStr = '';
+                            if (m['created_at'] != null && m['created_at'].toString().trim().isNotEmpty) {
+                              try {
+                                final localDt = parseApiDateTimeToLocal(m['created_at']);
+                                final hr = localDt.hour > 12 ? localDt.hour - 12 : (localDt.hour == 0 ? 12 : localDt.hour);
+                                final ampm = localDt.hour >= 12 ? 'PM' : 'AM';
+                                timeStr = '$hr:${localDt.minute.toString().padLeft(2, '0')} $ampm';
+                              } catch (_) {}
+                            }
 
                             return Align(
                               alignment: isAdmin ? Alignment.centerLeft : Alignment.centerRight,

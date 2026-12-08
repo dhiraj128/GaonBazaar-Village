@@ -11,6 +11,7 @@ class OrderChatScreen extends StatefulWidget {
   final String currentRole; // 'customer' or 'runner'
   final String partnerName;
   final String? partnerPhone;
+  final bool isHindi;
 
   const OrderChatScreen({
     super.key,
@@ -19,6 +20,7 @@ class OrderChatScreen extends StatefulWidget {
     required this.currentRole,
     required this.partnerName,
     this.partnerPhone,
+    this.isHindi = false,
   });
 
   @override
@@ -119,11 +121,12 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
   }
 
   Future<void> _callPartner() async {
+    final isHi = widget.isHindi;
     final phone = (widget.partnerPhone ?? '').trim();
     if (phone.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Customer contact number is unavailable')),
+          SnackBar(content: Text(isHi ? 'ग्राहक का मोबाइल नंबर उपलब्ध नहीं है' : 'Customer contact number is unavailable')),
         );
       }
       return;
@@ -133,7 +136,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
       await launchUrl(uri);
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Calling $phone...')),
+        SnackBar(content: Text('${isHi ? "कॉल हो रही है" : "Calling"} $phone...')),
       );
     }
   }
@@ -141,6 +144,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isHi = widget.isHindi;
 
     return Scaffold(
       appBar: AppBar(
@@ -162,9 +166,9 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const Text(
-                    'Customer • Online',
-                    style: TextStyle(fontSize: 11, color: GBColors.success, fontWeight: FontWeight.w600),
+                  Text(
+                    isHi ? 'ग्राहक • चैट सक्रिय' : 'Customer • Online',
+                    style: const TextStyle(fontSize: 11, color: GBColors.success, fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -174,7 +178,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.phone_in_talk, color: GBColors.primary),
-            tooltip: 'Call Customer',
+            tooltip: isHi ? 'ग्राहक को कॉल करें' : 'Call Customer',
             onPressed: _callPartner,
           ),
         ],
@@ -192,14 +196,16 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                             children: [
                               Icon(Icons.chat_bubble_outline, size: 48, color: Colors.grey.shade400),
                               const SizedBox(height: 10),
-                              const Text(
-                                'No messages yet',
-                                style: TextStyle(fontWeight: FontWeight.w700, color: Colors.grey),
+                              Text(
+                                isHi ? 'अभी कोई संदेश नहीं है' : 'No messages yet',
+                                style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.grey),
                               ),
                               const SizedBox(height: 4),
-                              const Text(
-                                'Coordinate drop-off directions or delivery updates here',
-                                style: TextStyle(fontSize: 12, color: Colors.grey),
+                              Text(
+                                isHi
+                                    ? 'यहाँ से ग्राहक से रास्ता या डिलीवरी समय पूछ सकते हैं'
+                                    : 'Coordinate drop-off directions or delivery updates here',
+                                style: const TextStyle(fontSize: 12, color: Colors.grey),
                               ),
                             ],
                           ),
@@ -228,7 +234,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                       controller: _msgController,
                       textCapitalization: TextCapitalization.sentences,
                       decoration: InputDecoration(
-                        hintText: 'Type reply to customer...',
+                        hintText: isHi ? 'ग्राहक को संदेश लिखें...' : 'Type reply to customer...',
                         hintStyle: const TextStyle(fontSize: 13),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),

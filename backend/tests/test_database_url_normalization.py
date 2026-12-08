@@ -42,7 +42,14 @@ def test_sqlite_urls_unaltered():
 @pytest.mark.asyncio
 async def test_health_endpoints():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # /health must return 200 with service info
+        # Both GET and HEAD must succeed with 200 on /health and / (for UptimeRobot free tier monitoring)
+        for path in ("/health", "/"):
+            res_get = await client.get(path)
+            assert res_get.status_code == 200
+            res_head = await client.head(path)
+            assert res_head.status_code == 200
+            assert res_head.content == b""
+
         res = await client.get("/health")
         assert res.status_code == 200
         data = res.json()

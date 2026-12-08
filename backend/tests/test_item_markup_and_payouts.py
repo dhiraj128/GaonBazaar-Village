@@ -28,16 +28,31 @@ def test_markup_rule_b_packaged_equal_mrp():
     assert pricing["customer_price"] == 50.0
     assert pricing["item_margin"] == 0.0
 
+def test_markup_rule_a0_fixed_5_and_10_mrp():
+    # Rule A0: MRP ₹5 or ₹10 -> ₹0 markup (customer_price == vendor_price)
+    p5 = compute_item_pricing(vendor_price=5.0, mrp=5.0)
+    assert p5["customer_price"] == 5.0
+    assert p5["item_margin"] == 0.0
+
+    p5_below = compute_item_pricing(vendor_price=4.5, mrp=5.0)
+    assert p5_below["customer_price"] == 4.5
+    assert p5_below["item_margin"] == 0.0
+
+    p10 = compute_item_pricing(vendor_price=9.0, mrp=10.0)
+    assert p10["customer_price"] == 9.0
+    assert p10["item_margin"] == 0.0
+
+
 def test_markup_rule_c_loose_or_no_mrp():
-    # Rule C: mrp is None or 0 or negative -> customer_price = vendor_price + 4.0, margin == 4.0
+    # Rule C: mrp is None or 0 or negative -> customer_price = vendor_price + 5.0, margin == 5.0
     pricing1 = compute_item_pricing(vendor_price=30.0, mrp=None)
-    assert pricing1["customer_price"] == 34.0
-    assert pricing1["item_margin"] == 4.0
+    assert pricing1["customer_price"] == 35.0
+    assert pricing1["item_margin"] == 5.0
     assert pricing1["mrp"] is None
 
     pricing2 = compute_item_pricing(vendor_price=65.0, mrp=0.0)
-    assert pricing2["customer_price"] == 69.0
-    assert pricing2["item_margin"] == 4.0
+    assert pricing2["customer_price"] == 70.0
+    assert pricing2["item_margin"] == 5.0
     assert pricing2["mrp"] is None
 
 def test_markup_validation_vendor_price_exceeds_mrp():
@@ -85,25 +100,25 @@ def test_settlement_ledger_net_platform_profit_formula():
     # Test formula: Net Profit = sum(item_margin * qty) + platform_delivery_share + platform_checkout_fee
     # Scenario: 2 items:
     # Item 1: vendor_price=40, customer_price=42, margin=2, qty=3 -> item_margins = 6.0
-    # Item 2: vendor_price=30, customer_price=34, margin=4, qty=2 -> item_margins = 8.0
-    # Total item margin = 14.0
+    # Item 2: vendor_price=30, customer_price=35, margin=5, qty=2 -> item_margins = 10.0
+    # Total item margin = 16.0
     # Delivery: 25.0 (80% Runner share: 20.0, 20% Platform share: 5.0)
     # Platform checkout fee: 3.0
-    # Customer collected: 42*3 + 34*2 + 25 + 3 = 126 + 68 + 25 + 3 = 222.0
+    # Customer collected: 42*3 + 35*2 + 25 + 3 = 126 + 70 + 25 + 3 = 224.0
     # Vendor payable (100%): 40*3 + 30*2 = 120 + 60 = 180.0
     # Runner payable (100%): 20.0
-    # Net Platform Profit: 14.0 + 5.0 + 3.0 = 22.0
-    # Proof: 222.0 - 180.0 - 20.0 = 22.0 (Exact match)
-    customer_collected = (42.0 * 3) + (34.0 * 2) + 25.0 + 3.0
+    # Net Platform Profit: 16.0 + 5.0 + 3.0 = 24.0
+    # Proof: 224.0 - 180.0 - 20.0 = 24.0 (Exact match)
+    customer_collected = (42.0 * 3) + (35.0 * 2) + 25.0 + 3.0
     vendor_payable = (40.0 * 3) + (30.0 * 2)
     runner_payable = 20.0
-    item_margins = (2.0 * 3) + (4.0 * 2)
+    item_margins = (2.0 * 3) + (5.0 * 2)
     platform_delivery_share = 5.0
     platform_checkout_fee = 3.0
     net_platform_profit = item_margins + platform_delivery_share + platform_checkout_fee
 
-    assert customer_collected == 222.0
+    assert customer_collected == 224.0
     assert vendor_payable == 180.0
     assert runner_payable == 20.0
-    assert net_platform_profit == 22.0
+    assert net_platform_profit == 24.0
     assert customer_collected - vendor_payable - runner_payable == net_platform_profit

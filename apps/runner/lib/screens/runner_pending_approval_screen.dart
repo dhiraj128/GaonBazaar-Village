@@ -138,18 +138,6 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
               );
             },
           ),
-          IconButton(
-            icon: const Icon(Icons.logout_rounded),
-            tooltip: isHi ? 'लॉग आउट' : 'Sign Out',
-            onPressed: () async {
-              await state.logout();
-              if (!context.mounted) return;
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
-                (r) => false,
-              );
-            },
-          ),
         ],
       ),
       body: SafeArea(
@@ -219,7 +207,9 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                       if (state.serviceAreaVillage.isNotEmpty)
                         _infoRow(
                           isHi ? 'डिलीवरी क्षेत्र' : 'Delivery Area',
-                          isHi ? '${state.serviceAreaVillage} (8 किमी)' : '${state.serviceAreaVillage} (8 km)',
+                          isHi
+                              ? '${state.serviceAreaVillage} (${state.serviceAreaRadiusKm.toStringAsFixed(state.serviceAreaRadiusKm == state.serviceAreaRadiusKm.roundToDouble() ? 0 : 1)} किमी)'
+                              : '${state.serviceAreaVillage} (${state.serviceAreaRadiusKm.toStringAsFixed(state.serviceAreaRadiusKm == state.serviceAreaRadiusKm.roundToDouble() ? 0 : 1)} km)',
                         ),
                       _infoRow(
                         isHi ? 'भुगतान विवरण' : 'Payout Method',
@@ -228,10 +218,10 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                             : (isHi ? 'समीक्षाधीन' : 'Pending Review'),
                       ),
                       _infoRow(
-                        isHi ? 'अनुमोदन स्थिति' : 'Approval Status',
+                        isHi ? 'मंज़ूरी की स्थिति' : 'Approval Status',
                         isRejected
                             ? (isHi ? 'सुधार आवश्यक' : 'Correction Needed')
-                            : (isHi ? 'एडमिन समीक्षा लंबित' : 'Pending Admin Review'),
+                            : (isHi ? 'एडमिन जाँच बाकी' : 'Pending Admin Review'),
                         color: accentColor,
                       ),
                     ],
@@ -271,23 +261,6 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                       : (isHi ? 'स्थिति पुनः जांचें' : 'Check Approval Status'),
                   onPressed: _isChecking ? null : () => _checkStatus(state),
                 ),
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.logout, size: 18),
-                label: Text(isHi ? 'लॉग आउट करें' : 'Sign Out'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                onPressed: () async {
-                  await state.logout();
-                  if (!context.mounted) return;
-                  Navigator.of(context).pushAndRemoveUntil(
-                    MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
-                    (r) => false,
-                  );
-                },
-              ),
               const SizedBox(height: 20),
             ],
           ),

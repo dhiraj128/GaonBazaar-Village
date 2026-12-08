@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,6 +13,7 @@ import {
 import {
   apiFetch,
   DEFAULT_COORDS,
+  fetchDeliveryConfig,
   MAX_DELIVERY_RADIUS_KM,
   reverseGeocodeCoords,
   searchGeoPlaces,
@@ -51,6 +52,16 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [liveRadiusKm, setLiveRadiusKm] = useState<number>(existingProfile?.service_radius_km || MAX_DELIVERY_RADIUS_KM);
+
+  useEffect(() => {
+    if (existingProfile?.service_radius_km) return;
+    fetchDeliveryConfig('runner')
+      .then((cfg) => {
+        if (cfg?.default_delivery_radius_km) setLiveRadiusKm(cfg.default_delivery_radius_km);
+      })
+      .catch(() => null);
+  }, [existingProfile?.service_radius_km]);
 
   // Step 1: Vehicle Type (ZERO Driving Licence!)
   const [vehicleType, setVehicleType] = useState<string>(existingProfile?.vehicle_type || 'Motorcycle');
@@ -409,7 +420,7 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
                 </h2>
                 <p className="text-xs text-[#4B5563] mt-0.5">
                   {isHi
-                    ? 'आपका नाम चरण 3 में आधार से सत्यापित होगा। ड्राइविंग लाइसेंस अपलोड अनिवार्य नहीं है।'
+                    ? 'आपका नाम चरण 3 में आधार से जाँच हो जाएगा। ड्राइविंग लाइसेंस अपलोड करना ज़रूरी नहीं है।'
                     : 'Your identity is verified via Aadhaar in Step 3. No separate driving licence required.'}
                 </p>
               </div>
@@ -430,7 +441,7 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
                       <div>
                         <div className="text-xs font-extrabold text-[#111827]">{isHi ? v.hi : v.en}</div>
                         <div className="text-[10.5px] text-[#4B5563]">
-                          {v.needsReg ? (isHi ? 'पंजीकरण नंबर दर्ज करें' : 'Registration plate required') : isHi ? 'कोई नंबर ज़रूरी नहीं' : 'No registration needed'}
+                          {v.needsReg ? (isHi ? 'गाड़ी नंबर लिखना ज़रूरी है' : 'Registration plate required') : isHi ? 'कोई नंबर ज़रूरी नहीं' : 'No registration needed'}
                         </div>
                       </div>
                     </button>
@@ -472,7 +483,7 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
                   className="px-3.5 py-2 rounded-[10px] bg-[#1E3A8A] hover:bg-[#172554] text-white text-xs font-bold flex items-center gap-1.5"
                 >
                   {detecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crosshair className="w-4 h-4" />}
-                  {isHi ? 'वर्तमान GPS केंद्र चुनें' : 'Use My Current GPS'}
+                  {isHi ? 'अभी की GPS लोकेशन चुनें' : 'Use My Current GPS'}
                 </button>
                 <div className="flex-1 min-w-[200px] flex gap-1.5">
                   <input
@@ -508,15 +519,15 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
 
               <LeafletMap
                 center={coords}
-                radiusKm={MAX_DELIVERY_RADIUS_KM}
+                radiusKm={liveRadiusKm}
                 interactive
                 onSelectPosition={(lat, lng) => void reverseFill(lat, lng)}
                 className="h-56 w-full rounded-xl overflow-hidden border border-[#E5E7EB]"
               />
               <p className="text-[11px] font-bold text-[#1E3A8A]">
                 {isHi
-                  ? `नीला घेरा आपके चुने केंद्र से ${MAX_DELIVERY_RADIUS_KM} किमी डिलीवरी क्षेत्र दर्शाता है।`
-                  : `Circle highlights your ${MAX_DELIVERY_RADIUS_KM} km delivery zone centered on this pin.`}
+                  ? `नीला घेरा आपके चुने केंद्र से ${liveRadiusKm} किमी डिलीवरी क्षेत्र दर्शाता है।`
+                  : `Circle highlights your ${liveRadiusKm} km delivery zone centered on this pin.`}
               </p>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -578,25 +589,25 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
             <div className="space-y-3">
               <div>
                 <h2 className="text-[18px] font-black text-[#111827]">
-                  {isHi ? 'समीक्षा करें और सबमिट करें' : 'Review & Submit'}
+                  {isHi ? 'जाँच लें और सबमिट करें' : 'Review & Submit'}
                 </h2>
                 <p className="text-xs text-[#4B5563] mt-0.5">
                   {isHi
-                    ? 'सबमिट करने से पहले अपनी पहचान, क्षेत्र, वाहन और भुगतान विवरण की जांच कर लें।'
+                    ? 'भेजने से पहले अपनी पहचान, काम का इलाका, गाड़ी और पेमेंट की जानकारी जाँच लें।'
                     : 'Review your vehicle, delivery area, Aadhaar identity, and payout details before submitting.'}
                 </p>
               </div>
 
               <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
                 <div className="font-extrabold text-[13.5px] text-[#1E3A8A] border-b border-[#E5E7EB] pb-1.5">
-                  {isHi ? 'वाहन और क्षेत्र' : 'Vehicle & Delivery Zone'}
+                  {isHi ? 'गाड़ी और इलाका' : 'Vehicle & Delivery Zone'}
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#4B5563]">{isHi ? 'वाहन' : 'Vehicle'}</span>
+                  <span className="text-[#4B5563]">{isHi ? 'गाड़ी' : 'Vehicle'}</span>
                   <span className="font-bold text-[#111827]">{vehicleType} {selectedVehicleMeta.needsReg ? `(${vehicleNumber})` : ''}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#4B5563]">{isHi ? 'डिलीवरी क्षेत्र' : 'Service Zone'}</span>
+                  <span className="text-[#4B5563]">{isHi ? 'डिलीवरी इलाका' : 'Service Zone'}</span>
                   <span className="font-bold text-[#111827]">{village}, {block} (8 km)</span>
                 </div>
               </div>
@@ -604,11 +615,11 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
               <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
                 <div className="font-extrabold text-[13.5px] text-[#1E3A8A] border-b border-[#E5E7EB] pb-1.5">
                   {isManualKyc
-                    ? isHi ? 'आधार दस्तावेज़ समीक्षा' : 'Aadhaar Manual Review'
-                    : isHi ? 'आधार सुरक्षित क्यूआर पहचान' : 'Verified Identity (Aadhaar QR)'}
+                    ? isHi ? 'आधार कागज़ात जाँच' : 'Aadhaar Manual Review'
+                    : isHi ? 'आधार QR से पक्की पहचान' : 'Verified Identity (Aadhaar QR)'}
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#4B5563]">{isManualKyc ? (isHi ? 'दर्ज नाम' : 'Submitted Name') : (isHi ? 'सत्यापित नाम' : 'Verified Name')}</span>
+                  <span className="text-[#4B5563]">{isManualKyc ? (isHi ? 'लिखा गया नाम' : 'Submitted Name') : (isHi ? 'जाँचा गया नाम' : 'Verified Name')}</span>
                   <span className="font-bold text-[#111827]">{verifiedName || user.name || '-'}</span>
                 </div>
                 {maskedAadhaar && (
@@ -618,7 +629,7 @@ export const RunnerOnboardingWizard: React.FC<Props> = ({
 
               <div className="p-3.5 rounded-xl border border-[#E5E7EB] bg-white space-y-1.5 text-xs">
                 <div className="font-extrabold text-[13.5px] text-[#1E3A8A] border-b border-[#E5E7EB] pb-1.5">
-                  {isHi ? 'भुगतान विवरण' : 'Payout Method'}
+                  {isHi ? 'पेमेंट मिलने का तरीका' : 'Payout Method'}
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#4B5563]">{isHi ? 'खाता / यूपीआई' : 'Destination'}</span>

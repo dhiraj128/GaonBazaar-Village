@@ -90,27 +90,27 @@ def _mandatory_processing_notices() -> List[Dict[str, Any]]:
         {
             "key": "order_fulfillment_and_delivery",
             "title_en": "Order Fulfillment & GPS Delivery Verification",
-            "title_hi": "ऑर्डर पूर्ति व GPS डिलीवरी सत्यापन",
+            "title_hi": "ऑर्डर पहुँचाना और GPS डिलीवरी जाँच",
             "description_en": "Required to match stores within 8 km, assign delivery partners, and verify doorstep delivery PINs.",
-            "description_hi": "8 किमी दायरे की दुकानें खोजने, डिलीवरी साथी असाइन करने और डिलीवरी PIN सत्यापित करने हेतु आवश्यक।",
+            "description_hi": "8 किमी के अंदर की दुकानें दिखाने, डिलीवरी साथी भेजने और डिलीवरी पिन जाँचने के लिए जरूरी।",
             "required": True,
             "editable": False,
         },
         {
             "key": "otp_authentication_and_security",
             "title_en": "SMS OTP Authentication & Fraud Prevention",
-            "title_hi": "SMS OTP प्रमाणीकरण व खाता सुरक्षा",
+            "title_hi": "SMS OTP जाँच और खाते की सुरक्षा",
             "description_en": "Required to verify your mobile number securely and prevent unauthorized account access.",
-            "description_hi": "मोबाइल नंबर के सुरक्षित सत्यापन व अनधिकृत प्रवेश रोकने के लिए अनिवार्य।",
+            "description_hi": "मोबाइल नंबर की पक्की जाँच करने और किसी अनजान को खाता खोलने से रोकने के लिए जरूरी।",
             "required": True,
             "editable": False,
         },
         {
             "key": "statutory_tax_and_refund_records",
             "title_en": "Order Payment, Refund & Tax Compliance Records",
-            "title_hi": "ऑर्डर भुगतान, रिफ़ंड व वैधानिक रिकॉर्ड",
+            "title_hi": "ऑर्डर पेमेंट, रिफंड और जरूरी कानूनी हिसाब",
             "description_en": "Completed order invoices, refund trails, and tax records are retained strictly per Indian financial regulations.",
-            "description_hi": "पूर्ण ऑर्डर चालान, रिफ़ंड और कर रिकॉर्ड भारतीय वित्तीय नियमों के अनुसार सुरक्षित रखे जाते हैं।",
+            "description_hi": "पूरे हुए ऑर्डर के बिल, रिफंड और टैक्स के कागज़ भारतीय कानून के हिसाब से सुरक्षित रखे जाते हैं।",
             "required": True,
             "editable": False,
         },
@@ -138,6 +138,7 @@ class DeactivateAccountRequest(BaseModel):
 async def _build_data_export_payload(user: User, db: AsyncSession, record_request: bool = False) -> Dict[str, Any]:
     from app.api.v1.auth import parse_saved_upi_ids
     from app.api.v1.payments import _parse_saved_bank_accounts
+    from app.models.base import SavedCardToken
 
     now = datetime.now(timezone.utc)
     if record_request:
@@ -177,6 +178,13 @@ async def _build_data_export_payload(user: User, db: AsyncSession, record_reques
 
     saved_upis = parse_saved_upi_ids(user)
     saved_banks = _parse_saved_bank_accounts(user)
+    saved_card_rows = (
+        await db.execute(
+            select(SavedCardToken)
+            .where(SavedCardToken.user_id == user.id, SavedCardToken.is_active == True)
+            .order_by(SavedCardToken.created_at.desc())
+        )
+    ).scalars().all()
     consents = _parse_consents(user)
 
     return {
@@ -232,6 +240,20 @@ async def _build_data_export_payload(user: User, db: AsyncSession, record_reques
                     "purpose": "refunds_only",
                 }
                 for b in saved_banks
+            ],
+            "preferred_netbanking_bank": getattr(user, "preferred_netbanking_bank", None),
+            "saved_cards_tokenized": [
+                {
+                    "id": sc.id,
+                    "network": sc.network,
+                    "card_type": sc.card_type,
+                    "issuer": sc.issuer,
+                    "masked_card": f"•••• {sc.last4}",
+                    "last4": sc.last4,
+                    "expiry_month": sc.expiry_month,
+                    "expiry_year": sc.expiry_year,
+                }
+                for sc in saved_card_rows
             ],
         },
         "orders_summary": {

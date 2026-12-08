@@ -47,9 +47,9 @@ export function LoginView({
 
       const result = await adminApi.login(cleanId, secretOrOtp, 'super_admin');
 
-      // Strict RBAC Enforcement: Only 'super_admin' or 'admin' allowed
+      // Strict RBAC Enforcement: Only 'super_admin', 'admin', or 'hub_manager' allowed
       const role = result.user?.role;
-      if (role !== 'super_admin' && role !== 'admin') {
+      if (role !== 'super_admin' && role !== 'admin' && role !== 'hub_manager') {
         adminApi.logout();
         onUnauthorizedRole(role || 'unauthorized', cleanId);
         return;

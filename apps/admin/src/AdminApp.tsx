@@ -38,6 +38,8 @@ import type {
   AuditLogItem,
   AdminUser,
   AdminRole,
+  AdminDataScope,
+  AdminVendorStorePin,
 } from './types';
 
 export function AdminApp() {
@@ -80,14 +82,15 @@ export function AdminApp() {
   const [promos, setPromos] = useState<PromoCodeItem[]>([]);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [dataScope, setDataScope] = useState<AdminDataScope>('production');
+  const [stores, setStores] = useState<AdminVendorStorePin[]>([]);
 
   useEffect(() => {
     document.title = 'GaonBazaar Super Admin | कमांड सेंटर';
     // Strict RBAC gate check on mount:
-    // Ensure that if currentUser exists, they strictly have 'super_admin' or 'admin' role.
-    // Customer/Vendor sessions cannot grant access to Admin dashboard.
+    // Allow only super_admin, admin, or hub_manager sessions.
     const user = adminApi.getCurrentUser();
-    if (user && user.role !== 'super_admin' && user.role !== 'admin') {
+    if (user && user.role !== 'super_admin' && user.role !== 'admin' && user.role !== 'hub_manager') {
       adminApi.logout();
       setIsAuthenticated(false);
       setCurrentUser(null);
@@ -140,25 +143,27 @@ export function AdminApp() {
         cats,
         pendProds,
         imgIss,
+        vendorsRes,
       ] = await Promise.allSettled([
-        adminApi.getOverview(),
-        adminApi.getCriticalAlerts(),
-        adminApi.getHourlyTrends(),
-        adminApi.getPendingKyc(),
-        adminApi.getActiveDirectory(),
-        adminApi.getOrders(),
+        adminApi.getOverview(dataScope),
+        adminApi.getCriticalAlerts(dataScope),
+        adminApi.getHourlyTrends(dataScope),
+        adminApi.getPendingKyc(dataScope),
+        adminApi.getActiveDirectory(undefined, undefined, dataScope),
+        adminApi.getOrders(dataScope),
         adminApi.getMapRiders(),
         adminApi.getDemandHeatmaps(),
-        adminApi.getCodReconciliation(),
-        adminApi.getSettlements(),
+        adminApi.getCodReconciliation(dataScope),
+        adminApi.getSettlements(dataScope),
         adminApi.getCatalog(),
         adminApi.getSettings(),
         adminApi.getPromos(),
         adminApi.getTickets(),
         adminApi.getAuditLogs(),
         adminApi.getCategories(),
-        adminApi.getPendingVendorProducts('ALL'),
-        adminApi.getCatalogImageIssues(),
+        adminApi.getPendingVendorProducts('ALL', dataScope),
+        adminApi.getCatalogImageIssues(dataScope),
+        adminApi.getVendors(dataScope),
       ]);
 
       if (ov.status === 'fulfilled') setOverview(ov.value);
@@ -179,12 +184,13 @@ export function AdminApp() {
       if (cats.status === 'fulfilled') setCategories(cats.value);
       if (pendProds.status === 'fulfilled') setPendingVendorProducts(pendProds.value);
       if (imgIss.status === 'fulfilled') setImageIssues(imgIss.value);
+      if (vendorsRes.status === 'fulfilled') setStores(Array.isArray(vendorsRes.value) ? vendorsRes.value : []);
     } catch (err) {
       console.error('Failed to sync admin data', err);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [dataScope]);
 
   // Connect to Real-Time WebSocket for Live Updates
   useEffect(() => {
@@ -195,8 +201,8 @@ export function AdminApp() {
     const cleanupWs = adminApi.connectOperationsWebSocket(
       (event) => {
         if (event.type === 'ORDER_STATUS_UPDATED' || event.type === 'ORDER_CANCELLED') {
-          adminApi.getOrders().then(setOrders).catch(() => {});
-          adminApi.getOverview().then(setOverview).catch(() => {});
+          adminApi.getOrders(dataScope).then(setOrders).catch(() => {});
+          adminApi.getOverview(dataScope).then(setOverview).catch(() => {});
         } else if (event.type === 'RIDER_LOCATION') {
           setRiders((prev) =>
             prev.map((r) =>
@@ -208,8 +214,8 @@ export function AdminApp() {
         } else if (event.type === 'EXCEPTION_ALERT') {
           setAlerts((prev) => [event.data, ...prev.filter((a) => a.id !== event.data.id)]);
         } else if (event.type === 'KYC_STATUS_UPDATED') {
-          adminApi.getPendingKyc().then(setPendingKyc).catch(() => {});
-          adminApi.getActiveDirectory().then(setDirectoryUsers).catch(() => {});
+          adminApi.getPendingKyc(dataScope).then(setPendingKyc).catch(() => {});
+          adminApi.getActiveDirectory(undefined, undefined, dataScope).then(setDirectoryUsers).catch(() => {});
         }
       },
       (err) => {
@@ -223,11 +229,11 @@ export function AdminApp() {
       cleanupWs();
       clearInterval(interval);
     };
-  }, [isAuthenticated, fetchAllData]);
+  }, [isAuthenticated, fetchAllData, dataScope]);
 
   const handleLoginSuccess = (user: AdminUser) => {
-    // Database enforcement: Check role === 'super_admin' or 'admin'
-    if (user.role !== 'super_admin' && user.role !== 'admin') {
+    // Database enforcement: Allow super_admin, admin, or hub_manager
+    if (user.role !== 'super_admin' && user.role !== 'admin' && user.role !== 'hub_manager') {
       adminApi.logout();
       setIsAuthenticated(false);
       setCurrentUser(null);
@@ -289,8 +295,14 @@ export function AdminApp() {
     await fetchAllData();
   };
 
-  const handleGodModeCancel = async (orderId: string, reason?: string, autoRefund?: boolean) => {
-    await adminApi.godModeCancelOrder(orderId, reason, autoRefund);
+  const handleGodModeCancel = async (
+    orderId: string,
+    reason?: string,
+    autoRefund?: boolean,
+    responsibility?: string,
+    markAbusive?: boolean
+  ) => {
+    await adminApi.godModeCancelOrder(orderId, reason, autoRefund, responsibility, markAbusive);
     await fetchAllData();
   };
 
@@ -318,6 +330,11 @@ export function AdminApp() {
     await adminApi.notifyRidersToRedZone(zoneName, lat, lng, message);
   };
 
+  const handleUpdateStoreRadius = async (storeId: string, radiusKm: number) => {
+    await adminApi.updateStoreDeliveryRadius(storeId, radiusKm);
+    await fetchAllData();
+  };
+
   // Module 5 Financials Handlers
   const handleRecordCodDeposit = async (runnerId: string, amount: number, receiptReference?: string, notes?: string) => {
     await adminApi.recordCodDeposit(runnerId, amount, receiptReference, notes);
@@ -326,11 +343,11 @@ export function AdminApp() {
 
   const handleDownloadVendorCsv = async () => {
     try {
-      const blob = await adminApi.downloadVendorPayoutsCsv();
+      const blob = await adminApi.downloadVendorPayoutsCsv(dataScope);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `gaonbazaar_vendor_payouts_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `gaonbazaar_vendor_payouts_${dataScope}_${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -341,11 +358,11 @@ export function AdminApp() {
 
   const handleDownloadRunnerCsv = async () => {
     try {
-      const blob = await adminApi.downloadRunnerPayoutsCsv();
+      const blob = await adminApi.downloadRunnerPayoutsCsv(dataScope);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `gaonbazaar_runner_payouts_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `gaonbazaar_runner_payouts_${dataScope}_${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -484,6 +501,8 @@ export function AdminApp() {
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           lang={lang}
           onToggleLang={handleToggleLang}
+          dataScope={dataScope}
+          onChangeScope={setDataScope}
         />
 
         {/* Dynamic View Body */}
@@ -528,6 +547,9 @@ export function AdminApp() {
               <LiveMapView
                 riders={riders}
                 heatmaps={heatmaps}
+                stores={stores}
+                maxDeliveryRadiusKm={settings?.max_delivery_radius_km || overview?.max_delivery_radius_km || 8}
+                onUpdateStoreRadius={handleUpdateStoreRadius}
                 onPingRider={handlePingRider}
                 onNotifyRedZone={handleNotifyRedZone}
                 onRefresh={fetchAllData}
@@ -570,7 +592,7 @@ export function AdminApp() {
               <TicketsView tickets={tickets} onUpdateStatus={handleUpdateTicketStatus} />
             )}
 
-            {currentTab === 'refunds' && <RefundsView />}
+            {currentTab === 'refunds' && <RefundsView scope={dataScope} />}
 
             {currentTab === 'audit' && <AuditLogsView logs={auditLogs} />}
           </ErrorBoundary>

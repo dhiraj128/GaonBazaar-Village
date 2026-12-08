@@ -63,7 +63,7 @@ export const UnauthorizedScreen: React.FC<UnauthorizedScreenProps> = ({
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>
             {lang === 'hi'
-              ? 'प्रशासनिक विशेषाधिकारों का उल्लंघन सुरक्षा ऑडिट लॉग में दर्ज किया गया है।'
+              ? 'कस्टमर, दुकानदार या राइडर अकाउंट से सुपर एडमिन कंट्रोल रूम नहीं खुलता है (सुरक्षा लॉग दर्ज हुआ)।'
               : 'Security Protocol: Customer, Vendor, and Runner credentials cannot access Super Admin command controls.'}
           </span>
         </div>

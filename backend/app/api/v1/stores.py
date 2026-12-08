@@ -1,8 +1,9 @@
 import base64
 import json
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
+import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,18 +13,28 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.security import get_current_user_payload, get_optional_user_payload
 from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id, is_reviewer_user_id
+from app.services.pilot_isolation import can_viewer_access_cohort, is_pilot_payload, is_pilot_phone, is_pilot_record
+from app.services.geo_service import (
+    calculate_haversine_distance,
+    has_valid_coordinates,
+    is_within_service_radius,
+    resolve_store_delivery_radius_km,
+)
 from app.db.session import get_db
-from app.models.base import Category, GlobalCatalogItem, PayoutAccount, Store, StoreProduct, User
+from app.models.base import Category, GlobalCatalogItem, OrderItem, PayoutAccount, Store, StoreProduct, User
 from app.schemas.store import (
     AddProductToStoreRequest,
+    CatalogTranslateRequest,
     CategoryResponse,
     GlobalCatalogResponse,
     ProductStockUpdate,
     StoreProductResponse,
+    StoreProfileUpdateRequest,
     StoreRegistrationRequest,
     StoreResponse,
     StoreStatusUpdate,
     VendorImageUploadJsonRequest,
+    VendorProductUpdateRequest,
 )
 from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 from app.services.catalog_service import (
@@ -32,6 +43,7 @@ from app.services.catalog_service import (
     serialize_category,
     serialize_global_catalog_item,
     serialize_store_product,
+    translate_product_name,
     validate_and_store_product_image,
 )
 from app.services.geo_service import (
@@ -53,6 +65,31 @@ from pydantic import BaseModel
 router = APIRouter(tags=["Stores & Products"])
 
 
+def _parse_operating_hours(raw_json: Optional[str]) -> dict:
+    default_hours = {
+        "open_time": "07:00",
+        "close_time": "21:00",
+        "weekly_holidays": [],
+        "temporary_closed": False,
+        "temporary_closed_reason": None,
+    }
+    if not raw_json or not str(raw_json).strip():
+        return default_hours
+    try:
+        parsed = json.loads(raw_json)
+        if isinstance(parsed, dict):
+            return {
+                "open_time": str(parsed.get("open_time") or "07:00"),
+                "close_time": str(parsed.get("close_time") or "21:00"),
+                "weekly_holidays": list(parsed.get("weekly_holidays") or []),
+                "temporary_closed": bool(parsed.get("temporary_closed", False)),
+                "temporary_closed_reason": parsed.get("temporary_closed_reason"),
+            }
+    except Exception:
+        pass
+    return default_hours
+
+
 def _serialize_store_response(
     st: Store,
     *,
@@ -63,6 +100,8 @@ def _serialize_store_response(
     is_featured_override: Optional[bool] = None,
 ) -> StoreResponse:
     payout_verified = bool(getattr(owner_user, "payout_account_verified", False)) if owner_user else False
+    if payout_rec is not None and getattr(payout_rec, "verification_status", None) == "VERIFIED":
+        payout_verified = True
     p_sum = summarize_partner_payout(
         payout_rec,
         st.upi_id,
@@ -71,6 +110,11 @@ def _serialize_store_response(
     )
     owner_active = bool(owner_user.is_active) if owner_user is not None else True
     kyc_info = evaluate_user_onboarding_kyc(owner_user)
+    clean_gst = (getattr(st, "gst_number", None) or "").strip() or None
+    gst_status = getattr(st, "gst_verification_status", None) if clean_gst else None
+    if clean_gst and not gst_status:
+        gst_status = "PENDING_VERIFICATION"
+    op_hours = _parse_operating_hours(getattr(st, "operating_hours_json", None))
     return StoreResponse(
         id=st.id,
         owner_id=st.owner_id,
@@ -82,10 +126,13 @@ def _serialize_store_response(
         village=st.village,
         panchayat=getattr(st, "panchayat", None),
         landmark=st.landmark,
-        block=st.block,
-        district=st.district,
-        state=getattr(st, "state", None) or "Bihar",
+        block=st.block or "",
+        district=st.district or "",
+        state=getattr(st, "state", None) or "",
         pin_code=getattr(st, "pin_code", None),
+        delivery_radius_km=resolve_store_delivery_radius_km(st),
+        is_pilot=is_pilot_record(st),
+        pilot_tag=getattr(st, "pilot_tag", None),
         is_online=bool(st.is_online and owner_active),
         is_approved=bool(st.is_approved),
         onboarding_submitted=bool(getattr(st, "onboarding_submitted", True)),
@@ -101,8 +148,19 @@ def _serialize_store_response(
         payout_method=p_sum["payout_method"],
         payout_verification_status=p_sum["payout_verification_status"],
         payout_account_summary=p_sum["payout_account_summary"],
+        is_payout_verified=bool(payout_verified or p_sum["payout_verification_status"] == "VERIFIED"),
         fssai_license=getattr(st, "fssai_license", None),
-        gst_number=getattr(st, "gst_number", None),
+        fssai_verified=bool(getattr(st, "fssai_verified", False) and bool(getattr(st, "fssai_license", None))),
+        supports_prepared_food=bool(getattr(st, "supports_prepared_food", False) or (st.category or "").lower() in ("food", "restaurant", "prepared food")),
+        default_prep_minutes=getattr(st, "default_prep_minutes", None),
+        gst_number=clean_gst,
+        gst_verification_status=gst_status,
+        operating_hours=op_hours,
+        open_time=op_hours["open_time"],
+        close_time=op_hours["close_time"],
+        weekly_holidays=op_hours["weekly_holidays"],
+        temporary_closed=op_hours["temporary_closed"],
+        temporary_closed_reason=op_hours["temporary_closed_reason"],
         distance_km=distance_km,
         is_serviceable=is_serviceable,
     )
@@ -214,13 +272,19 @@ async def onboard_store(
             existing.landmark = (req.landmark or "").strip() or None
             existing.block = (req.block or "").strip()
             existing.district = (req.district or "").strip()
-            existing.state = (req.state or "").strip() or existing.state or "Bihar"
+            existing.state = (req.state or "").strip() or existing.state or ""
             existing.pin_code = (req.pin_code or "").strip() or existing.pin_code
+            if owner_user and (is_pilot_record(owner_user) or is_pilot_phone(owner_user.phone, role="vendor")):
+                existing.is_pilot = True
+                existing.pilot_tag = existing.pilot_tag or getattr(owner_user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
             existing.onboarding_submitted = True
             if req.fssai_license is not None:
                 existing.fssai_license = req.fssai_license.strip() or None
             if req.gst_number is not None:
-                existing.gst_number = req.gst_number.strip() or None
+                clean_gst_req = req.gst_number.strip().upper() or None
+                if clean_gst_req != existing.gst_number:
+                    existing.gst_number = clean_gst_req
+                    existing.gst_verification_status = "PENDING_VERIFICATION" if clean_gst_req else None
             if req.banner_url:
                 existing.banner_url = req.banner_url
             if existing.rejection_reason:
@@ -234,8 +298,17 @@ async def onboard_store(
             elif clean_upi:
                 existing.upi_id = clean_upi
                 existing.bank_account_info = None
+            owner_is_pilot = bool(
+                owner_user and (is_pilot_record(owner_user) or is_pilot_phone(owner_user.phone, role="vendor"))
+            )
+            if owner_is_pilot:
+                existing.is_pilot = True
+                existing.pilot_tag = getattr(existing, "pilot_tag", None) or getattr(owner_user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
             store_obj = existing
         else:
+            owner_is_pilot = bool(
+                owner_user and (is_pilot_record(owner_user) or is_pilot_phone(owner_user.phone, role="vendor"))
+            )
             new_store = Store(
                 owner_id=owner_id,
                 shop_name=req.shop_name.strip(),
@@ -248,17 +321,21 @@ async def onboard_store(
                 landmark=(req.landmark or "").strip() or None,
                 block=(req.block or "").strip(),
                 district=(req.district or "").strip(),
-                state=(req.state or "").strip() or "Bihar",
+                state=(req.state or "").strip(),
                 pin_code=(req.pin_code or "").strip() or None,
+                delivery_radius_km=float(getattr(settings, "DEFAULT_DELIVERY_RADIUS_KM", settings.MAX_DELIVERY_RADIUS_KM)),
+                is_pilot=owner_is_pilot,
+                pilot_tag=(getattr(owner_user, "pilot_tag", None) or settings.PILOT_COHORT_TAG) if owner_is_pilot else None,
                 is_online=False,
                 is_approved=False, # Requires Admin approval
                 onboarding_submitted=True,
                 is_featured=False,
                 rating=5.0,
-                banner_url=req.banner_url or "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500",
+                banner_url=req.banner_url or "/product-images/cat_atta.jpg",
                 commission_rate=0.0,
                 fssai_license=(req.fssai_license or "").strip() or None,
-                gst_number=(req.gst_number or "").strip() or None,
+                gst_number=(req.gst_number or "").strip().upper() or None,
+                gst_verification_status="PENDING_VERIFICATION" if (req.gst_number or "").strip() else None,
                 upi_id=clean_upi,
                 bank_account_info=bank_info_str,
             )
@@ -324,7 +401,7 @@ class StoreLocationUpdateRequest(BaseModel):
     landmark: Optional[str] = None
     block: Optional[str] = ""
     district: Optional[str] = ""
-    state: Optional[str] = "Bihar"
+    state: Optional[str] = ""
     pin_code: Optional[str] = None
 
 
@@ -354,7 +431,7 @@ async def update_store_location(
     if req.district is not None:
         st.district = req.district.strip()
     if req.state is not None:
-        st.state = req.state.strip() or "Bihar"
+        st.state = req.state.strip()
     if req.pin_code is not None:
         st.pin_code = req.pin_code.strip() or None
     await db.commit()
@@ -373,10 +450,8 @@ async def get_nearby_stores(
     db: AsyncSession = Depends(get_db)
 ):
     is_rev = is_reviewer_payload(payload)
-    effective_radius_km = min(
-        float(radius_km) if radius_km is not None else settings.MAX_DELIVERY_RADIUS_KM,
-        settings.MAX_DELIVERY_RADIUS_KM,
-    )
+    viewer_is_pilot = is_pilot_payload(payload)
+    explicit_tighter_radius = float(radius_km) if (radius_km is not None and float(radius_km) < float(settings.MAX_DELIVERY_RADIUS_KM)) else None
     result = await db.execute(
         select(Store).options(selectinload(Store.owner)).where(Store.is_approved == True)
     )
@@ -385,15 +460,24 @@ async def get_nearby_stores(
     nearby = []
     if has_valid_coordinates(latitude, longitude):
         for store in all_stores:
-            if is_rev != is_reviewer_store_id(store.id):
+            if not can_viewer_access_cohort(
+                viewer_is_rev=is_rev,
+                viewer_is_pilot=viewer_is_pilot,
+                target_is_rev=is_reviewer_store_id(store.id),
+                target_is_pilot=is_pilot_record(store),
+            ):
                 continue
             if store.owner is not None and not store.owner.is_active:
                 continue
             if not store.is_online or not has_valid_coordinates(store.latitude, store.longitude):
                 continue
-            is_serv, dist = is_within_service_radius(store.latitude, store.longitude, latitude, longitude)
-            if dist <= effective_radius_km:
-                nearby.append((store, dist, is_serv and dist <= settings.MAX_DELIVERY_RADIUS_KM))
+            store_radius_km = resolve_store_delivery_radius_km(store)
+            effective_limit = min(explicit_tighter_radius, store_radius_km) if explicit_tighter_radius is not None else store_radius_km
+            is_serv, dist = is_within_service_radius(
+                store.latitude, store.longitude, latitude, longitude, max_radius_km=effective_limit
+            )
+            if is_serv:
+                nearby.append((store, dist, dist <= store_radius_km))
             
     # Sort by distance
     nearby.sort(key=lambda x: x[1])
@@ -453,8 +537,23 @@ async def get_store_details(
 ):
     result = await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == store_id))
     st = result.scalars().first()
-    if not st or is_reviewer_payload(payload) != is_reviewer_store_id(st.id):
+    if (
+        not st
+        or not can_viewer_access_cohort(
+            viewer_is_rev=is_reviewer_payload(payload),
+            viewer_is_pilot=is_pilot_payload(payload),
+            target_is_rev=is_reviewer_store_id(st.id),
+            target_is_pilot=is_pilot_record(st),
+        )
+    ):
         raise HTTPException(status_code=404, detail="Store not found")
+    role_caller = str((payload or {}).get("role") or "").lower()
+    is_privileged = role_caller in ("admin", "super_admin", "hub_manager") or (
+        payload and payload.get("sub") == st.owner_id
+    )
+    if not is_privileged:
+        if not st.is_approved or (st.owner is not None and not st.owner.is_active):
+            raise HTTPException(status_code=404, detail="Store not found")
     return _serialize_store_response(st, owner_user=st.owner)
 
 @router.get("/categories", response_model=List[CategoryResponse])
@@ -475,17 +574,39 @@ async def get_store_products(
     store_id: str,
     category: Optional[str] = None,
     subcategory: Optional[str] = None,
+    search: Optional[str] = None,
+    brand: Optional[str] = None,
+    min_price: Optional[float] = None,
+    max_price: Optional[float] = None,
+    veg_only: Optional[bool] = None,
+    sort_by: Optional[str] = None,
     payload: Optional[dict] = Depends(get_optional_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    if is_reviewer_payload(payload) != is_reviewer_store_id(store_id):
+    st_row = (await db.execute(select(Store).options(selectinload(Store.owner)).where(Store.id == store_id))).scalars().first()
+    if (
+        not st_row
+        or not can_viewer_access_cohort(
+            viewer_is_rev=is_reviewer_payload(payload),
+            viewer_is_pilot=is_pilot_payload(payload),
+            target_is_rev=is_reviewer_store_id(store_id),
+            target_is_pilot=is_pilot_record(st_row),
+        )
+    ):
         raise HTTPException(status_code=404, detail="Store not found")
+    role_caller = str((payload or {}).get("role") or "").lower()
+    is_privileged = role_caller in ("admin", "super_admin", "hub_manager") or (
+        payload and payload.get("sub") == st_row.owner_id
+    )
+    if not is_privileged and (not st_row.is_approved or not st_row.is_online or (st_row.owner is not None and not st_row.owner.is_active)):
+        raise HTTPException(status_code=404, detail="Store not available")
     query = (
         select(StoreProduct)
         .options(selectinload(StoreProduct.global_item))
         .where(
             StoreProduct.store_id == store_id,
             StoreProduct.in_stock == True,
+            StoreProduct.stock_quantity > 0,
             or_(StoreProduct.approval_status == "APPROVED", StoreProduct.approval_status.is_(None)),
         )
     )
@@ -493,10 +614,38 @@ async def get_store_products(
         query = query.where(StoreProduct.category.ilike(category.strip()))
     if subcategory and subcategory.strip():
         query = query.where(StoreProduct.subcategory.ilike(f"%{subcategory.strip()}%"))
+    if brand and brand.strip():
+        query = query.where(StoreProduct.brand.ilike(f"%{brand.strip()}%"))
 
     result = await db.execute(query)
-    products = result.scalars().all()
-    return [StoreProductResponse(**serialize_store_product(p)) for p in products]
+    products = [serialize_store_product(p) for p in result.scalars().all()]
+
+    if search and search.strip():
+        from app.services.catalog_service import matches_store_product_query
+        products = [p for p in products if matches_store_product_query(p, search)]
+    if min_price is not None:
+        products = [p for p in products if float(p.get("price") or 0.0) >= float(min_price)]
+    if max_price is not None:
+        products = [p for p in products if float(p.get("price") or 0.0) <= float(max_price)]
+    if veg_only:
+        products = [
+            p for p in products
+            if str(
+                (p.get("specifications") or {}).get("dietary")
+                or (p.get("specifications") or {}).get("diet_type")
+                or (p.get("specifications") or {}).get("veg_type")
+                or "veg"
+            ).strip().lower() in ("veg", "pure_veg", "vegetarian", "true")
+        ]
+
+    if sort_by == "price_asc":
+        products.sort(key=lambda p: float(p.get("price") or 0.0))
+    elif sort_by == "price_desc":
+        products.sort(key=lambda p: float(p.get("price") or 0.0), reverse=True)
+    elif sort_by == "name":
+        products.sort(key=lambda p: str(p.get("name_en") or "").lower())
+
+    return [StoreProductResponse(**p) for p in products]
 
 
 @router.get("/vendor/products", response_model=List[StoreProductResponse])
@@ -507,6 +656,7 @@ async def get_vendor_own_products(
     if is_reviewer_payload(payload) and payload.get("role") != "vendor":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewer token is restricted to another application.")
     user_id = payload.get("sub")
+    await _ensure_active_owner(db, user_id)
     res = await db.execute(select(Store).where(Store.owner_id == user_id))
     store = res.scalars().first()
     if not store:
@@ -514,10 +664,226 @@ async def get_vendor_own_products(
     pres = await db.execute(
         select(StoreProduct)
         .options(selectinload(StoreProduct.global_item))
-        .where(StoreProduct.store_id == store.id)
+        .where(
+            StoreProduct.store_id == store.id,
+            or_(StoreProduct.approval_status != "ARCHIVED", StoreProduct.approval_status.is_(None)),
+        )
     )
     products = pres.scalars().all()
     return [StoreProductResponse(**serialize_store_product(p)) for p in products]
+
+
+async def _lookup_openfood_or_beauty_barcode(clean: str) -> Optional[Dict[str, Any]]:
+    """
+    Respectful barcode fallback via Open Food Facts & Open Beauty Facts public APIs
+    for standard EAN-8/EAN-13/UPC-A consumer barcodes when not yet in local master catalog.
+    """
+    if settings.TESTING or not clean.isdigit() or not (8 <= len(clean) <= 14):
+        return None
+    headers = {"User-Agent": "ApnaGaonBazaar/1.0 (https://www.apnagaonbazaar.in)"}
+    sources = (
+        ("openfoodfacts", f"https://world.openfoodfacts.org/api/v2/product/{clean}.json", "Grocery"),
+        ("openbeautyfacts", f"https://world.openbeautyfacts.org/api/v2/product/{clean}.json", "PersonalCare"),
+    )
+    async with httpx.AsyncClient(timeout=4.0, headers=headers) as client:
+        for src_name, url, fallback_cat in sources:
+            try:
+                resp = await client.get(url)
+                if resp.status_code != 200:
+                    continue
+                data = resp.json()
+                if not isinstance(data, dict) or data.get("status") != 1:
+                    continue
+                prod = data.get("product")
+                if not isinstance(prod, dict):
+                    continue
+                name_en = (
+                    prod.get("product_name_en")
+                    or prod.get("product_name")
+                    or prod.get("generic_name")
+                    or ""
+                ).strip()
+                if not name_en:
+                    continue
+                raw_img = (
+                    prod.get("image_front_url")
+                    or prod.get("image_url")
+                    or prod.get("image_front_small_url")
+                    or ""
+                ).strip()
+                img_url = raw_img if raw_img.startswith("https://") else ""
+                thumb_url = (prod.get("image_front_thumb_url") or prod.get("image_front_small_url") or img_url).strip()
+                if not thumb_url.startswith("https://"):
+                    thumb_url = img_url
+                brand = (prod.get("brands") or "").split(",")[0].strip() or None
+                qty_str = (prod.get("quantity") or "").strip() or "1 unit"
+                return {
+                    "id": None,
+                    "name_en": name_en[:120],
+                    "name_hi": name_en[:120],
+                    "category": fallback_cat,
+                    "brand": brand,
+                    "variant": qty_str[:40],
+                    "permitted_variants": [qty_str[:40]],
+                    "sku_barcode": clean,
+                    "default_unit": qty_str[:40],
+                    "image_url": img_url,
+                    "thumbnail_url": thumb_url,
+                    "image_verified": False,
+                    "image_source": src_name,
+                }
+            except Exception:
+                continue
+    return None
+
+
+@router.get("/catalog/barcode/{barcode}")
+async def lookup_catalog_by_barcode(
+    barcode: str,
+    payload: Optional[dict] = Depends(get_optional_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Barcode lookup matching EAN-13 / EAN-8 / UPC-A / UPC-E / Code 128 across
+    store inventory, verified master catalog, and public Open Food / Beauty Facts APIs.
+    """
+    clean = "".join(ch for ch in (barcode or "").strip() if ch.isalnum() or ch in ("-", "_"))
+    if not clean:
+        raise HTTPException(status_code=400, detail="Barcode is required")
+    candidates = {clean}
+    if clean.isdigit():
+        if len(clean) == 12:
+            candidates.add("0" + clean)
+        elif len(clean) == 13 and clean.startswith("0"):
+            candidates.add(clean[1:])
+        stripped = clean.lstrip("0")
+        if stripped:
+            candidates.add(stripped)
+
+    store_product_payload = None
+    in_store = False
+    user_id = (payload or {}).get("sub")
+    if user_id:
+        st_res = await db.execute(select(Store).where(Store.owner_id == user_id))
+        st = st_res.scalars().first()
+        if st:
+            sp_res = await db.execute(
+                select(StoreProduct)
+                .options(selectinload(StoreProduct.global_item))
+                .where(
+                    StoreProduct.store_id == st.id,
+                    StoreProduct.sku_barcode.in_(list(candidates)),
+                    or_(StoreProduct.approval_status != "ARCHIVED", StoreProduct.approval_status.is_(None)),
+                )
+            )
+            sp = sp_res.scalars().first()
+            if sp:
+                in_store = True
+                store_product_payload = serialize_store_product(sp)
+
+    gc_res = await db.execute(
+        select(GlobalCatalogItem).where(
+            GlobalCatalogItem.sku_barcode.in_(list(candidates)),
+            or_(GlobalCatalogItem.is_active == True, GlobalCatalogItem.is_active.is_(None)),
+        )
+    )
+    gitem = gc_res.scalars().first()
+    serialized_global = serialize_global_catalog_item(gitem) if gitem else None
+    external_item = None
+    if not serialized_global and not store_product_payload:
+        external_item = await _lookup_openfood_or_beauty_barcode(clean)
+
+    best_catalog_match = serialized_global or external_item
+    return {
+        "found": bool(best_catalog_match or store_product_payload),
+        "barcode": clean,
+        "in_store": in_store,
+        "store_product": store_product_payload,
+        "catalog_item": serialized_global,
+        "global_item": best_catalog_match,
+        "external_item": external_item,
+    }
+
+
+@router.post("/catalog/translate")
+@router.get("/catalog/translate")
+async def translate_catalog_product_name(
+    req: Optional[CatalogTranslateRequest] = None,
+    text: Optional[str] = Query(None),
+    source_lang: Optional[str] = Query(None),
+):
+    raw_text = (req.text if req else None) or text or ""
+    src = (req.source_lang if req else None) or source_lang
+    return translate_product_name(raw_text, source_lang=src)
+
+
+@router.patch("/stores/me/profile", response_model=StoreResponse)
+async def update_my_store_profile(
+    req: StoreProfileUpdateRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    owner_id = payload.get("sub")
+    owner_user = await _ensure_active_owner(db, owner_id)
+    res = await db.execute(select(Store).where(Store.owner_id == owner_id))
+    st = res.scalars().first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Store not found")
+
+    if req.shop_name is not None and req.shop_name.strip():
+        st.shop_name = req.shop_name.strip()
+    if req.owner_name is not None and req.owner_name.strip():
+        st.owner_name = req.owner_name.strip()
+    if req.category is not None and req.category.strip():
+        st.category = req.category.strip()
+    if req.banner_url is not None:
+        st.banner_url = req.banner_url.strip() or st.banner_url
+    if req.fssai_license is not None:
+        cleaned_fssai = req.fssai_license.strip() or None
+        if cleaned_fssai != getattr(st, "fssai_license", None):
+            st.fssai_license = cleaned_fssai
+            st.fssai_verified = False
+    if req.supports_prepared_food is not None:
+        st.supports_prepared_food = bool(req.supports_prepared_food)
+    if req.default_prep_minutes is not None:
+        st.default_prep_minutes = max(5, min(180, int(req.default_prep_minutes)))
+    if req.gst_number is not None:
+        clean_gst = req.gst_number.strip().upper() or None
+        if clean_gst != st.gst_number:
+            st.gst_number = clean_gst
+            st.gst_verification_status = "PENDING_VERIFICATION" if clean_gst else None
+
+    if any(
+        val is not None
+        for val in (
+            req.open_time,
+            req.close_time,
+            req.weekly_holidays,
+            req.temporary_closed,
+            req.temporary_closed_reason,
+        )
+    ):
+        hours = _parse_operating_hours(getattr(st, "operating_hours_json", None))
+        if req.open_time is not None:
+            hours["open_time"] = req.open_time.strip() or "07:00"
+        if req.close_time is not None:
+            hours["close_time"] = req.close_time.strip() or "21:00"
+        if req.weekly_holidays is not None:
+            hours["weekly_holidays"] = [str(d).strip() for d in req.weekly_holidays if str(d).strip()]
+        if req.temporary_closed is not None:
+            hours["temporary_closed"] = bool(req.temporary_closed)
+            if req.temporary_closed:
+                st.is_online = False
+        if req.temporary_closed_reason is not None:
+            hours["temporary_closed_reason"] = req.temporary_closed_reason.strip() or None
+        st.operating_hours_json = json.dumps(hours, ensure_ascii=False)
+
+    await db.commit()
+    await db.refresh(st)
+    pa = (
+        await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == owner_id, PayoutAccount.is_active == True))
+    ).scalars().first()
+    return _serialize_store_response(st, payout_rec=pa, owner_user=owner_user)
 
 
 @router.get("/catalog/global", response_model=List[GlobalCatalogResponse])
@@ -552,10 +918,16 @@ async def get_global_catalog(
 async def upload_vendor_product_image(
     request: Request,
     file: Optional[UploadFile] = File(None),
+    rotate_degrees: int = Query(0),
+    crop_x: Optional[float] = Query(None),
+    crop_y: Optional[float] = Query(None),
+    crop_w: Optional[float] = Query(None),
+    crop_h: Optional[float] = Query(None),
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db),
 ):
     user_id = payload.get("sub")
+    await _ensure_active_owner(db, user_id)
     res = await db.execute(select(Store).where(Store.owner_id == user_id))
     store = res.scalars().first()
     if not store:
@@ -563,6 +935,12 @@ async def upload_vendor_product_image(
 
     raw_bytes: bytes = b""
     filename_hint = "product.jpg"
+    eff_rotate = rotate_degrees
+    eff_crop = (
+        (crop_x, crop_y, crop_w, crop_h)
+        if None not in (crop_x, crop_y, crop_w, crop_h)
+        else None
+    )
 
     if file is not None:
         raw_bytes = await file.read()
@@ -580,6 +958,9 @@ async def upload_vendor_product_image(
             except Exception as exc:
                 raise HTTPException(status_code=400, detail="Invalid base64 image payload") from exc
             filename_hint = parsed.filename
+            eff_rotate = parsed.rotate_degrees or rotate_degrees
+            if None not in (parsed.crop_x, parsed.crop_y, parsed.crop_w, parsed.crop_h):
+                eff_crop = (parsed.crop_x, parsed.crop_y, parsed.crop_w, parsed.crop_h)
         else:
             raise HTTPException(status_code=400, detail="Provide multipart 'file' or JSON 'content_base64'")
 
@@ -588,12 +969,16 @@ async def upload_vendor_product_image(
             raw_bytes=raw_bytes,
             folder=f"vendor_{store.id}",
             filename_hint=filename_hint,
+            rotate_degrees=eff_rotate,
+            crop_box=eff_crop,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    from app.services.catalog_service import _thumb_url_for
     return {
         "image_url": image_url,
+        "thumbnail_url": _thumb_url_for(image_url),
         "image_source": image_source,
         "image_status": "PENDING_REVIEW",
     }
@@ -606,6 +991,7 @@ async def add_vendor_product(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
+    await _ensure_active_owner(db, user_id)
     res = await db.execute(select(Store).where(Store.owner_id == user_id))
     store = res.scalars().first()
     if not store:
@@ -659,8 +1045,15 @@ async def add_vendor_product(
     else:
         if not name_en and not name_hi:
             raise HTTPException(status_code=400, detail="Product name in English or Hindi is required")
-        name_en = name_en or name_hi
-        name_hi = name_hi or name_en
+        if name_en and not name_hi:
+            tr = translate_product_name(name_en, source_lang="en")
+            name_hi = tr["name_hi"] or name_en
+        elif name_hi and not name_en:
+            tr = translate_product_name(name_hi, source_lang="hi")
+            name_en = tr["name_en"] or name_hi
+        else:
+            name_en = name_en or name_hi
+            name_hi = name_hi or name_en
 
         # Custom uncataloged vendor item: never inject fake placeholder URL
         if is_legacy_bad_image_url(image_url):
@@ -672,14 +1065,64 @@ async def add_vendor_product(
         approval_status = "PENDING_APPROVAL"
         is_master_linked = False
 
+    # Duplicate SKU/product check within the same store + unit
+    norm_unit = " ".join((data.unit or "").strip().lower().split())
+    existing_store_prods = (
+        await db.execute(
+            select(StoreProduct).where(
+                StoreProduct.store_id == store.id,
+                or_(StoreProduct.approval_status != "ARCHIVED", StoreProduct.approval_status.is_(None)),
+            )
+        )
+    ).scalars().all()
+    for ep in existing_store_prods:
+        ep_unit = " ".join((ep.unit or "").strip().lower().split())
+        if ep_unit != norm_unit:
+            continue
+        same_gid = bool(matched_global and ep.global_product_id == matched_global.id)
+        same_sku = bool(sku_barcode and ep.sku_barcode and ep.sku_barcode.strip().lower() == sku_barcode.lower())
+        same_name = bool(name_en and ep.custom_name_en and ep.custom_name_en.strip().lower() == name_en.lower())
+        if same_gid or same_sku or same_name:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Product '{name_en}' ({data.unit}) already exists in your inventory. Update its price or stock instead.",
+            )
+
+    from app.services.catalog_service import normalize_product_variants
+    from app.services.pricing_service import _canon_category_key
+
+    norm_variants = []
+    if data.variants:
+        try:
+            norm_variants = normalize_product_variants(
+                data.variants,
+                category=category,
+                fallback_mrp=data.mrp,
+                fallback_image_url=image_url,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     vendor_price = data.vendor_price if data.vendor_price is not None else data.price
+    if (vendor_price is None or vendor_price <= 0) and norm_variants:
+        vendor_price = float(norm_variants[0]["vendor_price"])
     if vendor_price is None or vendor_price <= 0:
         raise HTTPException(status_code=400, detail="Vendor selling price must be greater than 0")
 
     try:
-        pricing = compute_item_pricing(vendor_price=vendor_price, mrp=data.mrp)
+        pricing = compute_item_pricing(vendor_price=vendor_price, mrp=data.mrp, category=category)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+    cleaned_gallery = [str(u).strip() for u in (data.gallery_urls or []) if str(u).strip() and not is_legacy_bad_image_url(str(u))]
+    if image_url and image_url not in cleaned_gallery:
+        cleaned_gallery.insert(0, image_url)
+    specs_dict = dict(data.specifications or {})
+    canon_cat = _canon_category_key(category)
+    requires_serial = bool(data.requires_serial_tracking or canon_cat in ("mobiles", "laptops", "electronics", "homeappliances"))
+    warranty_info = (data.warranty_info or "").strip() or (str(specs_dict.get("warranty") or "").strip() or None)
+    stock_qty = sum(int(v.get("stock_quantity") or 0) for v in norm_variants) if norm_variants else data.stock_quantity
+    is_in_stock = any(bool(v.get("in_stock")) for v in norm_variants) if norm_variants else data.in_stock
 
     product = StoreProduct(
         store_id=store.id,
@@ -698,13 +1141,21 @@ async def add_vendor_product(
         customer_price=pricing["customer_price"],
         item_margin=pricing["item_margin"],
         image_url=image_url,
-        stock_quantity=data.stock_quantity,
-        in_stock=data.in_stock,
+        gallery_urls_json=json.dumps(cleaned_gallery, ensure_ascii=False) if cleaned_gallery else None,
+        specifications_json=json.dumps(specs_dict, ensure_ascii=False) if specs_dict else None,
+        variants_json=json.dumps(norm_variants, ensure_ascii=False) if norm_variants else None,
+        warranty_info=warranty_info,
+        return_policy_summary=(data.return_policy_summary or "").strip() or None,
+        requires_serial_tracking=requires_serial,
+        stock_quantity=stock_qty,
+        in_stock=is_in_stock,
         approval_status=approval_status,
         submitted_by_vendor_id=None if is_master_linked else store.id,
         image_status=image_status,
         image_source=image_source,
         is_master_linked=is_master_linked,
+        is_pilot=is_pilot_record(store),
+        pilot_tag=getattr(store, "pilot_tag", None),
     )
     db.add(product)
     await db.commit()
@@ -720,6 +1171,7 @@ async def update_product_stock(
     db: AsyncSession = Depends(get_db)
 ):
     owner_id = payload.get("sub")
+    await _ensure_active_owner(db, owner_id)
     res = await db.execute(select(Store).where(Store.owner_id == owner_id))
     st = res.scalars().first()
     if not st:
@@ -736,7 +1188,7 @@ async def update_product_stock(
         new_v_price = data.vendor_price if data.vendor_price is not None else (data.price if data.price is not None else (p.vendor_price or p.price))
         new_mrp = data.mrp if data.mrp is not None else p.mrp
         try:
-            pricing = compute_item_pricing(vendor_price=new_v_price, mrp=new_mrp)
+            pricing = compute_item_pricing(vendor_price=new_v_price, mrp=new_mrp, category=p.category)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         p.vendor_price = pricing["vendor_price"]
@@ -756,6 +1208,153 @@ async def update_product_stock(
         "item_margin": p.item_margin,
         "mrp": p.mrp
     }
+
+
+@router.patch("/vendor/products/{product_id}", response_model=StoreProductResponse)
+async def update_vendor_product(
+    product_id: str,
+    data: VendorProductUpdateRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    owner_id = payload.get("sub")
+    await _ensure_active_owner(db, owner_id)
+    st = (await db.execute(select(Store).where(Store.owner_id == owner_id))).scalars().first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Store not found")
+    p = (
+        await db.execute(
+            select(StoreProduct)
+            .options(selectinload(StoreProduct.global_item))
+            .where(StoreProduct.id == product_id, StoreProduct.store_id == st.id)
+        )
+    ).scalars().first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Product not found in this store")
+
+    next_en = (data.custom_name_en or data.name_en)
+    next_hi = (data.custom_name_hi or data.name_hi)
+    if next_en is not None and next_en.strip():
+        p.custom_name_en = next_en.strip()
+        if next_hi is None and not (p.custom_name_hi or "").strip():
+            p.custom_name_hi = translate_product_name(p.custom_name_en, source_lang="en")["name_hi"]
+    if next_hi is not None and next_hi.strip():
+        p.custom_name_hi = next_hi.strip()
+        if next_en is None and not (p.custom_name_en or "").strip():
+            p.custom_name_en = translate_product_name(p.custom_name_hi, source_lang="hi")["name_en"]
+    if data.category is not None and data.category.strip():
+        p.category = data.category.strip()
+        if data.requires_serial_tracking is None:
+            p.requires_serial_tracking = _canon_category_key(p.category) in ("mobiles", "laptops", "electronics", "homeappliances")
+    if data.subcategory is not None:
+        p.subcategory = data.subcategory.strip() or None
+    if data.brand is not None:
+        p.brand = data.brand.strip() or None
+    if data.unit is not None and data.unit.strip():
+        p.unit = data.unit.strip()
+        if data.variant is None:
+            p.variant = p.unit
+    if data.variant is not None:
+        p.variant = data.variant.strip() or p.unit
+    if data.sku_barcode is not None:
+        p.sku_barcode = data.sku_barcode.strip() or None
+    if data.stock_quantity is not None:
+        p.stock_quantity = max(0, int(data.stock_quantity))
+        if p.stock_quantity == 0 and data.in_stock is None:
+            p.in_stock = False
+    if data.in_stock is not None:
+        p.in_stock = bool(data.in_stock)
+    if data.image_url is not None:
+        cleaned_img = data.image_url.strip()
+        if is_legacy_bad_image_url(cleaned_img):
+            p.image_url = ""
+            p.image_status = "MISSING_IMAGE"
+        else:
+            p.image_url = cleaned_img
+            if not p.is_master_linked:
+                p.image_status = "PENDING_REVIEW"
+
+    if data.gallery_urls is not None:
+        cleaned_gal = [str(u).strip() for u in data.gallery_urls if str(u).strip() and not is_legacy_bad_image_url(str(u))]
+        p.gallery_urls_json = json.dumps(cleaned_gal, ensure_ascii=False)
+    if data.specifications is not None:
+        p.specifications_json = json.dumps(dict(data.specifications), ensure_ascii=False)
+    if data.warranty_info is not None:
+        p.warranty_info = data.warranty_info.strip() or None
+    if data.return_policy_summary is not None:
+        p.return_policy_summary = data.return_policy_summary.strip() or None
+    if data.requires_serial_tracking is not None:
+        p.requires_serial_tracking = bool(data.requires_serial_tracking)
+    if data.variants is not None:
+        from app.services.catalog_service import normalize_product_variants
+        try:
+            norm_vars = normalize_product_variants(
+                data.variants,
+                category=p.category,
+                fallback_mrp=data.mrp if data.mrp is not None else p.mrp,
+                fallback_image_url=p.image_url or "",
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        p.variants_json = json.dumps(norm_vars, ensure_ascii=False)
+        if norm_vars:
+            p.stock_quantity = sum(int(v.get("stock_quantity") or 0) for v in norm_vars)
+            p.in_stock = any(bool(v.get("in_stock")) for v in norm_vars)
+
+    if data.vendor_price is not None or data.price is not None or data.mrp is not None or data.clear_mrp or (data.category is not None and data.category.strip()):
+        new_v_price = (
+            data.vendor_price
+            if data.vendor_price is not None
+            else (data.price if data.price is not None else (p.vendor_price or p.price))
+        )
+        if new_v_price <= 0:
+            raise HTTPException(status_code=400, detail="Vendor selling price must be greater than 0")
+        new_mrp = None if data.clear_mrp else (data.mrp if data.mrp is not None else p.mrp)
+        try:
+            pricing = compute_item_pricing(vendor_price=new_v_price, mrp=new_mrp, category=p.category)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        p.vendor_price = pricing["vendor_price"]
+        p.customer_price = pricing["customer_price"]
+        p.item_margin = pricing["item_margin"]
+        p.price = pricing["customer_price"]
+        p.mrp = pricing["mrp"]
+
+    await db.commit()
+    await db.refresh(p)
+    return StoreProductResponse(**serialize_store_product(p))
+
+
+@router.delete("/vendor/products/{product_id}")
+async def delete_vendor_product(
+    product_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    owner_id = payload.get("sub")
+    await _ensure_active_owner(db, owner_id)
+    st = (await db.execute(select(Store).where(Store.owner_id == owner_id))).scalars().first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Store not found")
+    p = (
+        await db.execute(select(StoreProduct).where(StoreProduct.id == product_id, StoreProduct.store_id == st.id))
+    ).scalars().first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Product not found in this store")
+
+    has_order_ref = (
+        await db.execute(select(OrderItem.id).where(OrderItem.product_id == p.id).limit(1))
+    ).scalars().first()
+    if has_order_ref:
+        p.in_stock = False
+        p.stock_quantity = 0
+        p.approval_status = "ARCHIVED"
+        await db.commit()
+        return {"message": "Product archived safely because past orders reference it.", "archived": True, "deleted": False}
+
+    await db.delete(p)
+    await db.commit()
+    return {"message": "Product removed from store inventory.", "archived": False, "deleted": True}
 
 from pydantic import BaseModel
 

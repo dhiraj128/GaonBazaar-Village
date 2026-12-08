@@ -10,7 +10,7 @@ ITEM_DICTIONARY = [
         "name_hi": "चक्की फ्रेश आटा",
         "unit": "1 kg",
         "price": 38.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_atta.jpg",
+        "image_url": "/product-images/cat_atta.jpg",
         "keywords": ["atta", "aata", "aashirvaad", "gehu", "wheat", "flour", "आटा", "गेहूं", "चक्की आटा"]
     },
     {
@@ -19,7 +19,7 @@ ITEM_DICTIONARY = [
         "name_hi": "कच्ची घानी सरसों तेल",
         "unit": "1 L",
         "price": 145.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_mustard_oil.jpg",
+        "image_url": "/product-images/cat_mustard_oil.jpg",
         "keywords": ["mustard oil", "sarson tel", "sarson", "mustard", "oil", "tel", "सरसों तेल", "तेल", "सरसों का तेल"]
     },
     {
@@ -28,7 +28,7 @@ ITEM_DICTIONARY = [
         "name_hi": "ताज़ा गाय का दूध",
         "unit": "1 L",
         "price": 56.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_milk.jpg",
+        "image_url": "/product-images/cat_milk.jpg",
         "keywords": ["milk", "doodh", "dudh", "cow milk", "taaza", "दूध", "गाय का दूध"]
     },
     {
@@ -37,7 +37,7 @@ ITEM_DICTIONARY = [
         "name_hi": "शुद्ध सफेद चीनी",
         "unit": "1 kg",
         "price": 45.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_sugar.jpg",
+        "image_url": "/product-images/cat_sugar.jpg",
         "keywords": ["sugar", "cheeni", "chini", "shakkar", "चीनी", "शक्कर"]
     },
     {
@@ -46,7 +46,7 @@ ITEM_DICTIONARY = [
         "name_hi": "पारले-जी ग्लूकोज बिस्कुट",
         "unit": "1 packet",
         "price": 25.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_biscuits.jpg",
+        "image_url": "/product-images/cat_biscuits.jpg",
         "keywords": ["parle-g", "parleg", "parle", "biscuit", "biscuits", "बिस्कुट", "बिस्कुट"]
     },
     {
@@ -55,7 +55,7 @@ ITEM_DICTIONARY = [
         "name_hi": "सर्फ एक्सेल डिटर्जेंट पाउडर",
         "unit": "1 kg",
         "price": 115.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_detergent.jpg",
+        "image_url": "/product-images/cat_detergent.jpg",
         "keywords": ["surf excel", "surf", "detergent", "washing powder", "ghadi", "सर्फ", "सर्फ एक्सेल", "डिटर्जेंट"]
     },
     {
@@ -64,7 +64,7 @@ ITEM_DICTIONARY = [
         "name_hi": "टाटा आयोडाइज्ड नमक",
         "unit": "1 kg",
         "price": 28.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_salt.jpg",
+        "image_url": "/product-images/cat_salt.jpg",
         "keywords": ["tata salt", "salt", "namak", "टाटा नमक", "नमक"]
     },
     {
@@ -73,7 +73,7 @@ ITEM_DICTIONARY = [
         "name_hi": "टाटा टी प्रीमियम चायपत्ती",
         "unit": "250 g",
         "price": 110.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tea.jpg",
+        "image_url": "/product-images/cat_tea.jpg",
         "keywords": ["tea", "chai", "chaipatti", "chai patti", "चाय", "चायपत्ती"]
     },
     {
@@ -82,7 +82,7 @@ ITEM_DICTIONARY = [
         "name_hi": "सोनम चावल",
         "unit": "1 kg",
         "price": 54.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_rice.jpg",
+        "image_url": "/product-images/cat_rice.jpg",
         "keywords": ["rice", "chawal", "sonam rice", "चावल", "सोनम चावल"]
     },
     {
@@ -91,7 +91,7 @@ ITEM_DICTIONARY = [
         "name_hi": "अरहर / तूर दाल",
         "unit": "1 kg",
         "price": 145.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_toor_dal.jpg",
+        "image_url": "/product-images/cat_toor_dal.jpg",
         "keywords": ["dal", "arhar", "toor", "masoor", "moong", "दाल", "अरहर दाल"]
     },
     {
@@ -100,7 +100,7 @@ ITEM_DICTIONARY = [
         "name_hi": "ताज़ा आलू",
         "unit": "1 kg",
         "price": 24.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_potato.jpg",
+        "image_url": "/product-images/cat_potato.jpg",
         "keywords": ["potato", "potatoes", "aloo", "alu", "aalu", "आलू"]
     },
     {
@@ -109,7 +109,7 @@ ITEM_DICTIONARY = [
         "name_hi": "लाल प्याज़",
         "unit": "1 kg",
         "price": 32.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_onion.jpg",
+        "image_url": "/product-images/cat_onion.jpg",
         "keywords": ["onion", "pyaz", "pyaaz", "प्याज़", "कांदा"]
     },
     {
@@ -118,7 +118,7 @@ ITEM_DICTIONARY = [
         "name_hi": "देसी टमाटर",
         "unit": "1 kg",
         "price": 28.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tomato.jpg",
+        "image_url": "/product-images/cat_tomato.jpg",
         "keywords": ["tomato", "tamatar", "टमाटर"]
     },
     {
@@ -127,7 +127,7 @@ ITEM_DICTIONARY = [
         "name_hi": "देसी अरहर / तूर दाल",
         "unit": "1 kg",
         "price": 135.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_toor_dal.jpg",
+        "image_url": "/product-images/cat_toor_dal.jpg",
         "keywords": ["dal", "toor", "arhar", "दाल", "तूर दाल", "अरहर दाल"]
     },
     {
@@ -136,7 +136,7 @@ ITEM_DICTIONARY = [
         "name_hi": "डेटॉल ओरिजिनल साबुन",
         "unit": "1 pack",
         "price": 125.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_bath_soap.jpg",
+        "image_url": "/product-images/cat_bath_soap.jpg",
         "keywords": ["soap", "dettol", "bath soap", "साबुन", "डेटॉल"]
     },
     {
@@ -145,7 +145,7 @@ ITEM_DICTIONARY = [
         "name_hi": "9 वाट एलईडी बल्ब",
         "unit": "1 piece",
         "price": 85.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_led_bulb.jpg",
+        "image_url": "/product-images/cat_led_bulb.jpg",
         "keywords": ["bulb", "led", "light", "bijli", "बल्ब", "एलईडी"]
     },
     {
@@ -154,7 +154,7 @@ ITEM_DICTIONARY = [
         "name_hi": "चंदन अगरबत्ती",
         "unit": "1 pack",
         "price": 20.0,
-        "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pooja_agarbatti.jpg",
+        "image_url": "/product-images/cat_pooja_agarbatti.jpg",
         "keywords": ["agarbatti", "dhoop", "incense", "अगरबत्ती", "धूप", "पूजा"]
     }
 ]
@@ -273,7 +273,11 @@ def _rank_products_for_clause(
     requested_unit: Optional[str],
     items_to_search: List[Dict[str, Any]],
 ) -> List[tuple[int, Dict[str, Any]]]:
-    query_tokens = set(re.findall(r"[\w\u0900-\u097F]+", clause_lowered))
+    from app.services.catalog_service import _expand_query_tokens
+
+    expanded_query = set(_expand_query_tokens(clause_lowered))
+    query_tokens = set(re.findall(r"[\w\u0900-\u097F]+", clause_lowered)) | expanded_query
+    expanded_clause = f"{clause_lowered} {' '.join(expanded_query)}"
     stop_words = {"1", "2", "5", "kg", "g", "l", "ml", "fresh", "pure", "pack", "packet", "and", "of", "the", "with"}
     ranked: List[tuple[int, Dict[str, Any]]] = []
 
@@ -281,7 +285,8 @@ def _rank_products_for_clause(
         keywords = item.get("keywords", [])
         name_en = (item.get("name_en") or "").lower()
         name_hi = (item.get("name_hi") or "").lower()
-        name_tokens = set(re.findall(r"[\w\u0900-\u097F]+", f"{name_en} {name_hi}"))
+        extra = f"{item.get('brand') or ''} {item.get('category') or ''} {item.get('subcategory') or ''}".lower()
+        name_tokens = set(re.findall(r"[\w\u0900-\u097F]+", f"{name_en} {name_hi} {extra}"))
         candidate_phrases = [kw.strip().lower() for kw in (list(keywords) + [name_en, name_hi]) if kw and kw.strip()]
         for tok in name_tokens:
             if len(tok) >= 3 and tok not in stop_words:
@@ -295,9 +300,14 @@ def _rank_products_for_clause(
             score = 0
             if kw_clean in clause_lowered:
                 matched = True
-                score = len(kw_clean)
+                score = len(kw_clean) + 4
                 if kw_clean in query_tokens:
                     score += 12
+            elif kw_clean in expanded_clause:
+                matched = True
+                score = len(kw_clean)
+                if kw_clean in expanded_query:
+                    score += 8
             elif kw_clean.endswith("o") and f"{kw_clean}es" in clause_lowered:
                 matched = True
                 score = len(kw_clean) + 8
@@ -366,7 +376,7 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
             "items": [],
             "candidate_products": [],
             "unavailable_items": [],
-            "reply_hi": "मैं आपका स्मार्ट शॉपिंग सहायक हूँ और केवल सामान खोजने व कार्ट में जोड़ने में मदद कर सकता हूँ। ऑर्डर, भुगतान, रिफंड, लॉगिन या सहायता के लिए कृपया अकाउंट → सहायता और समर्थन → सपोर्ट चैट पर जाएं।",
+            "reply_hi": "मैं आपका शॉपिंग साथी हूँ — सिर्फ़ सामान ढूँढने और कार्ट में डालने में मदद कर सकता हूँ। ऑर्डर, पेमेंट, रिफंड, लॉगिन या दूसरी मदद के लिए अकाउंट → मदद और सहायता → सपोर्ट चैट पर जाएं।",
             "reply_en": "I am your Smart Shopping Assistant and only help with finding products and adding items to your cart. For orders, payments, refunds, login, address, or support help, please go to Account → Help & Support → Support Chat.",
             "confidence": 0.98,
         }
@@ -391,7 +401,7 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
             "quantity": 0,
             "matched_product": None,
             "items": [],
-            "reply_hi": "आपका शॉपिंग कार्ट और कुल विवरण यहाँ है।",
+            "reply_hi": "यह रहा आपका शॉपिंग कार्ट और कुल बिल।",
             "reply_en": "Here is your shopping cart.",
             "confidence": 0.98,
         }
@@ -411,7 +421,7 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
             "items": [],
             "candidate_products": [],
             "unavailable_items": [raw_text],
-            "reply_hi": "नजदीकी दुकानों में अभी कोई उपलब्ध सामान नहीं मिला। कृपया अपना पता जांचें या बाद में प्रयास करें।",
+            "reply_hi": "पास की दुकानों में अभी कोई सामान स्टॉक में नहीं मिला। कृपया अपना पता जाँचें या थोड़ी देर बाद देखें।",
             "reply_en": "No stocked products were found at approved nearby stores right now.",
             "confidence": 0.90,
         }
@@ -484,7 +494,7 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
         # If user asked an explicit single ambiguous generic search (or explicit search query), provide candidates too
         if len(resolved_items) == 1 and is_search_intent:
             intent = "SEARCH"
-            reply_hi = f"'{first_prod['name_hi']}' उपलब्ध है (मूल्य ₹{first_prod['price']:.2f})।"
+            reply_hi = f"'{first_prod['name_hi']}' स्टॉक में है (कीमत ₹{first_prod['price']:.2f})।"
             reply_en = f"Found {first_prod['name_en']} (Rs {first_prod['price']:.2f})."
         elif is_remove:
             intent = "REMOVE_FROM_CART"
@@ -495,7 +505,7 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
         elif len(resolved_items) == 1 and first_entry.get("ambiguous") and len(candidate_pool) > 1 and store_products:
             intent = "NEEDS_CLARIFICATION"
             names = ", ".join(c["name_en"] for c in candidate_pool[:3])
-            reply_hi = f"कई मिलते-जुलते उत्पाद मिले ({names})। कृपया नीचे से सही सामान चुनें।"
+            reply_hi = f"मिलते-जुलते कई सामान मिले ({names})। कृपया नीचे से सही सामान चुनें।"
             reply_en = f"I found multiple matching options ({names}). Please pick the exact item below to add."
         else:
             intent = "ADD_TO_CART"
@@ -516,7 +526,7 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
                 if unavailable_clauses:
                     miss_str = ", ".join(unavailable_clauses)
                     reply_en += f" Note: {miss_str} could not be found in nearby stores."
-                    reply_hi += f" ध्यान दें: {miss_str} अभी उपलब्ध नहीं मिला।"
+                    reply_hi += f" ध्यान दें: {miss_str} अभी स्टॉक में नहीं मिला।"
 
         return {
             "intent": intent,
@@ -541,7 +551,7 @@ def parse_ai_shopping_query(query: str, store_products: Optional[List[Dict[str, 
             "items": [],
             "candidate_products": [],
             "unavailable_items": [raw_text],
-            "reply_hi": "माफ़ कीजिए, यह प्रोडक्ट अभी उपलब्ध नहीं है।",
+            "reply_hi": "माफ़ कीजिए, यह सामान अभी स्टॉक में नहीं है।",
             "reply_en": "Sorry, this product is currently unavailable.",
             "confidence": 0.85,
         }

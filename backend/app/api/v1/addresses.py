@@ -7,9 +7,14 @@ from app.models.base import Address, Store
 from app.schemas.address import (
     AddressCreate, AddressUpdate, AddressResponse, ServiceabilityCheckRequest, ServiceabilityCheckResponse
 )
-from app.core.security import get_current_user_payload
+from app.core.security import get_current_user_payload, get_optional_user_payload
+from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
+from app.services.pilot_isolation import can_viewer_access_cohort, is_pilot_payload, is_pilot_record
 from app.services.geo_service import (
+    calculate_road_route_distance,
+    has_valid_coordinates,
     is_within_service_radius,
+    resolve_store_delivery_radius_km,
     search_places,
     reverse_geocode_location,
     fetch_nearby_references,
@@ -17,6 +22,7 @@ from app.services.geo_service import (
     get_geo_diagnostics,
     probe_geo_providers,
 )
+from app.services.pricing_service import ACTIVE_PRICING_POLICY
 from app.core.config import settings
 
 router = APIRouter(prefix="/addresses", tags=["Addresses & Geolocation"])
@@ -51,7 +57,22 @@ async def list_pilot_localities(db: AsyncSession = Depends(get_db)):
     """Location suggestions now come from live place search & reverse geocoding (/addresses/search, /addresses/reverse-geocode); never return hardcoded or inaccurate pilot villages."""
     return {
         "localities": [],
+        "default_delivery_radius_km": float(getattr(settings, "DEFAULT_DELIVERY_RADIUS_KM", settings.MAX_DELIVERY_RADIUS_KM)),
         "max_radius_km": settings.MAX_DELIVERY_RADIUS_KM,
+    }
+
+
+@router.get("/delivery-config")
+async def get_public_delivery_config():
+    """Live server-driven delivery coverage & fee policy across all Android and Web apps."""
+    return {
+        "default_delivery_radius_km": float(getattr(settings, "DEFAULT_DELIVERY_RADIUS_KM", settings.MAX_DELIVERY_RADIUS_KM)),
+        "max_delivery_radius_km": float(settings.MAX_DELIVERY_RADIUS_KM),
+        "max_configurable_radius_km": float(getattr(settings, "MAX_CONFIGURABLE_DELIVERY_RADIUS_KM", 50.0)),
+        "platform_fee": float(ACTIVE_PRICING_POLICY.get("platform_fee", settings.PLATFORM_FEE)),
+        "cod_fee": float(ACTIVE_PRICING_POLICY.get("cod_fee", 10.0)),
+        "cancel_window_seconds": int(settings.CUSTOMER_CANCEL_WINDOW_SECONDS),
+        "tiers": ACTIVE_PRICING_POLICY.get("tiers", []),
     }
 
 
@@ -257,18 +278,32 @@ async def delete_address(
 @router.post("/serviceability/check", response_model=ServiceabilityCheckResponse)
 async def check_serviceability(
     data: ServiceabilityCheckRequest,
+    payload: Optional[dict] = Depends(get_optional_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     """
     Strictly checks serviceability from approved online vendor/store coordinates
-    within MAX_DELIVERY_RADIUS_KM (8.0 km). Never rejects based on any fixed hub center.
+    using each store's configured delivery radius (default 8.0 km) and actual available
+    road-route distance when available (with deterministic Haversine fallback).
+    Never rejects based on any fixed hub center and enforces pilot/sandbox cohort isolation.
     """
     max_km = float(settings.MAX_DELIVERY_RADIUS_KM)
+    viewer_is_rev = is_reviewer_payload(payload)
+    viewer_is_pilot = is_pilot_payload(payload)
 
     if data.store_id:
         res = await db.execute(select(Store).where(Store.id == data.store_id))
         st = res.scalars().first()
-        if not st or not st.is_approved:
+        if (
+            not st
+            or not st.is_approved
+            or not can_viewer_access_cohort(
+                viewer_is_rev=viewer_is_rev,
+                viewer_is_pilot=viewer_is_pilot,
+                target_is_rev=is_reviewer_store_id(st.id),
+                target_is_pilot=is_pilot_record(st),
+            )
+        ):
             return ServiceabilityCheckResponse(
                 is_serviceable=False,
                 distance_km=0.0,
@@ -279,7 +314,13 @@ async def check_serviceability(
                 village_hint=None,
                 message="No stores currently delivering to this location",
             )
-        is_serv, dist_km = is_within_service_radius(st.latitude, st.longitude, data.latitude, data.longitude)
+        store_max_km = resolve_store_delivery_radius_km(st, fallback_km=max_km)
+        if has_valid_coordinates(st.latitude, st.longitude) and has_valid_coordinates(data.latitude, data.longitude):
+            dist_km, _src = await calculate_road_route_distance(st.latitude, st.longitude, data.latitude, data.longitude)
+            is_serv = dist_km <= store_max_km
+        else:
+            dist_km = 0.0
+            is_serv = False
         est_mins = int(20 + (dist_km * 4))
         available_now = bool(is_serv and st.is_online)
         if available_now:
@@ -291,7 +332,7 @@ async def check_serviceability(
         return ServiceabilityCheckResponse(
             is_serviceable=available_now,
             distance_km=dist_km,
-            max_allowed_km=max_km,
+            max_allowed_km=store_max_km,
             estimated_delivery_minutes=est_mins,
             nearby_store_count=1 if available_now else 0,
             nearest_store_name=st.shop_name,
@@ -300,39 +341,58 @@ async def check_serviceability(
         )
 
     res = await db.execute(select(Store).where(Store.is_approved == True))
-    approved_stores = res.scalars().all()
+    approved_stores = [
+        s for s in res.scalars().all()
+        if can_viewer_access_cohort(
+            viewer_is_rev=viewer_is_rev,
+            viewer_is_pilot=viewer_is_pilot,
+            target_is_rev=is_reviewer_store_id(s.id),
+            target_is_pilot=is_pilot_record(s),
+        )
+    ]
 
     online_distances = []
     approved_distances = []
     for st in approved_stores:
-        if st.latitude is None or st.longitude is None:
+        if not has_valid_coordinates(st.latitude, st.longitude):
             continue
-        is_serv, dist_km = is_within_service_radius(st.latitude, st.longitude, data.latitude, data.longitude)
-        approved_distances.append((st, dist_km, is_serv))
+        store_max_km = resolve_store_delivery_radius_km(st, fallback_km=max_km)
+        is_serv, dist_km = is_within_service_radius(
+            st.latitude, st.longitude, data.latitude, data.longitude, max_radius_km=store_max_km
+        )
+        approved_distances.append((st, dist_km, is_serv, store_max_km))
         if st.is_online:
-            online_distances.append((st, dist_km, is_serv))
+            online_distances.append((st, dist_km, is_serv, store_max_km))
 
     online_in_radius = sorted(
-        [(st, d) for st, d, ok in online_distances if ok],
+        [(st, d, r_lim) for st, d, ok, r_lim in online_distances if ok],
         key=lambda item: item[1],
     )
     approved_in_radius = sorted(
-        [(st, d) for st, d, ok in approved_distances if ok],
+        [(st, d, r_lim) for st, d, ok, r_lim in approved_distances if ok],
         key=lambda item: item[1],
     )
 
-    if online_in_radius:
-        nearest_st, nearest_dist = online_in_radius[0]
+    # Validate nearest candidate(s) via road-route distance cleanly
+    validated_online = []
+    for st, _h_dist, r_lim in online_in_radius[:5]:
+        road_km, _src = await calculate_road_route_distance(st.latitude, st.longitude, data.latitude, data.longitude)
+        if road_km <= r_lim:
+            validated_online.append((st, road_km, r_lim))
+    validated_online.sort(key=lambda item: item[1])
+
+    if validated_online:
+        nearest_st, nearest_dist, nearest_lim = validated_online[0]
         est_mins = int(20 + (nearest_dist * 4))
-        count = len(online_in_radius)
+        count = len(validated_online) + max(0, len(online_in_radius) - 5)
         msg = (
-            f"{count} store{'s' if count != 1 else ''} delivering within {max_km:g} km "
+            f"{count} store{'s' if count != 1 else ''} delivering within {nearest_lim:g} km "
             f"(nearest: {nearest_st.shop_name}, {nearest_dist} km)"
         )
         return ServiceabilityCheckResponse(
             is_serviceable=True,
             distance_km=nearest_dist,
-            max_allowed_km=max_km,
+            max_allowed_km=nearest_lim,
             estimated_delivery_minutes=est_mins,
             nearby_store_count=count,
             nearest_store_name=nearest_st.shop_name,
@@ -341,12 +401,12 @@ async def check_serviceability(
         )
 
     if approved_in_radius:
-        nearest_st, nearest_dist = approved_in_radius[0]
+        nearest_st, nearest_dist, nearest_lim = approved_in_radius[0]
         est_mins = int(20 + (nearest_dist * 4))
         return ServiceabilityCheckResponse(
             is_serviceable=False,
             distance_km=nearest_dist,
-            max_allowed_km=max_km,
+            max_allowed_km=nearest_lim,
             estimated_delivery_minutes=est_mins,
             nearby_store_count=0,
             nearest_store_name=nearest_st.shop_name,
@@ -355,7 +415,7 @@ async def check_serviceability(
         )
 
     if approved_distances:
-        nearest_st, nearest_dist, _ = min(approved_distances, key=lambda item: item[1])
+        nearest_st, nearest_dist, _, nearest_lim = min(approved_distances, key=lambda item: item[1])
         est_mins = int(20 + (nearest_dist * 4))
         return ServiceabilityCheckResponse(
             is_serviceable=False,

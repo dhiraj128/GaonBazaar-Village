@@ -1,16 +1,34 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:api_client/api_client.dart';
+import 'customer_session_store.dart';
 
 class CustomerAppState extends ChangeNotifier {
-  final GBApiClient apiClient = GBApiClient();
+  final GBApiClient apiClient;
+  final CustomerSessionStore sessionStore;
+  final bool skipHostProbe;
+
+  CustomerAppState({
+    GBApiClient? apiClient,
+    CustomerSessionStore? sessionStore,
+    this.skipHostProbe = false,
+  })  : apiClient = apiClient ?? GBApiClient(),
+        sessionStore = sessionStore ?? CustomerSessionStore() {
+    this.apiClient.onUnauthorizedRefresh = _handleUnauthorizedRefresh;
+  }
 
   GBUser? currentUser;
   String? authToken;
   String? refreshToken;
+  Completer<bool>? _refreshCompleter;
+  Future<void>? _validationInFlight;
+  int _authEpoch = 0;
+  bool _lastRefreshTerminallyRejected = false;
+  bool isOfflineOrSyncPending = false;
   String currentLocale = 'hi'; // Default Hindi
   ThemeMode themeMode = ThemeMode.light; // Explicit Light / Dark (No system)
   bool isInitialized = false;
@@ -35,8 +53,11 @@ class CustomerAppState extends ChangeNotifier {
   // Selected Address (never defaults to fake demo location for new users)
   GBAddress selectedAddress = _emptyAddress();
   String? _preferredPaymentMethod;
+  String? _preferredNetbankingBank;
   String? _savedUpiId;
   List<SavedUpiEntry> _savedUpiIds = [];
+  GBPaymentCapabilities paymentCapabilities = const GBPaymentCapabilities();
+  List<GBReturnRequest> myReturns = [];
 
   List<GBAddress> savedAddresses = [];
 
@@ -50,6 +71,7 @@ class CustomerAppState extends ChangeNotifier {
   bool isResolvingStoreLocation = false;
   Future<bool>? _resolvingStoreFuture;
   String? _resolvingStoreId;
+  double platformDeliveryRadiusKm = 8.0;
 
   // Categories (Data-driven from Admin/Backend)
   List<GBCategory> categories = [];
@@ -84,6 +106,7 @@ class CustomerAppState extends ChangeNotifier {
           (selectedAddress.landmark ?? '').trim().isNotEmpty ||
           (selectedAddress.tola ?? '').trim().isNotEmpty);
   String? get preferredPaymentMethod => _preferredPaymentMethod ?? currentUser?.preferredPaymentMethod;
+  String? get preferredNetbankingBank => _preferredNetbankingBank ?? currentUser?.preferredNetbankingBank;
   String? get savedUpiId => _savedUpiId ?? currentUser?.savedUpiId;
   List<SavedUpiEntry> get savedUpiIds =>
       _savedUpiIds.isNotEmpty ? _savedUpiIds : (currentUser?.savedUpiIds ?? const []);
@@ -137,18 +160,50 @@ class CustomerAppState extends ChangeNotifier {
       (_cartItems.isEmpty || !hasValidCartDistance) ? null : cartTotal;
   double cartTotalForPayment({required bool isCod}) =>
       _cartItems.isEmpty ? 0.0 : cartTotal + cartCodFee(isCod: isCod);
+  double get activeCartDeliveryRadiusKm {
+    final storeId = currentCartStoreId;
+    if (storeId != null) {
+      final cached = _knownStoresById[storeId];
+      if (cached != null && cached.deliveryRadiusKm > 0) {
+        return cached.deliveryRadiusKm;
+      }
+    }
+    return platformDeliveryRadiusKm;
+  }
+
   bool get canCheckoutWithCalculatedFee =>
       _cartItems.isNotEmpty &&
       hasConfirmedAddress &&
       hasValidCartDistance &&
-      (cartDistanceKm ?? 999.0) <= 8.0;
+      (cartDistanceKm ?? 999.0) <= activeCartDeliveryRadiusKm;
 
   int getItemQuantity(String productId) {
-    return _cartItems[productId]?.quantity ?? 0;
+    return _cartItems.values
+        .where((i) => i.product.id == productId)
+        .fold(0, (sum, i) => sum + i.quantity);
+  }
+
+  int getVariantQuantity(String productId, String? variantId) {
+    return _cartItems.values
+        .where((i) => i.product.id == productId && i.selectedVariant?.id == variantId)
+        .fold(0, (sum, i) => sum + i.quantity);
+  }
+
+  int getConfiguredCartQuantity(
+    String productId,
+    String? variantId,
+    List<Map<String, dynamic>> addons,
+  ) {
+    final varKey = variantId ?? 'base';
+    final addonKey = addons.isEmpty
+        ? ''
+        : (addons.map((a) => (a['name'] ?? '').toString().trim()).toList()..sort()).join('|');
+    final exactKey = '${productId}__${varKey}__$addonKey';
+    return _cartItems[exactKey]?.quantity ?? 0;
   }
 
   /// Initialize local session/preferences immediately so SplashScreen sees saved login even when Render cold-starts,
-  /// then probe backend host & refresh remote profile/catalog in parallel.
+  /// then validate/refresh expired tokens gracefully without destroying valid offline sessions.
   Future<void> init() async {
     GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
     try {
@@ -170,21 +225,33 @@ class CustomerAppState extends ChangeNotifier {
         themeMode = ThemeMode.light;
       }
 
-      // 3. Load Auth Token & Cached User immediately
-      final token = prefs.getString('gb_auth_token');
-      refreshToken = prefs.getString('gb_refresh_token');
+      // 3. Load Auth Tokens securely (migrating any legacy SharedPreferences tokens non-destructively)
+      final tokens = await sessionStore.readTokens();
+      final token = tokens.accessToken;
+      final storedRefresh = tokens.refreshToken;
       final userJson = prefs.getString('gb_user_data');
-      if (token != null && userJson != null) {
+      if ((token != null && token.isNotEmpty) || (storedRefresh != null && storedRefresh.isNotEmpty)) {
         authToken = token;
-        apiClient.setAuthToken(token);
-        currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
-        _savedUpiId = currentUser?.savedUpiId ?? prefs.getString('gb_saved_upi_${currentUser!.id}');
-        _savedUpiIds = List<SavedUpiEntry>.from(currentUser?.savedUpiIds ?? const []);
-        _preferredPaymentMethod = _sanitizePreferredMethod(
-          currentUser?.preferredPaymentMethod ?? prefs.getString('gb_pref_pay_${currentUser!.id}'),
-          upiId: _savedUpiId,
-          upiList: _savedUpiIds,
-        );
+        refreshToken = storedRefresh;
+        if (token != null && token.isNotEmpty) {
+          apiClient.setAuthToken(token);
+        }
+        if (userJson != null && userJson.isNotEmpty) {
+          try {
+            currentUser = GBUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>);
+            _savedUpiId = currentUser?.savedUpiId ?? prefs.getString('gb_saved_upi_${currentUser!.id}');
+            _savedUpiIds = List<SavedUpiEntry>.from(currentUser?.savedUpiIds ?? const []);
+            _preferredNetbankingBank =
+                currentUser?.preferredNetbankingBank ?? prefs.getString('gb_pref_bank_${currentUser!.id}');
+            _preferredPaymentMethod = _sanitizePreferredMethod(
+              currentUser?.preferredPaymentMethod ?? prefs.getString('gb_pref_pay_${currentUser!.id}'),
+              upiId: _savedUpiId,
+              upiList: _savedUpiIds,
+            );
+          } catch (_) {
+            currentUser = null;
+          }
+        }
       }
 
       // 4. Load Selected Address & Saved Cart immediately
@@ -201,62 +268,225 @@ class CustomerAppState extends ChangeNotifier {
             .toList();
       }
       _restoreCartFromPrefs(prefs);
+
+      // 5. Within Splash window, recover expired access token or verify session if possible
+      //    without ever blocking past 2.4s or deleting offline sessions.
+      if ((authToken != null && authToken!.isNotEmpty) || (refreshToken != null && refreshToken!.isNotEmpty)) {
+        await _validateAndHydrateSession().timeout(
+          const Duration(milliseconds: 2400),
+          onTimeout: () {
+            isOfflineOrSyncPending = true;
+          },
+        );
+      }
     } catch (_) {
-      // Graceful fallback
+      // Graceful fallback preserving loaded session
     } finally {
       isInitialized = true;
       notifyListeners();
     }
 
-    // 5. Non-blocking host warm-up and parallel remote sync (never blocks Splash or OTP on weak 4G)
-    apiClient.probeAndSelectHost().then((_) {
-      GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
-    }).catchError((_) {});
+    // 6. Non-blocking host warm-up and parallel remote sync (never blocks Splash or OTP on weak 4G)
+    if (!skipHostProbe) {
+      apiClient.probeAndSelectHost().then((_) {
+        GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
+        if ((authToken != null && authToken!.isNotEmpty) ||
+            (refreshToken != null && refreshToken!.isNotEmpty)) {
+          _validateAndHydrateSession();
+        }
+      }).catchError((_) {});
+    }
     try {
       GBProductImage.mediaBaseHost = apiClient.baseUrl.replaceAll('/api/v1', '');
       fetchCategories();
+      fetchDeliveryConfig();
+      fetchPaymentCapabilities();
       if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
         resolveCartStoreCoordinates();
       }
-      if (authToken == null && refreshToken != null && refreshToken!.isNotEmpty) {
-        final refreshed = await _tryRefreshTokens();
-        if (!refreshed) return;
-      }
-      if (authToken != null) {
-        fetchProfile();
+      if (authToken != null && currentUser != null) {
         fetchOrders();
         fetchAddresses();
-        fetchCustomerPaymentPreferences();
         fetchNotifications();
       }
     } catch (_) {}
   }
 
-  Future<bool> _tryRefreshTokens() async {
+  Future<bool> _handleUnauthorizedRefresh() async {
+    final (refreshed, terminal) = await _tryRefreshTokens();
+    if (!refreshed && terminal) {
+      await expireSessionForReauth();
+    }
+    return refreshed;
+  }
+
+  /// Single-flight token refresh & rotation. Distinguishes terminal session revocation (401/403/404)
+  /// from transient network failures / Render cold starts so offline launches never log users out.
+  Future<(bool refreshed, bool terminalRejected)> _tryRefreshTokens() async {
+    final existing = _refreshCompleter;
+    if (existing != null) {
+      final ok = await existing.future;
+      return (ok, !ok && _lastRefreshTerminallyRejected);
+    }
+
     final currentRefresh = refreshToken?.trim();
-    if (currentRefresh == null || currentRefresh.isEmpty) return false;
-    final res = await apiClient.refreshSessionToken(currentRefresh);
-    if (res.isSuccess && res.data != null) {
-      final newAccess = (res.data!['access_token'] ?? '').toString().trim();
-      final newRefresh = (res.data!['refresh_token'] ?? '').toString().trim();
-      if (newAccess.isNotEmpty) {
-        authToken = newAccess;
-        if (newRefresh.isNotEmpty) {
-          refreshToken = newRefresh;
-        }
-        apiClient.setAuthToken(newAccess);
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString('gb_auth_token', newAccess);
-          if (refreshToken != null) {
-            await prefs.setString('gb_refresh_token', refreshToken!);
+    if (currentRefresh == null || currentRefresh.isEmpty) {
+      _lastRefreshTerminallyRejected = true;
+      return (false, true);
+    }
+
+    final epoch = _authEpoch;
+    final completer = Completer<bool>();
+    _refreshCompleter = completer;
+    var terminal = false;
+    var ok = false;
+
+    try {
+      final res = await apiClient.refreshSessionToken(currentRefresh);
+      if (epoch != _authEpoch) {
+        return (false, false);
+      }
+      if (res.isSuccess && res.data != null) {
+        final data = res.data!;
+        final newAccess = (data['access_token'] ?? '').toString().trim();
+        final newRefresh = (data['refresh_token'] ?? currentRefresh).toString().trim();
+        if (newAccess.isNotEmpty) {
+          authToken = newAccess;
+          refreshToken = newRefresh.isNotEmpty ? newRefresh : currentRefresh;
+          apiClient.setAuthToken(newAccess);
+          _lastRefreshTerminallyRejected = false;
+          isOfflineOrSyncPending = false;
+          if (data['user'] is Map<String, dynamic>) {
+            currentUser = GBUser.fromJson(data['user'] as Map<String, dynamic>);
+            _savedUpiId = currentUser?.savedUpiId ?? _savedUpiId;
+            _savedUpiIds = currentUser?.savedUpiIds.isNotEmpty == true
+                ? List<SavedUpiEntry>.from(currentUser!.savedUpiIds)
+                : _savedUpiIds;
           }
-        } catch (_) {}
+          await sessionStore.saveTokens(accessToken: newAccess, refreshToken: refreshToken);
+          if (epoch != _authEpoch) {
+            return (false, false);
+          }
+          try {
+            if (currentUser != null) {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString('gb_user_data', jsonEncode(currentUser!.toJson()));
+            }
+          } catch (_) {}
+          if (epoch != _authEpoch) {
+            return (false, false);
+          }
+          notifyListeners();
+          ok = true;
+        }
+      } else if (res.statusCode == 401 || res.statusCode == 403 || res.statusCode == 404) {
+        _lastRefreshTerminallyRejected = true;
+        terminal = true;
+      } else {
+        isOfflineOrSyncPending = true;
         notifyListeners();
-        return true;
+      }
+    } catch (_) {
+      if (epoch == _authEpoch) {
+        isOfflineOrSyncPending = true;
+        notifyListeners();
+      }
+    } finally {
+      _refreshCompleter = null;
+      if (!completer.isCompleted) {
+        completer.complete(ok);
       }
     }
-    return false;
+    return (ok, terminal);
+  }
+
+  Future<void> _validateAndHydrateSession() {
+    if (_validationInFlight != null) return _validationInFlight!;
+    late final Future<void> future;
+    future = _performValidateAndHydrateSession().whenComplete(() {
+      if (identical(_validationInFlight, future)) {
+        _validationInFlight = null;
+      }
+    });
+    _validationInFlight = future;
+    return future;
+  }
+
+  Future<void> _performValidateAndHydrateSession() async {
+    final epoch = _authEpoch;
+    final hasAccess = (authToken ?? '').trim().isNotEmpty;
+    final hasRefresh = (refreshToken ?? '').trim().isNotEmpty;
+    if (!hasAccess && !hasRefresh) {
+      return;
+    }
+
+    _lastRefreshTerminallyRejected = false;
+
+    if (!hasAccess && hasRefresh) {
+      final (refreshed, terminal) = await _tryRefreshTokens();
+      if (epoch != _authEpoch) return;
+      if (!refreshed) {
+        if (terminal) {
+          await expireSessionForReauth();
+        }
+        return;
+      }
+    }
+
+    var meRes = await apiClient.getCurrentUser();
+    if (epoch != _authEpoch) return;
+    if (meRes.statusCode == 401) {
+      if (_lastRefreshTerminallyRejected) {
+        await expireSessionForReauth();
+        return;
+      }
+      final (refreshed, terminal) = await _tryRefreshTokens();
+      if (epoch != _authEpoch) return;
+      if (refreshed) {
+        meRes = await apiClient.getCurrentUser();
+        if (epoch != _authEpoch) return;
+      } else {
+        if (terminal) {
+          await expireSessionForReauth();
+        }
+        return;
+      }
+    }
+
+    if (meRes.statusCode == 401 || meRes.statusCode == 403 || meRes.statusCode == 404) {
+      await expireSessionForReauth();
+      return;
+    }
+
+    if (meRes.isSuccess && meRes.data != null) {
+      if (!meRes.data!.isActive) {
+        await expireSessionForReauth();
+        return;
+      }
+      currentUser = meRes.data;
+      isOfflineOrSyncPending = false;
+      notifyListeners();
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (epoch != _authEpoch) return;
+        await prefs.setString('gb_user_data', jsonEncode(currentUser!.toJson()));
+      } catch (_) {}
+      return;
+    }
+
+    // Network outage / Render cold start / 5xx: preserve existing saved session and allow retry
+    isOfflineOrSyncPending = true;
+    notifyListeners();
+  }
+
+  Future<void> refreshSessionIfNeeded() async {
+    await _validateAndHydrateSession();
+    if (authToken != null && currentUser != null && !isOfflineOrSyncPending) {
+      fetchOrders();
+      fetchAddresses();
+      fetchCustomerPaymentPreferences();
+      fetchNotifications();
+    }
   }
 
   void setLocale(String lang) async {
@@ -268,6 +498,7 @@ class CustomerAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_app_locale', lang);
     } catch (_) {}
+    fetchNotifications();
   }
 
   void setTheme(ThemeMode mode) async {
@@ -286,15 +517,32 @@ class CustomerAppState extends ChangeNotifier {
   }) {
     if (raw == null || raw.trim().isEmpty) return null;
     final norm = raw.trim().toUpperCase();
-    if (norm == 'CARD' || norm == 'NETBANKING') {
-      final hasUpi = (upiList != null && upiList.isNotEmpty) ||
-          (upiId != null && upiId.trim().isNotEmpty);
-      return hasUpi ? 'UPI_STANDARD' : null;
+    const allowed = {
+      'COD',
+      'ONLINE',
+      'UPI',
+      'UPI_GPAY',
+      'UPI_PHONEPE',
+      'UPI_PAYTM',
+      'UPI_OTHER',
+      'UPI_STANDARD',
+      'CARD',
+      'DEBIT_CARD',
+      'CREDIT_CARD',
+      'NETBANKING',
+      'EMI',
+      'CARDLESS_EMI',
+    };
+    if (allowed.contains(norm) || norm.startsWith('UPI_')) {
+      return norm;
     }
-    return norm;
+    final hasUpi = (upiList != null && upiList.isNotEmpty) ||
+        (upiId != null && upiId.trim().isNotEmpty);
+    return hasUpi ? 'UPI_STANDARD' : null;
   }
 
-  void setAuth(GBUser user, String token, {String? refreshToken}) async {
+  Future<void> setAuth(GBUser user, String token, {String? refreshToken}) async {
+    _authEpoch++;
     final prevUserId = currentUser?.id;
     final switchedUser = prevUserId != null && prevUserId.isNotEmpty && prevUserId != user.id;
     currentUser = user;
@@ -302,8 +550,11 @@ class CustomerAppState extends ChangeNotifier {
     if (refreshToken != null && refreshToken.trim().isNotEmpty) {
       this.refreshToken = refreshToken.trim();
     }
+    isOfflineOrSyncPending = false;
+    _lastRefreshTerminallyRejected = false;
     _savedUpiId = user.savedUpiId;
     _savedUpiIds = List<SavedUpiEntry>.from(user.savedUpiIds);
+    _preferredNetbankingBank = user.preferredNetbankingBank;
     _preferredPaymentMethod = _sanitizePreferredMethod(
       user.preferredPaymentMethod,
       upiId: _savedUpiId,
@@ -316,17 +567,15 @@ class CustomerAppState extends ChangeNotifier {
     apiClient.setAuthToken(token);
     notifyListeners();
 
+    await sessionStore.saveTokens(accessToken: token, refreshToken: this.refreshToken);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('gb_auth_token', token);
-      if (this.refreshToken != null && this.refreshToken!.isNotEmpty) {
-        await prefs.setString('gb_refresh_token', this.refreshToken!);
-      }
       await prefs.setString('gb_user_data', jsonEncode(user.toJson()));
       if (switchedUser) {
         await prefs.remove('gb_selected_address');
       }
       _savedUpiId ??= prefs.getString('gb_saved_upi_${user.id}');
+      _preferredNetbankingBank ??= prefs.getString('gb_pref_bank_${user.id}');
       _preferredPaymentMethod ??= _sanitizePreferredMethod(
         prefs.getString('gb_pref_pay_${user.id}'),
         upiId: _savedUpiId,
@@ -338,19 +587,30 @@ class CustomerAppState extends ChangeNotifier {
     fetchOrders();
     fetchAddresses();
     fetchCustomerPaymentPreferences();
+    fetchPaymentCapabilities();
     fetchNotifications();
   }
 
-  void logout() async {
+  Future<void> logout({bool notifyBackend = true}) async {
+    _authEpoch++;
     final oldRefresh = refreshToken;
+    final prevUserId = currentUser?.id;
+    if (notifyBackend && authToken != null) {
+      apiClient
+          .logoutSession(refreshToken: oldRefresh)
+          .catchError((_) => ApiResponse<bool>(isSuccess: false, statusCode: 500));
+    }
     currentUser = null;
     authToken = null;
     refreshToken = null;
+    isOfflineOrSyncPending = false;
+    _lastRefreshTerminallyRejected = false;
     _preferredPaymentMethod = null;
+    _preferredNetbankingBank = null;
     _savedUpiId = null;
     _savedUpiIds = [];
+    myReturns = [];
     selectedAddress = _emptyAddress();
-    apiClient.logoutSession(refreshToken: oldRefresh);
     apiClient.clearAuthToken();
     _cartItems.clear();
     currentCartStoreId = null;
@@ -362,26 +622,30 @@ class CustomerAppState extends ChangeNotifier {
     savedAddresses.clear();
     notifyListeners();
 
+    await sessionStore.clearTokens();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('gb_auth_token');
-      await prefs.remove('gb_refresh_token');
       await prefs.remove('gb_user_data');
       await prefs.remove('gb_selected_address');
       await prefs.remove('gb_saved_addresses');
       await prefs.remove('gb_cart_v1');
+      if (prevUserId != null && prevUserId.isNotEmpty) {
+        await prefs.remove('gb_pref_bank_$prevUserId');
+        await prefs.remove('gb_pref_pay_$prevUserId');
+        await prefs.remove('gb_saved_upi_$prevUserId');
+      }
     } catch (_) {}
   }
 
   Future<Map<String, dynamic>> deactivateAccount({String? reason}) async {
     if (authToken == null) {
-      logout();
+      await logout(notifyBackend: false);
       return {'success': true};
     }
     final res = await apiClient.deactivateAccount(reason: reason);
     if (res.isSuccess) {
       final data = res.data ?? <String, dynamic>{};
-      logout();
+      await logout(notifyBackend: false);
       return {
         'success': true,
         'message': data['message']?.toString(),
@@ -391,65 +655,55 @@ class CustomerAppState extends ChangeNotifier {
       return {
         'success': false,
         'message': res.errorMessage ??
-            (isHindi ? 'खाता अस्थायी रूप से बंद करने में त्रुटि हुई' : 'Failed to deactivate account'),
+            (isHindi ? 'अकाउंट कुछ समय के लिए बंद नहीं हो सका' : 'Failed to deactivate account'),
       };
     }
   }
 
   Future<Map<String, dynamic>> deleteAccount() async {
     if (authToken == null) {
-      logout();
+      await logout(notifyBackend: false);
       return {'success': true};
     }
     final res = await apiClient.deleteAccount();
     if (res.isSuccess) {
       try {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.remove('gb_auth_token');
         await prefs.remove('gb_user_data');
         await prefs.remove('gb_selected_address');
       } catch (_) {}
-      logout();
+      await logout(notifyBackend: false);
       return {'success': true};
     } else {
       return {
         'success': false,
         'message': res.errorMessage ??
-            (isHindi ? 'खाता हटाने में त्रुटि हुई' : 'Failed to delete account'),
+            (isHindi ? 'अकाउंट हटाने में दिक्कत आई' : 'Failed to delete account'),
       };
     }
   }
 
   Future<void> expireSessionForReauth() async {
-    if (authToken == null && currentUser == null) return;
+    _authEpoch++;
+    if (authToken == null && refreshToken == null && currentUser == null) return;
     currentUser = null;
     authToken = null;
+    refreshToken = null;
+    isOfflineOrSyncPending = false;
     apiClient.clearAuthToken();
     myOrders.clear();
     pendingVerificationOrders.clear();
     notifyListeners();
+    await sessionStore.clearTokens();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('gb_auth_token');
       await prefs.remove('gb_user_data');
     } catch (_) {}
   }
 
   Future<void> fetchProfile() async {
-    if (authToken == null) return;
-    final res = await apiClient.getCurrentUser();
-    if (res.statusCode == 401) {
-      await expireSessionForReauth();
-      return;
-    }
-    if (res.isSuccess && res.data != null) {
-      currentUser = res.data;
-      notifyListeners();
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('gb_user_data', jsonEncode(currentUser!.toJson()));
-      } catch (_) {}
-    }
+    if ((authToken ?? '').trim().isEmpty && (refreshToken ?? '').trim().isEmpty) return;
+    await _validateAndHydrateSession();
   }
 
   Future<bool> updateProfile({
@@ -565,27 +819,56 @@ class CustomerAppState extends ChangeNotifier {
     }
   }
 
+  Future<void> fetchPaymentCapabilities({bool forceRefresh = false}) async {
+    final res = await apiClient.getPaymentCapabilities(forceRefresh: forceRefresh);
+    if (res.isSuccess && res.data != null) {
+      paymentCapabilities = res.data!;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchMyReturns() async {
+    if (authToken == null) return;
+    final res = await apiClient.getMyReturns();
+    if (res.isSuccess && res.data != null) {
+      myReturns = res.data!;
+      notifyListeners();
+    }
+  }
+
   Future<Map<String, dynamic>?> fetchCustomerPaymentPreferences() async {
     if (authToken == null) return null;
     final res = await apiClient.getCustomerPaymentPreferences();
     if (res.isSuccess && res.data != null) {
-      _savedUpiId = res.data!['saved_upi_id'] as String?;
-      final rawUpis = res.data!['saved_upi_ids'];
+      final d = res.data!;
+      _savedUpiId = d['saved_upi_id'] as String?;
+      _preferredNetbankingBank = d['preferred_netbanking_bank'] as String?;
+      final rawUpis = d['saved_upi_ids'];
       if (rawUpis is List) {
         _savedUpiIds = rawUpis
             .whereType<Map>()
             .map((e) => SavedUpiEntry.fromJson(Map<String, dynamic>.from(e)))
             .toList();
       }
+      if (d.containsKey('cards_enabled') || d.containsKey('supported_methods')) {
+        paymentCapabilities = GBPaymentCapabilities.fromJson({
+          ...d,
+          'online_enabled': d['online_gateway_configured'] ?? paymentCapabilities.onlineEnabled,
+        });
+      }
       _preferredPaymentMethod = _sanitizePreferredMethod(
-        res.data!['preferred_payment_method'] as String?,
+        d['preferred_payment_method'] as String?,
         upiId: _savedUpiId,
         upiList: _savedUpiIds,
       );
       if (currentUser != null) {
         currentUser = currentUser!.copyWith(
           preferredPaymentMethod: _preferredPaymentMethod,
+          clearPreferredPaymentMethod: _preferredPaymentMethod == null,
+          preferredNetbankingBank: _preferredNetbankingBank,
+          clearPreferredNetbankingBank: _preferredNetbankingBank == null,
           savedUpiId: _savedUpiId,
+          clearSavedUpiId: _savedUpiId == null,
           savedUpiIds: _savedUpiIds,
         );
         try {
@@ -595,24 +878,35 @@ class CustomerAppState extends ChangeNotifier {
           } else {
             await prefs.remove('gb_pref_pay_${currentUser!.id}');
           }
+          if (_preferredNetbankingBank != null) {
+            await prefs.setString('gb_pref_bank_${currentUser!.id}', _preferredNetbankingBank!);
+          } else {
+            await prefs.remove('gb_pref_bank_${currentUser!.id}');
+          }
           if (_savedUpiId != null) {
             await prefs.setString('gb_saved_upi_${currentUser!.id}', _savedUpiId!);
+          } else {
+            await prefs.remove('gb_saved_upi_${currentUser!.id}');
           }
         } catch (_) {}
       }
       notifyListeners();
-      return res.data;
+      return d;
     }
     return null;
   }
 
   Future<bool> updateCustomerPaymentPreferences({
     String? preferredMethod,
+    String? preferredNetbankingBank,
     String? savedUpiId,
     List<Map<String, dynamic>>? savedUpiIds,
   }) async {
     if (preferredMethod != null) {
       _preferredPaymentMethod = preferredMethod.isEmpty ? null : preferredMethod;
+    }
+    if (preferredNetbankingBank != null) {
+      _preferredNetbankingBank = preferredNetbankingBank.isEmpty ? null : preferredNetbankingBank;
     }
     if (savedUpiId != null) {
       _savedUpiId = savedUpiId.isEmpty ? null : savedUpiId;
@@ -629,6 +923,13 @@ class CustomerAppState extends ChangeNotifier {
             await prefs.setString('gb_pref_pay_${currentUser!.id}', preferredMethod);
           }
         }
+        if (preferredNetbankingBank != null) {
+          if (preferredNetbankingBank.isEmpty) {
+            await prefs.remove('gb_pref_bank_${currentUser!.id}');
+          } else {
+            await prefs.setString('gb_pref_bank_${currentUser!.id}', preferredNetbankingBank);
+          }
+        }
         if (savedUpiId != null) {
           if (savedUpiId.isEmpty) {
             await prefs.remove('gb_saved_upi_${currentUser!.id}');
@@ -642,13 +943,16 @@ class CustomerAppState extends ChangeNotifier {
     if (authToken == null) return false;
     final res = await apiClient.updateCustomerPaymentPreferences(
       preferredPaymentMethod: preferredMethod,
+      preferredNetbankingBank: preferredNetbankingBank,
       savedUpiId: savedUpiId,
       savedUpiIds: savedUpiIds,
     );
     if (res.isSuccess && res.data != null) {
-      _preferredPaymentMethod = res.data!['preferred_payment_method'] as String?;
-      _savedUpiId = res.data!['saved_upi_id'] as String?;
-      final rawUpis = res.data!['saved_upi_ids'];
+      final d = res.data!;
+      _preferredPaymentMethod = d['preferred_payment_method'] as String?;
+      _preferredNetbankingBank = d['preferred_netbanking_bank'] as String?;
+      _savedUpiId = d['saved_upi_id'] as String?;
+      final rawUpis = d['saved_upi_ids'];
       if (rawUpis is List) {
         _savedUpiIds = rawUpis
             .whereType<Map>()
@@ -658,12 +962,26 @@ class CustomerAppState extends ChangeNotifier {
       if (currentUser != null) {
         currentUser = currentUser!.copyWith(
           preferredPaymentMethod: _preferredPaymentMethod,
+          clearPreferredPaymentMethod: _preferredPaymentMethod == null,
+          preferredNetbankingBank: _preferredNetbankingBank,
+          clearPreferredNetbankingBank: _preferredNetbankingBank == null,
           savedUpiId: _savedUpiId,
+          clearSavedUpiId: _savedUpiId == null,
           savedUpiIds: _savedUpiIds,
         );
         try {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString('gb_user_data', jsonEncode(currentUser!.toJson()));
+          if (_preferredPaymentMethod != null) {
+            await prefs.setString('gb_pref_pay_${currentUser!.id}', _preferredPaymentMethod!);
+          } else {
+            await prefs.remove('gb_pref_pay_${currentUser!.id}');
+          }
+          if (_preferredNetbankingBank != null) {
+            await prefs.setString('gb_pref_bank_${currentUser!.id}', _preferredNetbankingBank!);
+          } else {
+            await prefs.remove('gb_pref_bank_${currentUser!.id}');
+          }
           if (_savedUpiId != null) {
             await prefs.setString('gb_saved_upi_${currentUser!.id}', _savedUpiId!);
           } else {
@@ -766,12 +1084,16 @@ class CustomerAppState extends ChangeNotifier {
     double? storeLatitude,
     double? storeLongitude,
     bool? isHindiOverride,
+    GBProductVariant? variant,
+    List<Map<String, dynamic>> addons = const [],
   }) async {
     final isHi = isHindiOverride ?? isHindi;
-    if (!product.inStock || product.stockQuantity <= 0) {
+    final effInStock = variant != null ? variant.inStock : product.inStock;
+    final effStock = variant != null ? variant.stockQuantity : product.stockQuantity;
+    if (!effInStock || effStock <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isHi ? 'यह उत्पाद अभी स्टॉक में नहीं है।' : 'This product is currently out of stock.'),
+          content: Text(isHi ? 'यह उत्पाद अभी स्टॉक में नहीं है।' : 'This item is currently out of stock.'),
           backgroundColor: GBColors.error,
         ),
       );
@@ -805,15 +1127,17 @@ class CustomerAppState extends ChangeNotifier {
       clearCart();
     }
 
-    final currentQty = getItemQuantity(product.id);
-    if (currentQty >= product.stockQuantity) {
+    final currentQty = variant != null
+        ? getVariantQuantity(product.id, variant.id)
+        : getItemQuantity(product.id);
+    if (currentQty >= effStock) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               isHi
-                  ? 'अधिकतम उपलब्ध स्टॉक (${product.stockQuantity}) कार्ट में पहले से है।'
-                  : 'Maximum available stock (${product.stockQuantity}) is already in your cart.',
+                  ? 'दुकान में जितना सामान बचा था ($effStock), उतना पहले से कार्ट में है।'
+                  : 'Maximum available stock ($effStock) is already in your cart.',
             ),
             backgroundColor: Colors.orange.shade800,
           ),
@@ -827,6 +1151,8 @@ class CustomerAppState extends ChangeNotifier {
       storeName,
       storeLatitude: storeLatitude,
       storeLongitude: storeLongitude,
+      variant: variant,
+      addons: addons,
     );
     return true;
   }
@@ -844,9 +1170,23 @@ class CustomerAppState extends ChangeNotifier {
         final prodMap = map['product'];
         if (prodMap is! Map) continue;
         final prod = GBProduct.fromJson(Map<String, dynamic>.from(prodMap));
+        final varMap = map['variant'];
+        final GBProductVariant? variant = varMap is Map
+            ? GBProductVariant.fromJson(Map<String, dynamic>.from(varMap))
+            : null;
+        final rawAddons = map['selected_addons'];
+        final addons = rawAddons is List
+            ? rawAddons.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            : const <Map<String, dynamic>>[];
         final qty = (map['quantity'] as num?)?.toInt() ?? 0;
         if (prod.id.isNotEmpty && prod.storeId.isNotEmpty && qty > 0) {
-          _cartItems[prod.id] = GBCartItem(product: prod, quantity: qty);
+          final ci = GBCartItem(
+            product: prod,
+            selectedVariant: variant,
+            selectedAddons: addons,
+            quantity: qty,
+          );
+          _cartItems[ci.uniqueKey] = ci;
         }
       }
       if (_cartItems.isNotEmpty) {
@@ -880,11 +1220,26 @@ class CustomerAppState extends ChangeNotifier {
         'items': _cartItems.values
             .map((item) => {
                   'product': item.product.toJson(),
+                  if (item.selectedVariant != null) 'variant': item.selectedVariant!.toJson(),
+                  if (item.selectedAddons.isNotEmpty) 'selected_addons': item.selectedAddons,
                   'quantity': item.quantity,
                 })
             .toList(),
       };
       await prefs.setString('gb_cart_v1', jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  Future<void> fetchDeliveryConfig() async {
+    try {
+      final res = await apiClient.getDeliveryConfig();
+      if (res.isSuccess && res.data != null) {
+        final rawMax = (res.data!['max_delivery_radius_km'] as num?)?.toDouble();
+        if (rawMax != null && rawMax > 0) {
+          platformDeliveryRadiusKm = rawMax;
+          notifyListeners();
+        }
+      }
     } catch (_) {}
   }
 
@@ -968,8 +1323,12 @@ class CustomerAppState extends ChangeNotifier {
     String storeName, {
     double? storeLatitude,
     double? storeLongitude,
+    GBProductVariant? variant,
+    List<Map<String, dynamic>> addons = const [],
   }) {
-    if (product.storeId.trim().isEmpty || !product.inStock || product.stockQuantity <= 0) {
+    final effInStock = variant != null ? variant.inStock : product.inStock;
+    final effStock = variant != null ? variant.stockQuantity : product.stockQuantity;
+    if (product.storeId.trim().isEmpty || !effInStock || effStock <= 0) {
       return false;
     }
 
@@ -991,12 +1350,19 @@ class CustomerAppState extends ChangeNotifier {
       }
     }
 
-    if (_cartItems.containsKey(product.id)) {
-      final item = _cartItems[product.id]!;
-      if (item.quantity >= product.stockQuantity) return false;
+    final candidate = GBCartItem(
+      product: product,
+      selectedVariant: variant,
+      selectedAddons: addons,
+      quantity: 1,
+    );
+    final key = candidate.uniqueKey;
+    if (_cartItems.containsKey(key)) {
+      final item = _cartItems[key]!;
+      if (item.quantity >= effStock) return false;
       item.quantity += 1;
     } else {
-      _cartItems[product.id] = GBCartItem(product: product, quantity: 1);
+      _cartItems[key] = candidate;
     }
     notifyListeners();
     _persistCartState();
@@ -1006,10 +1372,22 @@ class CustomerAppState extends ChangeNotifier {
     return true;
   }
 
-  void incrementItem(String productId) {
-    if (_cartItems.containsKey(productId)) {
-      final item = _cartItems[productId]!;
-      if (!item.product.inStock || item.quantity >= item.product.stockQuantity) {
+  String? _resolveCartKey(String keyOrProductId) {
+    if (_cartItems.containsKey(keyOrProductId)) return keyOrProductId;
+    if (keyOrProductId.contains('__')) return null;
+    for (final entry in _cartItems.entries) {
+      if (entry.value.product.id == keyOrProductId) return entry.key;
+    }
+    return null;
+  }
+
+  void incrementItem(String keyOrProductId) {
+    final key = _resolveCartKey(keyOrProductId);
+    if (key != null) {
+      final item = _cartItems[key]!;
+      final effInStock = item.selectedVariant != null ? item.selectedVariant!.inStock : item.product.inStock;
+      final effStock = item.selectedVariant != null ? item.selectedVariant!.stockQuantity : item.product.stockQuantity;
+      if (!effInStock || item.quantity >= effStock) {
         return;
       }
       item.quantity += 1;
@@ -1018,12 +1396,13 @@ class CustomerAppState extends ChangeNotifier {
     }
   }
 
-  void decrementItem(String productId) {
-    if (_cartItems.containsKey(productId)) {
-      if (_cartItems[productId]!.quantity > 1) {
-        _cartItems[productId]!.quantity -= 1;
+  void decrementItem(String keyOrProductId) {
+    final key = _resolveCartKey(keyOrProductId);
+    if (key != null) {
+      if (_cartItems[key]!.quantity > 1) {
+        _cartItems[key]!.quantity -= 1;
       } else {
-        _cartItems.remove(productId);
+        _cartItems.remove(key);
         if (_cartItems.isEmpty) {
           currentCartStoreId = null;
           currentCartStoreName = null;
@@ -1093,7 +1472,7 @@ class CustomerAppState extends ChangeNotifier {
             id: 'notif_fast_delivery',
             title: isHindi ? 'स्थानीय दुकान डिलीवरी सेवा' : 'Local Store Delivery',
             body: isHindi
-                ? 'आपके चुने गए पते पर उपलब्ध स्थानीय दुकानों से तेज़ होम डिलीवरी उपलब्ध है।'
+                ? 'आपके चुने पते पर पास की खुली दुकानों से तेज़ होम डिलीवरी चालू है।'
                 : 'Doorstep delivery available from active stores serving your address.',
             timestamp: DateTime.now().subtract(const Duration(hours: 2)),
             isRead: true,
@@ -1113,6 +1492,16 @@ class CustomerAppState extends ChangeNotifier {
       final uid = currentUser?.id ?? 'guest';
       await prefs.setBool('gb_notif_welcome_read_$uid', true);
       await apiClient.markAllNotificationsRead();
+    } catch (_) {}
+  }
+
+  Future<void> markNotificationRead(String notificationId) async {
+    notifications = notifications
+        .map((n) => n.id == notificationId ? n.copyWith(isRead: true) : n)
+        .toList();
+    notifyListeners();
+    try {
+      await apiClient.markNotificationRead(notificationId);
     } catch (_) {}
   }
 

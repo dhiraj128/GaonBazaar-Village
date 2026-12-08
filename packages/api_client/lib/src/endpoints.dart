@@ -38,15 +38,20 @@ class Endpoints {
   static const String nearbyStores = '/stores/nearby';
   static String storeDetails(String id) => '/stores/$id';
   static String storeProducts(String id) => '/stores/$id/products';
+  static const String storeMyProfile = '/stores/me/profile';
   static const String globalCatalog = '/catalog/global';
+  static String catalogBarcode(String code) => '/catalog/barcode/${Uri.encodeComponent(code)}';
+  static const String catalogTranslate = '/catalog/translate';
   static const String categories = '/categories';
   static const String vendorProductUploadImage = '/vendor/products/upload-image';
+  static String vendorProduct(String id) => '/vendor/products/$id';
 
   // Addresses
   static const String addresses = '/addresses';
   static String addressDetails(String id) => '/addresses/$id';
   static String defaultAddress(String id) => '/addresses/$id/default';
   static const String checkServiceability = '/addresses/serviceability/check';
+  static const String deliveryConfig = '/addresses/delivery-config';
   static const String pilotLocalities = '/addresses/pilot-localities';
   static const String searchPlaces = '/addresses/search';
   static const String reverseGeocode = '/addresses/reverse-geocode';
@@ -64,6 +69,8 @@ class Endpoints {
 
   // Support & Tickets
   static const String supportTickets = '/support/tickets';
+  static const String supportUploadEvidence = '/support/upload-evidence';
+  static const String supportRefundStatus = '/support/refund-status';
   static const String supportAiChat = '/support/ai-chat';
 
   // Vendor actions
@@ -96,12 +103,17 @@ class Endpoints {
 
   // Payments & Settlements
   static const String paymentStatus = '/payments/status';
+  static const String paymentCapabilities = '/payments/capabilities';
   static const String merchantConfig = '/payments/merchant-config';
   static const String customerPaymentPreferences = '/payments/customer-preferences';
   static const String customerUpiValidate = '/payments/customer-upi/validate';
   static const String customerSavedBanks = '/payments/saved-banks';
   static String deleteSavedBank(String bankId) => '/payments/saved-banks/$bankId';
   static String lookupIfsc(String ifscCode) => '/payments/ifsc/$ifscCode';
+  static const String savedCards = '/payments/saved-cards';
+  static String deleteSavedCard(String tokenId) => '/payments/saved-cards/$tokenId';
+  static const String cardEnrollmentStart = '/payments/card-enrollment/create';
+  static const String cardEnrollmentVerify = '/payments/card-enrollment/verify';
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
   static const String razorpayMarkFailed = '/payments/razorpay/mark-failed';
@@ -113,9 +125,21 @@ class Endpoints {
   static const String payoutHistory = '/admin/settlements/payout-history';
   static const String codDeposit = '/admin/settlements/cod-deposit';
 
+  // Returns, Exchanges & Category Refunds
+  static String orderReturns(String orderId) => '/orders/$orderId/returns';
+  static const String myReturns = '/returns/my';
+  static const String vendorReturns = '/vendor/returns';
+  static String vendorReturnReview(String returnId) => '/vendor/returns/$returnId/review';
+  static const String runnerReturns = '/runner/returns';
+  static String runnerReturnAction(String returnId) => '/runner/returns/$returnId/action';
+
   // Notifications
   static const String notifications = '/notifications';
   static const String notificationsMarkAllRead = '/notifications/mark-all-read';
+  static String notificationMarkRead(String id) => '/notifications/$id/read';
+
+  // Refunds
+  static String orderRefunds(String orderId) => '/payments/refunds/$orderId';
 
   // Privacy Center (DPDP Act & Consumer Grievance Redressal)
   static const String privacyDataExport = '/privacy/data-export';

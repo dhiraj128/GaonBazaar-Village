@@ -92,8 +92,8 @@ async def test_price_manipulation_protection():
         assert order_data["platform_fee"] == 3.0 # Invariant ₹3.00
 
 @pytest.mark.asyncio
-async def test_order_cancellation_enforces_180s_window():
-    """Verify customer can cancel within 180 seconds, but cancellation fails once deadline passes."""
+async def test_order_cancellation_enforces_120s_window():
+    """Verify customer can cancel within 120 seconds (2 minutes), but cancellation fails once deadline passes."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         headers = await issue_and_verify_test_token(client, "9833344455", "customer")
 
@@ -141,7 +141,7 @@ async def test_order_cancellation_enforces_180s_window():
         # 3. Attempt to cancel -> must return 400 with timeout message
         cancel_res = await client.post(f"/api/v1/orders/{order_id}/cancel", headers=headers)
         assert cancel_res.status_code == 400
-        assert "रद्द करने की 180 सेकंड की समय सीमा समाप्त हो चुकी है" in cancel_res.json()["detail"]
+        assert "120 सेकंड" in cancel_res.json()["detail"]
 
 @pytest.mark.asyncio
 async def test_delivery_otp_verification_security():

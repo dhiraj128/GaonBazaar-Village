@@ -9,22 +9,25 @@ import 'vendor_pending_approval_screen.dart';
 
 /// Determines the exact startup destination after the Vendor splash screen.
 Widget resolveVendorStartScreen(VendorAppState state) {
+  final hasSession = state.currentUser != null &&
+      ((state.authToken ?? '').trim().isNotEmpty ||
+          (state.refreshToken ?? '').trim().isNotEmpty);
+  if (hasSession) {
+    if (state.isSuspended) {
+      return const VendorPendingApprovalScreen();
+    }
+    if (state.myStore == null || !state.hasSubmittedOnboarding) {
+      return const VendorOnboardingWizard();
+    }
+    if (state.isStoreApproved && !state.isRejected) {
+      return const VendorDashboardScreen();
+    }
+    return const VendorPendingApprovalScreen();
+  }
   if (!state.hasSavedLocale) {
     return const VendorLanguageSelectionScreen();
   }
-  if (state.currentUser == null || state.authToken == null || state.authToken!.isEmpty) {
-    return const VendorAuthScreen();
-  }
-  if (state.isSuspended) {
-    return const VendorPendingApprovalScreen();
-  }
-  if (state.myStore == null || !state.hasSubmittedOnboarding) {
-    return const VendorOnboardingWizard();
-  }
-  if (state.isStoreApproved && !state.isRejected) {
-    return const VendorDashboardScreen();
-  }
-  return const VendorPendingApprovalScreen();
+  return const VendorAuthScreen();
 }
 
 class VendorSplashScreen extends StatefulWidget {
@@ -36,24 +39,39 @@ class VendorSplashScreen extends StatefulWidget {
 
 class _VendorSplashScreenState extends State<VendorSplashScreen> {
   static const Color _vendorSplashColor = Color(0xFFB45309); // Deep Terracotta Amber (Gaon Dukaan)
+  static const Duration _minSplashDuration = Duration(milliseconds: 2500);
+  static const int _maxInitWaitMs = 5000;
+  late final Future<void> _minDelay;
+  bool _hasStartedNavigation = false;
   bool _hasNavigated = false;
 
   @override
   void initState() {
     super.initState();
-    _navigateAfterInit();
+    _minDelay = Future<void>.delayed(_minSplashDuration);
   }
 
-  Future<void> _navigateAfterInit() async {
-    await Future.delayed(const Duration(milliseconds: 350));
-    if (!mounted || _hasNavigated) return;
-    final state = VendorStateProvider.of(context);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_hasStartedNavigation) {
+      _hasStartedNavigation = true;
+      _navigateAfterInit();
+    }
+  }
+
+  Future<void> _waitForInit(VendorAppState state) async {
     var waitedMs = 0;
-    while (!state.isInitialized && waitedMs < 3500) {
+    while (!state.isInitialized && waitedMs < _maxInitWaitMs) {
       await Future.delayed(const Duration(milliseconds: 50));
       if (!mounted || _hasNavigated) return;
       waitedMs += 50;
     }
+  }
+
+  Future<void> _navigateAfterInit() async {
+    final state = VendorStateProvider.of(context);
+    await Future.wait([_minDelay, _waitForInit(state)]);
 
     if (!mounted || _hasNavigated) return;
     _hasNavigated = true;

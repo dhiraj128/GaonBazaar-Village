@@ -60,27 +60,44 @@ class GBNotificationBell extends StatelessWidget {
 class GBNotificationItemData {
   final String id;
   final String title;
+  final String? titleHi;
   final String body;
+  final String? bodyHi;
   final String time;
   final bool isRead;
   final String type; // 'order', 'delivery', 'approval', 'payment', 'system'
+  final String? referenceType;
+  final String? referenceId;
 
   const GBNotificationItemData({
     required this.id,
     required this.title,
+    this.titleHi,
     required this.body,
+    this.bodyHi,
     required this.time,
     this.isRead = false,
     this.type = 'system',
+    this.referenceType,
+    this.referenceId,
   });
+
+  String localizedTitle(bool isHindi) =>
+      (isHindi && titleHi != null && titleHi!.trim().isNotEmpty) ? titleHi! : title;
+
+  String localizedBody(bool isHindi) =>
+      (isHindi && bodyHi != null && bodyHi!.trim().isNotEmpty) ? bodyHi! : body;
 }
 
 void showGBNotificationSheet(
   BuildContext context, {
   required List<GBNotificationItemData> notifications,
   required VoidCallback onMarkAllRead,
+  Future<void> Function(GBNotificationItemData item)? onTapNotification,
   bool isHindi = true,
 }) {
+  final locallyReadIds = <String>{};
+  var markedAllLocally = false;
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -89,7 +106,9 @@ void showGBNotificationSheet(
       return StatefulBuilder(
         builder: (context, setSheetState) {
           final isDark = Theme.of(context).brightness == Brightness.dark;
-          final unreadCount = notifications.where((n) => !n.isRead).length;
+          bool isItemRead(GBNotificationItemData n) =>
+              markedAllLocally || n.isRead || locallyReadIds.contains(n.id);
+          final unreadCount = notifications.where((n) => !isItemRead(n)).length;
 
           return Container(
             height: MediaQuery.of(context).size.height * 0.75,
@@ -149,6 +168,7 @@ void showGBNotificationSheet(
                       if (unreadCount > 0)
                         TextButton(
                           onPressed: () {
+                            markedAllLocally = true;
                             onMarkAllRead();
                             setSheetState(() {});
                           },
@@ -195,6 +215,7 @@ void showGBNotificationSheet(
                           separatorBuilder: (_, __) => const SizedBox(height: 10),
                           itemBuilder: (ctx, idx) {
                             final item = notifications[idx];
+                            final read = isItemRead(item);
                             final icon = item.type == 'order'
                                 ? Icons.shopping_bag_outlined
                                 : item.type == 'delivery'
@@ -221,77 +242,89 @@ void showGBNotificationSheet(
                                         ? const Color(0xFF0288D1)
                                         : Colors.grey.shade700;
 
-                            return Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: item.isRead
-                                    ? (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC))
-                                    : (isDark ? const Color(0xFF334155) : Colors.white),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: item.isRead
-                                      ? (isDark ? Colors.white12 : Colors.grey.shade200)
-                                      : GBColors.primary.withAlpha(80),
-                                  width: item.isRead ? 1 : 1.5,
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () {
+                                if (!read) {
+                                  locallyReadIds.add(item.id);
+                                  setSheetState(() {});
+                                }
+                                if (onTapNotification != null) {
+                                  onTapNotification(item);
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: read
+                                      ? (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC))
+                                      : (isDark ? const Color(0xFF334155) : Colors.white),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: read
+                                        ? (isDark ? Colors.white12 : Colors.grey.shade200)
+                                        : GBColors.primary.withAlpha(80),
+                                    width: read ? 1 : 1.5,
+                                  ),
                                 ),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: iconBg,
-                                      shape: BoxShape.circle,
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      width: 40,
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: iconBg,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(icon, color: iconColor, size: 20),
                                     ),
-                                    child: Icon(icon, color: iconColor, size: 20),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                item.title,
-                                                style: TextStyle(
-                                                  fontWeight: item.isRead ? FontWeight.w600 : FontWeight.w800,
-                                                  fontSize: 13,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  item.localizedTitle(isHindi),
+                                                  style: TextStyle(
+                                                    fontWeight: read ? FontWeight.w600 : FontWeight.w800,
+                                                    fontSize: 13,
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                            if (!item.isRead)
-                                              Container(
-                                                width: 8,
-                                                height: 8,
-                                                decoration: const BoxDecoration(
-                                                  color: GBColors.primary,
-                                                  shape: BoxShape.circle,
+                                              if (!read)
+                                                Container(
+                                                  width: 8,
+                                                  height: 8,
+                                                  decoration: const BoxDecoration(
+                                                    color: GBColors.primary,
+                                                    shape: BoxShape.circle,
+                                                  ),
                                                 ),
-                                              ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          item.body,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: isDark ? Colors.grey.shade300 : Colors.black87,
+                                            ],
                                           ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          item.time,
-                                          style: const TextStyle(fontSize: 10, color: Colors.grey),
-                                        ),
-                                      ],
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            item.localizedBody(isHindi),
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: isDark ? Colors.grey.shade300 : Colors.black87,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            item.time,
+                                            style: const TextStyle(fontSize: 10, color: Colors.grey),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             );
                           },

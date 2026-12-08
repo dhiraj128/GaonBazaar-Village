@@ -241,7 +241,7 @@ class VendorInventoryScreen extends StatelessWidget {
                                               borderRadius: BorderRadius.circular(4),
                                             ),
                                             child: Text(
-                                              loc.isHindi ? 'एडमिन सत्यापन लंबित' : 'Pending Approval',
+                                              loc.isHindi ? 'एडमिन जाँच बाकी' : 'Pending Approval',
                                               style: TextStyle(
                                                 fontSize: 10,
                                                 fontWeight: FontWeight.w700,
@@ -257,7 +257,7 @@ class VendorInventoryScreen extends StatelessWidget {
                                               borderRadius: BorderRadius.circular(4),
                                             ),
                                             child: Text(
-                                              loc.isHindi ? 'अस्वीकृत' : 'Rejected',
+                                              loc.isHindi ? 'नामंज़ूर' : 'Rejected',
                                               style: const TextStyle(
                                                 fontSize: 10,
                                                 fontWeight: FontWeight.w700,

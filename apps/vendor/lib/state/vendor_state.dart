@@ -18,13 +18,16 @@ class VendorAppState extends ChangeNotifier {
     VendorSessionStore? sessionStore,
     this.skipHostProbe = false,
   })  : apiClient = apiClient ?? GBApiClient(),
-        sessionStore = sessionStore ?? VendorSessionStore();
+        sessionStore = sessionStore ?? VendorSessionStore() {
+    this.apiClient.onUnauthorizedRefresh = _handleUnauthorizedRefresh;
+  }
 
   GBUser? currentUser;
   String? authToken;
   String? refreshToken;
   Completer<bool>? _refreshCompleter;
   Future<void>? _validationInFlight;
+  bool _lastRefreshTerminallyRejected = false;
   String currentLocale = 'hi';
   ThemeMode themeMode = ThemeMode.light;
 
@@ -37,12 +40,14 @@ class VendorAppState extends ChangeNotifier {
   bool isInitialized = false;
   bool isLoadingOrders = false;
   bool isLoadingProducts = false;
+  bool isLoadingReturns = false;
 
   GBStore? myStore;
 
   List<GBProduct> myProducts = [];
   List<GBCategory> categories = [];
   List<GBOrder> storeOrders = [];
+  List<GBReturnRequest> vendorReturns = [];
   Map<String, dynamic>? finances;
   List<GBNotification> notifications = [];
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
@@ -140,6 +145,14 @@ class VendorAppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<bool> _handleUnauthorizedRefresh() async {
+    final (refreshed, terminal) = await _tryRefreshTokens();
+    if (!refreshed && terminal) {
+      await logout(notifyBackend: false);
+    }
+    return refreshed;
+  }
+
   /// Attempts one deduplicated refresh using the stored refresh token.
   /// Returns `true` if a fresh session was obtained; returns `false` on terminal rejection
   /// or when transient errors should preserve the existing session.
@@ -147,11 +160,12 @@ class VendorAppState extends ChangeNotifier {
     final existing = _refreshCompleter;
     if (existing != null) {
       final ok = await existing.future;
-      return (ok, !ok && authToken == null);
+      return (ok, !ok && _lastRefreshTerminallyRejected);
     }
 
     final currentRefresh = refreshToken?.trim();
     if (currentRefresh == null || currentRefresh.isEmpty) {
+      _lastRefreshTerminallyRejected = true;
       return (false, true);
     }
 
@@ -170,6 +184,7 @@ class VendorAppState extends ChangeNotifier {
           authToken = newAccess;
           refreshToken = newRefresh.isNotEmpty ? newRefresh : currentRefresh;
           apiClient.setAuthToken(newAccess);
+          _lastRefreshTerminallyRejected = false;
           if (data['user'] is Map<String, dynamic>) {
             currentUser = GBUser.fromJson(data['user'] as Map<String, dynamic>);
             isAccountSuspended = !currentUser!.isActive;
@@ -184,6 +199,7 @@ class VendorAppState extends ChangeNotifier {
           ok = true;
         }
       } else if (res.statusCode == 401 || res.statusCode == 404) {
+        _lastRefreshTerminallyRejected = true;
         terminal = true;
       } else if (res.statusCode == 403) {
         isAccountSuspended = true;
@@ -204,8 +220,11 @@ class VendorAppState extends ChangeNotifier {
 
   Future<void> _validateAndHydrateSession() {
     if (_validationInFlight != null) return _validationInFlight!;
-    final future = _performValidateAndHydrateSession().whenComplete(() {
-      _validationInFlight = null;
+    late final Future<void> future;
+    future = _performValidateAndHydrateSession().whenComplete(() {
+      if (identical(_validationInFlight, future)) {
+        _validationInFlight = null;
+      }
     });
     _validationInFlight = future;
     return future;
@@ -216,26 +235,30 @@ class VendorAppState extends ChangeNotifier {
       return;
     }
 
+    _lastRefreshTerminallyRejected = false;
+
     if ((authToken == null || authToken!.isEmpty) && refreshToken != null && refreshToken!.isNotEmpty) {
       final (refreshed, terminal) = await _tryRefreshTokens();
-      if (!refreshed && terminal) {
-        await logout(notifyBackend: false);
+      if (!refreshed) {
+        if (terminal) {
+          await logout(notifyBackend: false);
+        }
         return;
       }
     }
 
     var meRes = await apiClient.getCurrentUser();
     if (meRes.statusCode == 401) {
+      if (_lastRefreshTerminallyRejected) {
+        await logout(notifyBackend: false);
+        return;
+      }
       final (refreshed, terminal) = await _tryRefreshTokens();
       if (refreshed) {
         meRes = await apiClient.getCurrentUser();
       } else {
-        if (terminal || meRes.statusCode == 401) {
-          // Only terminate locally if refresh is absent or rejected as invalid/revoked
-          if (terminal) {
-            await logout(notifyBackend: false);
-            return;
-          }
+        if (terminal) {
+          await logout(notifyBackend: false);
         }
         return;
       }
@@ -268,6 +291,7 @@ class VendorAppState extends ChangeNotifier {
     await fetchStoreProfile();
     if (authToken != null && currentUser != null && !isSuspended) {
       fetchOrders();
+      fetchVendorReturns();
       fetchFinances();
       fetchNotifications();
     }
@@ -398,6 +422,7 @@ class VendorAppState extends ChangeNotifier {
     await fetchStoreProfile();
     if (authToken != null && !isSuspended) {
       fetchOrders();
+      fetchVendorReturns();
       fetchFinances();
       fetchNotifications();
     }
@@ -433,6 +458,7 @@ class VendorAppState extends ChangeNotifier {
     suspensionReason = null;
     storeOrders = [];
     myProducts = [];
+    vendorReturns = [];
     finances = null;
     notifyListeners();
 
@@ -851,13 +877,83 @@ class VendorAppState extends ChangeNotifier {
     return [];
   }
 
-  Future<ApiResponse<Map<String, dynamic>>> uploadProductImage(Uint8List bytes, String filename) {
-    return apiClient.uploadVendorProductImage(bytes, filename);
+  Future<ApiResponse<Map<String, dynamic>>> uploadProductImage(
+    Uint8List bytes,
+    String filename, {
+    int rotateDegrees = 0,
+    List<double>? cropBox,
+  }) {
+    return apiClient.uploadVendorProductImage(
+      bytes,
+      filename,
+      rotateDegrees: rotateDegrees,
+      cropBox: cropBox,
+    );
+  }
+
+  Future<Map<String, dynamic>> lookupBarcode(String barcode) async {
+    final res = await apiClient.lookupCatalogByBarcode(barcode);
+    if (res.isSuccess && res.data != null) {
+      return res.data!;
+    }
+    return {'found': false, 'in_store': false};
+  }
+
+  Future<Map<String, String>> autoTranslateName(String text, {String? sourceLang}) async {
+    final res = await apiClient.translateProductName(text, sourceLang: sourceLang);
+    if (res.isSuccess && res.data != null) {
+      return {
+        'name_en': (res.data!['name_en'] ?? '').toString(),
+        'name_hi': (res.data!['name_hi'] ?? '').toString(),
+      };
+    }
+    return {};
   }
 
   
-  Future<bool> handleOrderAction(String orderId, String action) async {
-    final res = await updateOrderStatus(orderId, action);
+  Future<void> fetchVendorReturns() async {
+    isLoadingReturns = true;
+    notifyListeners();
+    final res = await apiClient.getVendorReturns();
+    isLoadingReturns = false;
+    if (res.isSuccess && res.data != null) {
+      vendorReturns = res.data!;
+    }
+    notifyListeners();
+  }
+
+  Future<Map<String, dynamic>> reviewReturnRequest({
+    required String returnId,
+    required String decision,
+    String? notes,
+  }) async {
+    final res = await apiClient.vendorReviewReturn(
+      returnId: returnId,
+      decision: decision,
+      notes: notes,
+    );
+    if (res.isSuccess) {
+      await fetchVendorReturns();
+      await fetchFinances();
+      return {'success': true, 'data': res.data};
+    }
+    return {'success': false, 'error': res.errorMessage ?? 'Return review failed'};
+  }
+
+  Future<bool> handleOrderAction(
+    String orderId,
+    String action, {
+    String? foodPrepStatus,
+    int? estimatedPrepMinutes,
+    Map<String, String>? itemSerials,
+  }) async {
+    final res = await updateOrderStatus(
+      orderId,
+      action,
+      foodPrepStatus: foodPrepStatus,
+      estimatedPrepMinutes: estimatedPrepMinutes,
+      itemSerials: itemSerials,
+    );
     return res['success'] == true;
   }
 
@@ -874,8 +970,20 @@ class VendorAppState extends ChangeNotifier {
     }
   }
 
-  Future<Map<String, dynamic>> updateOrderStatus(String orderId, String status) async {
-    final res = await apiClient.updateOrderStatus(orderId, status);
+  Future<Map<String, dynamic>> updateOrderStatus(
+    String orderId,
+    String status, {
+    String? foodPrepStatus,
+    int? estimatedPrepMinutes,
+    Map<String, String>? itemSerials,
+  }) async {
+    final res = await apiClient.vendorOrderAction(
+      orderId,
+      status,
+      foodPrepStatus: foodPrepStatus,
+      estimatedPrepMinutes: estimatedPrepMinutes,
+      itemSerials: itemSerials,
+    );
     if (res.isSuccess) {
       await fetchOrders();
       fetchFinances();
@@ -885,15 +993,16 @@ class VendorAppState extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> toggleProductStock(String productId, [bool? inStock]) async {
-    final current = myProducts.firstWhere((p) => p.id == productId, orElse: () => myProducts.first);
+    final idx = myProducts.indexWhere((p) => p.id == productId);
+    if (idx == -1) {
+      return {'success': false, 'error': 'Product not found'};
+    }
+    final current = myProducts[idx];
     final targetStock = inStock ?? !current.inStock;
     final res = await apiClient.toggleProductStock(productId, targetStock);
     if (res.isSuccess) {
-      final idx = myProducts.indexWhere((p) => p.id == productId);
-      if (idx != -1) {
-        myProducts[idx] = myProducts[idx].copyWith(inStock: targetStock);
-        notifyListeners();
-      }
+      myProducts[idx] = myProducts[idx].copyWith(inStock: targetStock);
+      notifyListeners();
       return {'success': true};
     }
     return {'success': false, 'error': res.errorMessage};
@@ -906,6 +1015,103 @@ class VendorAppState extends ChangeNotifier {
       return {'success': true};
     }
     return {'success': false, 'error': res.errorMessage};
+  }
+
+  Future<Map<String, dynamic>> updateFullProduct(String productId, Map<String, dynamic> updates) async {
+    final res = await apiClient.updateVendorProduct(productId, updates);
+    if (res.isSuccess) {
+      await fetchProducts();
+      return {'success': true, 'product': res.data};
+    }
+    return {'success': false, 'error': res.errorMessage};
+  }
+
+  Future<Map<String, dynamic>> deleteProduct(String productId) async {
+    final res = await apiClient.deleteVendorProduct(productId);
+    if (res.isSuccess) {
+      await fetchProducts();
+      return {'success': true, 'message': res.data?['message']};
+    }
+    return {'success': false, 'error': res.errorMessage};
+  }
+
+  Future<Map<String, dynamic>> updateStoreProfileSettings(Map<String, dynamic> data) async {
+    final res = await apiClient.updateStoreProfile(data);
+    if (res.isSuccess && res.data != null) {
+      myStore = res.data;
+      isStoreOnline = res.data!.isOnline;
+      isStoreApproved = res.data!.isApproved;
+      notifyListeners();
+      return {'success': true, 'store': res.data};
+    }
+    return {'success': false, 'error': res.errorMessage ?? 'Update failed'};
+  }
+
+  Future<Map<String, dynamic>> adjustStockDelta(GBProduct product, int delta) async {
+    final nextQty = (product.stockQuantity + delta).clamp(0, 999999);
+    final res = await apiClient.updateVendorProduct(product.id, {
+      'stock_quantity': nextQty,
+      'in_stock': nextQty > 0,
+    });
+    if (res.isSuccess && res.data != null) {
+      final idx = myProducts.indexWhere((p) => p.id == product.id);
+      if (idx != -1) {
+        myProducts[idx] = res.data!;
+        notifyListeners();
+      }
+      return {'success': true};
+    }
+    return {'success': false, 'error': res.errorMessage};
+  }
+
+  Future<List<Map<String, dynamic>>> fetchSupportTickets() async {
+    final res = await apiClient.getCustomerTickets();
+    if (res.isSuccess && res.data != null) return res.data!;
+    return [];
+  }
+
+  Future<Map<String, dynamic>?> fetchTicketDetail(String ticketId) async {
+    final res = await apiClient.getTicketDetails(ticketId);
+    if (res.isSuccess) return res.data;
+    return null;
+  }
+
+  Future<Map<String, dynamic>> submitSupportTicket({
+    String? orderId,
+    required String category,
+    required String subject,
+    required String message,
+    String? attachmentUrl,
+  }) async {
+    final res = await apiClient.createSupportTicket(
+      orderId: orderId,
+      category: category,
+      subject: subject,
+      message: message,
+      attachmentUrl: attachmentUrl,
+    );
+    if (res.isSuccess && res.data != null) {
+      return {'success': true, 'ticket': res.data};
+    }
+    return {'success': false, 'error': res.errorMessage ?? 'Failed to create ticket'};
+  }
+
+  Future<bool> replySupportTicket(String ticketId, String message, {String? attachmentUrl}) async {
+    final res = await apiClient.replyToTicket(ticketId, message, attachmentUrl: attachmentUrl);
+    return res.isSuccess;
+  }
+
+  Future<String?> uploadSupportScreenshot(Uint8List bytes, String filename) async {
+    final lower = filename.toLowerCase();
+    final mime = lower.endsWith('.png')
+        ? 'image/png'
+        : (lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+    final b64 = 'data:$mime;base64,${base64Encode(bytes)}';
+    final res = await apiClient.uploadSupportEvidence(dataUrl: b64, fileName: filename);
+    if (res.isSuccess && res.data != null) {
+      return res.data!['attachment_url']?.toString();
+    }
+    return null;
   }
 
   Future<Map<String, dynamic>> addCustomProduct(Map<String, dynamic> productData) async {
@@ -945,6 +1151,16 @@ class VendorAppState extends ChangeNotifier {
     notifyListeners();
     try {
       await apiClient.markAllNotificationsRead();
+    } catch (_) {}
+  }
+
+  Future<void> markNotificationRead(String notificationId) async {
+    notifications = notifications
+        .map((n) => n.id == notificationId ? n.copyWith(isRead: true) : n)
+        .toList();
+    notifyListeners();
+    try {
+      await apiClient.markNotificationRead(notificationId);
     } catch (_) {}
   }
 

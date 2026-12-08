@@ -451,9 +451,19 @@ async def test_payment_security_and_duplicate_refund_prevention():
         })
         assert verify_repeat.status_code == 200
 
-        # 4. Partial Refund of order total
+        # 4. Direct self-refund by customer is blocked (403); Admin executes partial refund
         total = order["total_amount"]
-        ref1 = await client.post("/api/v1/payments/refund", headers=cust, json={
+        ref_cust_block = await client.post("/api/v1/payments/refund", headers=cust, json={
+            "order_id": order_id,
+            "amount": round(total / 2.0, 2),
+            "reason": "Direct customer self-refund should be blocked"
+        })
+        assert ref_cust_block.status_code == 403
+
+        from app.core.security import create_access_token
+        admin_tok = create_access_token({"sub": "usr_admin_01", "phone": "9800000099", "role": "admin"})
+        admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+        ref1 = await client.post("/api/v1/payments/refund", headers=admin_hdr, json={
             "order_id": order_id,
             "amount": round(total / 2.0, 2),
             "reason": "Legitimate partial refund"
@@ -461,7 +471,7 @@ async def test_payment_security_and_duplicate_refund_prevention():
         assert ref1.status_code == 200
 
         # 5. Over-refunding exceeds remaining refundable balance -> 400 Bad Request
-        ref_excess = await client.post("/api/v1/payments/refund", headers=cust, json={
+        ref_excess = await client.post("/api/v1/payments/refund", headers=admin_hdr, json={
             "order_id": order_id,
             "amount": total, # Exceeds remaining 50%
             "reason": "Excessive refund attempt"
@@ -471,7 +481,7 @@ async def test_payment_security_and_duplicate_refund_prevention():
 
         # 6. Refund remaining amount -> Succeeds
         rem = round(total - round(total / 2.0, 2), 2)
-        ref2 = await client.post("/api/v1/payments/refund", headers=cust, json={
+        ref2 = await client.post("/api/v1/payments/refund", headers=admin_hdr, json={
             "order_id": order_id,
             "amount": rem,
             "reason": "Remaining balance refund"
@@ -479,7 +489,7 @@ async def test_payment_security_and_duplicate_refund_prevention():
         assert ref2.status_code == 200
 
         # 7. Further refund attempt when remaining refundable balance is zero -> 400 Bad Request
-        ref_dup = await client.post("/api/v1/payments/refund", headers=cust, json={
+        ref_dup = await client.post("/api/v1/payments/refund", headers=admin_hdr, json={
             "order_id": order_id,
             "amount": 10.0,
             "reason": "Duplicate refund attempt"

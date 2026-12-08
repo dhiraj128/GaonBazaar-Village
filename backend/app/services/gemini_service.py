@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import logging
 import re
@@ -9,16 +10,30 @@ from app.core.config import settings
 
 logger = logging.getLogger("gaonbazaar.gemini")
 
-try:
-    from google import genai as google_genai  # type: ignore
-except ImportError:
-    google_genai = None
+
+def _has_google_genai_sdk() -> bool:
+    try:
+        return (
+            importlib.util.find_spec("google") is not None
+            and importlib.util.find_spec("google.genai") is not None
+        )
+    except (ImportError, ValueError):
+        return False
+
+
+def _get_google_genai():
+    """Lazy-load google.genai only during live Gemini AI requests, keeping server startup fast."""
+    try:
+        from google import genai as google_genai  # type: ignore
+        return google_genai
+    except ImportError:
+        return None
 
 
 def get_gemini_diagnostic() -> Dict[str, Any]:
     """Returns safe non-secret diagnostic information about backend Gemini configuration."""
     api_key = settings.RESOLVED_GEMINI_API_KEY
-    sdk_installed = google_genai is not None
+    sdk_installed = _has_google_genai_sdk()
     return {
         "configured": bool(api_key),
         "model": settings.GEMINI_MODEL,
@@ -91,6 +106,7 @@ async def _call_interactions_json(
         "schema": response_schema,
     }
 
+    google_genai = _get_google_genai()
     if google_genai is not None:
         try:
             client = google_genai.Client(
@@ -262,12 +278,12 @@ async def generate_structured_support_response(
     system_instruction = (
         "You are Apna GaonBazaar Customer Support Assistant. "
         "STRICT GROUNDING RULES: "
-        "1) ONLY report order status, items, ETA, payment status, 180-second cancellation eligibility, "
+        "1) ONLY report order status, items, ETA, payment status, 120-second (2-minute) cancellation eligibility, "
         "refund records, replacement records, and store delivery availability explicitly present in `context`. "
         "2) NEVER invent refund IDs, ticket IDs, delivery partner contact numbers, or fake compensation promises. "
         "3) NEVER claim a human support agent has been alerted unless `context.created_ticket_id` is explicitly non-null. "
         "4) Policies: serviceability requires an active approved store delivering to the customer's address; "
-        "platform fee is Rs 3; 0-fee customer cancellation is strictly within 180 seconds of placing an order; official support email is contact@apnagaonbazaar.in. "
+        "platform fee is Rs 3; 0-fee customer cancellation is strictly within 120 seconds (2 minutes) of placing an order; official support email is contact@apnagaonbazaar.in. "
         f"5) Write a helpful, empathetic, concise `reply` strictly in {lang} and select appropriate UI actions."
     )
     payload = {

@@ -11,6 +11,11 @@ class CategoryCreate(BaseModel):
     subcategories: List[str] = Field(default_factory=list)
     sort_order: int = 100
     is_active: bool = True
+    markup_pct: float = 0.0
+    max_markup_amount: Optional[float] = None
+    return_window_hours: int = 24
+    return_resolution: str = "REFUND_OR_REPLACEMENT"
+    uses_existing_grocery_rules: bool = True
 
 
 class CategoryUpdate(BaseModel):
@@ -21,6 +26,11 @@ class CategoryUpdate(BaseModel):
     subcategories: Optional[List[str]] = None
     sort_order: Optional[int] = None
     is_active: Optional[bool] = None
+    markup_pct: Optional[float] = None
+    max_markup_amount: Optional[float] = None
+    return_window_hours: Optional[int] = None
+    return_resolution: Optional[str] = None
+    uses_existing_grocery_rules: Optional[bool] = None
 
 
 class CategoryResponse(BaseModel):
@@ -32,6 +42,11 @@ class CategoryResponse(BaseModel):
     subcategories: List[str] = Field(default_factory=list)
     sort_order: int = 100
     is_active: bool = True
+    markup_pct: float = 0.0
+    max_markup_amount: Optional[float] = None
+    return_window_hours: int = 24
+    return_resolution: str = "REFUND_OR_REPLACEMENT"
+    uses_existing_grocery_rules: bool = True
 
 
 class StoreProductResponse(BaseModel):
@@ -52,6 +67,14 @@ class StoreProductResponse(BaseModel):
     customer_price: Optional[float] = None
     item_margin: Optional[float] = None
     image_url: str
+    thumbnail_url: Optional[str] = None
+    gallery_urls: List[str] = Field(default_factory=list)
+    specifications: dict = Field(default_factory=dict)
+    variants: List[dict] = Field(default_factory=list)
+    warranty_info: Optional[str] = None
+    return_policy_summary: Optional[str] = None
+    return_window_hours: int = 24
+    requires_serial_tracking: bool = False
     in_stock: bool
     stock_quantity: int
     approval_status: str = "APPROVED"
@@ -73,8 +96,11 @@ class StoreResponse(BaseModel):
     landmark: Optional[str]
     block: str
     district: str
-    state: Optional[str] = "Bihar"
+    state: Optional[str] = ""
     pin_code: Optional[str] = None
+    delivery_radius_km: Optional[float] = 8.0
+    is_pilot: bool = False
+    pilot_tag: Optional[str] = None
     is_online: bool
     is_approved: bool
     onboarding_submitted: bool = True
@@ -90,8 +116,19 @@ class StoreResponse(BaseModel):
     payout_method: Optional[str] = None
     payout_verification_status: Optional[str] = None
     payout_account_summary: Optional[str] = None
+    is_payout_verified: bool = False
     fssai_license: Optional[str] = None
+    fssai_verified: bool = False
+    supports_prepared_food: bool = False
+    default_prep_minutes: Optional[int] = None
     gst_number: Optional[str] = None
+    gst_verification_status: Optional[str] = None
+    operating_hours: Optional[dict] = None
+    open_time: Optional[str] = None
+    close_time: Optional[str] = None
+    weekly_holidays: List[str] = Field(default_factory=list)
+    temporary_closed: bool = False
+    temporary_closed_reason: Optional[str] = None
     distance_km: Optional[float] = None
     is_serviceable: Optional[bool] = True
 
@@ -108,6 +145,7 @@ class GlobalCatalogResponse(BaseModel):
     default_unit: str
     suggested_mrp: float
     image_url: str
+    thumbnail_url: Optional[str] = None
     tags: Optional[str]
     aliases: Optional[str] = None
     image_verified: bool = True
@@ -134,6 +172,12 @@ class AddProductToStoreRequest(BaseModel):
     in_stock: bool = True
     is_new_product: Optional[bool] = None
     submit_for_review: Optional[bool] = None
+    gallery_urls: List[str] = Field(default_factory=list)
+    specifications: dict = Field(default_factory=dict)
+    variants: List[dict] = Field(default_factory=list)
+    warranty_info: Optional[str] = None
+    return_policy_summary: Optional[str] = None
+    requires_serial_tracking: bool = False
 
 
 class VendorProductReviewRequest(BaseModel):
@@ -156,6 +200,58 @@ class VendorProductReviewRequest(BaseModel):
 class VendorImageUploadJsonRequest(BaseModel):
     filename: str = "product.jpg"
     content_base64: str
+    rotate_degrees: int = 0
+    crop_x: Optional[float] = None
+    crop_y: Optional[float] = None
+    crop_w: Optional[float] = None
+    crop_h: Optional[float] = None
+
+
+class VendorProductUpdateRequest(BaseModel):
+    name_en: Optional[str] = None
+    name_hi: Optional[str] = None
+    custom_name_en: Optional[str] = None
+    custom_name_hi: Optional[str] = None
+    category: Optional[str] = None
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
+    variant: Optional[str] = None
+    sku_barcode: Optional[str] = None
+    unit: Optional[str] = None
+    price: Optional[float] = None
+    vendor_price: Optional[float] = None
+    mrp: Optional[float] = None
+    clear_mrp: bool = False
+    stock_quantity: Optional[int] = None
+    in_stock: Optional[bool] = None
+    image_url: Optional[str] = None
+    gallery_urls: Optional[List[str]] = None
+    specifications: Optional[dict] = None
+    variants: Optional[List[dict]] = None
+    warranty_info: Optional[str] = None
+    return_policy_summary: Optional[str] = None
+    requires_serial_tracking: Optional[bool] = None
+
+
+class StoreProfileUpdateRequest(BaseModel):
+    shop_name: Optional[str] = None
+    owner_name: Optional[str] = None
+    category: Optional[str] = None
+    banner_url: Optional[str] = None
+    gst_number: Optional[str] = None
+    fssai_license: Optional[str] = None
+    supports_prepared_food: Optional[bool] = None
+    default_prep_minutes: Optional[int] = None
+    open_time: Optional[str] = None
+    close_time: Optional[str] = None
+    weekly_holidays: Optional[List[str]] = None
+    temporary_closed: Optional[bool] = None
+    temporary_closed_reason: Optional[str] = None
+
+
+class CatalogTranslateRequest(BaseModel):
+    text: str
+    source_lang: Optional[str] = None  # "en", "hi", or None (auto-detect)
 
 class StoreRegistrationRequest(BaseModel):
     shop_name: str
@@ -166,9 +262,9 @@ class StoreRegistrationRequest(BaseModel):
     village: str
     panchayat: Optional[str] = None
     landmark: Optional[str] = None
-    block: Optional[str] = "Rural Hub"
-    district: Optional[str] = "District"
-    state: Optional[str] = "Bihar"
+    block: Optional[str] = ""
+    district: Optional[str] = ""
+    state: Optional[str] = ""
     pin_code: Optional[str] = None
     banner_url: Optional[str] = None
     payout_method: Optional[str] = None

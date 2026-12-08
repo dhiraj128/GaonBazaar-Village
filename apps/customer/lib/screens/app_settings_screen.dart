@@ -209,16 +209,16 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                 children: [
                   _buildPermissionRow(
                     icon: Icons.mic_none,
-                    title: loc.isHindi ? 'माइक्रोफ़ोन अनुमति' : 'Microphone Permission',
-                    subtitle: loc.isHindi ? 'वॉयस शॉपिंग और खोज के लिए सिस्टम सेटिंग्स में प्रबंधित' : 'Managed by system settings when using voice shopping',
+                    title: loc.isHindi ? 'बोलकर खोजने (माइक) की इजाज़त' : 'Microphone Permission',
+                    subtitle: loc.isHindi ? 'बोलकर सामान मंगाने के लिए फ़ोन सेटिंग्स में चालू करें' : 'Managed by system settings when using voice shopping',
                     isGranted: null,
                     isHi: loc.isHindi,
                   ),
                   const Divider(height: 20),
                   _buildPermissionRow(
                     icon: Icons.location_on_outlined,
-                    title: loc.isHindi ? 'लोकेशन (जीपीएस) अनुमति' : 'Location (GPS) Permission',
-                    subtitle: loc.isHindi ? 'नज़दीकी दुकान और डिलीवरी पता जांचने के लिए' : 'For local store matching & delivery accuracy',
+                    title: loc.isHindi ? 'लोकेशन (GPS) की इजाज़त' : 'Location (GPS) Permission',
+                    subtitle: loc.isHindi ? 'पास की दुकान और डिलीवरी पता जाँचने के लिए' : 'For local store matching & delivery accuracy',
                     isGranted: _locationGranted,
                     isHi: loc.isHindi,
                     onTap: () => Geolocator.openAppSettings(),
@@ -274,7 +274,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
       trailing = const Icon(Icons.check_circle, color: GBColors.success, size: 18);
     } else if (isGranted == false) {
       trailing = Text(
-        isHi ? 'अनुमति दें' : 'Allow',
+        isHi ? 'इजाज़त दें' : 'Allow',
         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GBColors.warning),
       );
     } else {

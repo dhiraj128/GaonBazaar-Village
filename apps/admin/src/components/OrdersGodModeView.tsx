@@ -28,7 +28,13 @@ interface OrdersGodModeViewProps {
   orders: OrderItemRecord[];
   riders: RiderMapPin[];
   onUpdateStatus: (orderId: string, status: string, cashCollected?: boolean) => Promise<void>;
-  onGodModeCancel: (orderId: string, reason?: string, autoRefund?: boolean) => Promise<void>;
+  onGodModeCancel: (
+    orderId: string,
+    reason?: string,
+    autoRefund?: boolean,
+    responsibility?: string,
+    markAbusive?: boolean
+  ) => Promise<void>;
   onGodModeRefund: (orderId: string, amount: number, reason?: string) => Promise<void>;
   onGodModeReassignRunner: (orderId: string, runnerId: string, notes?: string) => Promise<void>;
   onGodModeOverrideStock: (orderId: string, productId: string, isAvailable: boolean) => Promise<void>;
@@ -56,6 +62,8 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
   const [refundReasonInput, setRefundReasonInput] = useState<string>('God Mode Instant Settlement');
   const [selectedReassignRunnerId, setSelectedReassignRunnerId] = useState<string>('');
   const [reassignNotes, setReassignNotes] = useState<string>('Reassigned by Super Admin');
+  const [cancelResponsibility, setCancelResponsibility] = useState<string>('PLATFORM');
+  const [cancelMarkAbusive, setCancelMarkAbusive] = useState<boolean>(false);
 
   const filteredOrders = orders.filter((order) => {
     const matchesFilter = statusFilter === 'ALL' || order.status === statusFilter;
@@ -76,6 +84,7 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
       case 'ACCEPTED':
         return 'bg-amber-100 text-amber-800 border-amber-200';
       case 'PACKED':
+      case 'READY_FOR_PICKUP':
         return 'bg-indigo-100 text-indigo-800 border-indigo-200';
       case 'RUNNER_ASSIGNED':
         return 'bg-purple-100 text-purple-800 border-purple-200';
@@ -86,6 +95,7 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
       case 'DELIVERED':
         return 'bg-emerald-100 text-emerald-800 border-emerald-200';
       case 'CANCELLED':
+      case 'REJECTED':
         return 'bg-rose-100 text-rose-800 border-rose-200';
       default:
         return 'bg-slate-100 text-slate-800 border-slate-200';
@@ -102,11 +112,17 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
     if (!window.confirm(`${t.forceCancelConfirm} (#${selectedOrder.id.slice(0, 8)})`)) return;
     setIsGodActionLoading(true);
     try {
-      await onGodModeCancel(selectedOrder.id, 'Cancelled via God Mode', true);
-      alert(lang === 'hi' ? `ऑर्डर #${selectedOrder.id.slice(0, 8)} रद्द कर दिया गया।` : `Order #${selectedOrder.id.slice(0, 8)} cancelled successfully.`);
+      await onGodModeCancel(
+        selectedOrder.id,
+        `Cancelled via God Mode (${cancelResponsibility})${cancelMarkAbusive ? ' [Abusive Strike]' : ''}`,
+        true,
+        cancelResponsibility,
+        cancelMarkAbusive
+      );
+      alert(lang === 'hi' ? `ऑर्डर #${selectedOrder.id.slice(0, 8)} कैंसिल हो गया।` : `Order #${selectedOrder.id.slice(0, 8)} cancelled successfully.`);
       setSelectedOrder(null);
     } catch (e: any) {
-      alert(`${lang === 'hi' ? 'रद्दीकरण विफल' : 'Cancellation failed'}: ${e.message}`);
+      alert(`${lang === 'hi' ? 'कैंसिल नहीं हो सका' : 'Cancellation failed'}: ${e.message}`);
     } finally {
       setIsGodActionLoading(false);
     }
@@ -115,16 +131,16 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
   const handleExecuteRefund = async () => {
     if (!selectedOrder) return;
     if (refundAmountInput <= 0) {
-      alert(lang === 'hi' ? 'कृपया मान्य रिफंड राशि दर्ज करें।' : 'Please enter a valid refund amount.');
+      alert(lang === 'hi' ? 'कृपया सही रिफंड रकम लिखें।' : 'Please enter a valid refund amount.');
       return;
     }
     setIsGodActionLoading(true);
     try {
       await onGodModeRefund(selectedOrder.id, refundAmountInput, refundReasonInput);
-      alert(lang === 'hi' ? `₹${refundAmountInput} का त्वरित रिफंड जारी किया गया।` : `Instant refund of ₹${refundAmountInput} issued.`);
+      alert(lang === 'hi' ? `₹${refundAmountInput} का तुरंत रिफंड जारी हो गया।` : `Instant refund of ₹${refundAmountInput} issued.`);
       setSelectedOrder(null);
     } catch (e: any) {
-      alert(`${lang === 'hi' ? 'रिफंड त्रुटि' : 'Refund error'}: ${e.message}`);
+      alert(`${lang === 'hi' ? 'रिफंड में दिक्कत' : 'Refund error'}: ${e.message}`);
     } finally {
       setIsGodActionLoading(false);
     }
@@ -132,16 +148,16 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
 
   const handleExecuteReassign = async () => {
     if (!selectedOrder || !selectedReassignRunnerId) {
-      alert(lang === 'hi' ? 'कृपया स्थानापन्न रनर चुनें।' : 'Please select a runner to reassign.');
+      alert(lang === 'hi' ? 'कृपया दूसरा राइडर चुनें।' : 'Please select a runner to reassign.');
       return;
     }
     setIsGodActionLoading(true);
     try {
       await onGodModeReassignRunner(selectedOrder.id, selectedReassignRunnerId, reassignNotes);
-      alert(lang === 'hi' ? 'रनर सफलतापूर्वक पुनः सौंपा गया।' : 'Runner reassigned successfully.');
+      alert(lang === 'hi' ? 'नया राइडर सफलतापूर्वक लग गया।' : 'Runner reassigned successfully.');
       setSelectedOrder(null);
     } catch (e: any) {
-      alert(`${lang === 'hi' ? 'रनर पुनः सौंपने में त्रुटि' : 'Reassign error'}: ${e.message}`);
+      alert(`${lang === 'hi' ? 'राइडर बदलने में दिक्कत' : 'Reassign error'}: ${e.message}`);
     } finally {
       setIsGodActionLoading(false);
     }
@@ -206,7 +222,7 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
                 <th className="px-5 py-3">{t.vendor}</th>
                 <th className="px-5 py-3">{t.runner}</th>
                 <th className="px-5 py-3">{t.status}</th>
-                <th className="px-5 py-3">{lang === 'hi' ? 'राशि' : 'Amount'}</th>
+                <th className="px-5 py-3">{lang === 'hi' ? 'रकम' : 'Amount'}</th>
                 <th className="px-5 py-3 text-right">{t.godModeBtn}</th>
               </tr>
             </thead>
@@ -214,7 +230,7 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
-                    {lang === 'hi' ? 'वर्तमान फ़िल्टर मानदंडों से कोई ऑर्डर मेल नहीं खाता।' : 'No orders match current filter criteria.'}
+                    {lang === 'hi' ? 'इस फ़िल्टर से कोई ऑर्डर नहीं मिला।' : 'No orders match current filter criteria.'}
                   </td>
                 </tr>
               ) : (
@@ -353,13 +369,13 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
                   <span className="font-extrabold text-slate-900">{selectedOrder.status}</span>
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">{lang === 'hi' ? 'भुगतान' : 'Payment'}</span>
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">{lang === 'hi' ? 'पेमेंट' : 'Payment'}</span>
                   <span className="font-bold text-slate-900">
                     {selectedOrder.payment_mode} ({selectedOrder.payment_status})
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">{lang === 'hi' ? 'कुल राशि' : 'Total Amount'}</span>
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">{lang === 'hi' ? 'कुल बिल' : 'Total Amount'}</span>
                   <span className="font-black text-slate-900 text-sm">₹{selectedOrder.total_amount}</span>
                 </div>
                 <div>
@@ -373,7 +389,7 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
               {/* Items List with Stock Override Button */}
               <div>
                 <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-2">
-                  {lang === 'hi' ? 'ऑर्डर आइटम एवं स्टॉक ओवरराइड' : 'Order Items & Stock Override'}
+                  {lang === 'hi' ? 'ऑर्डर का सामान और स्टॉक कंट्रोल' : 'Order Items & Stock Override'}
                 </h4>
                 <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 text-xs">
                   {(selectedOrder.items || []).map((item) => (
@@ -386,9 +402,9 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
                         <span className="font-bold text-slate-800">₹{item.total_price}</span>
                         <button
                           onClick={() => {
-                            if (window.confirm(lang === 'hi' ? `क्या '${item.name}' को आउट ऑफ स्टॉक चिह्नित करना चाहते हैं?` : `Mark '${item.name}' OUT OF STOCK at ${selectedOrder.store_name}?`)) {
+                            if (window.confirm(lang === 'hi' ? `क्या '${item.name}' का स्टॉक खत्म दिखाना चाहते हैं?` : `Mark '${item.name}' OUT OF STOCK at ${selectedOrder.store_name}?`)) {
                               onGodModeOverrideStock(selectedOrder.id, item.product_id, false);
-                              alert(lang === 'hi' ? 'उत्पाद स्टॉक समाप्त चिह्नित किया गया!' : `Product marked out of stock!`);
+                              alert(lang === 'hi' ? 'सामान का स्टॉक खत्म कर दिया गया!' : `Product marked out of stock!`);
                             }
                           }}
                           className="px-2 py-1 text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded border border-rose-200"
@@ -411,7 +427,7 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
                   </div>
                   <p className="text-[11px] text-purple-800 leading-tight">
                     {lang === 'hi'
-                      ? 'यदि वर्तमान रनर दुर्घटनाग्रस्त या ऑफ़लाइन है, तो तत्काल सक्रिय राइडर को सौंपें।'
+                      ? 'अगर अभी वाला राइडर फँसा है या ऑफ़लाइन है, तो तुरंत दूसरे खाली राइडर को ऑर्डर दें।'
                       : 'If current runner is stuck or facing an emergency, re-route to an active idle rider.'}
                   </p>
                   <select
@@ -443,7 +459,7 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
                   </div>
                   <p className="text-[11px] text-emerald-800 leading-tight">
                     {lang === 'hi'
-                      ? 'गेटवे एकीकरण के माध्यम से ग्राहक को तत्काल रिफंड जारी करें।'
+                      ? 'ग्राहक को पेमेंट गेटवे से तुरंत रिफंड भेजें।'
                       : 'Instantly credit customer account via payment gateway integration.'}
                   </p>
                   <div className="flex items-center space-x-2">
@@ -466,24 +482,46 @@ export const OrdersGodModeView: React.FC<OrdersGodModeViewProps> = ({
               </div>
 
               {/* Power 3: Force Cancel Order */}
-              <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
-                <div>
-                  <h5 className="text-xs font-extrabold text-rose-950">
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl space-y-3">
+                <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+                  <div>
+                    <h5 className="text-xs font-extrabold text-rose-950">
+                      {t.forceCancel}
+                    </h5>
+                    <p className="text-[11px] text-rose-700">
+                      {lang === 'hi'
+                        ? 'ऑर्डर की स्थिति कैंसिल कर देता है, पोस्ट-डिस्पैच होने पर रनर को मुआवजा देता है, और ऑनलाइन रिफंड शुरू करता है।'
+                        : 'Changes status to CANCELLED, adds post-dispatch runner comp if eligible, and initiates online refund.'}
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleExecuteCancel}
+                    disabled={isGodActionLoading}
+                    className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center shrink-0"
+                  >
                     {t.forceCancel}
-                  </h5>
-                  <p className="text-[11px] text-rose-700">
-                    {lang === 'hi'
-                      ? 'स्थिति को CANCELLED में बदलता है और स्वचालित रूप से पूर्ण रिफंड जारी करता है।'
-                      : 'Changes status to CANCELLED and triggers instant automated refund logic.'}
-                  </p>
+                  </button>
                 </div>
-                <button
-                  onClick={handleExecuteCancel}
-                  disabled={isGodActionLoading}
-                  className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center shrink-0"
-                >
-                  {t.forceCancel}
-                </button>
+                <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-rose-200">
+                  <select
+                    value={cancelResponsibility}
+                    onChange={(e) => setCancelResponsibility(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white font-semibold"
+                  >
+                    <option value="PLATFORM">Fault: Platform</option>
+                    <option value="VENDOR">Fault: Vendor</option>
+                    <option value="RUNNER">Fault: Runner</option>
+                    <option value="CUSTOMER">Fault: Customer</option>
+                  </select>
+                  <label className="flex items-center gap-1.5 font-bold text-rose-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cancelMarkAbusive}
+                      onChange={(e) => setCancelMarkAbusive(e.target.checked)}
+                    />
+                    {lang === 'hi' ? 'ग्राहक पर दुरुपयोग स्ट्राइक जोड़ें' : 'Record Customer Cancellation Strike'}
+                  </label>
+                </div>
               </div>
             </div>
           </div>

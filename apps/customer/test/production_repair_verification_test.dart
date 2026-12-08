@@ -624,7 +624,8 @@ void main() {
     expect(find.text('Apna GaonBazaar — Privacy Policy'), findsOneWidget);
     expect(find.text('1. Information We Collect'), findsOneWidget);
     expect(find.text('3. Payment Security'), findsOneWidget);
-    expect(find.textContaining('Card'), findsNothing);
+    expect(find.textContaining('saved-card tokenization stays disabled'), findsOneWidget);
+    expect(find.textContaining('Add New Card'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -645,7 +646,7 @@ void main() {
     expect(find.text('Contact Support Chat'), findsOneWidget);
   });
 
-  testWidgets('PaymentSettingsScreen inline dropdowns support Bank+Confirm+IFSC save/delete with dialog and UPI save/verify without Cards',
+  testWidgets('PaymentSettingsScreen strictly enforces Razorpay COFT Saved Cards without Manage UPI or bank account numbers',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -658,47 +659,19 @@ void main() {
     state.authToken = 'tok_inline_pay';
     state.currentUser = GBUser(id: 'usr_pay', phone: '9800000000', name: 'Ramesh', role: 'customer');
 
-    final banks = <Map<String, dynamic>>[];
-    final upis = <Map<String, dynamic>>[];
-
     _MockApiResponse handler(Uri uri, String method) {
-      if (uri.path.endsWith('/customer-preferences')) {
-        if (method == 'PUT') {
-          if (upis.isEmpty) {
-            upis.add({
-              'id': 'upi_new_1',
-              'masked_vpa': 'ra***h@okaxis',
-              'label': 'Personal',
-              'verified': false,
-              'is_default': true,
-            });
-          } else {
-            upis.clear();
-          }
-        }
-        return _MockApiResponse(200, {'preferred_payment_method': 'UPI_GPAY', 'saved_upi_ids': upis});
-      }
-      if (uri.path.endsWith('/ifsc/SBIN0001234')) {
-        return const _MockApiResponse(200, {'valid': true, 'ifsc': 'SBIN0001234', 'bank': 'State Bank of India', 'branch': 'Muzaffarpur'});
-      }
-      if (uri.path.endsWith('/saved-banks')) {
-        if (method == 'POST') {
-          banks.add({
-            'id': 'bank_new_1',
-            'account_holder_name': 'Ramesh Kumar',
-            'masked_account': '••••7890',
-            'last4': '7890',
-            'ifsc_code': 'SBIN0001234',
-            'bank_name': 'State Bank of India',
-            'account_type': 'SAVINGS',
-            'is_default': true,
-          });
-        }
-        return _MockApiResponse(200, {'banks': banks});
-      }
-      if (uri.path.contains('/saved-banks/') && method == 'DELETE') {
-        banks.clear();
-        return _MockApiResponse(200, {'banks': banks});
+      if (uri.path.endsWith('/payments/capabilities')) {
+        return const _MockApiResponse(200, {
+          'online_enabled': true,
+          'cod_enabled': true,
+          'cards_enabled': true,
+          'netbanking_enabled': true,
+          'emi_enabled': true,
+          'saved_cards_enabled': false,
+          'saved_cards_status': 'PENDING_PROVIDER_ACTIVATION',
+          'supported_methods': ['UPI_GPAY', 'CARD', 'NETBANKING', 'EMI', 'COD'],
+          'netbanking_banks': [],
+        });
       }
       return const _MockApiResponse(200, <String, dynamic>{});
     }
@@ -707,54 +680,11 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const PaymentSettingsScreen()));
       await tester.pumpAndSettle();
 
-      // Strictly 2 vertical headers (no Card section)
-      expect(find.text('Bank Accounts'), findsOneWidget);
-      expect(find.text('UPI IDs'), findsOneWidget);
-      expect(find.textContaining('Debit & Credit Cards'), findsNothing);
-
-      // Expand 1. Bank Accounts inline
-      await tester.tap(find.byKey(const Key('section_banks_header')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('btn_add_saved_bank')));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(find.byKey(const Key('inline_bank_form')), findsOneWidget);
-
-      await tester.enterText(find.widgetWithText(TextField, 'Account Holder Name'), 'Ramesh Kumar');
-      await tester.enterText(find.widgetWithText(TextField, 'Account Number (9-18 digits)'), '1234567890');
-      await tester.enterText(find.widgetWithText(TextField, 'Confirm Account Number'), '1234567890');
-      await tester.enterText(find.widgetWithText(TextField, 'IFSC Code'), 'SBIN0001234');
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('State Bank of India'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('btn_submit_inline_bank')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('State Bank of India ••••7890'), findsOneWidget);
-
-      // Delete bank requires confirmation dialog
-      await tester.tap(find.byIcon(Icons.delete_outline).first);
-      await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(find.text('Delete'));
-      await tester.pumpAndSettle();
-      expect(find.text('State Bank of India ••••7890'), findsNothing);
-
-      // Expand 2. UPI IDs -> save & verify inline
-      await tester.tap(find.byKey(const Key('section_upi_header')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('btn_add_saved_upi')));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('inline_upi_form')), findsOneWidget);
-      expect(find.byKey(const Key('btn_verify_upi_vpa')), findsOneWidget);
-      await tester.enterText(find.widgetWithText(TextField, 'UPI ID (VPA)'), 'ramesh@okaxis');
-      await tester.tap(find.byKey(const Key('btn_submit_inline_upi')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('ra***h@okaxis'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Saved Cards Not Available Yet'), findsOneWidget);
+      expect(find.byKey(const Key('nav_manage_upi')), findsNothing);
+      expect(find.byKey(const Key('nav_preferred_banks')), findsNothing);
+      expect(find.textContaining('Account Number'), findsNothing);
+      expect(find.textContaining('IFSC Code'), findsNothing);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });

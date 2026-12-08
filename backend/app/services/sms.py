@@ -1,6 +1,7 @@
 import os
 import re
 import secrets
+import time
 import logging
 import urllib.parse
 from typing import Dict, Any, Optional, Tuple
@@ -86,17 +87,29 @@ def log_sanitized_sms_gateway_summary(context: str = "Startup") -> None:
 
 
 def get_sms_http_client() -> httpx.AsyncClient:
-    """Returns shared AsyncClient with 10s timeout for 2Factor.in gateway requests."""
+    """Returns shared AsyncClient with granular connect/read timeouts for 2Factor.in gateway requests."""
     global _sms_http_client
     if _sms_http_client is None or _sms_http_client.is_closed:
         _sms_http_client = httpx.AsyncClient(
-            timeout=10.0,
+            timeout=httpx.Timeout(connect=3.0, read=7.0, write=3.0, pool=3.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
             headers={
                 "Accept": "application/json",
                 "User-Agent": "ApnaGaonBazaar/1.0 (Transactional-SMS-Service; +https://www.apnagaonbazaar.in)",
             },
         )
     return _sms_http_client
+
+
+async def close_sms_http_client() -> None:
+    """Gracefully closes the pooled 2Factor.in AsyncClient during server shutdown."""
+    global _sms_http_client
+    if _sms_http_client is not None and not _sms_http_client.is_closed:
+        try:
+            await _sms_http_client.aclose()
+        except Exception:
+            pass
+    _sms_http_client = None
 
 
 def _sanitize_provider_error(raw_detail: Any, raw_text: str = "") -> Tuple[str, str]:
@@ -158,21 +171,35 @@ async def send_sms_otp(phone: str, otp: Optional[str] = None, role: str = "custo
         key_source,
     )
 
+    t0 = time.perf_counter()
     try:
         client = get_sms_http_client()
         resp = await client.get(endpoint_url)
     except httpx.TimeoutException as exc:
-        logger.error("[SMS 2Factor] Gateway timeout (%s) dispatching OTP to %s", type(exc).__name__, masked_phone)
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        logger.error(
+            "[SMS 2Factor] Gateway timeout (%s, elapsed_ms=%d) dispatching OTP to %s",
+            type(exc).__name__,
+            elapsed_ms,
+            masked_phone,
+        )
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="SMS gateway timed out while requesting OTP from 2Factor.in. Please try again.",
         )
     except httpx.RequestError as exc:
-        logger.error("[SMS 2Factor] Network error (%s) contacting 2Factor.in for %s", type(exc).__name__, masked_phone)
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        logger.error(
+            "[SMS 2Factor] Network error (%s, elapsed_ms=%d) contacting 2Factor.in for %s",
+            type(exc).__name__,
+            elapsed_ms,
+            masked_phone,
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Unable to reach SMS gateway (2Factor.in). Please check network and retry.",
         )
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
     try:
         res_data = resp.json()
@@ -191,8 +218,9 @@ async def send_sms_otp(phone: str, otp: Optional[str] = None, role: str = "custo
                 detail="SMS gateway accepted request without returning a session ID. Please retry.",
             )
         logger.info(
-            "[SMS 2Factor] Provider accepted OTP request for %s (HTTP 200, session_prefix=%s...)",
+            "[SMS 2Factor] Provider accepted OTP request for %s (HTTP 200, elapsed_ms=%d, session_prefix=%s...)",
             masked_phone,
+            elapsed_ms,
             session_id[:8],
         )
         return {

@@ -59,7 +59,7 @@ async def test_full_order_and_delivery_lifecycle():
         assert order["status"] == "PLACED"
         assert order["platform_fee"] == 3.0
         assert order["can_cancel"] is True
-        assert order["cancel_seconds_remaining"] > 170 # Within 180s window
+        assert order["cancel_seconds_remaining"] > 110 # Within 120s window
         
         # 7. Vendor 1 login & accepts order
         v_headers = await issue_and_verify_test_token(client, "9800000001", "vendor")

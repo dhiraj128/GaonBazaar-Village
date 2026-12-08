@@ -93,7 +93,7 @@ async def test_concurrent_inventory_overselling_protection():
         updated_prods = (await client.get(f"/api/v1/stores/{s1['id']}/products")).json()
         assert not any(p["id"] == target_prod["id"] for p in updated_prods)
 
-        # Cancel 3 successful orders within 180s cancellation window -> verify stock restored to 3
+        # Cancel 3 successful orders within 120s cancellation window -> verify stock restored to 3
         for c, r in success_orders[:3]:
             ord_id = r.json()["id"]
             cancel_res = await client.post(f"/api/v1/orders/{ord_id}/cancel", headers=c["headers"])

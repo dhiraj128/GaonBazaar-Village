@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vendor &amp; Runner Settlement Policy - Apna GaonBazaar</title>
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="stylesheet" href="/css/tailwind-legacy.min.css">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Nirmala UI", sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+  <header class="bg-emerald-700 text-white shadow-sm sticky top-0 z-30">
+    <div class="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <img src="/favicon-48x48.png" alt="Apna GaonBazaar" class="w-9 h-9 rounded-xl bg-white/10">
+        <div>
+          <h1 class="text-base font-bold tracking-tight">Apna GaonBazaar Platform</h1>
+          <p class="text-[11px] text-emerald-100/80">Gaon Dukaan &amp; Gaon Mitra Settlement Policy</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-2">
+        <button id="langToggleBtn" type="button" onclick="toggleLang()" class="text-xs bg-white text-emerald-800 font-bold px-3 py-1.5 rounded-lg shadow-xs">हिंदी में पढ़ें</button>
+        <a href="/terms" class="text-xs bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-lg transition font-medium">Terms</a>
+        <a href="/" class="text-xs bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-lg transition font-medium">Home</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 py-8 flex-1 w-full">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 md:p-10 space-y-6">
+      <div>
+        <div class="inline-block px-2.5 py-1 rounded-full bg-orange-100 text-orange-800 text-xs font-semibold uppercase tracking-wider mb-2">0% Commission &bull; 48h T+2 Cycle &bull; Fault Protection</div>
+        <h2 class="text-2xl md:text-3xl font-extrabold text-slate-900">
+          <span class="lang-en">Vendor &amp; Runner Settlement Policy</span>
+          <span class="lang-hi hidden">दुकानदार और डिलीवरी साथी पेआउट नीति</span>
+        </h2>
+        <p class="text-xs text-slate-500 mt-1">Effective Date: December 2026 &bull; Covers Gaon Dukaan (Vendor) &amp; Gaon Mitra (Runner)</p>
+      </div>
+
+      <div class="lang-en space-y-6 text-sm text-slate-700 leading-relaxed">
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">1. Gaon Dukaan (Vendor) Settlements &amp; Dispute Hold Protection</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-slate-600">
+            <li><strong>0% Platform Commission &amp; 48-Hour T+2 Payouts:</strong> Vendors retain 100% of gross vendor item prices on COD orders (&#8377;0 gateway fee), and receive full vendor prices minus only Razorpay processing charges (<strong>2% + 18% GST on UPI</strong>, or actual Razorpay fee + 18% GST on Cards/Net Banking/EMI) on online orders.</li>
+            <li><strong>Disputed Order Holds &amp; Immediate Release:</strong> While a post-delivery return/refund complaint is under review, only the disputed item value is temporarily placed on hold. If resolved in favour of the customer with fault attributed to <code>RUNNER</code>, <code>PLATFORM</code>, or <code>CUSTOMER</code> (or if rejected), the hold is <strong>released in full</strong> back to the vendor&apos;s available balance.</li>
+            <li><strong>Markup Protection &amp; Recovery Tracking:</strong> On categories with customer platform markups/caps, partial refund vendor offsets scale proportionally to the vendor&apos;s actual base item share—vendors never absorb platform markup or customer fee refunds. Where a vendor-fault refund occurs after an order has already been paid out, the exact recovery amount is recorded transparently as <code>REFUND_CLAWBACK_RECOVERY</code> against future payouts (<code>recovery_pending_amount</code>) rather than silently dropped.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">2. Gaon Mitra (Delivery Runner) Earnings &amp; Incident Rules</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-slate-600">
+            <li><strong>80% Delivery Share Preserved:</strong> Completed deliveries (&#8377;12 / &#8377;16 / &#8377;20 / &#8377;28 across 0&ndash;8 km tiers) remain earned by the runner even if the customer later receives a product refund.</li>
+            <li><strong>Extra Trip Compensation:</strong> Verified reverse pickups (<code>REVERSE_PICKUP_FEE</code>), exchange deliveries (<code>EXCHANGE_DELIVERY_FEE</code>), and post-dispatch order cancellations (<code>POST_DISPATCH_CANCEL_COMP</code>) are credited explicitly in the Runner Ledger.</li>
+            <li><strong>Fair Incident Accountability:</strong> Repeated delivery damage is tracked cleanly as audited <code>VERIFIED_DAMAGE_RESPONSIBILITY</code> incidents rather than arbitrary commission cuts.</li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="lang-hi hidden space-y-6 text-sm text-slate-700 leading-relaxed">
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">1. गाँव दुकान (दुकानदार) पेआउट और सुरक्षा नियम</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-slate-600">
+            <li><strong>0% कमीशन और 48 घंटे (T+2) भुगतान:</strong> दुकानदारों से प्लेटफ़ॉर्म कमीशन शून्य (0%) है। COD ऑर्डर पर ₹0 गेटवे चार्ज लगता है; ऑनलाइन ऑर्डर में UPI पर 2% + 18% GST तथा कार्ड/नेट बैंकिंग/EMI पर वास्तविक Razorpay गेटवे फीस + 18% GST लागू होती है।</li>
+            <li><strong>होल्ड सुरक्षा:</strong> किसी शिकायत की जांच के समय सिर्फ विवादित सामान की राशि अस्थायी होल्ड पर रहती है। यदि गलती <code>RUNNER</code> या <code>PLATFORM</code> की पाई जाती है (या शिकायत खारिज होती है), तो पूरा पैसा तुरंत दुकानदार के उपलब्ध पेआउट में जुड़ जाता है।</li>
+            <li><strong>रिकवरी पारदर्शिता:</strong> यदि पेआउट भेजे जाने के बाद दुकानदार की गलती से रिफंड मंज़ूर होता है, तो वह राशि आगे आने वाले पेआउट से साफ-साफ समायोजित की जाती है।</li>
+          </ul>
+        </section>
+        <section>
+          <h3 class="text-base font-bold text-slate-900 mb-2">2. गाँव मित्र (डिलीवरी साथी) पेआउट व मुआवजा</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-slate-600">
+            <li>डिलीवरी पूरी होने पर कमाया गया 80% डिलीवरी चार्ज (₹12/₹16/₹20/₹28) बाद में प्रोडक्ट रिफंड होने पर भी सुरक्षित रहता है।</li>
+            <li>रिवर्स पिकअप, सामान बदलने और निकलने के बाद ऑर्डर कैंसिल होने पर अतिरिक्त यात्रा मुआवजा लेजर में जुड़ता है।</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="bg-white border-t border-slate-200 text-center py-6 text-xs text-slate-500">
+    <div class="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <p>&copy; 2026 Apna GaonBazaar. All rights reserved.</p>
+      <div class="flex flex-wrap items-center justify-center gap-4">
+        <a href="/terms" class="hover:text-slate-900 underline">Terms</a>
+        <a href="/privacy-policy" class="hover:text-slate-900 underline">Privacy Policy</a>
+        <a href="/refund-policy" class="hover:text-slate-900 underline">Refund Policy</a>
+        <a href="/cancellation-policy" class="hover:text-slate-900 underline">Cancellation Policy</a>
+        <a href="/payment-policy" class="hover:text-slate-900 underline">Payment Policy</a>
+        <a href="/vendor-settlement-policy" class="hover:text-slate-900 underline font-semibold text-emerald-700">Vendor Policy</a>
+        <a href="/contact" class="hover:text-slate-900 underline">Support</a>
+      </div>
+    </div>
+  </footer>
+  <script>
+    function toggleLang() {
+      const hiVisible = !document.querySelector('.lang-hi').classList.contains('hidden');
+      document.querySelectorAll('.lang-en').forEach(el => el.classList.toggle('hidden', !hiVisible));
+      document.querySelectorAll('.lang-hi').forEach(el => el.classList.toggle('hidden', hiVisible));
+      document.getElementById('langToggleBtn').textContent = hiVisible ? 'हिंदी में पढ़ें' : 'Read in English';
+    }
+  </script>
+</body>
+</html>

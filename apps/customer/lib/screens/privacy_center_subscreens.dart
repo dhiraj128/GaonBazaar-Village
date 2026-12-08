@@ -131,7 +131,7 @@ class _RequestMyDataScreenState extends State<RequestMyDataScreen> {
                           children: [
                             Text(
                               isHi
-                                  ? 'व्यक्तिगत डेटा निर्यात तैयार है'
+                                  ? 'आपका निजी डेटा डाउनलोड के लिए तैयार है'
                                   : 'Personal Data Export Ready',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
@@ -141,7 +141,7 @@ class _RequestMyDataScreenState extends State<RequestMyDataScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              '${isHi ? 'अनुरोध ID' : 'Request ID'}: ${_exportData?['request_id'] ?? '-'}',
+                              '${isHi ? 'रिक्वेस्ट नंबर' : 'Request ID'}: ${_exportData?['request_id'] ?? '-'}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12.5,
@@ -181,16 +181,16 @@ class _RequestMyDataScreenState extends State<RequestMyDataScreen> {
                         cardColor: cardColor,
                         borderColor: borderColor,
                         title: isHi
-                            ? 'सहेजे गए रिकॉर्ड'
+                            ? 'सेव किए गए रिकॉर्ड'
                             : 'Saved Records Summary',
                         rows: [
-                          _KvRow(isHi ? 'सहेजे गए पते' : 'Saved Addresses',
+                          _KvRow(isHi ? 'सेव किए गए पते' : 'Saved Addresses',
                               '${addresses.length}'),
-                          _KvRow(isHi ? 'सहेजी गई UPI IDs' : 'Saved UPI IDs',
+                          _KvRow(isHi ? 'सेव की गई UPI IDs' : 'Saved UPI IDs',
                               '${upis.length}'),
                           _KvRow(
                             isHi
-                                ? 'रिफ़ंड बैंक खाते (मास्क्ड)'
+                                ? 'रिफंड बैंक खाते (मास्क्ड)'
                                 : 'Refund Bank Accounts (Masked)',
                             '${banks.length}',
                           ),
@@ -199,7 +199,7 @@ class _RequestMyDataScreenState extends State<RequestMyDataScreen> {
                             '${ordersSummary['total_orders'] ?? 0}',
                           ),
                           _KvRow(
-                            isHi ? 'दर्ज शिकायतें' : 'Privacy Grievances',
+                            isHi ? 'भेजी गई शिकायतें' : 'Privacy Grievances',
                             '${_exportData?['grievances_count'] ?? 0}',
                           ),
                         ],
@@ -247,7 +247,7 @@ class _RequestMyDataScreenState extends State<RequestMyDataScreen> {
                               : const Icon(Icons.refresh_rounded),
                           label: Text(
                             isHi
-                                ? 'नया डेटा निर्यात बनाएं'
+                                ? 'डेटा फिर से लोड करें'
                                 : 'Refresh Export Snapshot',
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
@@ -408,7 +408,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
         SnackBar(
           content: Text(
             isHi
-                ? 'आपकी सहमति सेटिंग्स सुरक्षित रूप से सहेजी गईं।'
+                ? 'आपकी इजाज़त सेटिंग्स सेव हो गईं।'
                 : 'Consent preferences saved successfully.',
           ),
           backgroundColor: GBColors.success,
@@ -419,7 +419,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
         SnackBar(
           content: Text(
             res.errorMessage ??
-                (isHi ? 'सहेजने में त्रुटि हुई।' : 'Could not save preferences.'),
+                (isHi ? 'सेव करने में दिक्कत हुई।' : 'Could not save preferences.'),
           ),
           backgroundColor: GBColors.error,
         ),
@@ -440,7 +440,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isHi ? 'सहमति प्रबंधन' : 'Consent Management',
+          isHi ? 'इजाज़त सेटिंग्स' : 'Consent Management',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -458,7 +458,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
                           const SizedBox(height: 12),
                           ElevatedButton(
                             onPressed: _loadConsents,
-                            child: Text(isHi ? 'पुनः प्रयास करें' : 'Retry'),
+                            child: Text(isHi ? 'फिर से कोशिश करें' : 'Retry'),
                           ),
                         ],
                       ),
@@ -468,7 +468,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
                     padding: const EdgeInsets.all(16),
                     children: [
                       Text(
-                        isHi ? 'वैकल्पिक सहमतियां' : 'Optional Consents',
+                        isHi ? 'आपकी मर्ज़ी की इजाज़त' : 'Optional Consents',
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w800,
@@ -535,7 +535,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
                               activeThumbColor: GBColors.primary,
                               title: Text(
                                 isHi
-                                    ? 'ऐप गुणवत्ता व डायग्नोस्टिक्स'
+                                    ? 'ऐप की रफ़्तार और खराबी की जानकारी'
                                     : 'App Diagnostics & Performance Telemetry',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
@@ -559,7 +559,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
                       if (_updatedAt != null) ...[
                         const SizedBox(height: 8),
                         Text(
-                          '${isHi ? 'अंतिम सहेजा गया समय' : 'Last saved'}: $_updatedAt',
+                          '${isHi ? 'आखिरी बार सेव किया' : 'Last saved'}: $_updatedAt',
                           style: TextStyle(fontSize: 11.5, color: subtitleColor),
                         ),
                       ],
@@ -587,7 +587,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
                                 )
                               : Text(
                                   isHi
-                                      ? 'सहमति प्राथमिकताएं सहेजें'
+                                      ? 'इजाज़त सेटिंग्स सेव करें'
                                       : 'Save Consent Preferences',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w700,
@@ -598,7 +598,7 @@ class _ConsentManagementScreenState extends State<ConsentManagementScreen> {
                       const SizedBox(height: 24),
                       Text(
                         isHi
-                            ? 'अनिवार्य सेवा प्रसंस्करण (लॉक्ड)'
+                            ? 'जरूरी ऐप सेवाएँ (बंद नहीं हो सकतीं)'
                             : 'Required Service Processing (Locked)',
                         style: TextStyle(
                           fontSize: 13,
@@ -806,18 +806,18 @@ class _GrievanceRedressalScreenState extends State<GrievanceRedressalScreen> {
         isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight;
 
     final categories = [
-      {'id': 'PRIVACY_CONCERN', 'label': isHi ? 'गोपनीयता चिंता' : 'Privacy Concern'},
-      {'id': 'DATA_ACCESS', 'label': isHi ? 'डेटा पहुंच अनुरोध' : 'Data Access'},
-      {'id': 'DATA_CORRECTION', 'label': isHi ? 'डेटा सुधार' : 'Data Correction'},
-      {'id': 'CONSENT_WITHDRAWAL', 'label': isHi ? 'सहमति वापसी' : 'Consent Withdrawal'},
-      {'id': 'ACCOUNT_DEACTIVATION', 'label': isHi ? 'खाता निष्क्रियण सहायता' : 'Account Deactivation Help'},
-      {'id': 'OTHER', 'label': isHi ? 'अन्य' : 'Other'},
+      {'id': 'PRIVACY_CONCERN', 'label': isHi ? 'प्राइवेसी की चिंता' : 'Privacy Concern'},
+      {'id': 'DATA_ACCESS', 'label': isHi ? 'अपना डेटा देखने की अर्जी' : 'Data Access'},
+      {'id': 'DATA_CORRECTION', 'label': isHi ? 'डेटा ठीक करवाना' : 'Data Correction'},
+      {'id': 'CONSENT_WITHDRAWAL', 'label': isHi ? 'इजाज़त वापस लेना' : 'Consent Withdrawal'},
+      {'id': 'ACCOUNT_DEACTIVATION', 'label': isHi ? 'खाता बंद करने में मदद' : 'Account Deactivation Help'},
+      {'id': 'OTHER', 'label': isHi ? 'दूसरा' : 'Other'},
     ];
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isHi ? 'शिकायत निवारण' : 'Grievance Redressal',
+          isHi ? 'शिकायत और हल' : 'Grievance Redressal',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -839,7 +839,7 @@ class _GrievanceRedressalScreenState extends State<GrievanceRedressalScreen> {
                 children: [
                   Text(
                     isHi
-                        ? 'गोपनीयता एवं शिकायत डेस्क'
+                        ? 'प्राइवेसी और शिकायत मदद केंद्र'
                         : (_officer['designation']?.toString() ??
                             'Privacy & Grievance Desk — Apna GaonBazaar'),
                     style: const TextStyle(
@@ -857,7 +857,7 @@ class _GrievanceRedressalScreenState extends State<GrievanceRedressalScreen> {
                   const SizedBox(height: 2),
                   Text(
                     isHi
-                        ? '48 घंटों में पावती; वैधानिक समाधान अधिकतम 15 दिनों के भीतर'
+                        ? '48 घंटे में जवाब; कानून के हिसाब से 15 दिन में पूरा हल'
                         : (_officer['response_window']?.toString() ??
                             'Up to 48 hours acknowledgement; resolution within 15 days'),
                     style: TextStyle(fontSize: 12, color: subtitleColor),
@@ -1144,12 +1144,12 @@ class _DeactivateAccountScreenState extends State<DeactivateAccountScreen> {
       builder: (ctx) => AlertDialog(
         title: Text(
           isHi
-              ? 'खाता अस्थायी रूप से बंद करने की पुष्टि'
+              ? 'खाता कुछ समय के लिए बंद करें?'
               : 'Deactivate Account Temporarily?',
         ),
         content: Text(
           isHi
-              ? 'आपका खाता निष्क्रिय कर दिया जाएगा और आप लॉग आउट हो जाएंगे। आपका प्रोफाइल, सहेजे गए पते और ऑर्डर इतिहास सुरक्षित रहेंगे। दोबारा सक्रिय करने के लिए बस अपने पंजीकृत नंबर पर SMS OTP से लॉगिन करें।'
+              ? 'आपका खाता कुछ समय के लिए बंद हो जाएगा और आप लॉग आउट हो जाएंगे। आपकी प्रोफाइल, सेव पते और ऑर्डर इतिहास सुरक्षित रहेंगे। दोबारा चालू करने के लिए बस अपने मोबाइल नंबर पर SMS OTP से लॉगिन करें।'
               : 'Your account will be paused and your current session will end. Your profile, saved addresses, and order history remain preserved and automatically reactivate on your next verified SMS OTP sign-in.',
         ),
         actions: [
@@ -1163,7 +1163,7 @@ class _DeactivateAccountScreenState extends State<DeactivateAccountScreen> {
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(isHi ? 'अस्थायी रूप से बंद करें' : 'Deactivate'),
+            child: Text(isHi ? 'कुछ समय के लिए बंद करें' : 'Deactivate'),
           ),
         ],
       ),
@@ -1184,7 +1184,7 @@ class _DeactivateAccountScreenState extends State<DeactivateAccountScreen> {
         SnackBar(
           content: Text(
             isHi
-                ? 'आपका खाता अस्थायी रूप से निष्क्रिय कर दिया गया है।'
+                ? 'आपका खाता कुछ समय के लिए बंद कर दिया गया है।'
                 : 'Your account has been temporarily deactivated.',
           ),
           backgroundColor: GBColors.success,
@@ -1200,7 +1200,7 @@ class _DeactivateAccountScreenState extends State<DeactivateAccountScreen> {
           content: Text(
             res['message']?.toString() ??
                 (isHi
-                    ? 'खाता निष्क्रिय नहीं किया जा सका।'
+                    ? 'खाता अभी बंद नहीं हो सका।'
                     : 'Could not deactivate account right now.'),
           ),
           backgroundColor: GBColors.error,
@@ -1249,7 +1249,7 @@ class _DeactivateAccountScreenState extends State<DeactivateAccountScreen> {
                       Expanded(
                         child: Text(
                           isHi
-                              ? 'अस्थायी खाता निष्क्रियण (स्थायी विलोपन नहीं)'
+                              ? 'कुछ समय के लिए खाता बंद (अकाउंट डिलीट नहीं)'
                               : 'Temporary Deactivation (Not Permanent Deletion)',
                           style: const TextStyle(
                             fontWeight: FontWeight.w800,
@@ -1262,7 +1262,7 @@ class _DeactivateAccountScreenState extends State<DeactivateAccountScreen> {
                   const SizedBox(height: 10),
                   Text(
                     isHi
-                        ? '• आपका प्रोफाइल, सहेजे गए पते और ऑर्डर इतिहास सुरक्षित रहेंगे।\n• जब तक आप दोबारा OTP से लॉगिन नहीं करते, आपका सत्र बंद रहेगा।\n• सक्रिय डिलीवरी चलने पर खाता निष्क्रिय नहीं किया जा सकता।'
+                        ? '• आपकी प्रोफाइल, सेव पते और ऑर्डर इतिहास सुरक्षित रहेंगे।\n• जब तक आप दोबारा OTP से लॉगिन नहीं करते, आपका खाता बंद रहेगा।\n• अभी डिलीवरी चल रही होने पर खाता बंद नहीं हो सकता।'
                         : '• Your profile, saved addresses, and order history remain preserved.\n• Your current session ends until you sign in again via verified SMS OTP.\n• Accounts with active orders in progress cannot be deactivated until delivery completes.',
                     style: TextStyle(
                       fontSize: 13,
@@ -1276,10 +1276,10 @@ class _DeactivateAccountScreenState extends State<DeactivateAccountScreen> {
                     maxLines: 2,
                     decoration: InputDecoration(
                       labelText: isHi
-                          ? 'कारण (वैकल्पिक)'
+                          ? 'कारण (जरूरी नहीं)'
                           : 'Reason (Optional)',
                       hintText: isHi
-                          ? 'उदा. कुछ समय के लिए ब्रेक ले रहा हूँ'
+                          ? 'जैसे: कुछ दिन के लिए ऐप रोक रहा हूँ'
                           : 'e.g. Taking a temporary break',
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10),
@@ -1313,7 +1313,7 @@ class _DeactivateAccountScreenState extends State<DeactivateAccountScreen> {
                           : const Icon(Icons.pause_circle_outline),
                       label: Text(
                         isHi
-                            ? 'मेरा खाता अस्थायी रूप से बंद करें'
+                            ? 'कुछ समय के लिए खाता बंद करें'
                             : 'Deactivate My Account',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),

@@ -17,6 +17,7 @@ class VendorPickingPackingScreen extends StatefulWidget {
 class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen> {
   late Map<String, bool> _pickedItems;
   late Map<String, bool> _outOfStockItems;
+  late Map<String, TextEditingController> _serialControllers;
   bool _isActing = false;
 
   @override
@@ -27,7 +28,34 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
         item.id: !['PLACED', 'CONFIRMED', 'ACCEPTED'].contains(widget.order.status)
     };
     _outOfStockItems = {for (var item in widget.order.items) item.id: false};
+    _serialControllers = {
+      for (var item in widget.order.items)
+        item.id: TextEditingController(text: item.deviceSerialOrImei ?? item.deviceSerialMasked ?? '')
+    };
   }
+
+  @override
+  void dispose() {
+    for (final c in _serialControllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  bool _requiresSerialInput(VendorAppState state, GBOrderItem item) {
+    final cat = (item.category ?? '').toLowerCase();
+    if (cat == 'mobiles' || cat == 'laptops' || cat == 'electronics' || cat == 'homeappliances' || cat == 'electrical') {
+      return true;
+    }
+    for (final p in state.myProducts) {
+      if (p.id == item.productId && p.requiresSerialTracking) return true;
+    }
+    return false;
+  }
+
+  bool get _hasPreparedFood =>
+      (widget.order.foodPrepStatus ?? '').isNotEmpty ||
+      widget.order.items.any((it) => (it.category ?? '').toLowerCase() == 'food');
 
   bool get _allRequiredPicked {
     for (var item in widget.order.items) {
@@ -46,7 +74,17 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
 
   Future<void> _handleAction(VendorAppState state, String action) async {
     setState(() => _isActing = true);
-    final success = await state.handleOrderAction(widget.order.id, action);
+    final serials = <String, String>{};
+    for (final entry in _serialControllers.entries) {
+      final v = entry.value.text.trim();
+      if (v.isNotEmpty) serials[entry.key] = v;
+    }
+    final success = await state.handleOrderAction(
+      widget.order.id,
+      action,
+      foodPrepStatus: action == 'FOOD_READY' ? 'READY_FOR_PICKUP' : null,
+      itemSerials: (action == 'PACK' || action == 'PACKED') && serials.isNotEmpty ? serials : null,
+    );
     if (!mounted) return;
     setState(() => _isActing = false);
 
@@ -58,7 +96,9 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
           backgroundColor: GBColors.success,
         ),
       );
-      Navigator.of(context).pop();
+      if (action != 'FOOD_READY') {
+        Navigator.of(context).pop();
+      }
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -183,96 +223,131 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Thumbnail Image
-                        GBProductImage(
-                          imageUrl: item.imageUrl,
-                          width: 56,
-                          height: 56,
-                          borderRadius: 8,
-                        ),
-                        const SizedBox(width: 12),
-                        // Title & Details
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                isHi ? item.nameHi : item.nameEn,
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${item.unit} • ₹${item.unitPrice.toStringAsFixed(0)}',
-                                style: TextStyle(fontSize: 12, color: isDark ? Colors.white60 : Colors.black54),
-                              ),
-                              const SizedBox(height: 4),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: GBColors.primary.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  'मात्रा: ${item.quantity} ${item.unit}',
-                                  style: const TextStyle(
-                                    color: GBColors.primary,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        // Picking Action Toggle
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            InkWell(
-                              onTap: () {
-                                setState(() {
-                                  if (isOut) {
-                                    _outOfStockItems[item.id] = false;
-                                  }
-                                  _pickedItems[item.id] = !isPicked;
-                                });
-                              },
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: isPicked
-                                      ? GBColors.success
-                                      : (isDark ? Colors.white10 : Colors.black12),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      isPicked ? Icons.check_circle : Icons.radio_button_unchecked,
-                                      size: 16,
-                                      color: isPicked ? Colors.white : (isDark ? Colors.white70 : Colors.black54),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      isPicked ? (isHi ? 'पैक' : 'Packed') : (isHi ? 'पैक करें' : 'Pack'),
-                                      style: TextStyle(
-                                        color: isPicked ? Colors.white : (isDark ? Colors.white70 : Colors.black87),
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12,
+                            // Thumbnail Image
+                            GBProductImage(
+                              imageUrl: item.imageUrl,
+                              width: 56,
+                              height: 56,
+                              borderRadius: 8,
+                            ),
+                            const SizedBox(width: 12),
+                            // Title & Details
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isHi ? item.nameHi : item.nameEn,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${item.unit} • ₹${item.unitPrice.toStringAsFixed(0)}',
+                                    style: TextStyle(fontSize: 12, color: isDark ? Colors.white60 : Colors.black54),
+                                  ),
+                                  if ((item.selectedVariantLabel ?? '').isNotEmpty || (item.selectedSize ?? '').isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        '${isHi ? "विकल्प" : "Option"}: ${item.selectedVariantLabel ?? item.selectedSize}${item.selectedColour != null ? " • ${item.selectedColour}" : ""}',
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.indigo),
                                       ),
                                     ),
-                                  ],
-                                ),
+                                  if (item.selectedAddons.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        '${isHi ? "एड-ऑन" : "Add-ons"}: ${item.selectedAddons.map((a) => (a['name'] ?? '').toString()).where((s) => s.isNotEmpty).join(", ")}',
+                                        style: const TextStyle(fontSize: 11, color: Colors.deepOrange, fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                  const SizedBox(height: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: GBColors.primary.withValues(alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      'मात्रा: ${item.quantity} ${item.unit}',
+                                      style: const TextStyle(
+                                        color: GBColors.primary,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
+                            ),
+                            const SizedBox(width: 8),
+                            // Picking Action Toggle
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                InkWell(
+                                  onTap: () {
+                                    setState(() {
+                                      if (isOut) {
+                                        _outOfStockItems[item.id] = false;
+                                      }
+                                      _pickedItems[item.id] = !isPicked;
+                                    });
+                                  },
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: isPicked
+                                          ? GBColors.success
+                                          : (isDark ? Colors.white10 : Colors.black12),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          isPicked ? Icons.check_circle : Icons.radio_button_unchecked,
+                                          size: 16,
+                                          color: isPicked ? Colors.white : (isDark ? Colors.white70 : Colors.black54),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          isPicked ? (isHi ? 'पैक' : 'Packed') : (isHi ? 'पैक करें' : 'Pack'),
+                                          style: TextStyle(
+                                            color: isPicked ? Colors.white : (isDark ? Colors.white70 : Colors.black87),
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
+                        if (_requiresSerialInput(state, item) && _serialControllers[item.id] != null) ...[
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _serialControllers[item.id],
+                            enabled: canPack,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              labelText: isHi ? 'IMEI / सीरियल नंबर (वॉरंटी हेतु)' : 'IMEI / Serial Number (For Warranty)',
+                              hintText: isHi ? 'पैक करने से पहले सीरियल/IMEI लिखें' : 'Enter device serial or IMEI before packing',
+                              prefixIcon: const Icon(Icons.qr_code_2, size: 18),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -343,51 +418,75 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
               ],
             ),
             child: SafeArea(
-              child: canPack
-                  ? ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _allRequiredPicked ? GBColors.primary : Colors.grey,
-                        minimumSize: const Size.fromHeight(50),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_hasPreparedFood && canPack && widget.order.foodPrepStatus != 'READY_FOR_PICKUP') ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.deepOrange.shade800,
+                          side: BorderSide(color: Colors.deepOrange.shade400),
+                          minimumSize: const Size.fromHeight(44),
+                        ),
+                        onPressed: _isActing ? null : () => _handleAction(state, 'FOOD_READY'),
+                        icon: const Icon(Icons.restaurant_outlined, size: 18),
+                        label: Text(
+                          isHi ? 'खाना तैयार है — रसोई से पिकअप हेतु तैयार चिह्नित करें' : 'Mark Kitchen Food Ready for Pickup',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
                       ),
-                      onPressed: _allRequiredPicked && !_isActing
-                          ? () => _handleAction(state, 'PACK')
-                          : null,
-                      child: _isActing
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                            )
-                          : Text(
-                              isHi
-                                  ? 'पैकिंग पूर्ण करें और तैयार करें'
-                                  : 'Complete Packing & Mark Ready',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                            ),
-                    )
-                  : (isPacked
-                      ? ElevatedButton.icon(
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  canPack
+                      ? ElevatedButton(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: GBColors.primary,
+                            backgroundColor: _allRequiredPicked ? GBColors.primary : Colors.grey,
                             minimumSize: const Size.fromHeight(50),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
-                          icon: const Icon(Icons.handshake_outlined),
-                          label: Text(
-                            isHi ? 'डिलीवरी साथी को सौंपें' : 'Hand Over to Runner',
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                          onPressed: !_isActing ? () => _handleAction(state, 'HANDOFF') : null,
+                          onPressed: _allRequiredPicked && !_isActing
+                              ? () => _handleAction(state, 'PACK')
+                              : null,
+                          child: _isActing
+                              ? const SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                )
+                              : Text(
+                                  isHi
+                                      ? 'पैकिंग पूरी करें और तैयार दिखाएं'
+                                      : 'Complete Packing & Mark Ready',
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                ),
                         )
-                      : Container(
-                          padding: const EdgeInsets.all(12),
-                          alignment: Alignment.center,
-                          child: Text(
-                            isHi ? 'ऑर्डर की स्थिति: ${widget.order.status}' : 'Order Status: ${widget.order.status}',
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        )),
+                      : (isPacked
+                          ? ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: GBColors.primary,
+                                minimumSize: const Size.fromHeight(50),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                              icon: const Icon(Icons.handshake_outlined),
+                              label: Text(
+                                isHi ? 'डिलीवरी साथी को सौंपें' : 'Hand Over to Runner',
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                              ),
+                              onPressed: !_isActing ? () => _handleAction(state, 'HANDOFF') : null,
+                            )
+                          : Container(
+                              padding: const EdgeInsets.all(12),
+                              alignment: Alignment.center,
+                              child: Text(
+                                isHi ? 'ऑर्डर की स्थिति: ${widget.order.status}' : 'Order Status: ${widget.order.status}',
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            )),
+                ],
+              ),
             ),
           ),
         ],
@@ -400,11 +499,16 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
     Color txt = Colors.blue;
     String label = status;
 
-    switch (status) {
+    switch (status.toUpperCase()) {
       case 'PLACED':
         bg = Colors.amber.withValues(alpha: 0.15);
         txt = Colors.amber.shade900;
         label = isHi ? 'नया ऑर्डर' : 'New Order';
+        break;
+      case 'CONFIRMED':
+        bg = Colors.indigo.withValues(alpha: 0.14);
+        txt = Colors.indigo.shade800;
+        label = isHi ? 'पुष्ट ऑर्डर' : 'Confirmed';
         break;
       case 'ACCEPTED':
         bg = Colors.blue.withValues(alpha: 0.15);
@@ -415,6 +519,11 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
         bg = Colors.purple.withValues(alpha: 0.15);
         txt = Colors.purple.shade800;
         label = isHi ? 'पैक हो गया' : 'Packed';
+        break;
+      case 'READY_FOR_PICKUP':
+        bg = Colors.deepPurple.withValues(alpha: 0.15);
+        txt = Colors.deepPurple.shade800;
+        label = isHi ? 'पिकअप के लिए तैयार' : 'Ready for Pickup';
         break;
       case 'RUNNER_ASSIGNED':
         bg = Colors.orange.withValues(alpha: 0.15);
@@ -430,12 +539,20 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
       case 'DELIVERED':
         bg = Colors.green.withValues(alpha: 0.15);
         txt = Colors.green.shade800;
-        label = isHi ? 'पूर्ण' : 'Delivered';
+        label = isHi ? 'पहुँच गया' : 'Delivered';
         break;
       case 'CANCELLED':
+      case 'REJECTED':
         bg = Colors.red.withValues(alpha: 0.15);
         txt = Colors.red.shade800;
-        label = isHi ? 'रद्द' : 'Cancelled';
+        label = status.toUpperCase() == 'REJECTED'
+            ? (isHi ? 'अस्वीकृत' : 'Rejected')
+            : (isHi ? 'कैंसिल' : 'Cancelled');
+        break;
+      default:
+        bg = Colors.blueGrey.withValues(alpha: 0.12);
+        txt = Colors.blueGrey.shade800;
+        label = status.replaceAll('_', ' ');
         break;
     }
 

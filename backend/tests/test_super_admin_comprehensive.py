@@ -3,6 +3,7 @@ import secrets
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.core.security import create_access_token
+from tests.conftest import issue_and_verify_test_token
 
 @pytest.mark.asyncio
 async def test_admin_rbac_gatekeeper_enforcement():
@@ -71,6 +72,23 @@ async def test_god_mode_order_lifecycle_cancel_and_reassign():
     headers = {"Authorization": f"Bearer {admin_token}"}
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Seed a real order cleanly on the isolated test DB so this test never depends on leftover state
+        cust_headers = await issue_and_verify_test_token(client, "9800000000", "customer", "Ramesh Singh")
+        addrs = (await client.get("/api/v1/addresses", headers=cust_headers)).json()
+        addr_id = addrs[0]["id"]
+        prods = (await client.get("/api/v1/stores/str_01/products")).json()
+        ord_res = await client.post(
+            "/api/v1/orders",
+            headers=cust_headers,
+            json={
+                "store_id": "str_01",
+                "delivery_address_id": addr_id,
+                "payment_method": "COD",
+                "items": [{"product_id": prods[0]["id"], "quantity": 1}],
+            },
+        )
+        assert ord_res.status_code in (200, 201), ord_res.text
+
         orders_res = await client.get("/api/v1/admin/orders", headers=headers)
         assert orders_res.status_code == 200
         orders = orders_res.json()

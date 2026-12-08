@@ -90,19 +90,24 @@ void main() {
     expect(user.savedUpiIds.first.verified, isFalse);
   });
 
-  testWidgets('AccountTab exposes exact 8 clean navigation items plus Logout without Monthly Ration clutter', (tester) async {
+  testWidgets('AccountTab exposes exact 7 clean navigation items (8 with COFT Saved Cards active) plus Logout without Monthly Ration clutter', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
     state.currentUser = GBUser(id: 'u1', phone: '9876543210', name: 'Asha', role: 'customer');
     state.authToken = 'tok_test';
+    state.paymentCapabilities = const GBPaymentCapabilities(
+      onlineEnabled: true,
+      savedCardsEnabled: false,
+    );
 
     await tester.pumpWidget(_wrap(state, AccountTab(onTabChange: (_) {})));
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('My Profile'), findsOneWidget);
     expect(find.text('My Addresses'), findsOneWidget);
-    expect(find.text('Saved Payment Methods'), findsOneWidget);
+    expect(find.text('Saved Cards'), findsNothing);
+    expect(find.text('Payment Settings'), findsNothing);
     expect(find.text('My Orders'), findsOneWidget);
     expect(find.text('Help & Support'), findsOneWidget);
     expect(find.text('App Settings'), findsOneWidget);
@@ -110,48 +115,52 @@ void main() {
     expect(find.text('Privacy & Security'), findsOneWidget);
     expect(find.text('Monthly Ration List'), findsNothing);
     expect(find.text('Notifications Settings'), findsNothing);
+
+    // When Razorpay COFT is activated, Saved Cards appears cleanly (no Manage UPI / Preferred Banks)
+    state.paymentCapabilities = const GBPaymentCapabilities(
+      onlineEnabled: true,
+      savedCardsEnabled: true,
+    );
+    await tester.pumpWidget(_wrap(state, AccountTab(onTabChange: (_) {})));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Saved Cards'), findsOneWidget);
+    expect(find.text('Manage UPI'), findsNothing);
+    expect(find.text('Preferred Banks'), findsNothing);
     await tester.drag(find.byType(ListView).first, const Offset(0, -400));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Logout'), findsOneWidget);
   });
 
-  testWidgets('PaymentSettingsScreen shows Bank Accounts & Saved UPI IDs only, without Cards or diagnostics', (tester) async {
+  testWidgets('AccountTab hides Saved Cards when COFT inactive and PaymentSettingsScreen shows only Saved Cards when active', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
-    state.currentUser = GBUser(
-      id: 'u1',
-      phone: '9876543210',
-      role: 'customer',
-      preferredPaymentMethod: 'UPI_GPAY',
-      savedUpiId: 'dh*****ar@okaxis',
-      savedUpiIds: [
-        SavedUpiEntry(
-          id: 'u1',
-          maskedVpa: 'dh*****ar@okaxis',
-          label: 'Personal',
-          verified: false,
-          isDefault: true,
-        ),
-      ],
+    state.currentUser = GBUser(id: 'u1', phone: '9876543210', role: 'customer');
+    state.paymentCapabilities = const GBPaymentCapabilities(
+      onlineEnabled: true,
+      savedCardsEnabled: false,
     );
 
+    await tester.pumpWidget(_wrap(state, AccountTab(onTabChange: (_) {})));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Saved Cards'), findsNothing);
+    expect(find.text('Payment Settings'), findsNothing);
+    expect(find.text('Manage UPI'), findsNothing);
+    expect(find.text('Preferred Banks'), findsNothing);
+
+    state.paymentCapabilities = const GBPaymentCapabilities(
+      onlineEnabled: true,
+      savedCardsEnabled: true,
+    );
     await tester.pumpWidget(_wrap(state, const PaymentSettingsScreen()));
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Saved Payment Methods'), findsOneWidget);
-    expect(find.text('Bank Accounts'), findsOneWidget);
-    expect(find.text('UPI IDs'), findsOneWidget);
-    expect(find.textContaining('Debit & Credit Cards'), findsNothing);
-    expect(find.textContaining('Add New Card'), findsNothing);
-
-    await tester.tap(find.byKey(const Key('section_upi_header')));
-    await tester.pump(const Duration(milliseconds: 200));
-
-    expect(find.text('dh*****ar@okaxis'), findsOneWidget);
+    expect(find.text('Saved Cards'), findsOneWidget);
+    expect(find.text('Manage UPI'), findsNothing);
+    expect(find.text('Preferred Banks'), findsNothing);
+    expect(find.text('Bank Accounts'), findsNothing);
     expect(find.textContaining('Gateway Active'), findsNothing);
     expect(find.textContaining('Live Mode'), findsNothing);
-    expect(find.textContaining('Merchant API Connected'), findsNothing);
   });
 
   testWidgets('OrdersTab organizes Current Orders, Past Orders, and Monthly Ration List', (tester) async {
@@ -342,7 +351,7 @@ void main() {
     expect(restored.getItemQuantity('p_milk'), 2);
   });
 
-  testWidgets('PaymentSettingsScreen shows 2 vertical payment sections without Card or Google Pay / PhonePe / Paytm promo cards', (tester) async {
+  testWidgets('PaymentSettingsScreen shows only Saved Cards gated state without bank account number or UPI preference fields', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -350,13 +359,12 @@ void main() {
     await tester.pumpWidget(_wrap(state, const PaymentSettingsScreen()));
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Bank Accounts'), findsOneWidget);
-    expect(find.text('UPI IDs'), findsOneWidget);
-    expect(find.textContaining('Debit & Credit Cards'), findsNothing);
-    expect(find.text('Other Installed UPI App'), findsNothing);
-    expect(find.text('Google Pay'), findsNothing);
-    expect(find.text('PhonePe'), findsNothing);
-    expect(find.text('Paytm UPI'), findsNothing);
+    expect(find.text('Default Checkout Preference'), findsNothing);
+    expect(find.text('Manage UPI'), findsNothing);
+    expect(find.text('Saved Cards'), findsOneWidget);
+    expect(find.text('Preferred Banks'), findsNothing);
+    expect(find.textContaining('Account Number'), findsNothing);
+    expect(find.textContaining('IFSC Code'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

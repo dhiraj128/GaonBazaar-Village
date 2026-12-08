@@ -57,9 +57,17 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
     RunnerAppState state,
     String action, {
     String? otp,
+    bool? cashCollected,
+    String? collectionMode,
   }) async {
     setState(() => _isActing = true);
-    final res = await state.handleJobAction(_currentOrder.id, action, deliveryOtp: otp);
+    final res = await state.handleJobAction(
+      _currentOrder.id,
+      action,
+      deliveryOtp: otp,
+      cashCollected: cashCollected,
+      collectionMode: collectionMode,
+    );
     if (!mounted) return;
     setState(() => _isActing = false);
 
@@ -103,94 +111,165 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
     final isHi = state.isHindi;
     final ctrl = TextEditingController();
     final isCod = _currentOrder.paymentMethod.toUpperCase() == 'COD';
+    String collectionMode = 'CASH';
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          isHi ? 'ग्राहक डिलीवरी ओटीपी दर्ज करें' : 'Enter Customer Delivery PIN',
-          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isHi
-                  ? 'सामान सौंपते समय ग्राहक के फोन पर आया 4-अंकीय ओटीपी कोड दर्ज करें:'
-                  : 'Ask customer for the 4-digit PIN upon handing over items:',
-              style: const TextStyle(fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              keyboardType: TextInputType.number,
-              maxLength: 4,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: 8),
-              decoration: InputDecoration(
-                hintText: '----',
-                counterText: '',
-                border: const OutlineInputBorder(),
-                filled: true,
-                fillColor: Theme.of(context).cardColor,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(
+            isHi ? 'ग्राहक से डिलीवरी OTP पूछें' : 'Enter Customer Delivery PIN',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isHi
+                    ? 'सामान देते समय ग्राहक के फ़ोन पर आया 4 अंकों का OTP लिखें:'
+                    : 'Ask customer for the 4-digit PIN upon handing over items:',
+                style: const TextStyle(fontSize: 13),
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              isHi
-                  ? 'सुरक्षा नियम: बिना ओटीपी सत्यापन के डिलीवरी पूर्ण नहीं की जा सकती।'
-                  : 'Security policy: Delivery requires valid 4-digit verification.',
-              style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w500),
-            ),
-            if (isCod) ...[
               const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.red.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: 8),
+                decoration: InputDecoration(
+                  hintText: '----',
+                  counterText: '',
+                  border: const OutlineInputBorder(),
+                  filled: true,
+                  fillColor: Theme.of(context).cardColor,
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.payments_outlined, color: Colors.red, size: 22),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        isHi
-                            ? 'नकद भुगतान (COD): ₹${_currentOrder.totalAmount.toStringAsFixed(0)} एकत्र करें'
-                            : 'Collect Cash (COD): ₹${_currentOrder.totalAmount.toStringAsFixed(0)}',
-                        style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w800, fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                isHi
+                    ? 'सुरक्षा नियम: ग्राहक से 4 अंकों का OTP डाले बिना डिलीवरी पूरी नहीं मानी जाएगी।'
+                    : 'Security policy: Delivery requires valid 4-digit verification.',
+                style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w500),
+              ),
+              if (isCod) ...[
+                const SizedBox(height: 12),
+                Text(
+                  isHi ? 'COD भुगतान संग्रह माध्यम:' : 'COD Collection Mode:',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                InkWell(
+                  onTap: () => setDlgState(() => collectionMode = 'CASH'),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: collectionMode == 'CASH'
+                          ? Colors.red.withValues(alpha: 0.1)
+                          : Colors.grey.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: collectionMode == 'CASH'
+                            ? Colors.red.withValues(alpha: 0.4)
+                            : Colors.grey.withValues(alpha: 0.3),
                       ),
                     ),
-                  ],
+                    child: Row(
+                      children: [
+                        Icon(
+                          collectionMode == 'CASH' ? Icons.radio_button_checked : Icons.radio_button_off,
+                          color: collectionMode == 'CASH' ? Colors.red : Colors.grey,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isHi
+                                ? 'नकद (COD): ₹${_currentOrder.totalAmount.toStringAsFixed(0)} ग्राहक से लिया'
+                                : 'Collected Cash (COD): ₹${_currentOrder.totalAmount.toStringAsFixed(0)}',
+                            style: TextStyle(
+                              color: collectionMode == 'CASH' ? Colors.red : Colors.black87,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(height: 6),
+                InkWell(
+                  onTap: () => setDlgState(() => collectionMode = 'ADMIN_QR'),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: collectionMode == 'ADMIN_QR'
+                          ? Colors.green.withValues(alpha: 0.1)
+                          : Colors.grey.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: collectionMode == 'ADMIN_QR'
+                            ? GBColors.primary
+                            : Colors.grey.withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          collectionMode == 'ADMIN_QR' ? Icons.radio_button_checked : Icons.radio_button_off,
+                          color: collectionMode == 'ADMIN_QR' ? GBColors.primary : Colors.grey,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isHi
+                                ? 'Admin QR / UPI: ग्राहक ने ₹${_currentOrder.totalAmount.toStringAsFixed(0)} ऑनलाइन दिया'
+                                : 'Customer Paid via Admin QR: ₹${_currentOrder.totalAmount.toStringAsFixed(0)}',
+                            style: TextStyle(
+                              color: collectionMode == 'ADMIN_QR' ? GBColors.primary : Colors.black87,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(isHi ? 'रद्द करें' : 'Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
+              onPressed: () async {
+                final entered = ctrl.text.trim();
+                if (entered.length != 4) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(isHi ? 'कृपया 4 अंकों का OTP लिखें' : 'Please enter 4-digit OTP')),
+                  );
+                  return;
+                }
+                Navigator.of(ctx).pop();
+                await _handleOrderAction(
+                  state,
+                  'DELIVER',
+                  otp: entered,
+                  cashCollected: isCod ? (collectionMode == 'CASH') : null,
+                  collectionMode: isCod ? collectionMode : null,
+                );
+              },
+              child: Text(isHi ? 'जाँचें और डिलीवरी पूरी करें' : 'Verify & Complete'),
+            ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(isHi ? 'रद्द करें' : 'Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-            onPressed: () async {
-              final entered = ctrl.text.trim();
-              if (entered.length != 4) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(isHi ? 'कृपया 4-अंकीय ओटीपी दर्ज करें' : 'Please enter 4-digit OTP')),
-                );
-                return;
-              }
-              Navigator.of(ctx).pop();
-              await _handleOrderAction(state, 'DELIVER', otp: entered);
-            },
-            child: Text(isHi ? 'सत्यापित कर पूर्ण करें' : 'Verify & Complete'),
-          ),
-        ],
       ),
     );
   }
@@ -321,7 +400,7 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                isHi ? 'चरण 1: किराना दुकान से पिकअप' : 'Step 1: Store Pickup',
+                                isHi ? 'चरण 1: दुकान से पिकअप' : 'Step 1: Store Pickup',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
@@ -332,6 +411,14 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                                 order.storeName,
                                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                               ),
+                              if ((order.foodPrepStatus ?? '').isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Text(
+                                    '${isHi ? "रसोई स्थिति" : "Kitchen Prep"}: ${order.foodPrepStatus}${order.estimatedPrepMinutes != null ? " (~${order.estimatedPrepMinutes}m)" : ""}',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.deepOrange),
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -407,7 +494,10 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  isHi ? item.nameHi : item.nameEn,
+                                  '${isHi ? item.nameHi : item.nameEn}'
+                                  '${(item.selectedVariantLabel ?? "").isNotEmpty ? " [${item.selectedVariantLabel}]" : ""}'
+                                  '${item.selectedAddons.isNotEmpty ? " + ${item.selectedAddons.map((a) => (a["name"] ?? "").toString()).join(", ")}" : ""}'
+                                  '${(item.deviceSerialMasked ?? "").isNotEmpty ? " • SN: ${item.deviceSerialMasked}" : ""}',
                                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                                 ),
                               ),
@@ -623,7 +713,7 @@ class _RunnerActiveDeliveryScreenState extends State<RunnerActiveDeliveryScreen>
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                isHi ? 'नकद भुगतान' : 'CASH',
+                                isHi ? 'नकद (COD)' : 'CASH',
                                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11),
                               ),
                             ),

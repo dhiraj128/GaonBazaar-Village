@@ -366,7 +366,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              Runner Payable (100%)
+              Runner Payable (80%)
             </span>
             <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center">
               <Bike className="w-4 h-4" />
@@ -376,7 +376,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
             ₹{(ledger.total_runner_payable ?? totalRunnerPayouts).toFixed(2)}
           </div>
           <div className="text-[11px] text-blue-600 font-semibold mt-1">
-            100% distance-based delivery share (0% cut)
+            80% delivery fee share (0% Razorpay deduction)
           </div>
         </div>
 
@@ -411,7 +411,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
               ₹{(ledger.item_margins_total || 0).toFixed(2)}
             </span>
             <p className="text-[10px] text-slate-500 mt-0.5">
-              ₹2 (packaged below MRP) & ₹4 (loose/non-MRP items)
+              ₹0 (₹5/₹10 MRP & full MRP), up to ₹2 (below MRP) & ₹5 (loose/non-MRP items)
             </p>
           </div>
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100">
@@ -458,21 +458,32 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
                 <th className="py-3 px-4">Orders Fulfilled</th>
                 <th className="py-3 px-4">Subtotal Sales</th>
                 <th className="py-3 px-4">Commission</th>
-                <th className="py-3 px-4">Net Payout Due</th>
+                <th className="py-3 px-4">Held (Returns)</th>
+                <th className="py-3 px-4">Available Payout Due</th>
                 <th className="py-3 px-4">Bank Verification</th>
                 <th className="py-3 px-4">Settlement Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
-              {ledger.vendor_settlements.map((v, idx) => (
-                <tr key={idx} className="hover:bg-slate-50/50">
-                  <td className="py-3 px-4 font-semibold text-slate-800">{v.store_name}</td>
-                  <td className="py-3 px-4">{v.order_count}</td>
-                  <td className="py-3 px-4 font-bold text-slate-900">₹{v.total_payout.toFixed(2)}</td>
-                  <td className="py-3 px-4 text-emerald-600 font-bold">0.0% (₹0.00)</td>
-                  <td className="py-3 px-4 font-extrabold text-emerald-700">
-                    ₹{v.total_payout.toFixed(2)}
-                  </td>
+              {ledger.vendor_settlements.map((v, idx) => {
+                const held = v.held_amount ?? v.held_vendor_amount ?? 0;
+                const maturing = v.maturing_amount ?? 0;
+                const avail = v.available_for_payout ?? Math.max(0, (v.unpaid_balance ?? v.total_payout) - held - maturing);
+                return (
+                  <tr key={idx} className="hover:bg-slate-50/50">
+                    <td className="py-3 px-4 font-semibold text-slate-800">
+                      {v.store_name}
+                      {maturing > 0 && (
+                        <div className="text-[10px] font-medium text-amber-700">Clearing (&lt;48h): ₹{maturing.toFixed(2)}</div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">{v.order_count}</td>
+                    <td className="py-3 px-4 font-bold text-slate-900">₹{v.total_payout.toFixed(2)}</td>
+                    <td className="py-3 px-4 text-emerald-600 font-bold">0.0% (₹0.00)</td>
+                    <td className="py-3 px-4 font-bold text-rose-700">{held > 0 ? `₹${held.toFixed(2)}` : '—'}</td>
+                    <td className="py-3 px-4 font-extrabold text-emerald-700">
+                      ₹{avail.toFixed(2)}
+                    </td>
                   <td className="py-3 px-4">
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                       <CheckCircle className="w-3 h-3 text-emerald-600" />
@@ -486,7 +497,8 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
                     </span>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -500,11 +512,11 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
               Runner Delivery Fee Settlements
             </h4>
             <p className="text-xs text-slate-500">
-              Runners receive 100% of customer delivery fee for every verified OTP handover.
+              Runners receive 80% of customer delivery fee (0% Razorpay deduction) after 2-day (48h) delivery clearance.
             </p>
           </div>
           <span className="text-xs font-mono font-bold px-2.5 py-1 bg-blue-50 text-blue-800 rounded-full border border-blue-200">
-            Weekly Cycle: Friday
+            Settlement Window: T+2 Days (48h)
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -513,8 +525,8 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({ ledger }) => {
               <tr className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                 <th className="py-3 px-4">Runner ID</th>
                 <th className="py-3 px-4">Delivered Orders</th>
-                <th className="py-3 px-4">Delivery Fees Earned</th>
-                <th className="py-3 px-4">Platform Share</th>
+                <th className="py-3 px-4">Delivery Share Earned (80%)</th>
+                <th className="py-3 px-4">Gateway Fee Cut</th>
                 <th className="py-3 px-4">Net Payout Due</th>
                 <th className="py-3 px-4">Bank Verification</th>
                 <th className="py-3 px-4">Status</th>

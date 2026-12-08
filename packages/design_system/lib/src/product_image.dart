@@ -36,8 +36,11 @@ class GBProductImage extends StatelessWidget {
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
     }
-    if (trimmed.startsWith('/') && (mediaBaseHost ?? '').isNotEmpty) {
-      return '${mediaBaseHost!.replaceAll(RegExp(r'/$'), '')}$trimmed';
+    if (trimmed.startsWith('/')) {
+      final host = (mediaBaseHost ?? '').trim().isNotEmpty
+          ? mediaBaseHost!.trim()
+          : 'https://gaonbazaar-village.onrender.com';
+      return '${host.replaceAll(RegExp(r'/$'), '')}$trimmed';
     }
     return '';
   }

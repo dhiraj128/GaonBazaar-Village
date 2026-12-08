@@ -84,6 +84,7 @@ class _RunnerPersonalProfileScreenState extends State<RunnerPersonalProfileScree
                 : () async {
                     setState(() => _isSaving = true);
                     await state.updateRunnerProfile({'full_name': _nameCtrl.text.trim()});
+                    if (!mounted) return;
                     setState(() => _isSaving = false);
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text(isHi ? 'प्रोफ़ाइल सुरक्षित हो गई' : 'Profile updated successfully'), backgroundColor: GBColors.success),
@@ -189,6 +190,7 @@ class _RunnerVehicleDetailsScreenState extends State<RunnerVehicleDetailsScreen>
                       'vehicle_type': _vehicleType,
                       'vehicle_number': isMotorized ? _vehNoCtrl.text.trim().toUpperCase() : 'BICYCLE',
                     });
+                    if (!mounted) return;
                     setState(() => _isSaving = false);
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text(isHi ? 'वाहन विवरण सुरक्षित हो गया' : 'Vehicle details updated'), backgroundColor: GBColors.success),
@@ -218,7 +220,7 @@ class RunnerIdentityDocumentsScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(isHi ? 'पहचान एवं सत्यापन दस्तावेज' : 'Identity & Documents'),
+        title: Text(isHi ? 'पहचान और कागज़ात' : 'Identity & Documents'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -244,8 +246,8 @@ class RunnerIdentityDocumentsScreen extends StatelessWidget {
                     children: [
                       Text(
                         isApproved
-                            ? (isHi ? 'सुपर एडमिन द्वारा स्वीकृत साथी' : 'Admin Approved Delivery Partner')
-                            : (isHi ? 'एडमिन समीक्षा लंबित' : 'Pending Admin Review'),
+                            ? (isHi ? 'एडमिन से मंज़ूर साथी' : 'Admin Approved Delivery Partner')
+                            : (isHi ? 'एडमिन जाँच बाकी है' : 'Pending Admin Review'),
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
@@ -255,8 +257,8 @@ class RunnerIdentityDocumentsScreen extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         isApproved
-                            ? (isHi ? 'आपकी प्रोफ़ाइल स्वीकृत है। आप ड्यूटी ऑन कर सकते हैं।' : 'Account approved and eligible to go online for missions.')
-                            : (isHi ? 'सुपर एडमिन द्वारा समीक्षा जारी है (1–2 कार्य दिवस)।' : 'Super Admin review typically takes 1–2 working days.'),
+                            ? (isHi ? 'आपकी प्रोफ़ाइल पक्की हो गई है। आप ड्यूटी चालू कर सकते हैं।' : 'Account approved and eligible to go online for missions.')
+                            : (isHi ? 'एडमिन जाँच में आमतौर पर 1–2 दिन लगते हैं।' : 'Super Admin review typically takes 1–2 working days.'),
                         style: const TextStyle(fontSize: 12, color: Colors.black87),
                       ),
                     ],
@@ -276,27 +278,27 @@ class RunnerIdentityDocumentsScreen extends StatelessWidget {
             ),
             title: Text(
               state.isManualKycSubmitted && !aadhaarVerified
-                  ? (isHi ? 'आधार दस्तावेज़ समीक्षा' : 'Aadhaar Document Review')
-                  : (isHi ? 'आधार सुरक्षित क्यूआर पहचान' : 'Aadhaar Secure QR Identity'),
+                  ? (isHi ? 'आधार कागज़ात जाँच' : 'Aadhaar Document Review')
+                  : (isHi ? 'आधार QR से पक्की पहचान' : 'Aadhaar Secure QR Identity'),
             ),
             subtitle: Text(
               aadhaarVerified
                   ? (state.verifiedIdentityName?.isNotEmpty == true
                       ? state.verifiedIdentityName!
-                      : (isHi ? 'यूआईडीएआई सुरक्षित क्यूआर हस्ताक्षर सत्यापित' : 'UIDAI Secure QR Signature Verified'))
+                      : (isHi ? 'आधार QR से जाँच पक्की ✓' : 'UIDAI Secure QR Signature Verified'))
                   : (state.isManualKycSubmitted
                       ? (isHi
-                          ? 'मैनुअल दस्तावेज़ जमा • एडमिन समीक्षा लंबित'
+                          ? 'कागज़ात जमा हो गए • एडमिन जाँच बाकी'
                           : 'Manual Documents Submitted • Admin Review Pending')
-                      : (isHi ? 'क्यूआर सत्यापन लंबित' : 'Aadhaar QR Pending')),
+                      : (isHi ? 'QR जाँच बाकी' : 'Aadhaar QR Pending')),
             ),
             trailing: Chip(
               label: Text(
                 aadhaarVerified
-                    ? (isHi ? 'सत्यापित' : 'Verified')
+                    ? (isHi ? 'जाँच पक्की' : 'Verified')
                     : (state.isManualKycSubmitted
-                        ? (isHi ? 'समीक्षा लंबित' : 'In Review')
-                        : (isHi ? 'लंबित' : 'Pending')),
+                        ? (isHi ? 'जाँच में' : 'In Review')
+                        : (isHi ? 'बाकी है' : 'Pending')),
                 style: TextStyle(fontSize: 11, color: aadhaarVerified ? Colors.green : Colors.orange.shade800),
               ),
               backgroundColor: aadhaarVerified ? const Color(0xFFE8F5E9) : Colors.orange.shade50,
@@ -390,10 +392,14 @@ class _RunnerDeliveryAreaScreenState extends State<RunnerDeliveryAreaScreen> {
   Widget build(BuildContext context) {
     final state = RunnerStateProvider.of(context);
     final isHi = state.isHindi;
+    final radiusVal = state.serviceAreaRadiusKm;
+    final radiusText = radiusVal == radiusVal.roundToDouble()
+        ? radiusVal.toInt().toString()
+        : radiusVal.toStringAsFixed(1);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(isHi ? 'डिलीवरी कार्य क्षेत्र (8 किमी)' : 'Delivery Area (8 km Zone)'),
+        title: Text(isHi ? 'डिलीवरी कार्य क्षेत्र ($radiusText किमी)' : 'Delivery Area ($radiusText km Zone)'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -409,15 +415,15 @@ class _RunnerDeliveryAreaScreenState extends State<RunnerDeliveryAreaScreen> {
               children: [
                 Text(
                   isHi
-                      ? 'सक्रिय केंद्र: ${_villageCtrl.text.trim().isEmpty ? "चयनित नहीं" : _villageCtrl.text.trim()} (8 किमी दायरा)'
-                      : 'Active Center: ${_villageCtrl.text.trim().isEmpty ? "Not set" : _villageCtrl.text.trim()} (8 km radius)',
+                      ? 'सक्रिय केंद्र: ${_villageCtrl.text.trim().isEmpty ? "चयनित नहीं" : _villageCtrl.text.trim()} ($radiusText किमी दायरा)'
+                      : 'Active Center: ${_villageCtrl.text.trim().isEmpty ? "Not set" : _villageCtrl.text.trim()} ($radiusText km radius)',
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: GBColors.primary),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   isHi
                       ? 'यह आपका पंजीकृत कार्य क्षेत्र है (लाइव लोकेशन से अलग)। इसे अपडेट करने से आपकी स्वीकृति प्रभावित नहीं होती।'
-                      : 'Stored independently from live GPS updates. Changing this updates eligible jobs within 8 km without losing approval.',
+                      : 'Stored independently from live GPS updates. Changing this updates eligible jobs within $radiusText km without losing approval.',
                   style: const TextStyle(fontSize: 11.5, color: Colors.grey),
                 ),
                 const SizedBox(height: 10),
@@ -612,7 +618,7 @@ class _RunnerBankPayoutScreenState extends State<RunnerBankPayoutScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${isHi ? "पेआउट स्थिति" : "Payout Status"}: ${hasPayout ? honestStatus : (isHi ? "सेटअप शेष" : "Not Configured")}',
+                  '${isHi ? "पेआउट की स्थिति" : "Payout Status"}: ${hasPayout ? honestStatus : (isHi ? "अभी जुड़ा नहीं है" : "Not Configured")}',
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                 ),
                 const SizedBox(height: 4),
@@ -672,7 +678,7 @@ class _RunnerBankPayoutScreenState extends State<RunnerBankPayoutScreen> {
                       SnackBar(
                         content: Text(
                           res['success'] == true
-                              ? (isHi ? 'पेआउट विवरण सहेजा गया (सत्यापन लंबित)' : 'Details Saved. Pending Verification.')
+                              ? (isHi ? 'पेआउट खाता सेव हो गया (जाँच बाकी)' : 'Details Saved. Pending Verification.')
                               : (res['error']?.toString() ?? 'Failed to save payout details'),
                         ),
                         backgroundColor: res['success'] == true ? GBColors.success : GBColors.error,
@@ -680,7 +686,7 @@ class _RunnerBankPayoutScreenState extends State<RunnerBankPayoutScreen> {
                     );
                     if (res['success'] == true) Navigator.of(context).pop();
                   },
-            child: Text(isHi ? 'पेआउट विवरण सहेजें' : 'Save Payout Details', style: const TextStyle(fontWeight: FontWeight.w800)),
+            child: Text(isHi ? 'पेआउट खाता सेव करें' : 'Save Payout Details', style: const TextStyle(fontWeight: FontWeight.w800)),
           ),
         ],
       ),

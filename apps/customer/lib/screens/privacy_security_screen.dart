@@ -117,7 +117,7 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          isHi ? 'गोपनीयता केंद्र' : 'Privacy Center',
+          isHi ? 'प्राइवेसी केंद्र' : 'Privacy Center',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -136,10 +136,10 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                 _PrivacyRow(
                   icon: Icons.policy_outlined,
                   iconColor: GBColors.primary,
-                  title: isHi ? 'गोपनीयता नीति' : 'Privacy Policy',
+                  title: isHi ? 'प्राइवेसी पॉलिसी' : 'Privacy Policy',
                   subtitle: isHi
-                      ? 'डेटा संग्रह, GPS उपयोग और भुगतान सुरक्षा नियम'
-                      : 'How we handle your profile, location & UPI/COD security',
+                      ? 'डेटा सुरक्षा, GPS उपयोग और पेमेंट सुरक्षा के नियम'
+                      : 'How we handle your profile, location & payment security',
                   subtitleColor: subtitleColor,
                   onTap: () {
                     Navigator.of(context).push(
@@ -155,7 +155,7 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                   iconColor: GBColors.primary,
                   title: isHi ? 'मेरा डेटा मांगें' : 'Request My Data',
                   subtitle: isHi
-                      ? 'अपने प्रोफाइल, पते, भुगतान व ऑर्डर सारांश का निर्यात देखें'
+                      ? 'अपने प्रोफाइल, पते, पेमेंट और ऑर्डर का पूरा ब्योरा डाउनलोड करें'
                       : 'View and export a copy of your account data summary',
                   subtitleColor: subtitleColor,
                   onTap: () {
@@ -170,9 +170,9 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                 _PrivacyRow(
                   icon: Icons.tune_outlined,
                   iconColor: GBColors.primary,
-                  title: isHi ? 'सहमति प्रबंधन' : 'Consent Management',
+                  title: isHi ? 'इजाज़त सेटिंग्स' : 'Consent Management',
                   subtitle: isHi
-                      ? 'वैकल्पिक सहमतियां नियंत्रित करें व अनिवार्य प्रसंस्करण देखें'
+                      ? 'अपनी मर्ज़ी की इजाज़त बदलें व जरूरी नियम देखें'
                       : 'Manage optional consents and view mandatory notices',
                   subtitleColor: subtitleColor,
                   onTap: () {
@@ -187,9 +187,9 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                 _PrivacyRow(
                   icon: Icons.mark_email_read_outlined,
                   iconColor: GBColors.primary,
-                  title: isHi ? 'शिकायत निवारण' : 'Grievance Redressal',
+                  title: isHi ? 'शिकायत और हल' : 'Grievance Redressal',
                   subtitle: isHi
-                      ? 'GRV संदर्भ संख्या के साथ गोपनीयता शिकायत दर्ज व ट्रैक करें'
+                      ? 'GRV नंबर के साथ प्राइवेसी शिकायत दर्ज करें और ट्रैक करें'
                       : 'Submit & track grievances with contact@apnagaonbazaar.in',
                   subtitleColor: subtitleColor,
                   onTap: () {
@@ -204,9 +204,9 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                 _PrivacyRow(
                   icon: Icons.pause_circle_outline,
                   iconColor: Colors.orange.shade700,
-                  title: isHi ? 'मेरा खाता निष्क्रिय करें' : 'Deactivate My Account',
+                  title: isHi ? 'कुछ समय के लिए खाता बंद करें' : 'Deactivate My Account',
                   subtitle: isHi
-                      ? 'डेटा सुरक्षित रखते हुए अस्थायी विराम (OTP से पुनः सक्रिय)'
+                      ? 'डेटा बचाकर रखें (अगली बार OTP लॉगिन से फिर चालू हो जाएगा)'
                       : 'Temporarily pause account; reactivates on next SMS OTP login',
                   subtitleColor: subtitleColor,
                   onTap: () {
@@ -222,9 +222,9 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                   icon: Icons.delete_forever_outlined,
                   iconColor: GBColors.error,
                   titleColor: GBColors.error,
-                  title: isHi ? 'मेरा खाता हटाएं' : 'Delete My Account',
+                  title: isHi ? 'अकाउंट डिलीट करना' : 'Delete My Account',
                   subtitle: isHi
-                      ? 'व्यक्तिगत विवरण व सहेजे गए पते स्थायी रूप से हटाएं'
+                      ? 'व्यक्तिगत जानकारी व सेव पते हमेशा के लिए हटाएं'
                       : 'Permanently erase personal details and saved addresses',
                   subtitleColor: subtitleColor,
                   trailing: _deleting
@@ -323,37 +323,37 @@ class PrivacyPolicyScreen extends StatelessWidget {
     final sections = [
       {
         'icon': Icons.verified_user_outlined,
-        'title': isHi ? '1. एकत्र किया जाने वाला डेटा' : '1. Information We Collect',
+        'title': isHi ? '1. हम क्या जानकारी लेते हैं' : '1. Information We Collect',
         'body': isHi
-            ? 'हम केवल आपके ऑर्डर और डिलीवरी सेवाओं के लिए आवश्यक जानकारी सहेजते हैं: आपका सत्यापित मोबाइल नंबर, नाम, वैकल्पिक ईमेल पता, सहेजे गए डिलीवरी पते, तथा ऑर्डर व सहायता इतिहास।'
+            ? 'हम सिर्फ ऑर्डर और डिलीवरी की सुविधा के लिए जरूरी जानकारी रखते हैं: आपका मोबाइल नंबर, नाम, ईमेल (जरूरी नहीं), सेव किए गए डिलीवरी पते, तथा ऑर्डर और मदद रिकॉर्ड।'
             : 'Apna GaonBazaar collects only information required to provide local store discovery, order fulfillment, and customer support: your verified mobile number, username, optional email address, saved delivery addresses, and order history.',
       },
       {
         'icon': Icons.location_on_outlined,
-        'title': isHi ? '2. लोकेशन व जीपीएस का उपयोग' : '2. Location & Delivery Coordinates',
+        'title': isHi ? '2. लोकेशन व GPS का इस्तेमाल' : '2. Location & Delivery Coordinates',
         'body': isHi
-            ? 'आपके डिवाइस की लोकेशन व मानचित्र पिन निर्देशांक का उपयोग केवल 8.0 किमी सेवा क्षेत्र के भीतर नजदीकी दुकानें दिखाने और डिलीवरी साथी को सटीक पते तक पहुँचाने के लिए किया जाता है। लाइव लोकेशन शेयरिंग आपकी स्पष्ट सहमति से ही चालू होती है और डिलीवरी पूर्ण होने पर स्वतः बंद हो जाती है।'
+            ? 'आपके फ़ोन की लोकेशन व मैप पिन का इस्तेमाल सिर्फ 8.0 किमी के अंदर नजदीकी दुकानें दिखाने और डिलीवरी साथी को सही पते तक पहुँचाने के लिए होता है। लाइव लोकेशन शेयरिंग आपकी साफ इजाज़त से ही चालू होती है और डिलीवरी पूरी होते ही अपने-आप बंद हो जाती है।'
             : 'Device GPS and confirmed map-pin coordinates are used solely to show nearby serviceable stores within 8.0 km and to route assigned delivery runners accurately. Optional live location sharing activates only with your confirmation during active delivery and stops automatically once delivered.',
       },
       {
         'icon': Icons.lock_outline,
-        'title': isHi ? '3. भुगतान सुरक्षा' : '3. Payment Security',
+        'title': isHi ? '3. पेमेंट सुरक्षा' : '3. Payment Security',
         'body': isHi
-            ? 'ऐप केवल UPI और कैश ऑन डिलीवरी (COD) भुगतान का समर्थन करता है। ऐप कभी भी आपका पूरा बैंक खाता नंबर, UPI पिन या भुगतान क्रेडेंशियल असुरक्षित रूप से संग्रहीत नहीं करता। सहेजे गए रिफ़ंड बैंक खाते मास्क्ड रूप में रहते हैं और ऑनलाइन UPI भुगतान Razorpay के एन्क्रिप्टेड गेटवे द्वारा प्रोसेस होते हैं।'
-            : 'Apna GaonBazaar supports strictly UPI and Cash on Delivery (COD) checkout and never stores UPI PINs or unmasked bank credentials. Saved refund bank accounts are stored masked, and all online UPI transactions are processed securely through Razorpay.',
+            ? 'चेकआउट पर UPI, डेबिट/क्रेडिट कार्ड, नेट बैंकिंग, योग्य EMI (Razorpay क्षमता के हिसाब से) और कैश ऑन डिलीवरी (COD) से पेमेंट होता है। ऐप कभी आपका पूरा कार्ड नंबर, CVV, UPI पिन या नेट बैंकिंग पासवर्ड सेव नहीं करता। सेव किए गए कार्ड की सुविधा RBI नियमों के चालू होने तक बंद है।'
+            : 'Checkout supports UPI, Debit & Credit Cards, Net Banking, eligible EMI (per live Razorpay capabilities), and Cash on Delivery (COD). Apna GaonBazaar never stores raw card numbers, CVVs, net banking passwords, or UPI PINs; saved-card tokenization stays disabled until RBI COFT provider activation.',
       },
       {
         'icon': Icons.shield_outlined,
-        'title': isHi ? '4. डेटा साझा न करना व आपके नियंत्रण' : '4. Data Protection & Your Controls',
+        'title': isHi ? '4. डेटा सुरक्षा और आपके कंट्रोल' : '4. Data Protection & Your Controls',
         'body': isHi
-            ? 'आपका व्यक्तिगत डेटा कभी किसी तीसरे पक्ष को बेचा या विज्ञापन के लिए साझा नहीं किया जाता। आप गोपनीयता केंद्र से अपना डेटा निर्यात कर सकते हैं, वैकल्पिक सहमति बदल सकते हैं, खाता अस्थायी रूप से निष्क्रिय कर सकते हैं या स्थायी रूप से हटा सकते हैं।'
+            ? 'आपका निजी डेटा किसी भी विज्ञापन कंपनी को बेचा या दिया नहीं जाता। आप प्राइवेसी केंद्र से अपना डेटा देख/डाउनलोड कर सकते हैं, मर्ज़ी की इजाज़त बदल सकते हैं, कुछ समय के लिए खाता बंद कर सकते हैं या अकाउंट डिलीट कर सकते हैं।'
             : 'We never sell or rent your personal information to third-party advertisers. Legal billing and tax records are retained only as mandated by Indian law. You can export your data, update optional consents, deactivate temporarily, or permanently delete your account inside Privacy Center.',
       },
       {
         'icon': Icons.mail_outline,
-        'title': isHi ? '5. गोपनीयता संपर्क' : '5. Privacy Contact',
+        'title': isHi ? '5. प्राइवेसी संपर्क' : '5. Privacy Contact',
         'body': isHi
-            ? 'डेटा सुरक्षा, सुधार या शिकायत निवारण के लिए गोपनीयता केंद्र का उपयोग करें अथवा ईमेल करें: contact@apnagaonbazaar.in'
+            ? 'डेटा सुरक्षा, सुधार या शिकायत के हल के लिए प्राइवेसी केंद्र का इस्तेमाल करें या मेल करें: contact@apnagaonbazaar.in'
             : 'For privacy inquiries, data correction requests, or grievance redressal, use Privacy Center in-app or contact: contact@apnagaonbazaar.in',
       },
     ];
@@ -361,7 +361,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isHi ? 'गोपनीयता नीति' : 'Privacy Policy',
+          isHi ? 'प्राइवेसी पॉलिसी' : 'Privacy Policy',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -382,7 +382,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
               children: [
                 Text(
                   isHi
-                      ? 'अपना गाँव बाज़ार — गोपनीयता नीति'
+                      ? 'अपना गाँव बाज़ार — प्राइवेसी पॉलिसी'
                       : 'Apna GaonBazaar — Privacy Policy',
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
@@ -392,7 +392,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  isHi ? 'प्रभावी तिथि: दिसंबर 2026' : 'Effective Date: December 2026',
+                  isHi ? 'लागू होने की तारीख: दिसंबर 2026' : 'Effective Date: December 2026',
                   style: TextStyle(
                     fontSize: 12,
                     color: isDark

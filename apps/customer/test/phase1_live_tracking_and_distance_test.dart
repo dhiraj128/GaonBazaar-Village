@@ -379,7 +379,7 @@ void main() {
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });
 
-  testWidgets('OrderTrackingScreen handles CONFIRMED 180s cancellation, STALE/UNAVAILABLE GPS, and preserves store coords on Buy Again', (tester) async {
+  testWidgets('OrderTrackingScreen handles CONFIRMED 120s cancellation, STALE/UNAVAILABLE GPS, and preserves store coords on Buy Again', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.0;
@@ -405,7 +405,7 @@ void main() {
       status: 'CONFIRMED',
       paymentMethod: 'ONLINE',
       paymentStatus: 'PAID',
-      cancelSecondsRemaining: 140,
+      cancelSecondsRemaining: 100,
     );
 
     _MockApiResponse handler(Uri uri, String method) {
@@ -436,7 +436,7 @@ void main() {
       // Delivery PIN visible for confirmed paid order
       expect(find.text('4829'), findsOneWidget);
 
-      // Scroll to bottom where 180s Cancel Order & Buy Again live
+      // Scroll to bottom where 120s Cancel Order & Buy Again live
       await tester.dragUntilVisible(
         find.byKey(const Key('btn_order_buy_again')),
         find.byType(ListView).first,
@@ -444,7 +444,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Paid CONFIRMED online order keeps 180s Cancel Order option visible
+      // Paid CONFIRMED online order keeps 120s Cancel Order option visible
       expect(find.text('Cancel Order'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('btn_order_buy_again')));

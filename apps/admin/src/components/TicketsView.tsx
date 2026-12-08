@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Headphones, CheckCircle2, AlertCircle, Clock, MessageSquare, Send, ChevronDown, ChevronUp, Tag } from 'lucide-react';
+import { Headphones, CheckCircle2, AlertCircle, Clock, MessageSquare, Send, ChevronDown, ChevronUp, Tag, ExternalLink } from 'lucide-react';
 import { adminApi } from '../api';
+import { resolveMediaUrl } from '../portals/shared/apiClient';
 import type { SupportTicketItem } from '../types';
 
 interface TicketsViewProps {
@@ -88,7 +89,7 @@ export const TicketsView: React.FC<TicketsViewProps> = ({ tickets: initialTicket
       <div>
         <h2 className="text-2xl font-bold text-slate-900">Support & Help Tickets</h2>
         <p className="text-slate-600 text-sm">
-          Customer and village vendor inquiries, complaints, order tracking, and refund requests
+          Customer, vendor, and runner inquiries, complaints, order tracking, and refund requests
         </p>
       </div>
 
@@ -128,6 +129,19 @@ export const TicketsView: React.FC<TicketsViewProps> = ({ tickets: initialTicket
                         {t.status}
                       </span>
                       <span className="text-xs text-slate-400 font-mono">#{t.id}</span>
+                      {t.user_role && (
+                        <span
+                          className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded border ${
+                            t.user_role === 'vendor'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : t.user_role === 'runner'
+                              ? 'bg-blue-50 text-blue-800 border-blue-200'
+                              : 'bg-slate-100 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {t.user_role}{t.user_name ? `: ${t.user_name}` : ''}
+                        </span>
+                      )}
                       {t.category && (
                         <span className="text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-medium flex items-center gap-1">
                           <Tag className="w-3 h-3" />
@@ -149,6 +163,23 @@ export const TicketsView: React.FC<TicketsViewProps> = ({ tickets: initialTicket
                       <MessageSquare className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                       {t.message}
                     </p>
+                    {t.attachment_url && (
+                      <div className="pt-1 flex items-center gap-2">
+                        <a
+                          href={resolveMediaUrl(t.attachment_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 hover:underline"
+                        >
+                          <img
+                            src={resolveMediaUrl(t.attachment_url)}
+                            alt="Ticket Evidence"
+                            className="w-14 h-14 rounded-lg object-cover border border-slate-200"
+                          />
+                          <span className="inline-flex items-center gap-1">View Evidence <ExternalLink className="w-3 h-3" /></span>
+                        </a>
+                      </div>
+                    )}
                     {t.resolution_notes && (
                       <div className="bg-emerald-50 border border-emerald-200 rounded p-2 text-xs text-emerald-900">
                         <strong>Resolution Note:</strong> {t.resolution_notes}
@@ -208,7 +239,17 @@ export const TicketsView: React.FC<TicketsViewProps> = ({ tickets: initialTicket
                               }`}
                             >
                               <div className="flex items-center justify-between font-semibold text-[11px] text-slate-500">
-                                <span>{isAdmin ? 'Admin Operations' : isSystem ? 'System Notice' : 'Customer'}</span>
+                                <span>
+                                  {isAdmin
+                                    ? 'Admin Operations'
+                                    : isSystem
+                                    ? 'System Notice'
+                                    : t.user_role === 'vendor'
+                                    ? 'Vendor'
+                                    : t.user_role === 'runner'
+                                    ? 'Runner'
+                                    : 'Customer'}
+                                </span>
                                 <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                               </div>
                               <p className="whitespace-pre-wrap">{m.message}</p>

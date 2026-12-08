@@ -29,12 +29,24 @@ from app.models.base import (
     OrderTimeline,
     Refund,
     Replacement,
+    ReturnRequest,
+    CancellationAbuseLog,
+    PartnerLedgerAdjustment,
     StoreProduct,
     PayoutAccount,
     PartnerPayout,
     CodCashDeposit,
+    PlatformSetting,
     generate_uuid,
 )
+from app.services.fraud_service import (
+    admin_apply_customer_override,
+    expire_old_cancel_warnings,
+    record_abusive_cancellation,
+    record_genuine_cancellation_exemption,
+    reset_cancellation_strikes_on_delivery,
+)
+from app.services.notification_service import create_user_notification
 from app.schemas.store import (
     CategoryCreate,
     CategoryUpdate,
@@ -51,8 +63,22 @@ from app.services.catalog_service import (
     validate_and_store_product_image,
 )
 from app.core.config import settings
+from app.services.geo_service import resolve_store_delivery_radius_km
 from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
-from app.services.pricing_service import calculate_vendor_order_earnings
+from app.services.pricing_service import (
+    ACTIVE_PRICING_POLICY,
+    apply_persisted_platform_settings,
+    calculate_vendor_order_earnings,
+    compute_authoritative_runner_ledger,
+    compute_authoritative_vendor_ledger,
+    get_category_pricing_rule,
+    set_category_pricing_rule,
+)
+from app.services.pilot_isolation import (
+    is_admin_scope_match,
+    is_pilot_id,
+    is_pilot_record,
+)
 from app.services.play_reviewer import (
     is_reviewer_order_id,
     is_reviewer_runner_id,
@@ -70,6 +96,20 @@ from app.core.security import (
 )
 
 router = APIRouter(prefix="/admin", tags=["Super Admin Operations"])
+
+
+async def _load_pilot_id_sets(db: AsyncSession) -> Dict[str, set]:
+    """Load store, runner, and order ID sets tagged as pilot for secondary ledger scoping."""
+    s_ids = set(
+        (await db.execute(select(Store.id).where(or_(Store.is_pilot == True, Store.id.like("PILOT_%"))))).scalars().all()
+    )
+    r_ids = set(
+        (await db.execute(select(Runner.id).where(or_(Runner.is_pilot == True, Runner.id.like("PILOT_%"))))).scalars().all()
+    )
+    o_ids = set(
+        (await db.execute(select(Order.id).where(or_(Order.is_pilot == True, Order.id.like("PILOT_%"))))).scalars().all()
+    )
+    return {"stores": s_ids, "runners": r_ids, "orders": o_ids}
 
 # ---------------------------------------------------------
 # WebSocket Connection Manager for Real-Time Live Feed & Map
@@ -143,6 +183,10 @@ class SettingsUpdate(BaseModel):
     min_order_value: Optional[float] = None
     base_delivery_fee: Optional[float] = None
     per_km_fee: Optional[float] = None
+
+
+class StoreRadiusUpdate(BaseModel):
+    delivery_radius_km: float = Field(..., ge=0.5, le=50.0)
 
 class TicketStatusUpdate(BaseModel):
     status: str # OPEN, IN_REVIEW, RESOLVED, CLOSED
@@ -285,7 +329,7 @@ async def admin_login(req: AdminLoginRequest, db: AsyncSession = Depends(get_db)
     if not (is_key_match or is_staging_passcode_match):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="प्रशासनिक क्रेडेंशियल्स अमान्य हैं (Invalid Admin credentials. Authorized Admin Key or Passcode required)"
+            detail="एडमिन पासवर्ड या चाबी गलत है (Invalid Admin credentials. Authorized Admin Key or Passcode required)"
         )
 
     # Determine assigned role: phone 9800000098 is Hub Manager, 9800000099 defaults to admin (Super Admin)
@@ -328,20 +372,30 @@ async def admin_login(req: AdminLoginRequest, db: AsyncSession = Depends(get_db)
 # ---------------------------------------------------------
 @router.get("/overview")
 async def get_admin_overview(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
     stores_res = await db.execute(select(Store))
-    stores = [s for s in stores_res.scalars().all() if not is_reviewer_store_id(s.id)]
+    stores = [
+        s for s in stores_res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_store_id(s.id), target_is_pilot=is_pilot_record(s))
+    ]
 
     runners_res = await db.execute(select(Runner))
-    runners = [r for r in runners_res.scalars().all() if not is_reviewer_runner_id(r.id)]
+    runners = [
+        r for r in runners_res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_runner_id(r.id), target_is_pilot=is_pilot_record(r))
+    ]
 
     confirmed_filter = (Order.payment_method == "COD") | (
         Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))
     )
     orders_res = await db.execute(select(Order).where(confirmed_filter))
-    orders = [o for o in orders_res.scalars().all() if not is_reviewer_order_id(o.id)]
+    orders = [
+        o for o in orders_res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_order_id(o.id), target_is_pilot=is_pilot_record(o))
+    ]
 
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -372,7 +426,10 @@ async def get_admin_overview(
     )
     cod_to_collect = sum(
         o.total_amount for o in orders
-        if o.payment_method == "COD" and o.status in ["RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"] and o.payment_status != "PAID"
+        if (o.payment_method or "COD").upper() == "COD"
+        and (o.collection_mode or "CASH").upper() != "ADMIN_QR"
+        and o.status in ["RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"]
+        and o.payment_status != "PAID"
     )
 
     pending_vendors = [s for s in stores if not s.is_approved]
@@ -380,7 +437,11 @@ async def get_admin_overview(
 
     return {
         "pilot_area": f"{settings.PILOT_DISTRICT} Operations, {settings.PILOT_STATE}",
+        "coverage_mode": "PAN_INDIA_DYNAMIC_STORE_RADIUS",
+        "scope": scope,
         "max_delivery_radius_km": settings.MAX_DELIVERY_RADIUS_KM,
+        "default_delivery_radius_km": settings.DEFAULT_DELIVERY_RADIUS_KM,
+        "max_configurable_delivery_radius_km": settings.MAX_CONFIGURABLE_DELIVERY_RADIUS_KM,
         "platform_fee": settings.PLATFORM_FEE,
         "vendor_commission_pct": settings.DEFAULT_VENDOR_COMMISSION_PCT,
         "total_stores": len(stores),
@@ -403,6 +464,7 @@ async def get_admin_overview(
 
 @router.get("/alerts")
 async def get_critical_exception_alerts(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -424,7 +486,10 @@ async def get_critical_exception_alerts(
             Order.placed_at >= twelve_hours_ago
         )
     )
-    active_orders = orders_res.scalars().all()
+    active_orders = [
+        o for o in orders_res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_order_id(o.id), target_is_pilot=is_pilot_record(o))
+    ]
 
     for o in active_orders:
         p_at = o.placed_at
@@ -466,9 +531,15 @@ async def get_critical_exception_alerts(
                 "available_actions": ["CALL_STORE", "REASSIGN_STORE", "CANCEL_ORDER"]
             })
 
-    # Include active SOS alerts
+    # Include active SOS alerts within selected admin scope
     for sos in _ACTIVE_SOS_ALERTS:
-        alerts.append(sos)
+        rid_str = str(sos.get("runner_id") or "")
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_runner_id(rid_str),
+            target_is_pilot=bool(sos.get("is_pilot")) or is_pilot_id(rid_str),
+        ):
+            alerts.append(sos)
 
     return alerts
 
@@ -476,7 +547,7 @@ async def get_critical_exception_alerts(
 @router.post("/alerts/sos")
 async def trigger_sos_alert(
     runner_id: str,
-    reason: str = "Rider vehicle breakdown near Muzaffarpur Chowk",
+    reason: str = "Rider vehicle breakdown assistance requested",
     latitude: Optional[float] = 26.1950,
     longitude: Optional[float] = 85.3450,
     db: AsyncSession = Depends(get_db),
@@ -498,6 +569,7 @@ async def trigger_sos_alert(
         "description": reason,
         "runner_id": runner_id,
         "runner_name": runner_name,
+        "is_pilot": is_pilot_record(runner),
         "latitude": latitude,
         "longitude": longitude,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -527,6 +599,7 @@ async def resolve_exception_alert(
 
 @router.get("/dashboard/trends")
 async def get_hourly_order_trends(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -541,7 +614,10 @@ async def get_hourly_order_trends(
         Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))
     )
     orders_res = await db.execute(select(Order).where(confirmed_filter))
-    orders = orders_res.scalars().all()
+    orders = [
+        o for o in orders_res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_order_id(o.id), target_is_pilot=is_pilot_record(o))
+    ]
 
     today_hours: Dict[int, int] = {h: 0 for h in range(8, 23)}
     yesterday_hours: Dict[int, int] = {h: 0 for h in range(8, 23)}
@@ -582,6 +658,7 @@ async def get_hourly_order_trends(
 # ---------------------------------------------------------
 @router.get("/kyc/pending")
 async def get_all_pending_kyc(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -600,7 +677,11 @@ async def get_all_pending_kyc(
 
     results = []
     for v in pending_vendors:
-        if is_reviewer_store_id(v.id) or is_reviewer_user_id(v.owner_id):
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_store_id(v.id) or is_reviewer_user_id(v.owner_id),
+            target_is_pilot=is_pilot_record(v),
+        ):
             continue
         if v.owner is not None and not v.owner.is_active:
             continue
@@ -613,6 +694,7 @@ async def get_all_pending_kyc(
             "phone": v.owner.phone if v.owner else "",
             "village": v.village,
             "pincode": v.pin_code,
+            "is_pilot": is_pilot_record(v),
             "kyc_status": kyc_info["kyc_status"],
             "kyc_mode": (
                 "UIDAI_SIGNATURE_VERIFIED"
@@ -625,7 +707,11 @@ async def get_all_pending_kyc(
             "created_at": v.created_at.isoformat() if v.created_at else None,
         })
     for r in pending_runners:
-        if is_reviewer_runner_id(r.id) or is_reviewer_user_id(r.user_id):
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_runner_id(r.id) or is_reviewer_user_id(r.user_id),
+            target_is_pilot=is_pilot_record(r),
+        ):
             continue
         if r.user is not None and not r.user.is_active:
             continue
@@ -636,8 +722,9 @@ async def get_all_pending_kyc(
             "name": r.full_name,
             "vehicle_type": r.vehicle_type,
             "phone": r.user.phone if r.user else "",
-            "village": r.service_area_village or "Muzaffarpur Operations Hub",
+            "village": r.service_area_village or r.service_area_district or "",
             "pincode": r.service_area_pin_code,
+            "is_pilot": is_pilot_record(r),
             "kyc_status": kyc_info["kyc_status"],
             "kyc_mode": (
                 "UIDAI_SIGNATURE_VERIFIED"
@@ -827,6 +914,16 @@ async def get_kyc_side_by_side_detail(
             ),
         )
 
+        clean_gst = (getattr(store, "gst_number", None) or "").strip() or None
+        gst_v_status = (getattr(store, "gst_verification_status", None) if clean_gst else None)
+        if clean_gst and not gst_v_status:
+            gst_v_status = "PENDING_VERIFICATION"
+
+        is_payout_verified = bool(
+            (owner_user and getattr(owner_user, "payout_account_verified", False))
+            or verification_status == "VERIFIED"
+        )
+
         return {
             "applicant_type": "VENDOR",
             "id": store.id,
@@ -846,6 +943,10 @@ async def get_kyc_side_by_side_detail(
                 "bank_name": bank_name,
                 "branch_name": branch_name,
                 "upi_id": upi_id,
+                "gst_number": clean_gst,
+                "gst_verification_status": gst_v_status,
+                "fssai_license": getattr(store, "fssai_license", None),
+                "is_payout_verified": is_payout_verified,
                 "submission_date": submission_date,
                 "selfie_url": kyc_review["selfie_url"],
                 "shop_photo_url": store.banner_url,
@@ -1046,7 +1147,9 @@ async def approve_kyc_application(
     applicant_type: str,
     applicant_id: str,
     db: AsyncSession = Depends(get_db),
-    _admin: dict = Depends(require_hub_manager_or_super_admin)
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+    verify_payout: bool = Query(False),
+    verify_gst: bool = Query(False),
 ):
     """
     Approve & Unlock App: Activates vendor/runner store and broadcasts unlock event.
@@ -1064,9 +1167,24 @@ async def approve_kyc_application(
         st.onboarding_submitted = True
         st.is_online = True
         st.rejection_reason = None
+        if verify_payout is True and owner_chk is not None:
+            owner_chk.payout_account_verified = True
+            pa = (
+                await db.execute(
+                    select(PayoutAccount).where(PayoutAccount.user_id == st.owner_id, PayoutAccount.is_active == True)
+                )
+            ).scalars().first()
+            if pa is not None:
+                pa.verification_status = "VERIFIED"
+                if not pa.verified_beneficiary_name:
+                    pa.verified_beneficiary_name = pa.account_holder_name or st.owner_name
+        if verify_gst is True and (getattr(st, "gst_number", None) or "").strip():
+            st.gst_verification_status = "VERIFIED"
         await db.commit()
 
         audit = AuditLog(
+            actor_id=_admin.get("sub") or "admin",
+            actor_role=_admin.get("role") or "admin",
             action="VENDOR_KYC_APPROVED",
             target_type="STORE",
             target_id=st.id,
@@ -1101,6 +1219,8 @@ async def approve_kyc_application(
         await db.commit()
 
         audit = AuditLog(
+            actor_id=_admin.get("sub") or "admin",
+            actor_role=_admin.get("role") or "admin",
             action="RUNNER_KYC_APPROVED",
             target_type="RUNNER",
             target_id=rn.id,
@@ -1119,6 +1239,82 @@ async def approve_kyc_application(
         })
 
         return {"message": f"Runner partner '{rn.full_name}' approved and unlocked successfully", "is_approved": True}
+
+
+class VendorDetailsVerificationRequest(BaseModel):
+    verify_payout: Optional[bool] = None
+    verify_gst: Optional[bool] = None
+    beneficiary_name: Optional[str] = None
+    gst_status: Optional[str] = None  # VERIFIED or REJECTED
+    notes: Optional[str] = None
+
+
+@router.post("/kyc/vendor/{store_id}/verify-details")
+async def verify_vendor_payout_and_gst_details(
+    store_id: str,
+    req: VendorDetailsVerificationRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    """Admin verification sync for vendor payout (Bank/UPI) and optional GSTIN."""
+    st = (await db.execute(select(Store).where(Store.id == store_id))).scalars().first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Store not found")
+    owner = (await db.execute(select(User).where(User.id == st.owner_id))).scalars().first()
+    pa = (
+        await db.execute(
+            select(PayoutAccount).where(PayoutAccount.user_id == st.owner_id, PayoutAccount.is_active == True)
+        )
+    ).scalars().first()
+
+    if req.verify_payout is not None:
+        if req.verify_payout:
+            if owner:
+                owner.payout_account_verified = True
+            if pa:
+                pa.verification_status = "VERIFIED"
+                if req.beneficiary_name and req.beneficiary_name.strip():
+                    pa.verified_beneficiary_name = req.beneficiary_name.strip()
+                elif not pa.verified_beneficiary_name:
+                    pa.verified_beneficiary_name = pa.account_holder_name or st.owner_name
+        else:
+            if owner:
+                owner.payout_account_verified = False
+            if pa:
+                pa.verification_status = "REJECTED"
+
+    if req.verify_gst is not None or req.gst_status is not None:
+        clean_gst = (getattr(st, "gst_number", None) or "").strip()
+        if not clean_gst:
+            st.gst_verification_status = None
+        elif req.gst_status and req.gst_status.strip().upper() in ("VERIFIED", "REJECTED", "PENDING_VERIFICATION"):
+            st.gst_verification_status = req.gst_status.strip().upper()
+        elif req.verify_gst is True:
+            st.gst_verification_status = "VERIFIED"
+        elif req.verify_gst is False:
+            st.gst_verification_status = "REJECTED"
+
+    db.add(
+        AuditLog(
+            actor_id=_admin.get("sub") or "admin",
+            actor_role=_admin.get("role") or "admin",
+            action="VENDOR_DETAILS_VERIFICATION",
+            target_type="STORE",
+            target_id=st.id,
+            details=(
+                f"payout_verified={owner.payout_account_verified if owner else None}, "
+                f"gst_status={st.gst_verification_status}, notes={req.notes or ''}"
+            ),
+        )
+    )
+    await db.commit()
+    return {
+        "store_id": st.id,
+        "is_payout_verified": bool(owner.payout_account_verified) if owner else False,
+        "payout_verification_status": pa.verification_status if pa else ("VERIFIED" if (owner and owner.payout_account_verified) else "PENDING_VERIFICATION"),
+        "gst_number": st.gst_number,
+        "gst_verification_status": st.gst_verification_status,
+    }
 
 
 @router.post("/kyc/{applicant_type}/{applicant_id}/reject")
@@ -1144,6 +1340,8 @@ async def reject_kyc_application(
         await db.commit()
 
         audit = AuditLog(
+            actor_id=_admin.get("sub") or "admin",
+            actor_role=_admin.get("role") or "admin",
             action="VENDOR_KYC_REJECTED",
             target_type="STORE",
             target_id=st.id,
@@ -1165,6 +1363,8 @@ async def reject_kyc_application(
         await db.commit()
 
         audit = AuditLog(
+            actor_id=_admin.get("sub") or "admin",
+            actor_role=_admin.get("role") or "admin",
             action="RUNNER_KYC_REJECTED",
             target_type="RUNNER",
             target_id=rn.id,
@@ -1181,6 +1381,7 @@ async def reject_kyc_application(
 async def get_active_directory(
     query: Optional[str] = None,
     role: Optional[str] = None,
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -1202,7 +1403,7 @@ async def get_active_directory(
     users = res.scalars().all()
     results = []
     for u in users:
-        if is_reviewer_user_id(u.id):
+        if not is_admin_scope_match(scope, target_is_rev=is_reviewer_user_id(u.id), target_is_pilot=is_pilot_record(u)):
             continue
         results.append({
             "id": u.id,
@@ -1210,7 +1411,8 @@ async def get_active_directory(
             "phone": u.phone,
             "role": u.role,
             "is_active": u.is_active,
-            "village": u.primary_village or (u.store.village if u.store else "Muzaffarpur"),
+            "is_pilot": is_pilot_record(u),
+            "village": u.primary_village or (u.store.village if u.store else ""),
             "store_name": u.store.shop_name if u.store else None,
             "runner_vehicle": u.runner.vehicle_type if u.runner else None,
             "orders_count": len(u.orders) if u.orders else 0,
@@ -1249,6 +1451,8 @@ async def toggle_user_suspension(
     action_name = "USER_ACTIVATED" if req.is_active else "USER_SUSPENDED"
 
     audit = AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "admin",
         action=action_name,
         target_type="USER",
         target_id=user.id,
@@ -1266,36 +1470,106 @@ async def toggle_user_suspension(
 
 # Backwards compatible vendor/runner list endpoints
 @router.get("/vendors")
-async def get_all_vendors(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
+async def get_all_vendors(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
     res = await db.execute(select(Store).options(selectinload(Store.owner)))
-    return [s for s in res.scalars().all() if not is_reviewer_store_id(s.id)]
+    return [
+        s for s in res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_store_id(s.id), target_is_pilot=is_pilot_record(s))
+    ]
+
 
 @router.get("/vendors/pending")
-async def get_pending_vendors(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
+async def get_pending_vendors(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
     res = await db.execute(select(Store).where(Store.is_approved == False))
-    return [s for s in res.scalars().all() if not is_reviewer_store_id(s.id)]
+    return [
+        s for s in res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_store_id(s.id), target_is_pilot=is_pilot_record(s))
+    ]
+
+
+@router.patch("/vendors/{store_id}/radius")
+async def update_store_delivery_radius(
+    store_id: str,
+    req: StoreRadiusUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    """Super Admin override for an individual store's dynamic delivery coverage radius (km)."""
+    max_cap = float(getattr(settings, "MAX_CONFIGURABLE_DELIVERY_RADIUS_KM", 50.0) or 50.0)
+    if req.delivery_radius_km <= 0 or req.delivery_radius_km > max_cap:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"delivery_radius_km must be between 0.5 and {max_cap:.1f} km",
+        )
+    store = (await db.execute(select(Store).where(Store.id == store_id))).scalars().first()
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+
+    old_radius = resolve_store_delivery_radius_km(store)
+    new_radius = round(float(req.delivery_radius_km), 2)
+    store.delivery_radius_km = new_radius
+    db.add(
+        AuditLog(
+            actor_id=admin.get("sub") or "super_admin",
+            actor_role=admin.get("role") or "super_admin",
+            action="STORE_RADIUS_UPDATED",
+            target_type="STORE",
+            target_id=store.id,
+            details=f"Store {store.shop_name} delivery_radius_km updated from {old_radius} km to {new_radius} km",
+        )
+    )
+    await db.commit()
+    return {
+        "message": f"Store delivery radius updated to {new_radius} km",
+        "store_id": store.id,
+        "shop_name": store.shop_name,
+        "delivery_radius_km": store.delivery_radius_km,
+    }
+
 
 @router.post("/vendors/{store_id}/approve")
 async def approve_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
-    return await approve_kyc_application("vendor", store_id, db, _admin)
+    return await approve_kyc_application("vendor", store_id, db=db, _admin=_admin, verify_payout=False, verify_gst=False)
 
 @router.post("/vendors/{store_id}/reject")
 async def reject_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
     return await reject_kyc_application("vendor", store_id, "Rejected by admin", db, _admin)
 
 @router.get("/runners")
-async def get_all_runners(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
+async def get_all_runners(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
     res = await db.execute(select(Runner).options(selectinload(Runner.user)))
-    return [r for r in res.scalars().all() if not is_reviewer_runner_id(r.id)]
+    return [
+        r for r in res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_runner_id(r.id), target_is_pilot=is_pilot_record(r))
+    ]
 
 @router.get("/runners/pending")
-async def get_pending_runners(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
+async def get_pending_runners(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
     res = await db.execute(select(Runner).where(Runner.is_approved == False))
-    return [r for r in res.scalars().all() if not is_reviewer_runner_id(r.id)]
+    return [
+        r for r in res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_runner_id(r.id), target_is_pilot=is_pilot_record(r))
+    ]
 
 @router.post("/runners/{runner_id}/approve")
 async def approve_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
-    return await approve_kyc_application("runner", runner_id, db, _admin)
+    return await approve_kyc_application("runner", runner_id, db=db, _admin=_admin, verify_payout=False, verify_gst=False)
 
 @router.post("/runners/{runner_id}/reject")
 async def reject_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
@@ -1308,6 +1582,7 @@ async def reject_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db
 @router.get("/orders")
 async def get_all_orders(
     include_unconfirmed: bool = False,
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin),
 ):
@@ -1335,7 +1610,11 @@ async def get_all_orders(
     now = datetime.now(timezone.utc)
 
     for o in orders:
-        if is_reviewer_order_id(o.id):
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(o.id),
+            target_is_pilot=is_pilot_record(o),
+        ):
             continue
         p_at = o.placed_at
         if p_at and p_at.tzinfo is None:
@@ -1377,7 +1656,9 @@ async def get_all_orders(
                 }
                 for it in o.items
             ],
-            "delivery_village": o.delivery_address.village if o.delivery_address else "Muzaffarpur",
+            "delivery_village": o.delivery_address.village if o.delivery_address else (o.store.village if o.store else ""),
+            "is_pilot": is_pilot_record(o),
+            "pilot_tag": getattr(o, "pilot_tag", None),
             "elapsed_minutes": elapsed_mins,
             "created_at": p_at.isoformat() if p_at else None,
             "is_cancellable": o.status in ("PLACED", "CONFIRMED") and c_until is not None and c_until > now
@@ -1401,14 +1682,29 @@ async def update_order_status(
     if req.status not in valid_statuses:
         raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}")
 
+    prev_status = order.status
     order.status = req.status
     if req.status == "DELIVERED":
         order.delivered_at = datetime.now(timezone.utc)
-        if order.payment_method == "COD":
+        if order.payment_method == "COD" and (order.collection_mode or "CASH").upper() != "ADMIN_QR":
             if req.cash_collected is True:
                 order.payment_status = "PAID"
             else:
                 order.payment_status = "PENDING"
+        elif (order.collection_mode or "").upper() == "ADMIN_QR" and order.payment_status != "PAID":
+            # Security: ADMIN_QR requires trusted Razorpay webhook or Admin bank UTR verification (/payments/confirm-upi)
+            order.payment_status = "PENDING_VERIFICATION"
+        cust_u = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
+        if cust_u:
+            await reset_cancellation_strikes_on_delivery(db, user=cust_u, order=order)
+    db.add(AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "admin",
+        action="ORDER_STATUS_UPDATED",
+        target_type="ORDER",
+        target_id=order.id,
+        details=f"Order {order.id} transitioned {prev_status} -> {order.status}",
+    ))
     await db.commit()
 
     # Broadcast via WebSocket
@@ -1429,85 +1725,136 @@ async def god_mode_cancel_order(
     order_id: str,
     reason: Optional[str] = "Cancelled by Super Admin God Mode",
     auto_refund: bool = True,
+    responsibility: Optional[str] = None,
+    mark_abusive: bool = False,
+    runner_compensation: Optional[float] = None,
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_super_admin)
 ):
     """
     Super Admin God Mode: Force cancel order regardless of stage.
+    Handles online refunds via execute_order_refund, restores inventory,
+    adds post-dispatch runner compensation when applicable, and logs strikes if verified abusive.
     """
-    res = await db.execute(select(Order).where(Order.id == order_id))
+    res = await db.execute(select(Order).options(selectinload(Order.items)).where(Order.id == order_id))
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    order.status = "CANCELLED"
-    now = datetime.now(timezone.utc)
+    prev_status = str(order.status or "").upper()
+    if prev_status == "CANCELLED":
+        return {"message": f"Order #{order.id[:8]} already cancelled", "order_id": order.id, "status": "CANCELLED", "refund_issued": bool(order.refund_amount), "refund_amount": float(order.refund_amount or 0.0)}
 
-    # Issue verified refund if order was paid online
-    refund_record = None
-    if auto_refund and order.payment_method == "ONLINE" and order.payment_status == "PAID":
-        # Calculate remaining refundable
-        res_ref = await db.execute(
-            select(Refund).where(
-                Refund.order_id == order.id,
-                Refund.status.in_(["COMPLETED", "PROCESSING", "PENDING"])
+    now = datetime.now(timezone.utc)
+    actor_id = _admin.get("sub") or "admin"
+    actor_role = _admin.get("role") or "super_admin"
+    order.status = "CANCELLED"
+    order.cancel_reason_code = (reason or "GOD_MODE_CANCELLED")[:120]
+    if responsibility:
+        order.responsibility = responsibility.strip().upper()
+
+    from app.api.v1.orders import _restore_order_inventory
+    await _restore_order_inventory(db, order)
+
+    # Post-dispatch runner cancellation compensation (RUNNER_ASSIGNED / PICKED_UP / OUT_FOR_DELIVERY)
+    comp_credited = 0.0
+    if prev_status in ("RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY") and order.runner_id:
+        comp_credited = round(
+            float(runner_compensation)
+            if runner_compensation is not None and runner_compensation > 0
+            else max(12.0, float(order.runner_payout or 12.0)),
+            2,
+        )
+        order.runner_cancel_compensation = comp_credited
+        rn = (await db.execute(select(Runner).where(Runner.id == order.runner_id))).scalars().first()
+        db.add(
+            PartnerLedgerAdjustment(
+                partner_type="runner",
+                partner_id=order.runner_id,
+                user_id=rn.user_id if rn else None,
+                order_id=order.id,
+                adjustment_type="POST_DISPATCH_CANCEL_COMP",
+                amount=comp_credited,
+                responsibility=order.responsibility or ("CUSTOMER" if mark_abusive else "PLATFORM"),
+                status="ACTIVE",
+                reason=f"Post-dispatch cancel compensation ({prev_status}): {reason}",
+                actor_id=actor_id,
+                actor_role=actor_role,
             )
         )
-        existing_refunds = res_ref.scalars().all()
-        total_already = sum(r.amount for r in existing_refunds)
-        rem_ref = round(order.total_amount - total_already, 2)
+        if rn and rn.user_id:
+            create_user_notification(
+                db,
+                user_id=rn.user_id,
+                title=f"Post-Dispatch Cancellation Pay: ₹{comp_credited:.2f}",
+                title_hi=f"डिलीवरी कैंसिलेशन मुआवजा जुड़ा: ₹{comp_credited:.2f}",
+                body=f"Order #{order.id[:8].upper()} was cancelled after dispatch. ₹{comp_credited:.2f} compensation credited.",
+                body_hi=f"ऑर्डर #{order.id[:8].upper()} पिकअप/रनर असाइन के बाद रद्द हुआ। ₹{comp_credited:.2f} आपकी कमाई में जोड़ा गया।",
+                notif_type="payment",
+                reference_type="order",
+                reference_id=order.id,
+            )
 
-        if rem_ref > 0 and order.transaction_id:
-            from app.api.v1.payments import is_razorpay_configured
-            gw_ref_id = None
-            ref_status = "COMPLETED"
-            if is_razorpay_configured():
-                try:
-                    async with httpx.AsyncClient(timeout=10.0) as client:
-                        resp = await client.post(
-                            f"https://api.razorpay.com/v1/payments/{order.transaction_id}/refund",
-                            auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                            json={"amount": int(round(rem_ref * 100)), "notes": {"order_id": order.id, "reason": reason}}
-                        )
-                        if resp.status_code in (200, 201):
-                            rzp_d = resp.json()
-                            gw_ref_id = rzp_d.get("id")
-                            ref_status = "COMPLETED" if rzp_d.get("status") in ("processed", "completed") else "PROCESSING"
-                        else:
-                            ref_status = "FAILED"
-                except Exception:
-                    ref_status = "FAILED"
-            elif order.transaction_id.startswith("pay_rzp_test_") or settings.TESTING:
-                gw_ref_id = f"rfnd_sbx_{order.id[:8]}_{int(now.timestamp())}"
-                ref_status = "COMPLETED"
+    cust_u = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
+    if cust_u:
+        if mark_abusive:
+            await record_abusive_cancellation(
+                db,
+                user=cust_u,
+                order=order,
+                reason_code="ADMIN_FLAGGED_ABUSIVE_CANCEL",
+                actor_id=actor_id,
+                actor_role=actor_role,
+                notes=reason,
+            )
+        else:
+            record_genuine_cancellation_exemption(
+                db,
+                user=cust_u,
+                order=order,
+                exemption_reason=(order.responsibility or "ADMIN_APPROVED_EXEMPTION"),
+                actor_id=actor_id,
+                actor_role=actor_role,
+                notes=reason,
+            )
 
-            if ref_status != "FAILED":
-                order.payment_status = "REFUNDED"
-                refund_record = Refund(
-                    order_id=order.id,
-                    payment_id=order.transaction_id,
-                    gateway_refund_id=gw_ref_id,
-                    amount=rem_ref,
-                    currency="INR",
-                    reason=reason,
-                    status=ref_status,
-                    refund_type="FULL",
-                    admin_notes=f"Authorized via Super Admin God Mode Cancellation by {_admin.get('phone', 'admin')}",
-                    created_at=now,
-                    updated_at=now
-                )
-                db.add(refund_record)
+    # Issue verified refund if order was paid online (never on unpaid COD!)
+    refund_record = None
+    if auto_refund and order.payment_method == "ONLINE" and order.payment_status == "PAID":
+        from app.api.v1.payments import execute_order_refund
+        try:
+            refund_record = await execute_order_refund(
+                db,
+                order,
+                actor_user_id=actor_id,
+                reason=reason,
+                refund_type="FULL",
+                refund_scope="CANCEL",
+                approved_by=actor_id,
+                admin_notes=f"Authorized via Super Admin God Mode Cancellation by {_admin.get('phone', 'admin')}",
+            )
+        except HTTPException as exc:
+            order.refund_status = "FAILED"
+            order.cancel_reason_code = f"{reason} (Refund error: {exc.detail})"[:120]
 
+    db.add(OrderTimeline(
+        order_id=order.id,
+        status="CANCELLED",
+        title="सुपर एडमिन द्वारा ऑर्डर रद्द (Cancelled by Admin)",
+        description=reason or "Cancelled by Super Admin",
+        timestamp=now,
+    ))
     audit = AuditLog(
+        actor_id=actor_id,
+        actor_role=actor_role,
         action="GOD_MODE_ORDER_CANCELLED",
         target_type="ORDER",
         target_id=order.id,
-        details=f"Order {order.id} cancelled. AutoRefund: {auto_refund}. Reason: {reason}"
+        details=f"Order {order.id} cancelled ({prev_status} -> CANCELLED). AutoRefund={auto_refund}. MarkAbusive={mark_abusive}. RunnerComp=₹{comp_credited:.2f}. Reason: {reason}"
     )
     db.add(audit)
     await db.commit()
 
-    # Broadcast via WebSocket
     await admin_ws_manager.broadcast({
         "type": "ORDER_CANCELLED",
         "order_id": order.id,
@@ -1519,7 +1866,8 @@ async def god_mode_cancel_order(
         "order_id": order.id,
         "status": order.status,
         "refund_issued": bool(refund_record),
-        "refund_amount": order.total_amount if refund_record else 0.0
+        "refund_amount": float(refund_record.amount) if refund_record else 0.0,
+        "runner_cancel_compensation": comp_credited,
     }
 
 
@@ -1532,124 +1880,48 @@ async def god_mode_issue_refund(
 ):
     """
     Super Admin God Mode: Issue authoritative refund to customer.
-    Validates original captured payment, remaining refundable balance, and executes real Razorpay refund.
-    Never marks a failed gateway call as completed.
+    Delegates to shared execute_order_refund (blocks unpaid COD, enforces balance cap,
+    initiates real Razorpay refund, updates ledger & notifies customer).
     """
     res = await db.execute(select(Order).where(Order.id == order_id))
     order = res.scalars().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    # Check remaining refundable balance
-    res_ref = await db.execute(
-        select(Refund).where(
-            Refund.order_id == order.id,
-            Refund.status.in_(["COMPLETED", "PROCESSING", "PENDING"])
-        )
-    )
-    existing_refunds = res_ref.scalars().all()
-    total_already_refunded = sum(r.amount for r in existing_refunds)
-    remaining_refundable = round(order.total_amount - total_already_refunded, 2)
-
-    if remaining_refundable <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Order has already been fully refunded"
-        )
-
-    if req.amount <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Refund amount must be greater than zero"
-        )
-
-    if req.amount > remaining_refundable:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Refund amount (₹{req.amount}) exceeds remaining refundable balance (₹{remaining_refundable})"
-        )
-
-    now = datetime.now(timezone.utc)
-    gateway_refund_id = None
-    refund_status = "COMPLETED"
-
-    if order.payment_method == "ONLINE":
-        if not order.transaction_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot refund ONLINE order without confirmed payment transaction ID"
-            )
-        
-        from app.api.v1.payments import is_razorpay_configured
-        if is_razorpay_configured():
-            amount_paise = int(round(req.amount * 100))
-            try:
-                async with httpx.AsyncClient(timeout=10.0) as client:
-                    resp = await client.post(
-                        f"https://api.razorpay.com/v1/payments/{order.transaction_id}/refund",
-                        auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
-                        json={
-                            "amount": amount_paise,
-                            "notes": {"order_id": order.id, "reason": req.reason, "admin": _admin.get("phone", "admin")}
-                        }
-                    )
-                    if resp.status_code not in (200, 201):
-                        raise HTTPException(
-                            status_code=status.HTTP_502_BAD_GATEWAY,
-                            detail=f"Payment gateway refund failed: {resp.text}"
-                        )
-                    rzp_data = resp.json()
-                    gateway_refund_id = rzp_data.get("id")
-                    refund_status = "COMPLETED" if rzp_data.get("status") in ("processed", "completed") else "PROCESSING"
-            except httpx.RequestError as e:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=f"Payment gateway unreachable: {str(e)}"
-                )
-        else:
-            if order.transaction_id.startswith("pay_rzp_test_") or settings.TESTING:
-                gateway_refund_id = f"rfnd_sbx_{order.id[:8]}_{int(now.timestamp())}"
-                refund_status = "COMPLETED"
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Online payment gateway unconfigured for processing production refunds"
-                )
-    else:
-        gateway_refund_id = f"cod_disb_{order.id[:8]}_{int(now.timestamp())}"
-        refund_status = "COMPLETED"
-
-    refund = Refund(
-        order_id=order.id,
-        payment_id=order.transaction_id or f"cod_{order.id}",
-        gateway_refund_id=gateway_refund_id,
-        amount=req.amount,
-        currency="INR",
+    from app.api.v1.payments import execute_order_refund
+    actor_id = _admin.get("sub") or "admin"
+    actor_role = _admin.get("role") or "super_admin"
+    refund = await execute_order_refund(
+        db,
+        order,
+        actor_user_id=actor_id,
+        target_amount=req.amount,
         reason=req.reason,
-        status=refund_status,
-        refund_type="FULL" if req.amount >= order.total_amount else "PARTIAL",
+        refund_type="FULL" if req.amount >= float(order.total_amount or 0.0) - 0.01 else "PARTIAL",
+        refund_scope="FULL" if req.amount >= float(order.total_amount or 0.0) - 0.01 else "PARTIAL",
+        approved_by=actor_id,
         admin_notes=f"Authorized God Mode refund by {_admin.get('phone', 'admin')}",
-        created_at=now,
-        updated_at=now
     )
-    db.add(refund)
-    order.payment_status = "REFUNDED" if (total_already_refunded + req.amount) >= order.total_amount else "PARTIALLY_REFUNDED"
 
     audit = AuditLog(
+        actor_id=actor_id,
+        actor_role=actor_role,
         action="GOD_MODE_REFUND_ISSUED",
         target_type="ORDER",
         target_id=order.id,
-        details=f"Issued refund ₹{req.amount} for Order {order.id}. Gateway ID: {gateway_refund_id}. Status: {refund_status}"
+        details=f"Issued refund ₹{refund.amount:.2f} for Order {order.id}. Method: {refund.refund_method}. Ref: {refund.gateway_refund_id}. Status: {refund.status}"
     )
     db.add(audit)
     await db.commit()
 
     return {
-        "message": f"Refund of ₹{req.amount} processed successfully ({refund_status})",
+        "message": f"Refund of ₹{refund.amount:.2f} processed successfully ({refund.status})",
         "refund_id": refund.id,
-        "gateway_refund_id": gateway_refund_id,
+        "gateway_refund_id": refund.gateway_refund_id,
+        "refund_method": refund.refund_method,
+        "timeline_note": refund.timeline_note,
         "order_id": order.id,
-        "status": refund_status
+        "status": refund.status
     }
 
 
@@ -1682,6 +1954,8 @@ async def god_mode_reassign_runner(
     order.status = "RUNNER_ASSIGNED"
 
     audit = AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "admin",
         action="RUNNER_REASSIGNED_GOD_MODE",
         target_type="ORDER",
         target_id=order.id,
@@ -1738,12 +2012,14 @@ async def god_mode_override_stock(
         prod = res_prod2.scalars().first()
 
     if prod:
-        prod.is_available = req.is_available
+        prod.in_stock = bool(req.is_available)
         if req.price_override is not None:
             prod.price = req.price_override
         await db.commit()
 
     audit = AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "admin",
         action="GOD_MODE_STOCK_OVERRIDE",
         target_type="STORE_PRODUCT",
         target_id=req.product_id,
@@ -1983,6 +2259,8 @@ async def notify_riders_to_red_zone(
     msg = req.message or f"🚨 High Order Demand in {req.zone_name}! Earn +₹20 surge bonus per delivery. Move to {req.zone_name} now."
 
     audit = AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "admin",
         action="HEATMAP_REDZONE_BROADCAST",
         target_type="ZONE",
         target_id=req.zone_name,
@@ -2012,8 +2290,83 @@ class ManualPayoutRecordRequest(BaseModel):
     notes: Optional[str] = None
 
 
+def _inspect_partner_payout_readiness(
+    pa: Optional[PayoutAccount],
+    raw_bank_json: Optional[str],
+    raw_upi: Optional[str],
+    now_utc: datetime,
+) -> tuple[bool, Optional[str], Dict[str, Any]]:
+    """Checks active payout destination, rejection status, and post-edit security cooldown."""
+    clean_upi = (raw_upi or "").strip()
+    if clean_upi.upper() in ("", "NOT_CONFIGURED") or clean_upi.startswith("A/C:"):
+        clean_upi = ""
+
+    bank_meta: Dict[str, Any] = {}
+    cooldown_until_dt: Optional[datetime] = None
+    if raw_bank_json and str(raw_bank_json).strip():
+        try:
+            parsed = json.loads(raw_bank_json)
+            if isinstance(parsed, dict):
+                bank_meta = parsed
+                cd_raw = parsed.get("cooldown_until")
+                if cd_raw:
+                    cooldown_until_dt = datetime.fromisoformat(str(cd_raw).replace("Z", "+00:00"))
+                    if cooldown_until_dt.tzinfo is None:
+                        cooldown_until_dt = cooldown_until_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            pass
+
+    if cooldown_until_dt and cooldown_until_dt > now_utc:
+        return (
+            False,
+            f"Bank details security cooldown active until {cooldown_until_dt.isoformat()}. Manual payouts resume after cooldown.",
+            {},
+        )
+
+    if pa is not None:
+        if (pa.verification_status or "").upper() == "REJECTED":
+            return False, "Active payout account is rejected. Ask partner to submit valid bank or UPI details.", {}
+        if pa.payout_method == "bank" and pa.account_number and len(str(pa.account_number)) >= 9:
+            return True, None, {
+                "method": "bank",
+                "holder": pa.account_holder_name,
+                "account": pa.account_number,
+                "ifsc": pa.ifsc_code or "NOT_CONFIGURED",
+                "upi_id": None,
+            }
+        if pa.payout_method == "upi" and pa.upi_id:
+            return True, None, {
+                "method": "upi",
+                "holder": pa.account_holder_name,
+                "account": None,
+                "ifsc": "UPI",
+                "upi_id": pa.upi_id,
+            }
+
+    acc_num = str(bank_meta.get("account_number") or "").strip()
+    acc_ifsc = str(bank_meta.get("ifsc_code") or bank_meta.get("ifsc") or "").strip().upper()
+    if len(acc_num) >= 9 and acc_ifsc:
+        return True, None, {
+            "method": "bank",
+            "holder": bank_meta.get("account_holder_name"),
+            "account": acc_num,
+            "ifsc": acc_ifsc,
+            "upi_id": None,
+        }
+    if clean_upi and "@" in clean_upi:
+        return True, None, {
+            "method": "upi",
+            "holder": None,
+            "account": None,
+            "ifsc": "UPI",
+            "upi_id": clean_upi,
+        }
+    return False, "No active bank account or UPI payout destination configured for this partner.", {}
+
+
 @router.get("/settlements")
 async def get_settlements_ledger(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_super_admin)
 ):
@@ -2023,11 +2376,81 @@ async def get_settlements_ledger(
     - Subtracts actual manual payouts recorded in PartnerPayout
     - Computes real-time remaining unpaid balance and payout status
     - Strictly 0% vendor commission, no 2% platform deduction
+    - Strictly isolates pilot & reviewer cohorts from production accounting by default
     """
+    pilot_sets = await _load_pilot_id_sets(db)
     res = await db.execute(
-        select(Order).options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.items)).where(Order.status == "DELIVERED")
+        select(Order)
+        .options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.items))
+        .where(
+            or_(
+                Order.status == "DELIVERED",
+                and_(Order.status == "CANCELLED", Order.runner_cancel_compensation > 0),
+            )
+        )
     )
-    delivered_orders = res.scalars().all()
+    delivered_orders = [
+        o for o in res.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(o.id),
+            target_is_pilot=is_pilot_record(o) or o.id in pilot_sets["orders"],
+        )
+    ]
+
+    # Load completed refunds and active return-request dispute holds down to ₹0.01
+    refund_map: Dict[str, float] = {}
+    hold_map: Dict[str, float] = {}
+    if delivered_orders:
+        ord_ids = [o.id for o in delivered_orders]
+        rf_rows = (
+            await db.execute(
+                select(Refund).where(
+                    Refund.order_id.in_(ord_ids),
+                    Refund.status.in_(["COMPLETED", "PROCESSED"]),
+                )
+            )
+        ).scalars().all()
+        for rf in rf_rows:
+            refund_map[rf.order_id] = round(refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
+        rr_rows = (
+            await db.execute(
+                select(ReturnRequest).where(
+                    ReturnRequest.order_id.in_(ord_ids),
+                    ReturnRequest.status.in_([
+                        "REQUESTED", "VENDOR_APPROVED", "VENDOR_FLAGGED", "APPROVED",
+                        "APPROVED_FOR_REFUND", "PICKUP_ASSIGNED", "PICKED_UP", "EXCHANGE_OUT_FOR_DELIVERY",
+                    ]),
+                )
+            )
+        ).scalars().all()
+        for rr in rr_rows:
+            h_amt = float(getattr(rr, "held_vendor_amount", 0.0) or 0.0)
+            if h_amt > 0:
+                hold_map[rr.order_id] = round(hold_map.get(rr.order_id, 0.0) + h_amt, 2)
+
+    all_adj_rows = (
+        await db.execute(select(PartnerLedgerAdjustment).order_by(PartnerLedgerAdjustment.created_at.desc()))
+    ).scalars().all()
+    vendor_adj_map: Dict[str, List[PartnerLedgerAdjustment]] = {}
+    runner_adj_map: Dict[str, List[PartnerLedgerAdjustment]] = {}
+    for adj in all_adj_rows:
+        adj_is_pilot = (
+            (adj.order_id in pilot_sets["orders"] if adj.order_id else False)
+            or is_pilot_id(adj.partner_id)
+            or (adj.partner_id in (pilot_sets["stores"] if adj.partner_type == "vendor" else pilot_sets["runners"]))
+        )
+        adj_is_rev = (
+            is_reviewer_store_id(adj.partner_id)
+            if adj.partner_type == "vendor"
+            else is_reviewer_runner_id(adj.partner_id)
+        )
+        if not is_admin_scope_match(scope, target_is_rev=adj_is_rev, target_is_pilot=adj_is_pilot):
+            continue
+        if adj.partner_type == "vendor":
+            vendor_adj_map.setdefault(adj.partner_id, []).append(adj)
+        elif adj.partner_type == "runner":
+            runner_adj_map.setdefault(adj.partner_id, []).append(adj)
 
     # Load all recorded partner payouts to compute actual paid balances
     payout_res = await db.execute(select(PartnerPayout))
@@ -2035,10 +2458,22 @@ async def get_settlements_ledger(
 
     vendor_paid_map: Dict[str, float] = {}
     runner_paid_map: Dict[str, float] = {}
+    vendor_payout_obj_map: Dict[str, List[PartnerPayout]] = {}
+    runner_payout_obj_map: Dict[str, List[PartnerPayout]] = {}
     vendor_payout_history: Dict[str, List[Dict[str, Any]]] = {}
     runner_payout_history: Dict[str, List[Dict[str, Any]]] = {}
 
     for p in all_payouts:
+        p_is_pilot = is_pilot_id(p.partner_id) or (
+            p.partner_id in (pilot_sets["stores"] if p.partner_type == "vendor" else pilot_sets["runners"])
+        )
+        p_is_rev = (
+            is_reviewer_store_id(p.partner_id)
+            if p.partner_type == "vendor"
+            else is_reviewer_runner_id(p.partner_id)
+        )
+        if not is_admin_scope_match(scope, target_is_rev=p_is_rev, target_is_pilot=p_is_pilot):
+            continue
         p_info = {
             "id": p.id,
             "amount": p.amount,
@@ -2050,9 +2485,11 @@ async def get_settlements_ledger(
         }
         if p.partner_type == "vendor":
             vendor_paid_map[p.partner_id] = round(vendor_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+            vendor_payout_obj_map.setdefault(p.partner_id, []).append(p)
             vendor_payout_history.setdefault(p.partner_id, []).append(p_info)
         elif p.partner_type == "runner":
             runner_paid_map[p.partner_id] = round(runner_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+            runner_payout_obj_map.setdefault(p.partner_id, []).append(p)
             runner_payout_history.setdefault(p.partner_id, []).append(p_info)
 
     # Load payout accounts directory for clean bank details
@@ -2073,8 +2510,31 @@ async def get_settlements_ledger(
     razorpay_actual_gateway_fee_total = 0.0
     razorpay_actual_gateway_tax_total = 0.0
 
+    now_utc = datetime.now(timezone.utc)
+    vendor_orders_by_store: Dict[str, List[Order]] = {}
+    vendor_store_objs: Dict[str, Store] = {}
+    runner_orders_by_id: Dict[str, List[Order]] = {}
+    runner_objs: Dict[str, Runner] = {}
     for o in delivered_orders:
-        if is_reviewer_order_id(o.id) or o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
+        if o.status == "CANCELLED":
+            if o.runner_id and float(getattr(o, "runner_cancel_compensation", 0.0) or 0.0) > 0:
+                runner_orders_by_id.setdefault(o.runner_id, []).append(o)
+                if o.runner:
+                    runner_objs[o.runner_id] = o.runner
+            continue
+        if o.store_id:
+            vendor_orders_by_store.setdefault(o.store_id, []).append(o)
+            if o.store:
+                vendor_store_objs[o.store_id] = o.store
+        if o.runner_id:
+            runner_orders_by_id.setdefault(o.runner_id, []).append(o)
+            if o.runner:
+                runner_objs[o.runner_id] = o.runner
+        o_ref_amt = refund_map.get(o.id) or float(getattr(o, "refund_amount", 0.0) or 0.0)
+        is_partial_refund = o.payment_status == "PARTIALLY_REFUNDED" or (
+            o_ref_amt > 0.0 and (o.total_amount or 0.0) > 0.0 and o_ref_amt < (o.total_amount or 0.0) and o.payment_status != "REFUNDED"
+        )
+        if o.payment_status == "REFUNDED" or (o.refund_status == "PROCESSED" and not is_partial_refund):
             continue
 
         total_customer_collected += (o.total_amount or 0.0)
@@ -2083,16 +2543,7 @@ async def get_settlements_ledger(
         c_fee = float(getattr(o, "cod_fee", None) or 0.0)
         cod_handling_fee_total += c_fee
 
-        # Compute order items vendor payout (gross & post-deduction net) and platform item margin
-        v_breakdown = calculate_vendor_order_earnings(o)
-        order_vendor_gross = v_breakdown["gross_vendor_price"]
-        order_vendor_net = v_breakdown["net_vendor_earning"]
-        order_deduction = v_breakdown["processing_deduction"]
-        order_gst = v_breakdown["processing_gst"]
-
-        vendor_processing_deduction_total += order_deduction
-        vendor_processing_gst_total += order_gst
-        if (o.payment_method or "COD").upper() != "COD" and o.payment_status == "PAID":
+        if (o.payment_method or "COD").upper() != "COD" and o.payment_status in ("PAID", "PARTIALLY_REFUNDED"):
             razorpay_actual_gateway_fee_total += float(getattr(o, "razorpay_gateway_fee_actual", None) or 0.0)
             razorpay_actual_gateway_tax_total += float(getattr(o, "razorpay_gateway_tax_actual", None) or 0.0)
 
@@ -2103,168 +2554,182 @@ async def get_settlements_ledger(
                 m_unit = itm.item_margin if itm.item_margin is not None else max(0.0, round(c_unit - v_unit, 2))
                 item_margins_total += (m_unit * itm.quantity)
 
-        if o.store_id:
-            s_name = o.store.shop_name if o.store else "Store"
-            if o.store_id not in vendor_totals:
-                b_ac = "NOT_CONFIGURED"
-                b_ifsc = "NOT_CONFIGURED"
-                b_name = "NOT_CONFIGURED"
-                u_id = o.store.upi_id if o.store else "NOT_CONFIGURED"
-
-                # Check PayoutAccount table
-                if o.store and o.store.owner_id in payout_acc_map:
-                    pa = payout_acc_map[o.store.owner_id]
-                    if pa.payout_method == "bank" and pa.account_number:
-                        b_ac = pa.account_number
-                        b_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
-                        b_name = pa.account_holder_name or s_name
-                    elif pa.payout_method == "upi" and pa.upi_id:
-                        u_id = pa.upi_id
-
-                # Check store.bank_account_info fallback
-                if b_ac == "NOT_CONFIGURED" and o.store and o.store.bank_account_info:
-                    try:
-                        bd = json.loads(o.store.bank_account_info)
-                        b_ac = bd.get("account_number") or "NOT_CONFIGURED"
-                        b_ifsc = bd.get("ifsc_code") or bd.get("ifsc") or "NOT_CONFIGURED"
-                        b_name = bd.get("account_holder_name") or s_name
-                    except Exception:
-                        pass
-
-                vendor_totals[o.store_id] = {
-                    "store_id": o.store_id,
-                    "store_name": s_name,
-                    "gross_sales": 0.0,
-                    "platform_commission": 0.0,
-                    "online_processing_deduction": 0.0,
-                    "online_processing_gst": 0.0,
-                    "total_deductions": 0.0,
-                    "total_eligible_earnings": 0.0,
-                    "total_paid": 0.0,
-                    "unpaid_balance": 0.0,
-                    "order_count": 0,
-                    "cod_orders_count": 0,
-                    "upi_orders_count": 0,
-                    "bank_account": b_ac,
-                    "ifsc": b_ifsc,
-                    "account_holder_name": b_name,
-                    "upi_id": u_id,
-                    "payout_status": "UNPAID",
-                    "payout_history": []
-                }
-
-            vendor_totals[o.store_id]["gross_sales"] += order_vendor_gross
-            vendor_totals[o.store_id]["online_processing_deduction"] += order_deduction
-            vendor_totals[o.store_id]["online_processing_gst"] += order_gst
-            vendor_totals[o.store_id]["total_deductions"] += (order_deduction + order_gst)
-            vendor_totals[o.store_id]["total_eligible_earnings"] += order_vendor_net
-            vendor_totals[o.store_id]["order_count"] += 1
-            if o.payment_method == "COD":
-                vendor_totals[o.store_id]["cod_orders_count"] += 1
-            else:
-                vendor_totals[o.store_id]["upi_orders_count"] += 1
-
         if o.runner_id:
-            r_name = o.runner.full_name if o.runner else "Runner"
-            if o.runner_id not in runner_totals:
-                r_ac = "NOT_CONFIGURED"
-                r_ifsc = "NOT_CONFIGURED"
-                r_holder = r_name
-                r_upi = o.runner.upi_id if o.runner else "NOT_CONFIGURED"
-
-                # Check PayoutAccount table
-                if o.runner and o.runner.user_id in payout_acc_map:
-                    pa = payout_acc_map[o.runner.user_id]
-                    if pa.payout_method == "bank" and pa.account_number:
-                        r_ac = pa.account_number
-                        r_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
-                        r_holder = pa.account_holder_name or r_name
-                    elif pa.payout_method == "upi" and pa.upi_id:
-                        r_upi = pa.upi_id
-
-                if r_ac == "NOT_CONFIGURED" and o.runner and o.runner.upi_id and o.runner.upi_id.startswith("A/C:"):
-                    parts = o.runner.upi_id.split(":")
-                    if len(parts) >= 3:
-                        r_ac = parts[1]
-                        r_ifsc = parts[2]
-
-                runner_totals[o.runner_id] = {
-                    "runner_id": o.runner_id,
-                    "runner_name": r_name,
-                    "delivery_fees": 0.0,
-                    "bonuses": 0.0,
-                    "total_eligible_earnings": 0.0,
-                    "total_paid": 0.0,
-                    "unpaid_balance": 0.0,
-                    "order_count": 0,
-                    "cod_deliveries_count": 0,
-                    "upi_deliveries_count": 0,
-                    "bank_account": r_ac,
-                    "ifsc": r_ifsc,
-                    "account_holder_name": r_holder,
-                    "upi_id": r_upi,
-                    "payout_status": "UNPAID",
-                    "payout_history": []
-                }
-
             r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
-            net_r_payout = round(r_base, 2)
-
-            # Platform delivery share is remaining delivery fee (exact 20%)
             p_deliv_share = max(0.0, round((o.delivery_fee or 0.0) - r_base, 2))
             platform_delivery_share_total += p_deliv_share
-
-            runner_totals[o.runner_id]["delivery_fees"] += net_r_payout
-            runner_totals[o.runner_id]["total_eligible_earnings"] += net_r_payout
-            runner_totals[o.runner_id]["order_count"] += 1
-            if o.payment_method == "COD":
-                runner_totals[o.runner_id]["cod_deliveries_count"] += 1
-            else:
-                runner_totals[o.runner_id]["upi_deliveries_count"] += 1
         else:
             platform_delivery_share_total += (o.delivery_fee or 0.0)
 
-    # Compute paid, unpaid, and status for each vendor
-    for sid, v in vendor_totals.items():
-        v["gross_sales"] = round(v["gross_sales"], 2)
-        v["online_processing_deduction"] = round(v["online_processing_deduction"], 2)
-        v["online_processing_gst"] = round(v["online_processing_gst"], 2)
-        v["total_deductions"] = round(v["total_deductions"], 2)
-        v["total_eligible_earnings"] = round(v["total_eligible_earnings"], 2)
-        v["total_paid"] = round(vendor_paid_map.get(sid, 0.0), 2)
-        v["unpaid_balance"] = max(0.0, round(v["total_eligible_earnings"] - v["total_paid"], 2))
-        v["total_payout"] = v["unpaid_balance"] # For backwards compatibility with older admin components
-        if v["unpaid_balance"] == 0.0 and v["total_paid"] > 0.0:
-            v["payout_status"] = "FULLY_PAID"
-        elif v["total_paid"] > 0.0 and v["unpaid_balance"] > 0.0:
-            v["payout_status"] = "PARTIALLY_PAID"
-        else:
-            v["payout_status"] = "UNPAID"
-        v["payout_history"] = vendor_payout_history.get(sid, [])
+    # Compute paid, unpaid, matured, maturing, held, available balances via single Decimal helpers
+    for sid, store_orders in vendor_orders_by_store.items():
+        st_obj = vendor_store_objs.get(sid)
+        s_name = st_obj.shop_name if st_obj else "Store"
+        b_ac = "NOT_CONFIGURED"
+        b_ifsc = "NOT_CONFIGURED"
+        b_name = "NOT_CONFIGURED"
+        u_id = st_obj.upi_id if st_obj else "NOT_CONFIGURED"
 
-    # Compute paid, unpaid, and status for each runner
-    for rid, r in runner_totals.items():
-        r["total_eligible_earnings"] = round(r["total_eligible_earnings"], 2)
-        r["delivery_fees"] = r["total_eligible_earnings"]
-        r["total_paid"] = round(runner_paid_map.get(rid, 0.0), 2)
-        r["unpaid_balance"] = max(0.0, round(r["total_eligible_earnings"] - r["total_paid"], 2))
-        r["total_payout"] = r["unpaid_balance"] # For backwards compatibility with older admin components
-        if r["unpaid_balance"] == 0.0 and r["total_paid"] > 0.0:
-            r["payout_status"] = "FULLY_PAID"
-        elif r["total_paid"] > 0.0 and r["unpaid_balance"] > 0.0:
-            r["payout_status"] = "PARTIALLY_PAID"
-        else:
-            r["payout_status"] = "UNPAID"
-        r["payout_history"] = runner_payout_history.get(rid, [])
+        if st_obj and st_obj.owner_id in payout_acc_map:
+            pa = payout_acc_map[st_obj.owner_id]
+            if pa.payout_method == "bank" and pa.account_number:
+                b_ac = pa.account_number
+                b_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
+                b_name = pa.account_holder_name or s_name
+            elif pa.payout_method == "upi" and pa.upi_id:
+                u_id = pa.upi_id
+
+        if b_ac == "NOT_CONFIGURED" and st_obj and st_obj.bank_account_info:
+            try:
+                bd = json.loads(st_obj.bank_account_info)
+                b_ac = bd.get("account_number") or "NOT_CONFIGURED"
+                b_ifsc = bd.get("ifsc_code") or bd.get("ifsc") or "NOT_CONFIGURED"
+                b_name = bd.get("account_holder_name") or s_name
+            except Exception:
+                pass
+
+        v_ledger = compute_authoritative_vendor_ledger(
+            store_orders,
+            vendor_payout_obj_map.get(sid, []),
+            refunds_by_order=refund_map,
+            held_by_order=hold_map,
+            adjustments=vendor_adj_map.get(sid, []),
+            now=now_utc,
+        )
+        vendor_processing_deduction_total = round(vendor_processing_deduction_total + v_ledger["online_processing_deduction"], 2)
+        vendor_processing_gst_total = round(vendor_processing_gst_total + v_ledger["online_processing_gst"], 2)
+
+        vendor_totals[sid] = {
+            "store_id": sid,
+            "store_name": s_name,
+            "gross_sales": v_ledger["gross_sales"],
+            "cod_gross_sales": v_ledger["cod_gross_sales"],
+            "online_gross_sales": v_ledger["online_gross_sales"],
+            "platform_commission": 0.0,
+            "online_processing_deduction": v_ledger["online_processing_deduction"],
+            "online_processing_gst": v_ledger["online_processing_gst"],
+            "total_deductions": v_ledger["total_online_deductions"],
+            "refund_adjustments": v_ledger["refund_adjustments"],
+            "recovery_pending_amount": v_ledger.get("recovery_pending_amount", 0.0),
+            "adjustments_net": v_ledger.get("adjustments_net", 0.0),
+            "adjustments": v_ledger.get("adjustments", []),
+            "total_eligible_earnings": v_ledger["net_vendor_earning"],
+            "matured_earnings": v_ledger.get("matured_earnings", 0.0),
+            "maturing_amount": v_ledger.get("maturing_amount", 0.0),
+            "total_paid": v_ledger["total_paid"],
+            "unpaid_balance": v_ledger["unpaid_balance"],
+            "held_amount": v_ledger.get("held_amount", 0.0),
+            "available_for_payout": v_ledger.get("available_for_payout", v_ledger["unpaid_balance"]),
+            "total_payout": v_ledger.get("available_for_payout", v_ledger["unpaid_balance"]),
+            "order_count": v_ledger["completed_orders_count"],
+            "cod_orders_count": v_ledger["cod_orders_count"],
+            "upi_orders_count": v_ledger["online_orders_count"],
+            "bank_account": b_ac,
+            "ifsc": b_ifsc,
+            "account_holder_name": b_name,
+            "upi_id": u_id,
+            "payout_status": v_ledger["payout_status"],
+            "payout_history": vendor_payout_history.get(sid, []),
+        }
+
+    # Also include runners who only have adjustments (e.g., reverse pickup fees) without orders
+    all_runner_ids = set(runner_orders_by_id.keys()) | set(runner_adj_map.keys())
+    if all_runner_ids - set(runner_objs.keys()):
+        missing_r = (await db.execute(select(Runner).where(Runner.id.in_(list(all_runner_ids - set(runner_objs.keys())))))).scalars().all()
+        for rn_row in missing_r:
+            runner_objs[rn_row.id] = rn_row
+
+    # Compute authoritative 48h-matured balances for each runner
+    for rid in all_runner_ids:
+        r_orders = runner_orders_by_id.get(rid, [])
+        r_obj = runner_objs.get(rid)
+        r_name = r_obj.full_name if r_obj else "Runner"
+        r_ac = "NOT_CONFIGURED"
+        r_ifsc = "NOT_CONFIGURED"
+        r_holder = r_name
+        r_upi = r_obj.upi_id if r_obj else "NOT_CONFIGURED"
+
+        if r_obj and r_obj.user_id in payout_acc_map:
+            pa = payout_acc_map[r_obj.user_id]
+            if pa.payout_method == "bank" and pa.account_number:
+                r_ac = pa.account_number
+                r_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
+                r_holder = pa.account_holder_name or r_name
+            elif pa.payout_method == "upi" and pa.upi_id:
+                r_upi = pa.upi_id
+
+        if r_ac == "NOT_CONFIGURED" and r_obj and r_obj.bank_account_info:
+            try:
+                bd = json.loads(r_obj.bank_account_info)
+                r_ac = bd.get("account_number") or "NOT_CONFIGURED"
+                r_ifsc = bd.get("ifsc_code") or bd.get("ifsc") or "NOT_CONFIGURED"
+                r_holder = bd.get("account_holder_name") or r_name
+            except Exception:
+                pass
+
+        if r_ac == "NOT_CONFIGURED" and r_obj and r_obj.upi_id and r_obj.upi_id.startswith("A/C:"):
+            parts = r_obj.upi_id.split(":")
+            if len(parts) >= 3:
+                r_ac = parts[1]
+                r_ifsc = parts[2]
+
+        r_ledger = compute_authoritative_runner_ledger(
+            r_orders,
+            runner_payout_obj_map.get(rid, []),
+            refunds_by_order=refund_map,
+            adjustments=runner_adj_map.get(rid, []),
+            now=now_utc,
+        )
+        if (
+            r_ledger["completed_deliveries_count"] == 0
+            and r_ledger["total_paid"] == 0
+            and r_ledger["total_delivery_earnings"] == 0
+            and r_ledger.get("verified_responsibility_incidents", 0) == 0
+        ):
+            continue
+
+        runner_totals[rid] = {
+            "runner_id": rid,
+            "runner_name": r_name,
+            "delivery_fees": r_ledger["total_delivery_earnings"],
+            "base_delivery_earnings": r_ledger.get("base_delivery_earnings", r_ledger["total_delivery_earnings"]),
+            "compensation_earnings": r_ledger.get("compensation_earnings", 0.0),
+            "verified_damage_deductions": r_ledger.get("verified_damage_deductions", 0.0),
+            "verified_responsibility_incidents": r_ledger.get("verified_responsibility_incidents", 0),
+            "recovery_pending_amount": r_ledger.get("recovery_pending_amount", 0.0),
+            "bonuses": r_ledger.get("compensation_earnings", 0.0),
+            "total_eligible_earnings": r_ledger["total_delivery_earnings"],
+            "matured_earnings": r_ledger["matured_earnings"],
+            "maturing_amount": r_ledger["maturing_amount"],
+            "held_amount": r_ledger["held_amount"],
+            "available_for_payout": r_ledger["available_for_payout"],
+            "total_payout": r_ledger["available_for_payout"],
+            "total_paid": r_ledger["total_paid"],
+            "unpaid_balance": r_ledger["unpaid_balance"],
+            "order_count": r_ledger["completed_deliveries_count"],
+            "cod_deliveries_count": r_ledger["cod_deliveries_count"],
+            "upi_deliveries_count": r_ledger["online_deliveries_count"],
+            "bank_account": r_ac,
+            "ifsc": r_ifsc,
+            "account_holder_name": r_holder,
+            "upi_id": r_upi,
+            "adjustments": r_ledger.get("adjustments", []),
+            "payout_status": r_ledger["payout_status"],
+            "payout_history": runner_payout_history.get(rid, []),
+        }
 
     total_vendor_gross = round(sum(v["gross_sales"] for v in vendor_totals.values()), 2)
     total_vendor_eligible = round(sum(v["total_eligible_earnings"] for v in vendor_totals.values()), 2)
     total_vendor_paid = round(sum(v["total_paid"] for v in vendor_totals.values()), 2)
     total_vendor_unpaid = round(sum(v["unpaid_balance"] for v in vendor_totals.values()), 2)
+    total_vendor_maturing = round(sum(v.get("maturing_amount", 0.0) for v in vendor_totals.values()), 2)
+    total_vendor_available = round(sum(v.get("available_for_payout", 0.0) for v in vendor_totals.values()), 2)
 
     total_runner_eligible = round(sum(r["total_eligible_earnings"] for r in runner_totals.values()), 2)
     total_runner_paid = round(sum(r["total_paid"] for r in runner_totals.values()), 2)
     total_runner_unpaid = round(sum(r["unpaid_balance"] for r in runner_totals.values()), 2)
+    total_runner_maturing = round(sum(r.get("maturing_amount", 0.0) for r in runner_totals.values()), 2)
+    total_runner_available = round(sum(r.get("available_for_payout", 0.0) for r in runner_totals.values()), 2)
 
     item_margins_total = round(item_margins_total, 2)
     platform_delivery_share_total = round(platform_delivery_share_total, 2)
@@ -2303,9 +2768,14 @@ async def get_settlements_ledger(
         "total_vendor_payable": total_vendor_eligible,
         "total_vendor_paid": total_vendor_paid,
         "total_vendor_unpaid": total_vendor_unpaid,
+        "total_vendor_maturing": total_vendor_maturing,
+        "total_vendor_available": total_vendor_available,
         "total_runner_payable": total_runner_eligible,
         "total_runner_paid": total_runner_paid,
         "total_runner_unpaid": total_runner_unpaid,
+        "total_runner_maturing": total_runner_maturing,
+        "total_runner_available": total_runner_available,
+        "settlement_eligibility_hours": settings.SETTLEMENT_ELIGIBILITY_HOURS,
         "item_margins_total": item_margins_total,
         "platform_delivery_share_total": platform_delivery_share_total,
         "platform_checkout_fee_total": platform_checkout_fee_total,
@@ -2369,9 +2839,14 @@ async def record_manual_payout(
         )
 
     # Verify recipient and compute eligible earnings
+    now_utc = datetime.now(timezone.utc)
     recipient_name = "Partner"
     user_id = None
     eligible_earnings = 0.0
+    maturing_amount = 0.0
+    held_amount = 0.0
+    raw_bank_json = None
+    raw_upi = None
 
     if p_type == "vendor":
         s_res = await db.execute(select(Store).where(Store.id == req.partner_id))
@@ -2380,21 +2855,83 @@ async def record_manual_payout(
             raise HTTPException(status_code=404, detail="Store not found")
         recipient_name = store.shop_name
         user_id = store.owner_id
+        raw_bank_json = getattr(store, "bank_account_info", None)
+        raw_upi = getattr(store, "upi_id", None)
 
-        # Calculate eligible vendor earnings from delivered orders
+        # Calculate eligible vendor earnings from delivered orders via shared Decimal ledger helper
         o_res = await db.execute(
             select(Order).options(selectinload(Order.items)).where(
                 and_(
                     Order.store_id == store.id,
                     Order.status == "DELIVERED",
-                    Order.payment_status != "REFUNDED"
                 )
             )
         )
-        for o in o_res.scalars().all():
-            if o.refund_status == "PROCESSED":
-                continue
-            eligible_earnings += calculate_vendor_order_earnings(o)["net_vendor_earning"]
+        v_orders = o_res.scalars().all()
+        v_refund_map: Dict[str, float] = {}
+        if v_orders:
+            v_ord_ids = [o.id for o in v_orders]
+            rf_rows = (
+                await db.execute(
+                    select(Refund).where(
+                        Refund.order_id.in_(v_ord_ids),
+                        Refund.status.in_(["COMPLETED", "PROCESSED"]),
+                    )
+                )
+            ).scalars().all()
+            for rf in rf_rows:
+                v_refund_map[rf.order_id] = round(v_refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
+
+        past_v_payouts = (
+            await db.execute(
+                select(PartnerPayout).where(
+                    and_(
+                        PartnerPayout.partner_type == p_type,
+                        PartnerPayout.partner_id == req.partner_id,
+                    )
+                )
+            )
+        ).scalars().all()
+        v_hold_map: Dict[str, float] = {}
+        if v_orders:
+            v_ord_ids = [o.id for o in v_orders]
+            rr_holds = (
+                await db.execute(
+                    select(ReturnRequest).where(
+                        ReturnRequest.order_id.in_(v_ord_ids),
+                        ReturnRequest.status.in_([
+                            "REQUESTED", "VENDOR_APPROVED", "VENDOR_FLAGGED", "APPROVED",
+                            "APPROVED_FOR_REFUND", "PICKUP_ASSIGNED", "PICKED_UP", "EXCHANGE_OUT_FOR_DELIVERY",
+                        ]),
+                    )
+                )
+            ).scalars().all()
+            for rrh in rr_holds:
+                ha = float(getattr(rrh, "held_vendor_amount", 0.0) or 0.0)
+                if ha > 0:
+                    v_hold_map[rrh.order_id] = round(v_hold_map.get(rrh.order_id, 0.0) + ha, 2)
+        v_adjs = (
+            await db.execute(
+                select(PartnerLedgerAdjustment).where(
+                    PartnerLedgerAdjustment.partner_type == "vendor",
+                    PartnerLedgerAdjustment.partner_id == store.id,
+                )
+            )
+        ).scalars().all()
+        v_ledger = compute_authoritative_vendor_ledger(
+            v_orders,
+            past_v_payouts,
+            refunds_by_order=v_refund_map,
+            held_by_order=v_hold_map,
+            adjustments=v_adjs,
+            now=now_utc,
+        )
+        eligible_earnings = v_ledger["net_vendor_earning"]
+        existing_paid = v_ledger["total_paid"]
+        total_unpaid = v_ledger["unpaid_balance"]
+        maturing_amount = v_ledger.get("maturing_amount", 0.0)
+        held_amount = v_ledger.get("held_amount", 0.0)
+        unpaid_balance = v_ledger["available_for_payout"]
 
     elif p_type == "runner":
         r_res = await db.execute(select(Runner).where(Runner.id == req.partner_id))
@@ -2403,39 +2940,86 @@ async def record_manual_payout(
             raise HTTPException(status_code=404, detail="Runner not found")
         recipient_name = runner.full_name
         user_id = runner.user_id
+        raw_bank_json = getattr(runner, "bank_account_info", None)
+        raw_upi = getattr(runner, "upi_id", None)
 
-        # Calculate eligible runner delivery fees from delivered orders
         o_res = await db.execute(
             select(Order).where(
-                and_(
-                    Order.runner_id == runner.id,
+                Order.runner_id == runner.id,
+                or_(
                     Order.status == "DELIVERED",
-                    Order.payment_status != "REFUNDED"
+                    and_(Order.status == "CANCELLED", Order.runner_cancel_compensation > 0),
+                ),
+            )
+        )
+        r_orders = o_res.scalars().all()
+        r_refund_map: Dict[str, float] = {}
+        if r_orders:
+            r_ord_ids = [o.id for o in r_orders]
+            rf_rows = (
+                await db.execute(
+                    select(Refund).where(
+                        Refund.order_id.in_(r_ord_ids),
+                        Refund.status.in_(["COMPLETED", "PROCESSED"]),
+                    )
+                )
+            ).scalars().all()
+            for rf in rf_rows:
+                r_refund_map[rf.order_id] = round(r_refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
+
+        past_payouts_res = await db.execute(
+            select(PartnerPayout).where(
+                and_(
+                    PartnerPayout.partner_type == p_type,
+                    PartnerPayout.partner_id == req.partner_id
                 )
             )
         )
-        for o in o_res.scalars().all():
-            if o.refund_status == "PROCESSED":
-                continue
-            r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
-            eligible_earnings += r_base
-
-    eligible_earnings = round(eligible_earnings, 2)
-
-    # Fetch existing recorded payouts for this partner
-    past_payouts_res = await db.execute(
-        select(PartnerPayout).where(
-            and_(
-                PartnerPayout.partner_type == p_type,
-                PartnerPayout.partner_id == req.partner_id
+        past_r_payouts = past_payouts_res.scalars().all()
+        r_adjs = (
+            await db.execute(
+                select(PartnerLedgerAdjustment).where(
+                    PartnerLedgerAdjustment.partner_type == "runner",
+                    PartnerLedgerAdjustment.partner_id == runner.id,
+                )
             )
+        ).scalars().all()
+        r_ledger = compute_authoritative_runner_ledger(
+            r_orders,
+            past_r_payouts,
+            refunds_by_order=r_refund_map,
+            adjustments=r_adjs,
+            now=now_utc,
         )
-    )
-    existing_paid = round(sum(p.amount for p in past_payouts_res.scalars().all()), 2)
-    unpaid_balance = max(0.0, round(eligible_earnings - existing_paid, 2))
+        eligible_earnings = r_ledger["total_delivery_earnings"]
+        existing_paid = r_ledger["total_paid"]
+        total_unpaid = r_ledger["unpaid_balance"]
+        maturing_amount = r_ledger["maturing_amount"]
+        held_amount = r_ledger["held_amount"]
+        unpaid_balance = r_ledger["available_for_payout"]
 
-    # Guard: Prevent overpayment
-    if req.amount > (unpaid_balance + 0.05): # 5 paise floating point tolerance
+    pa_active = (
+        await db.execute(
+            select(PayoutAccount).where(PayoutAccount.user_id == user_id, PayoutAccount.is_active == True)
+        )
+    ).scalars().first()
+    payout_ok, payout_err, _ = _inspect_partner_payout_readiness(pa_active, raw_bank_json, raw_upi, now_utc)
+    if not payout_ok:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=payout_err or "Payout destination is not ready for disbursement.",
+        )
+
+    # Guard: Prevent overpayment & premature payout (<48h clearance) down to exact ₹0.01
+    if round(req.amount, 2) > unpaid_balance:
+        if maturing_amount > 0 and round(req.amount, 2) <= total_unpaid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Payment amount of ₹{req.amount:.2f} exceeds matured payout balance of ₹{unpaid_balance:.2f} "
+                    f"(₹{maturing_amount:.2f} is still within the {settings.SETTLEMENT_ELIGIBILITY_HOURS}h settlement clearance window)."
+                ),
+            )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Payment amount of ₹{req.amount:.2f} exceeds outstanding unpaid balance of ₹{unpaid_balance:.2f}. Overpayment is strictly prohibited."
@@ -2497,6 +3081,9 @@ async def record_manual_payout(
         "eligible_earnings": eligible_earnings,
         "total_paid_to_date": new_total_paid,
         "remaining_unpaid_balance": new_unpaid,
+        "available_for_payout": max(0.0, round(unpaid_balance - req.amount, 2)),
+        "maturing_amount": maturing_amount,
+        "held_amount": held_amount,
         "payout_status": payout_status
     }
 
@@ -2542,6 +3129,7 @@ async def get_payout_history(
 
 @router.post("/settlements/process-weekly-batch")
 async def process_weekly_batch_payout(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     admin: dict = Depends(require_super_admin)
 ):
@@ -2553,94 +3141,169 @@ async def process_weekly_batch_payout(
     """
     now = datetime.now(timezone.utc)
     batch_id = f"BATCH-PAY-{int(now.timestamp())}"
+    pilot_sets = await _load_pilot_id_sets(db)
 
     res = await db.execute(
         select(Order)
         .options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.items))
-        .where(Order.status == "DELIVERED")
+        .where(
+            or_(
+                Order.status == "DELIVERED",
+                and_(Order.status == "CANCELLED", Order.runner_cancel_compensation > 0),
+            )
+        )
     )
-    orders = res.scalars().all()
+    orders = [
+        o for o in res.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(o.id),
+            target_is_pilot=is_pilot_record(o) or o.id in pilot_sets["orders"],
+        )
+    ]
 
-    # Load all recorded partner payouts to compute actual paid balances
+    # Load refunds, holds, adjustments, and recorded partner payouts
+    refund_map: Dict[str, float] = {}
+    hold_map: Dict[str, float] = {}
+    if orders:
+        ord_ids = [o.id for o in orders]
+        rf_rows = (
+            await db.execute(
+                select(Refund).where(
+                    Refund.order_id.in_(ord_ids),
+                    Refund.status.in_(["COMPLETED", "PROCESSED"]),
+                )
+            )
+        ).scalars().all()
+        for rf in rf_rows:
+            refund_map[rf.order_id] = round(refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
+        rr_rows = (
+            await db.execute(
+                select(ReturnRequest).where(
+                    ReturnRequest.order_id.in_(ord_ids),
+                    ReturnRequest.status.in_([
+                        "REQUESTED", "VENDOR_APPROVED", "VENDOR_FLAGGED", "APPROVED",
+                        "APPROVED_FOR_REFUND", "PICKUP_ASSIGNED", "PICKED_UP", "EXCHANGE_OUT_FOR_DELIVERY",
+                    ]),
+                )
+            )
+        ).scalars().all()
+        for rr in rr_rows:
+            h_amt = float(getattr(rr, "held_vendor_amount", 0.0) or 0.0)
+            if h_amt > 0:
+                hold_map[rr.order_id] = round(hold_map.get(rr.order_id, 0.0) + h_amt, 2)
+
+    all_adj_rows = (
+        await db.execute(select(PartnerLedgerAdjustment).order_by(PartnerLedgerAdjustment.created_at.desc()))
+    ).scalars().all()
+    vendor_adj_map: Dict[str, List[PartnerLedgerAdjustment]] = {}
+    runner_adj_map: Dict[str, List[PartnerLedgerAdjustment]] = {}
+    for adj in all_adj_rows:
+        adj_is_pilot = (
+            (adj.order_id in pilot_sets["orders"] if adj.order_id else False)
+            or is_pilot_id(adj.partner_id)
+            or (adj.partner_id in (pilot_sets["stores"] if adj.partner_type == "vendor" else pilot_sets["runners"]))
+        )
+        adj_is_rev = (
+            is_reviewer_store_id(adj.partner_id)
+            if adj.partner_type == "vendor"
+            else is_reviewer_runner_id(adj.partner_id)
+        )
+        if not is_admin_scope_match(scope, target_is_rev=adj_is_rev, target_is_pilot=adj_is_pilot):
+            continue
+        if adj.partner_type == "vendor":
+            vendor_adj_map.setdefault(adj.partner_id, []).append(adj)
+        elif adj.partner_type == "runner":
+            runner_adj_map.setdefault(adj.partner_id, []).append(adj)
+
     payout_res = await db.execute(select(PartnerPayout))
     all_payouts = payout_res.scalars().all()
 
-    vendor_paid_map: Dict[str, float] = {}
-    runner_paid_map: Dict[str, float] = {}
-
+    vendor_payout_objs: Dict[str, List[PartnerPayout]] = {}
+    runner_payout_objs: Dict[str, List[PartnerPayout]] = {}
     for p in all_payouts:
+        p_is_pilot = is_pilot_id(p.partner_id) or (
+            p.partner_id in (pilot_sets["stores"] if p.partner_type == "vendor" else pilot_sets["runners"])
+        )
+        p_is_rev = (
+            is_reviewer_store_id(p.partner_id)
+            if p.partner_type == "vendor"
+            else is_reviewer_runner_id(p.partner_id)
+        )
+        if not is_admin_scope_match(scope, target_is_rev=p_is_rev, target_is_pilot=p_is_pilot):
+            continue
         if p.partner_type == "vendor":
-            vendor_paid_map[p.partner_id] = round(vendor_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+            vendor_payout_objs.setdefault(p.partner_id, []).append(p)
         elif p.partner_type == "runner":
-            runner_paid_map[p.partner_id] = round(runner_paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+            runner_payout_objs.setdefault(p.partner_id, []).append(p)
 
-    # Accumulate eligible earnings per vendor and runner
-    vendor_raw: Dict[str, Dict[str, Any]] = {}
-    runner_raw: Dict[str, Dict[str, Any]] = {}
+    vendor_orders_by_store: Dict[str, List[Order]] = {}
+    vendor_store_objs: Dict[str, Store] = {}
+    runner_orders_by_id: Dict[str, List[Order]] = {}
+    runner_objs: Dict[str, Runner] = {}
 
     for o in orders:
-        if is_reviewer_order_id(o.id) or o.payment_status in ["REFUNDED", "CANCELLED"] or o.refund_status == "PROCESSED":
+        if o.status == "CANCELLED":
+            if o.runner_id and o.runner and float(getattr(o, "runner_cancel_compensation", 0.0) or 0.0) > 0:
+                runner_orders_by_id.setdefault(o.runner_id, []).append(o)
+                runner_objs[o.runner_id] = o.runner
             continue
-
         if o.store_id and o.store:
-            if o.store_id not in vendor_raw:
-                vendor_raw[o.store_id] = {
-                    "store_id": o.store_id,
-                    "shop_name": o.store.shop_name,
-                    "eligible_earnings": 0.0,
-                    "orders_count": 0
-                }
-            # Compute order vendor payout net of eligible Razorpay 2% + 18% GST deductions
-            v_breakdown = calculate_vendor_order_earnings(o)
-            order_vendor_payout = v_breakdown["net_vendor_earning"]
-
-            vendor_raw[o.store_id]["eligible_earnings"] = round(vendor_raw[o.store_id]["eligible_earnings"] + order_vendor_payout, 2)
-            vendor_raw[o.store_id]["orders_count"] += 1
-
+            vendor_orders_by_store.setdefault(o.store_id, []).append(o)
+            vendor_store_objs[o.store_id] = o.store
         if o.runner_id and o.runner:
-            if o.runner_id not in runner_raw:
-                runner_raw[o.runner_id] = {
-                    "runner_id": o.runner_id,
-                    "runner_name": o.runner.full_name,
-                    "eligible_earnings": 0.0,
-                    "deliveries_count": 0
-                }
-            # Runner gets 80% delivery fee share (0% gateway fee deduction)
-            r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
-            runner_raw[o.runner_id]["eligible_earnings"] = round(runner_raw[o.runner_id]["eligible_earnings"] + r_base, 2)
-            runner_raw[o.runner_id]["deliveries_count"] += 1
+            runner_orders_by_id.setdefault(o.runner_id, []).append(o)
+            runner_objs[o.runner_id] = o.runner
 
-    # Filter for partners with actual net outstanding unpaid balance > 0
     vendor_payouts: Dict[str, Dict[str, Any]] = {}
-    for sid, v in vendor_raw.items():
-        total_eligible = v["eligible_earnings"]
-        total_paid = vendor_paid_map.get(sid, 0.0)
-        unpaid_balance = max(0.0, round(total_eligible - total_paid, 2))
-        if unpaid_balance > 0.0:
+    for sid, store_orders in vendor_orders_by_store.items():
+        v_ledger = compute_authoritative_vendor_ledger(
+            store_orders,
+            vendor_payout_objs.get(sid, []),
+            refunds_by_order=refund_map,
+            held_by_order=hold_map,
+            adjustments=vendor_adj_map.get(sid, []),
+            now=now,
+        )
+        available_amt = v_ledger.get("available_for_payout", 0.0)
+        if available_amt > 0.0:
             vendor_payouts[sid] = {
                 "store_id": sid,
-                "shop_name": v["shop_name"],
-                "total_eligible_earnings": total_eligible,
-                "total_paid": total_paid,
-                "amount": unpaid_balance,
-                "unpaid_balance": unpaid_balance,
-                "orders_count": v["orders_count"]
+                "shop_name": vendor_store_objs[sid].shop_name,
+                "total_eligible_earnings": v_ledger["net_vendor_earning"],
+                "matured_earnings": v_ledger.get("matured_earnings", 0.0),
+                "maturing_amount": v_ledger.get("maturing_amount", 0.0),
+                "held_amount": v_ledger.get("held_amount", 0.0),
+                "total_paid": v_ledger["total_paid"],
+                "amount": available_amt,
+                "available_for_payout": available_amt,
+                "unpaid_balance": v_ledger["unpaid_balance"],
+                "orders_count": v_ledger["completed_orders_count"],
             }
 
     runner_payouts: Dict[str, Dict[str, Any]] = {}
-    for rid, r in runner_raw.items():
-        total_eligible = r["eligible_earnings"]
-        total_paid = runner_paid_map.get(rid, 0.0)
-        unpaid_balance = max(0.0, round(total_eligible - total_paid, 2))
-        if unpaid_balance > 0.0:
+    for rid, r_orders in runner_orders_by_id.items():
+        r_ledger = compute_authoritative_runner_ledger(
+            r_orders,
+            runner_payout_objs.get(rid, []),
+            refunds_by_order=refund_map,
+            adjustments=runner_adj_map.get(rid, []),
+            now=now,
+        )
+        available_amt = r_ledger["available_for_payout"]
+        if available_amt > 0.0:
             runner_payouts[rid] = {
                 "runner_id": rid,
-                "runner_name": r["runner_name"],
-                "total_eligible_earnings": total_eligible,
-                "total_paid": total_paid,
-                "amount": unpaid_balance,
-                "unpaid_balance": unpaid_balance,
-                "deliveries_count": r["deliveries_count"]
+                "runner_name": runner_objs[rid].full_name,
+                "total_eligible_earnings": r_ledger["total_delivery_earnings"],
+                "matured_earnings": r_ledger["matured_earnings"],
+                "maturing_amount": r_ledger["maturing_amount"],
+                "held_amount": r_ledger["held_amount"],
+                "total_paid": r_ledger["total_paid"],
+                "amount": available_amt,
+                "available_for_payout": available_amt,
+                "unpaid_balance": r_ledger["unpaid_balance"],
+                "deliveries_count": r_ledger["completed_deliveries_count"],
             }
 
     total_vendor_amt = round(sum(v["amount"] for v in vendor_payouts.values()), 2)
@@ -2684,6 +3347,7 @@ async def process_weekly_batch_payout(
 
 @router.get("/settlements/cod")
 async def get_cod_reconciliation_list(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -2691,12 +3355,14 @@ async def get_cod_reconciliation_list(
     COD Reconciliation: Lists runners with total cash collected, cash deposited at hub,
     and remaining cash to remit.
     """
+    pilot_sets = await _load_pilot_id_sets(db)
     res = await db.execute(
         select(Order).options(selectinload(Order.runner).selectinload(Runner.user))
         .where(
             and_(
                 Order.payment_method == "COD",
-                Order.status == "DELIVERED"
+                Order.status == "DELIVERED",
+                or_(Order.collection_mode.is_(None), Order.collection_mode != "ADMIN_QR"),
             )
         )
     )
@@ -2709,6 +3375,13 @@ async def get_cod_reconciliation_list(
     deposit_records_by_runner: Dict[str, List[Dict[str, Any]]] = {}
 
     for d in all_deposits:
+        d_is_pilot = (d.runner_id in pilot_sets["runners"]) or is_pilot_id(d.runner_id)
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_runner_id(d.runner_id),
+            target_is_pilot=d_is_pilot,
+        ):
+            continue
         deposits_by_runner[d.runner_id] = round(deposits_by_runner.get(d.runner_id, 0.0) + d.amount, 2)
         deposit_records_by_runner.setdefault(d.runner_id, []).append({
             "id": d.id,
@@ -2721,7 +3394,13 @@ async def get_cod_reconciliation_list(
 
     runners_cash: Dict[str, Dict[str, Any]] = {}
     for o in cod_orders:
-        if is_reviewer_order_id(o.id) or not o.runner_id:
+        if not o.runner_id:
+            continue
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(o.id) or is_reviewer_runner_id(o.runner_id),
+            target_is_pilot=is_pilot_record(o) or o.id in pilot_sets["orders"] or o.runner_id in pilot_sets["runners"],
+        ):
             continue
         r_id = o.runner_id
         r_name = o.runner.full_name if o.runner else f"Runner #{r_id[:6]}"
@@ -2792,7 +3471,8 @@ async def record_cod_cash_deposit(
                 Order.runner_id == req.runner_id,
                 Order.payment_method == "COD",
                 Order.status == "DELIVERED",
-                Order.payment_status != "PAID"
+                Order.payment_status != "PAID",
+                or_(Order.collection_mode.is_(None), Order.collection_mode != "ADMIN_QR"),
             )
         ).order_by(Order.placed_at.asc())
     )
@@ -2862,156 +3542,259 @@ async def record_cod_cash_deposit(
 
 @router.get("/settlements/payouts/vendor-csv")
 async def export_vendor_payouts_csv(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_super_admin)
 ):
     """
-    Generates batch CSV file formatted for corporate bank uploads (NEFT/RTGS).
-    STRICT REQUIREMENT: Only includes vendors with remaining unpaid balance > 0,
-    exporting the exact remaining payable amount.
+    Generates batch CSV file formatted for corporate bank/UPI uploads (NEFT/RTGS/UPI).
+    Includes only vendors with matured 48h available payout balance > 0 and non-cooldown destination.
+    Excludes pilot & reviewer sandbox accounts from production export by default.
     """
+    now_utc = datetime.now(timezone.utc)
+    pilot_sets = await _load_pilot_id_sets(db)
     res = await db.execute(
         select(Order).options(selectinload(Order.store), selectinload(Order.items)).where(Order.status == "DELIVERED")
     )
-    delivered = res.scalars().all()
+    delivered = [
+        o for o in res.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(o.id),
+            target_is_pilot=is_pilot_record(o) or o.id in pilot_sets["orders"],
+        )
+    ]
 
-    # Load recorded payouts
+    refund_map: Dict[str, float] = {}
+    hold_map: Dict[str, float] = {}
+    if delivered:
+        ord_ids = [o.id for o in delivered]
+        for rf in (await db.execute(select(Refund).where(Refund.order_id.in_(ord_ids), Refund.status.in_(["COMPLETED", "PROCESSED"])))).scalars().all():
+            refund_map[rf.order_id] = round(refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
+        for rr in (
+            await db.execute(
+                select(ReturnRequest).where(
+                    ReturnRequest.order_id.in_(ord_ids),
+                    ReturnRequest.status.in_([
+                        "REQUESTED", "VENDOR_APPROVED", "VENDOR_FLAGGED", "APPROVED",
+                        "APPROVED_FOR_REFUND", "PICKUP_ASSIGNED", "PICKED_UP", "EXCHANGE_OUT_FOR_DELIVERY",
+                    ]),
+                )
+            )
+        ).scalars().all():
+            ha = float(getattr(rr, "held_vendor_amount", 0.0) or 0.0)
+            if ha > 0:
+                hold_map[rr.order_id] = round(hold_map.get(rr.order_id, 0.0) + ha, 2)
+
+    adj_res = await db.execute(
+        select(PartnerLedgerAdjustment).where(PartnerLedgerAdjustment.partner_type == "vendor")
+    )
+    vendor_adj_map: Dict[str, List[PartnerLedgerAdjustment]] = {}
+    for adj in adj_res.scalars().all():
+        adj_is_pilot = (
+            (adj.order_id in pilot_sets["orders"] if adj.order_id else False)
+            or adj.partner_id in pilot_sets["stores"]
+            or is_pilot_id(adj.partner_id)
+        )
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_store_id(adj.partner_id),
+            target_is_pilot=adj_is_pilot,
+        ):
+            continue
+        vendor_adj_map.setdefault(adj.partner_id, []).append(adj)
+
     payout_res = await db.execute(select(PartnerPayout).where(PartnerPayout.partner_type == "vendor"))
-    paid_map: Dict[str, float] = {}
+    payout_objs: Dict[str, List[PartnerPayout]] = {}
     for p in payout_res.scalars().all():
-        paid_map[p.partner_id] = round(paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+        p_is_pilot = p.partner_id in pilot_sets["stores"] or is_pilot_id(p.partner_id)
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_store_id(p.partner_id),
+            target_is_pilot=p_is_pilot,
+        ):
+            continue
+        payout_objs.setdefault(p.partner_id, []).append(p)
 
     pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.is_active == True))
     payout_acc_map = {pa.user_id: pa for pa in pa_res.scalars().all()}
 
-    vendor_totals: Dict[str, Dict[str, Any]] = {}
+    vendor_orders: Dict[str, List[Order]] = {}
+    vendor_stores: Dict[str, Store] = {}
     for o in delivered:
-        if is_reviewer_order_id(o.id) or o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
+        if o.status == "CANCELLED" or not o.store_id:
             continue
-        if o.store_id:
-            s_name = o.store.shop_name if o.store else "Store"
-            b_ac = "NOT_CONFIGURED"
-            b_ifsc = "NOT_CONFIGURED"
-            b_name = s_name
-
-            if o.store and o.store.owner_id in payout_acc_map:
-                pa = payout_acc_map[o.store.owner_id]
-                if pa.payout_method == "bank" and pa.account_number:
-                    b_ac = pa.account_number
-                    b_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
-                    b_name = pa.account_holder_name or s_name
-
-            if b_ac == "NOT_CONFIGURED" and o.store and o.store.bank_account_info:
-                try:
-                    bd = json.loads(o.store.bank_account_info)
-                    b_ac = bd.get("account_number") or "NOT_CONFIGURED"
-                    b_ifsc = bd.get("ifsc_code") or bd.get("ifsc") or "NOT_CONFIGURED"
-                    b_name = bd.get("account_holder_name") or s_name
-                except Exception:
-                    pass
-
-            if o.store_id not in vendor_totals:
-                vendor_totals[o.store_id] = {
-                    "name": b_name,
-                    "account": b_ac,
-                    "ifsc": b_ifsc,
-                    "eligible": 0.0
-                }
-            v_net = calculate_vendor_order_earnings(o)["net_vendor_earning"]
-            vendor_totals[o.store_id]["eligible"] += v_net
+        vendor_orders.setdefault(o.store_id, []).append(o)
+        if o.store:
+            vendor_stores[o.store_id] = o.store
 
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["Beneficiary Name", "Account Number", "IFSC Code", "Remaining Payable (INR)", "Payment Reference", "Remarks"])
-    for sid, v in vendor_totals.items():
-        total_paid = paid_map.get(sid, 0.0)
-        unpaid = max(0.0, round(v["eligible"] - total_paid, 2))
-        # Exclude fully paid vendors and unconfigured bank accounts
-        if unpaid <= 0.0 or v["account"] == "NOT_CONFIGURED" or len(v["account"]) < 9:
+    for sid, store_orders in vendor_orders.items():
+        st_obj = vendor_stores.get(sid)
+        v_ledger = compute_authoritative_vendor_ledger(
+            store_orders,
+            payout_objs.get(sid, []),
+            refunds_by_order=refund_map,
+            held_by_order=hold_map,
+            adjustments=vendor_adj_map.get(sid, []),
+            now=now_utc,
+        )
+        available = v_ledger.get("available_for_payout", 0.0)
+        if available <= 0.0:
             continue
-        ref = f"GBV-{sid[:8]}-{int(datetime.now(timezone.utc).timestamp())}"
-        writer.writerow([v["name"], v["account"], v["ifsc"], unpaid, ref, "GaonBazaar Vendor Manual Settlement"])
+        pa = payout_acc_map.get(st_obj.owner_id) if st_obj else None
+        ok, _err, dest = _inspect_partner_payout_readiness(
+            pa,
+            getattr(st_obj, "bank_account_info", None) if st_obj else None,
+            getattr(st_obj, "upi_id", None) if st_obj else None,
+            now_utc,
+        )
+        if not ok:
+            continue
+        s_name = st_obj.shop_name if st_obj else "Store"
+        benef_name = dest.get("holder") or s_name
+        ref = f"GBV-{sid[:8]}-{int(now_utc.timestamp())}"
+        if dest.get("method") == "bank":
+            writer.writerow([benef_name, dest["account"], dest["ifsc"], available, ref, "GaonBazaar Vendor Manual Settlement"])
+        else:
+            writer.writerow([benef_name, f"UPI:{dest['upi_id']}", "UPI", available, ref, "GaonBazaar Vendor Manual UPI Settlement"])
 
     output.seek(0)
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=gaonbazaar_vendor_unpaid_payouts_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv"}
+        headers={"Content-Disposition": f"attachment; filename=gaonbazaar_vendor_unpaid_payouts_{now_utc.strftime('%Y%m%d')}.csv"}
     )
 
 
 @router.get("/settlements/payouts/runner-csv")
 async def export_runner_payouts_csv(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_super_admin)
 ):
     """
     Generates batch CSV file for runner delivery fees.
-    STRICT REQUIREMENT: Only includes runners with remaining unpaid balance > 0,
-    exporting the exact remaining payable amount.
+    Includes only runners with matured 48h available payout balance > 0 and non-cooldown destination.
+    Excludes pilot & reviewer sandbox accounts from production export by default.
     """
+    now_utc = datetime.now(timezone.utc)
+    pilot_sets = await _load_pilot_id_sets(db)
     res = await db.execute(
-        select(Order).options(selectinload(Order.runner).selectinload(Runner.user)).where(Order.status == "DELIVERED")
+        select(Order)
+        .options(selectinload(Order.runner).selectinload(Runner.user))
+        .where(
+            or_(
+                Order.status == "DELIVERED",
+                and_(Order.status == "CANCELLED", Order.runner_cancel_compensation > 0),
+            )
+        )
     )
-    delivered = res.scalars().all()
+    delivered = [
+        o for o in res.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(o.id),
+            target_is_pilot=is_pilot_record(o) or o.id in pilot_sets["orders"],
+        )
+    ]
+
+    refund_map: Dict[str, float] = {}
+    if delivered:
+        ord_ids = [o.id for o in delivered]
+        for rf in (await db.execute(select(Refund).where(Refund.order_id.in_(ord_ids), Refund.status.in_(["COMPLETED", "PROCESSED"])))).scalars().all():
+            refund_map[rf.order_id] = round(refund_map.get(rf.order_id, 0.0) + float(rf.amount or 0.0), 2)
+
+    adj_res = await db.execute(
+        select(PartnerLedgerAdjustment).where(PartnerLedgerAdjustment.partner_type == "runner")
+    )
+    runner_adj_map: Dict[str, List[PartnerLedgerAdjustment]] = {}
+    for adj in adj_res.scalars().all():
+        adj_is_pilot = (
+            (adj.order_id in pilot_sets["orders"] if adj.order_id else False)
+            or adj.partner_id in pilot_sets["runners"]
+            or is_pilot_id(adj.partner_id)
+        )
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_runner_id(adj.partner_id),
+            target_is_pilot=adj_is_pilot,
+        ):
+            continue
+        runner_adj_map.setdefault(adj.partner_id, []).append(adj)
 
     payout_res = await db.execute(select(PartnerPayout).where(PartnerPayout.partner_type == "runner"))
-    paid_map: Dict[str, float] = {}
+    payout_objs: Dict[str, List[PartnerPayout]] = {}
     for p in payout_res.scalars().all():
-        paid_map[p.partner_id] = round(paid_map.get(p.partner_id, 0.0) + p.amount, 2)
+        p_is_pilot = p.partner_id in pilot_sets["runners"] or is_pilot_id(p.partner_id)
+        if not is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_runner_id(p.partner_id),
+            target_is_pilot=p_is_pilot,
+        ):
+            continue
+        payout_objs.setdefault(p.partner_id, []).append(p)
 
     pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.is_active == True))
     payout_acc_map = {pa.user_id: pa for pa in pa_res.scalars().all()}
 
-    runner_totals: Dict[str, Dict[str, Any]] = {}
+    runner_orders: Dict[str, List[Order]] = {}
+    runner_objs: Dict[str, Runner] = {}
     for o in delivered:
-        if is_reviewer_order_id(o.id) or o.payment_status == "REFUNDED" or o.refund_status == "PROCESSED" or o.status == "CANCELLED":
+        if not o.runner_id:
             continue
-        if o.runner_id:
-            r_name = o.runner.full_name if o.runner else "Runner"
-            r_ac = "NOT_CONFIGURED"
-            r_ifsc = "NOT_CONFIGURED"
-            r_holder = r_name
+        if o.status == "CANCELLED" and float(getattr(o, "runner_cancel_compensation", 0.0) or 0.0) <= 0:
+            continue
+        runner_orders.setdefault(o.runner_id, []).append(o)
+        if o.runner:
+            runner_objs[o.runner_id] = o.runner
 
-            if o.runner and o.runner.user_id in payout_acc_map:
-                pa = payout_acc_map[o.runner.user_id]
-                if pa.payout_method == "bank" and pa.account_number:
-                    r_ac = pa.account_number
-                    r_ifsc = pa.ifsc_code or "NOT_CONFIGURED"
-                    r_holder = pa.account_holder_name or r_name
-
-            if r_ac == "NOT_CONFIGURED" and o.runner and o.runner.upi_id and o.runner.upi_id.startswith("A/C:"):
-                parts = o.runner.upi_id.split(":")
-                if len(parts) >= 3:
-                    r_ac = parts[1]
-                    r_ifsc = parts[2]
-
-            if o.runner_id not in runner_totals:
-                runner_totals[o.runner_id] = {
-                    "name": r_holder,
-                    "account": r_ac,
-                    "ifsc": r_ifsc,
-                    "eligible": 0.0
-                }
-            r_base = o.runner_payout if o.runner_payout is not None else round((o.delivery_fee or 0.0) * 0.80, 2)
-            runner_totals[o.runner_id]["eligible"] += round(r_base, 2)
+    all_r_ids = set(runner_orders.keys()) | set(runner_adj_map.keys())
+    missing_r_ids = all_r_ids - set(runner_objs.keys())
+    if missing_r_ids:
+        for rn in (await db.execute(select(Runner).where(Runner.id.in_(list(missing_r_ids))))).scalars().all():
+            runner_objs[rn.id] = rn
 
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["Beneficiary Name", "Account Number", "IFSC Code", "Remaining Payable (INR)", "Payment Reference", "Remarks"])
-    for rid, r in runner_totals.items():
-        total_paid = paid_map.get(rid, 0.0)
-        unpaid = max(0.0, round(r["eligible"] - total_paid, 2))
-        if unpaid <= 0.0 or r["account"] == "NOT_CONFIGURED" or len(r["account"]) < 9:
+    for rid in all_r_ids:
+        r_orders = runner_orders.get(rid, [])
+        r_obj = runner_objs.get(rid)
+        r_ledger = compute_authoritative_runner_ledger(
+            r_orders,
+            payout_objs.get(rid, []),
+            refunds_by_order=refund_map,
+            adjustments=runner_adj_map.get(rid, []),
+            now=now_utc,
+        )
+        available = r_ledger["available_for_payout"]
+        if available <= 0.0:
             continue
-        ref = f"GBR-{rid[:8]}-{int(datetime.now(timezone.utc).timestamp())}"
-        writer.writerow([r["name"], r["account"], r["ifsc"], unpaid, ref, "GaonBazaar Runner Delivery Settlement"])
+        pa = payout_acc_map.get(r_obj.user_id) if r_obj else None
+        ok, _err, dest = _inspect_partner_payout_readiness(
+            pa,
+            getattr(r_obj, "bank_account_info", None) if r_obj else None,
+            getattr(r_obj, "upi_id", None) if r_obj else None,
+            now_utc,
+        )
+        if not ok:
+            continue
+        r_name = r_obj.full_name if r_obj else "Runner"
+        benef_name = dest.get("holder") or r_name
+        ref = f"GBR-{rid[:8]}-{int(now_utc.timestamp())}"
+        if dest.get("method") == "bank":
+            writer.writerow([benef_name, dest["account"], dest["ifsc"], available, ref, "GaonBazaar Runner Delivery Settlement"])
+        else:
+            writer.writerow([benef_name, f"UPI:{dest['upi_id']}", "UPI", available, ref, "GaonBazaar Runner Delivery UPI Settlement"])
 
     output.seek(0)
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=gaonbazaar_runner_unpaid_payouts_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv"}
+        headers={"Content-Disposition": f"attachment; filename=gaonbazaar_runner_unpaid_payouts_{now_utc.strftime('%Y%m%d')}.csv"}
     )
 
 
@@ -3049,9 +3832,24 @@ async def admin_create_category(
         subcategories=json.dumps(req.subcategories, ensure_ascii=False),
         sort_order=req.sort_order,
         is_active=req.is_active,
+        markup_pct=float(req.markup_pct or 0.0),
+        max_markup_amount=req.max_markup_amount,
+        return_window_hours=int(req.return_window_hours or 24),
+        return_resolution=req.return_resolution or "REFUND_OR_REPLACEMENT",
+        uses_existing_grocery_rules=bool(req.uses_existing_grocery_rules),
     )
     db.add(new_cat)
+    set_category_pricing_rule(
+        cid,
+        markup_pct=new_cat.markup_pct,
+        max_markup_amount=new_cat.max_markup_amount,
+        uses_existing_grocery_rules=new_cat.uses_existing_grocery_rules,
+        return_window_hours=new_cat.return_window_hours,
+        return_resolution=new_cat.return_resolution,
+    )
     db.add(AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "super_admin",
         action="CATEGORY_CREATED",
         target_type="CATEGORY",
         target_id=cid,
@@ -3088,6 +3886,26 @@ async def admin_update_category(
         cat.sort_order = req.sort_order
     if req.is_active is not None:
         cat.is_active = req.is_active
+    if req.markup_pct is not None:
+        cat.markup_pct = max(0.0, float(req.markup_pct))
+    if req.max_markup_amount is not None:
+        cat.max_markup_amount = max(0.0, float(req.max_markup_amount))
+    if req.return_window_hours is not None:
+        cat.return_window_hours = max(1, int(req.return_window_hours))
+    if req.return_resolution is not None:
+        cat.return_resolution = req.return_resolution.strip() or "REFUND_OR_REPLACEMENT"
+    if req.uses_existing_grocery_rules is not None:
+        cat.uses_existing_grocery_rules = bool(req.uses_existing_grocery_rules)
+
+    def_r = get_category_pricing_rule(cat.id)
+    set_category_pricing_rule(
+        cat.id,
+        markup_pct=float(cat.markup_pct if getattr(cat, "markup_pct", None) is not None else def_r.get("markup_pct", 0.0)),
+        max_markup_amount=getattr(cat, "max_markup_amount", None),
+        uses_existing_grocery_rules=bool(getattr(cat, "uses_existing_grocery_rules", True)),
+        return_window_hours=int(getattr(cat, "return_window_hours", None) or 24),
+        return_resolution=getattr(cat, "return_resolution", None) or "REFUND_OR_REPLACEMENT",
+    )
 
     await db.commit()
     await db.refresh(cat)
@@ -3198,6 +4016,8 @@ async def add_master_catalog_item(
     await db.refresh(new_item)
 
     audit = AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "super_admin",
         action="MASTER_CATALOG_ITEM_ADDED",
         target_type="GLOBAL_CATALOG",
         target_id=new_item.id,
@@ -3265,6 +4085,7 @@ async def update_master_catalog_item(
 
 @router.get("/catalog/image-issues")
 async def get_catalog_image_issues(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -3284,6 +4105,8 @@ async def get_catalog_image_issues(
     )
     store_issues = []
     for sp, st in sp_res.all():
+        if not is_admin_scope_match(scope, target_is_rev=is_reviewer_store_id(st.id), target_is_pilot=is_pilot_record(st)):
+            continue
         img_st = getattr(sp, "image_status", "VERIFIED")
         if not (sp.image_url or "").strip() or is_legacy_bad_image_url(sp.image_url) or img_st in ("MISSING_IMAGE", "BROKEN_IMAGE", "PENDING_REVIEW"):
             row = serialize_store_product(sp)
@@ -3300,6 +4123,7 @@ async def get_catalog_image_issues(
 @router.get("/vendor-products/pending")
 async def get_pending_vendor_products(
     status_filter: str = Query("PENDING_APPROVAL", description="PENDING_APPROVAL, REJECTED, APPROVED, or ALL"),
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -3315,9 +4139,12 @@ async def get_pending_vendor_products(
     res = await db.execute(stmt)
     rows = []
     for sp, st in res.all():
+        if not is_admin_scope_match(scope, target_is_rev=is_reviewer_store_id(st.id), target_is_pilot=is_pilot_record(st)):
+            continue
         item = serialize_store_product(sp)
         item["shop_name"] = st.shop_name
         item["owner_name"] = st.owner_name
+        item["is_pilot"] = is_pilot_record(st) or is_pilot_record(sp)
         rows.append(item)
     return rows
 
@@ -3397,6 +4224,8 @@ async def review_vendor_product(
         promoted_catalog_id = new_cat_id
 
     db.add(AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "super_admin",
         action=f"VENDOR_PRODUCT_{target_status}",
         target_type="STORE_PRODUCT",
         target_id=sp.id,
@@ -3427,20 +4256,36 @@ async def delete_master_catalog_item(
 
 
 @router.get("/settings")
-async def get_platform_settings(_admin: dict = Depends(require_hub_manager_or_super_admin)):
+async def get_platform_settings(
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    cfg_row = (await db.execute(select(PlatformSetting).where(PlatformSetting.key == "platform_config"))).scalars().first()
+    persisted: Dict[str, Any] = {}
+    if cfg_row and cfg_row.value_json:
+        try:
+            loaded = json.loads(cfg_row.value_json)
+            if isinstance(loaded, dict):
+                persisted = loaded
+                apply_persisted_platform_settings(persisted)
+        except Exception:
+            pass
     return {
         "pilot_block": settings.PILOT_BLOCK,
         "pilot_district": settings.PILOT_DISTRICT,
         "pilot_state": settings.PILOT_STATE,
+        "coverage_mode": "PAN_INDIA_DYNAMIC_STORE_RADIUS",
         "pilot_localities": [
             {"name": "Tengari", "pincode": "843128", "lat": 26.1950, "lng": 85.3450},
             {"name": "Shibai Patti", "pincode": "843128", "lat": 26.2250, "lng": 85.3600},
             {"name": "Chaturshi", "pincode": "843128", "lat": 26.2100, "lng": 85.3550}
         ],
         "max_delivery_radius_km": settings.MAX_DELIVERY_RADIUS_KM,
-        "min_order_value": 99.0,
-        "base_delivery_fee": 15.0,
-        "per_km_fee": 5.0,
+        "default_delivery_radius_km": settings.DEFAULT_DELIVERY_RADIUS_KM,
+        "max_configurable_delivery_radius_km": settings.MAX_CONFIGURABLE_DELIVERY_RADIUS_KM,
+        "min_order_value": persisted.get("min_order_value", ACTIVE_PRICING_POLICY.get("min_order_value", 99.0)),
+        "base_delivery_fee": persisted.get("base_delivery_fee", ACTIVE_PRICING_POLICY.get("base_delivery_fee", 15.0)),
+        "per_km_fee": persisted.get("per_km_fee", ACTIVE_PRICING_POLICY.get("per_km_fee", 5.0)),
         "platform_fee": settings.PLATFORM_FEE,
         "vendor_commission_pct": settings.DEFAULT_VENDOR_COMMISSION_PCT,
         "cancel_window_seconds": settings.CUSTOMER_CANCEL_WINDOW_SECONDS
@@ -3455,20 +4300,62 @@ async def update_platform_settings(
 ):
     """
     Pricing Engine: Set Minimum Order Value (MOV), adjust delivery fee structures (Base fee + Per KM charge),
-    and vendor commission. Super Admin strictly required.
+    delivery radius, and vendor commission. Persists across worker restarts in PlatformSetting.
     """
+    max_cap = float(getattr(settings, "MAX_CONFIGURABLE_DELIVERY_RADIUS_KM", 50.0) or 50.0)
     if req.max_delivery_radius_km is not None:
-        settings.MAX_DELIVERY_RADIUS_KM = req.max_delivery_radius_km
+        if req.max_delivery_radius_km < 0.5 or req.max_delivery_radius_km > max_cap:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"max_delivery_radius_km must be between 0.5 and {max_cap:.1f} km",
+            )
+
+    cfg_row = (await db.execute(select(PlatformSetting).where(PlatformSetting.key == "platform_config"))).scalars().first()
+    merged: Dict[str, Any] = {}
+    if cfg_row and cfg_row.value_json:
+        try:
+            loaded = json.loads(cfg_row.value_json)
+            if isinstance(loaded, dict):
+                merged = dict(loaded)
+        except Exception:
+            pass
+
+    if req.max_delivery_radius_km is not None:
+        merged["max_delivery_radius_km"] = round(float(req.max_delivery_radius_km), 2)
     if req.platform_fee is not None:
-        settings.PLATFORM_FEE = req.platform_fee
+        merged["platform_fee"] = max(0.0, float(req.platform_fee))
     if req.vendor_commission_pct is not None:
-        settings.DEFAULT_VENDOR_COMMISSION_PCT = req.vendor_commission_pct
+        merged["vendor_commission_pct"] = max(0.0, float(req.vendor_commission_pct))
+    if req.min_order_value is not None:
+        merged["min_order_value"] = max(0.0, float(req.min_order_value))
+    if req.base_delivery_fee is not None:
+        merged["base_delivery_fee"] = max(0.0, float(req.base_delivery_fee))
+    if req.per_km_fee is not None:
+        merged["per_km_fee"] = max(0.0, float(req.per_km_fee))
+
+    apply_persisted_platform_settings(merged)
+
+    actor_id = _admin.get("sub") or "admin"
+    serialized_cfg = json.dumps(merged)
+    if cfg_row:
+        cfg_row.value_json = serialized_cfg
+        cfg_row.updated_by = actor_id
+    else:
+        db.add(
+            PlatformSetting(
+                key="platform_config",
+                value_json=serialized_cfg,
+                updated_by=actor_id,
+            )
+        )
 
     audit = AuditLog(
+        actor_id=actor_id,
+        actor_role=_admin.get("role") or "super_admin",
         action="SETTINGS_UPDATED",
         target_type="PLATFORM_SETTINGS",
         target_id="global",
-        details=f"Radius: {settings.MAX_DELIVERY_RADIUS_KM}km, MOV: ₹{req.min_order_value or 99}, BaseDelivery: ₹{req.base_delivery_fee or 15}, PerKM: ₹{req.per_km_fee or 5}, PlatformFee: ₹{settings.PLATFORM_FEE}, Commission: {settings.DEFAULT_VENDOR_COMMISSION_PCT}%"
+        details=f"Radius: {settings.MAX_DELIVERY_RADIUS_KM}km, MOV: ₹{merged.get('min_order_value', 99)}, BaseDelivery: ₹{merged.get('base_delivery_fee', 15)}, PerKM: ₹{merged.get('per_km_fee', 5)}, PlatformFee: ₹{settings.PLATFORM_FEE}, Commission: {settings.DEFAULT_VENDOR_COMMISSION_PCT}%"
     )
     db.add(audit)
     await db.commit()
@@ -3476,12 +4363,68 @@ async def update_platform_settings(
     return {
         "message": "Platform pricing engine rules updated successfully",
         "max_delivery_radius_km": settings.MAX_DELIVERY_RADIUS_KM,
+        "default_delivery_radius_km": settings.DEFAULT_DELIVERY_RADIUS_KM,
+        "max_configurable_delivery_radius_km": settings.MAX_CONFIGURABLE_DELIVERY_RADIUS_KM,
         "platform_fee": settings.PLATFORM_FEE,
         "vendor_commission_pct": settings.DEFAULT_VENDOR_COMMISSION_PCT,
-        "min_order_value": req.min_order_value or 99.0,
-        "base_delivery_fee": req.base_delivery_fee or 15.0,
-        "per_km_fee": req.per_km_fee or 5.0
+        "min_order_value": merged.get("min_order_value", ACTIVE_PRICING_POLICY.get("min_order_value", 99.0)),
+        "base_delivery_fee": merged.get("base_delivery_fee", ACTIVE_PRICING_POLICY.get("base_delivery_fee", 15.0)),
+        "per_km_fee": merged.get("per_km_fee", ACTIVE_PRICING_POLICY.get("per_km_fee", 5.0)),
     }
+
+
+class CategoryPricingRuleUpdate(BaseModel):
+    markup_pct: float = Field(0.0, ge=0.0, le=50.0)
+    max_markup_amount: Optional[float] = Field(None, ge=0.0)
+    uses_existing_grocery_rules: bool = False
+    return_window_hours: int = Field(24, ge=1, le=720)
+    return_resolution: str = "REFUND_OR_REPLACEMENT"
+
+
+@router.get("/pricing/category-rules")
+async def list_category_pricing_rules(
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    cats = (await db.execute(select(Category).order_by(Category.sort_order.asc(), Category.name_en.asc()))).scalars().all()
+    return [serialize_category(c) for c in cats]
+
+
+@router.put("/pricing/category-rules/{category_id}")
+async def update_category_pricing_rule(
+    category_id: str,
+    req: CategoryPricingRuleUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    cat = (await db.execute(select(Category).where(Category.id == category_id))).scalars().first()
+    if not cat:
+        raise HTTPException(status_code=404, detail=f"Category '{category_id}' not found")
+    cat.markup_pct = float(req.markup_pct)
+    cat.max_markup_amount = float(req.max_markup_amount) if req.max_markup_amount is not None else None
+    cat.uses_existing_grocery_rules = bool(req.uses_existing_grocery_rules)
+    cat.return_window_hours = int(req.return_window_hours)
+    cat.return_resolution = req.return_resolution.strip() or "REFUND_OR_REPLACEMENT"
+
+    set_category_pricing_rule(
+        cat.id,
+        markup_pct=cat.markup_pct,
+        max_markup_amount=cat.max_markup_amount,
+        uses_existing_grocery_rules=cat.uses_existing_grocery_rules,
+        return_window_hours=cat.return_window_hours,
+        return_resolution=cat.return_resolution,
+    )
+    db.add(AuditLog(
+        actor_id=admin.get("sub") or "admin",
+        actor_role="super_admin",
+        action="CATEGORY_PRICING_UPDATED",
+        target_type="CATEGORY",
+        target_id=cat.id,
+        details=f"Updated {cat.id}: markup={cat.markup_pct}%, cap=₹{cat.max_markup_amount}, grocery_rules={cat.uses_existing_grocery_rules}, return={cat.return_window_hours}h",
+    ))
+    await db.commit()
+    await db.refresh(cat)
+    return serialize_category(cat)
 
 
 @router.get("/pricing/promos")
@@ -3532,6 +4475,7 @@ async def get_support_tickets(
             "id": t.id,
             "user_id": t.user_id,
             "user_name": t.user.name if t.user else "Customer",
+            "user_role": (t.user.role if t.user and t.user.role else "customer"),
             "user_phone": t.user.phone if t.user else "",
             "order_id": t.order_id,
             "category": t.category or "GENERAL_HELP",
@@ -3567,6 +4511,7 @@ async def get_support_ticket_detail(
         "id": t.id,
         "user_id": t.user_id,
         "user_name": t.user.name if t.user else "Customer",
+        "user_role": (t.user.role if t.user and t.user.role else "customer"),
         "user_phone": t.user.phone if t.user else "",
         "order_id": t.order_id,
         "category": t.category or "GENERAL_HELP",
@@ -3663,53 +4608,487 @@ async def update_ticket_status(
 
 
 @router.get("/customers")
-async def get_all_customers(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
+async def get_all_customers(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
     res = await db.execute(
         select(User).options(selectinload(User.addresses), selectinload(User.orders)).where(User.role == "customer")
     )
     users = res.scalars().all()
     results = []
     for u in users:
-        if is_reviewer_user_id(u.id):
+        if not is_admin_scope_match(scope, target_is_rev=is_reviewer_user_id(u.id), target_is_pilot=is_pilot_record(u)):
             continue
+        cancels = sum(1 for o in (u.orders or []) if str(getattr(o, "status", "")).upper() == "CANCELLED")
+        delivered = sum(1 for o in (u.orders or []) if str(getattr(o, "status", "")).upper() == "DELIVERED")
         results.append({
             "id": u.id,
             "phone": u.phone,
             "name": u.name or "Rural Customer",
             "preferred_language": u.preferred_language,
             "is_active": u.is_active,
+            "is_pilot": is_pilot_record(u),
             "addresses_count": len(u.addresses),
             "orders_count": len(u.orders),
+            "delivered_orders_count": delivered,
+            "cancelled_orders_count": cancels,
+            "consecutive_abusive_cancels": int(getattr(u, "consecutive_abusive_cancels", 0) or 0),
+            "cod_disabled": bool(getattr(u, "cod_disabled", False)),
+            "cod_disabled_reason": getattr(u, "cod_disabled_reason", None),
+            "cod_disabled_at": u.cod_disabled_at.isoformat() if getattr(u, "cod_disabled_at", None) else None,
+            "ordering_restricted": bool(getattr(u, "ordering_restricted", False)),
+            "ordering_restriction_type": getattr(u, "ordering_restriction_type", "NONE") or "NONE",
+            "ordering_restriction_reason": getattr(u, "ordering_restriction_reason", None),
+            "ordering_restricted_until": u.ordering_restricted_until.isoformat() if getattr(u, "ordering_restricted_until", None) else None,
+            "warnings_count": int(getattr(u, "warnings_count", 0) or 0),
             "created_at": u.created_at.isoformat() if u.created_at else None
         })
     return results
 
 
+class CustomerOffenceRequest(BaseModel):
+    order_id: Optional[str] = None
+    reason_code: str = "UNJUSTIFIED_POST_DISPATCH_REFUSAL"
+    notes: Optional[str] = None
+    evidence: Optional[Dict[str, Any]] = None
+
+
+class CustomerOverrideRequest(BaseModel):
+    action: str  # CLEAR_WARNINGS, RESTORE_COD, RESTORE_ALL, DISABLE_COD, TEMP_RESTRICT, CONFIRM_PERMANENT_BAN
+    notes: Optional[str] = None
+    restricted_days: Optional[int] = None
+
+
+class PartnerAdjustmentRequest(BaseModel):
+    partner_type: str  # 'vendor' or 'runner'
+    partner_id: str    # store.id or runner.id
+    adjustment_type: str  # HOLD_RELEASE, MANUAL_CREDIT, MANUAL_DEDUCTION, RESPONSIBILITY_CREDIT, POST_DISPATCH_CANCEL_COMP, REVERSE_PICKUP_FEE, EXCHANGE_DELIVERY_FEE, VERIFIED_DAMAGE_RESPONSIBILITY
+    amount: float
+    order_id: Optional[str] = None
+    return_request_id: Optional[str] = None
+    responsibility: Optional[str] = None
+    reason: str
+    notes: Optional[str] = None
+
+
+@router.get("/customers/{user_id}/fraud-profile")
+async def get_customer_fraud_profile(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    u = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    if await expire_old_cancel_warnings(db, u):
+        await db.commit()
+        await db.refresh(u)
+
+    logs = (
+        await db.execute(
+            select(CancellationAbuseLog)
+            .where(CancellationAbuseLog.user_id == user_id)
+            .order_by(CancellationAbuseLog.created_at.desc())
+        )
+    ).scalars().all()
+    orders = (
+        await db.execute(select(Order).where(Order.customer_id == user_id).order_by(Order.placed_at.desc()).limit(50))
+    ).scalars().all()
+    returns = (
+        await db.execute(select(ReturnRequest).where(ReturnRequest.customer_id == user_id).order_by(ReturnRequest.created_at.desc()))
+    ).scalars().all()
+
+    return {
+        "user": {
+            "id": u.id,
+            "phone": u.phone,
+            "name": u.name,
+            "is_active": u.is_active,
+            "consecutive_abusive_cancels": int(getattr(u, "consecutive_abusive_cancels", 0) or 0),
+            "warnings_count": int(getattr(u, "warnings_count", 0) or 0),
+            "last_cancel_warning_at": u.last_cancel_warning_at.isoformat() if u.last_cancel_warning_at else None,
+            "cod_disabled": bool(getattr(u, "cod_disabled", False)),
+            "cod_disabled_reason": u.cod_disabled_reason,
+            "cod_disabled_at": u.cod_disabled_at.isoformat() if u.cod_disabled_at else None,
+            "ordering_restricted": bool(getattr(u, "ordering_restricted", False)),
+            "ordering_restriction_type": u.ordering_restriction_type or "NONE",
+            "ordering_restriction_reason": u.ordering_restriction_reason,
+            "ordering_restricted_until": u.ordering_restricted_until.isoformat() if u.ordering_restricted_until else None,
+        },
+        "logs": [
+            {
+                "id": lg.id,
+                "order_id": lg.order_id,
+                "event_type": lg.event_type,
+                "reason_code": lg.reason_code,
+                "is_abusive": bool(lg.is_abusive),
+                "genuine_exemption_reason": lg.genuine_exemption_reason,
+                "consecutive_count_after": lg.consecutive_count_after,
+                "offence_tier": lg.offence_tier,
+                "evidence": json.loads(lg.evidence_json) if lg.evidence_json else None,
+                "actor_id": lg.actor_id,
+                "actor_role": lg.actor_role,
+                "notes": lg.notes,
+                "expires_at": lg.expires_at.isoformat() if lg.expires_at else None,
+                "created_at": lg.created_at.isoformat() if lg.created_at else None,
+            }
+            for lg in logs
+        ],
+        "cancelled_orders": [
+            {
+                "id": o.id,
+                "status": o.status,
+                "total_amount": o.total_amount,
+                "payment_method": o.payment_method,
+                "payment_status": o.payment_status,
+                "cancellation_reason": getattr(o, "cancellation_reason", None) or o.cancel_reason_code,
+                "cancel_reason_code": o.cancel_reason_code,
+                "is_abusive_cancel": bool(getattr(o, "is_abusive_cancel", False)),
+                "responsibility": getattr(o, "responsibility", None),
+                "placed_at": o.placed_at.isoformat() if o.placed_at else None,
+            }
+            for o in orders
+            if str(o.status or "").upper() == "CANCELLED"
+        ],
+        "returns_summary": [
+            {
+                "id": rr.id,
+                "order_id": rr.order_id,
+                "complaint_subtype": rr.complaint_subtype,
+                "status": rr.status,
+                "refund_amount": rr.refund_amount,
+                "responsibility": rr.responsibility,
+                "reason": rr.reason,
+                "created_at": rr.created_at.isoformat() if rr.created_at else None,
+            }
+            for rr in returns
+        ],
+    }
+
+
+@router.post("/customers/{user_id}/record-offence")
+async def admin_record_customer_offence(
+    user_id: str,
+    req: CustomerOffenceRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin),
+):
+    u = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    ord_obj = None
+    if req.order_id:
+        ord_obj = (await db.execute(select(Order).where(Order.id == req.order_id))).scalars().first()
+        if not ord_obj:
+            raise HTTPException(status_code=404, detail="Order not found")
+
+    log = await record_abusive_cancellation(
+        db,
+        user=u,
+        order=ord_obj,
+        reason_code=req.reason_code,
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "super_admin",
+        notes=req.notes,
+        evidence=req.evidence,
+    )
+    db.add(
+        AuditLog(
+            actor_id=_admin.get("sub") or "admin",
+            actor_role=_admin.get("role") or "super_admin",
+            action=f"CUSTOMER_OFFENCE_{log.event_type}",
+            target_type="USER",
+            target_id=u.id,
+            details=f"Recorded verified offence for {u.phone}: tier={log.offence_tier}, consecutive={u.consecutive_abusive_cancels}. Notes: {req.notes or ''}",
+        )
+    )
+    await db.commit()
+    return await get_customer_fraud_profile(user_id, db=db, _admin=_admin)
+
+
+@router.post("/customers/{user_id}/override")
+async def admin_override_customer_fraud(
+    user_id: str,
+    req: CustomerOverrideRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin),
+):
+    u = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    admin_u = User(
+        id=_admin.get("sub") or "admin",
+        phone=_admin.get("phone") or "admin",
+        role=_admin.get("role") or "super_admin",
+        name=_admin.get("name") or "Super Admin",
+    )
+    try:
+        await admin_apply_customer_override(
+            db,
+            user=u,
+            action=req.action,
+            admin_user=admin_u,
+            notes=req.notes,
+            restricted_days=req.restricted_days,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+    await db.commit()
+    return await get_customer_fraud_profile(user_id, db=db, _admin=_admin)
+
+
+@router.get("/partners/adjustments")
+async def list_partner_adjustments(
+    partner_type: Optional[str] = None,
+    partner_id: Optional[str] = None,
+    order_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin),
+):
+    q = select(PartnerLedgerAdjustment)
+    if partner_type:
+        q = q.where(PartnerLedgerAdjustment.partner_type == partner_type.lower())
+    if partner_id:
+        q = q.where(PartnerLedgerAdjustment.partner_id == partner_id)
+    if order_id:
+        q = q.where(PartnerLedgerAdjustment.order_id == order_id)
+    rows = (await db.execute(q.order_by(PartnerLedgerAdjustment.created_at.desc()).limit(200))).scalars().all()
+    return [
+        {
+            "id": a.id,
+            "partner_type": a.partner_type,
+            "partner_id": a.partner_id,
+            "user_id": a.user_id,
+            "order_id": a.order_id,
+            "return_request_id": a.return_request_id,
+            "refund_id": a.refund_id,
+            "adjustment_type": a.adjustment_type,
+            "amount": float(a.amount or 0.0),
+            "responsibility": a.responsibility,
+            "status": a.status,
+            "reason": a.reason,
+            "notes": a.notes,
+            "actor_id": a.actor_id,
+            "actor_role": a.actor_role,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+        }
+        for a in rows
+    ]
+
+
+@router.post("/partners/adjustments")
+async def create_partner_adjustment(
+    req: PartnerAdjustmentRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin),
+):
+    p_type = req.partner_type.strip().lower()
+    if p_type not in ("vendor", "runner"):
+        raise HTTPException(status_code=400, detail="partner_type must be 'vendor' or 'runner'")
+    adj_type = req.adjustment_type.strip().upper()
+    allowed_types = {
+        "HOLD_RELEASE",
+        "MANUAL_CREDIT",
+        "MANUAL_DEDUCTION",
+        "RESPONSIBILITY_CREDIT",
+        "REFUND_CLAWBACK_RECOVERY",
+        "POST_DISPATCH_CANCEL_COMP",
+        "REVERSE_PICKUP_FEE",
+        "EXCHANGE_DELIVERY_FEE",
+        "VERIFIED_DAMAGE_RESPONSIBILITY",
+    }
+    if adj_type not in allowed_types:
+        raise HTTPException(status_code=400, detail=f"Unsupported adjustment_type. Must be one of {sorted(allowed_types)}")
+
+    target_uid = None
+    if p_type == "vendor":
+        st = (await db.execute(select(Store).where(Store.id == req.partner_id))).scalars().first()
+        if not st:
+            raise HTTPException(status_code=404, detail="Store not found")
+        target_uid = st.owner_id
+    else:
+        rn = (await db.execute(select(Runner).where(Runner.id == req.partner_id))).scalars().first()
+        if not rn:
+            raise HTTPException(status_code=404, detail="Runner not found")
+        target_uid = rn.user_id
+
+    actor_id = _admin.get("sub") or "admin"
+    actor_role = _admin.get("role") or "super_admin"
+    eff_amount = round(float(req.amount), 2)
+    if adj_type in ("MANUAL_DEDUCTION", "REFUND_CLAWBACK_RECOVERY") and eff_amount > 0:
+        eff_amount = -eff_amount
+
+    released_amount = 0.0
+    if adj_type == "HOLD_RELEASE":
+        rr_q = select(ReturnRequest).where(ReturnRequest.store_id == req.partner_id, ReturnRequest.held_vendor_amount > 0)
+        if req.return_request_id:
+            rr_q = rr_q.where(ReturnRequest.id == req.return_request_id)
+        elif req.order_id:
+            rr_q = rr_q.where(ReturnRequest.order_id == req.order_id)
+        rr_rows = (await db.execute(rr_q)).scalars().all()
+        for rr_row in rr_rows:
+            released_amount += float(rr_row.held_vendor_amount or 0.0)
+            rr_row.held_vendor_amount = 0.0
+            if req.responsibility:
+                rr_row.responsibility = req.responsibility.strip().upper()
+        if eff_amount <= 0 and released_amount > 0:
+            eff_amount = round(released_amount, 2)
+
+    adj = PartnerLedgerAdjustment(
+        partner_type=p_type,
+        partner_id=req.partner_id,
+        user_id=target_uid,
+        order_id=req.order_id,
+        return_request_id=req.return_request_id,
+        adjustment_type=adj_type,
+        amount=eff_amount,
+        responsibility=(req.responsibility or "").strip().upper() or None,
+        status="RELEASED" if adj_type == "HOLD_RELEASE" else "ACTIVE",
+        reason=req.reason.strip(),
+        notes=(req.notes or "").strip() or None,
+        actor_id=actor_id,
+        actor_role=actor_role,
+    )
+    db.add(adj)
+
+    if target_uid:
+        create_user_notification(
+            db,
+            user_id=target_uid,
+            title=f"Settlement Adjustment: {adj_type.replace('_', ' ').title()}",
+            title_hi="सेटलमेंट खाता अपडेट",
+            body=f"{req.reason.strip()} (Amount: ₹{eff_amount:.2f})",
+            body_hi=f"{req.reason.strip()} (राशि: ₹{eff_amount:.2f})",
+            notif_type="payment",
+            reference_type="order" if req.order_id else "user",
+            reference_id=req.order_id or target_uid,
+        )
+
+    db.add(
+        AuditLog(
+            actor_id=actor_id,
+            actor_role=actor_role,
+            action=f"PARTNER_ADJUSTMENT_{adj_type}",
+            target_type=f"{p_type.upper()}_LEDGER",
+            target_id=req.partner_id,
+            details=f"{adj_type} ₹{eff_amount:.2f} | Order={req.order_id or '-'} | Reason={req.reason}",
+        )
+    )
+    await db.commit()
+    await db.refresh(adj)
+    return {
+        "id": adj.id,
+        "partner_type": adj.partner_type,
+        "partner_id": adj.partner_id,
+        "adjustment_type": adj.adjustment_type,
+        "amount": float(adj.amount or 0.0),
+        "released_hold_amount": round(released_amount, 2),
+        "status": adj.status,
+        "reason": adj.reason,
+    }
+
+
 @router.get("/refunds")
-async def get_all_refunds(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_super_admin)):
+async def get_all_refunds(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin),
+):
+    pilot_sets = await _load_pilot_id_sets(db)
     res = await db.execute(select(Refund).order_by(Refund.created_at.desc()))
-    refunds = res.scalars().all()
+    refunds = [
+        r for r in res.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(r.order_id),
+            target_is_pilot=(r.order_id in pilot_sets["orders"]) or is_pilot_id(r.order_id),
+        )
+    ]
     return [
         {
             "id": r.id,
             "order_id": r.order_id,
+            "return_request_id": getattr(r, "return_request_id", None),
             "payment_id": r.payment_id,
+            "source_payment_id": getattr(r, "source_payment_id", None),
             "gateway_refund_id": r.gateway_refund_id,
             "amount": r.amount,
             "currency": r.currency,
             "reason": r.reason,
             "status": r.status,
             "refund_type": r.refund_type,
-            "created_at": r.created_at.isoformat() if r.created_at else None
+            "refund_scope": getattr(r, "refund_scope", None),
+            "refund_method": getattr(r, "refund_method", None),
+            "timeline_note": getattr(r, "timeline_note", None),
+            "failure_reason": getattr(r, "failure_reason", None),
+            "approved_by": getattr(r, "approved_by", None),
+            "processed_at": r.processed_at.isoformat() if getattr(r, "processed_at", None) else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "is_pilot": (r.order_id in pilot_sets["orders"]) or is_pilot_id(r.order_id),
         }
         for r in refunds
     ]
 
 
+@router.post("/refunds/{refund_id}/sync-status")
+async def admin_sync_refund_status(
+    refund_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin),
+):
+    from app.api.v1.payments import sync_razorpay_refund_status
+    rf = (await db.execute(select(Refund).where(Refund.id == refund_id))).scalars().first()
+    if not rf:
+        raise HTTPException(status_code=404, detail="Refund record not found")
+    actor_id = _admin.get("sub") or "admin"
+    updated = await sync_razorpay_refund_status(db, rf, actor_user_id=actor_id)
+    db.add(
+        AuditLog(
+            actor_id=actor_id,
+            actor_role=_admin.get("role") or "super_admin",
+            action="REFUND_STATUS_SYNCED",
+            target_type="REFUND",
+            target_id=updated.id,
+            details=f"Synced refund {updated.id} (gateway={updated.gateway_refund_id}) -> status={updated.status}",
+        )
+    )
+    await db.commit()
+    return {
+        "id": updated.id,
+        "status": updated.status,
+        "gateway_refund_id": updated.gateway_refund_id,
+        "failure_reason": updated.failure_reason,
+        "processed_at": updated.processed_at.isoformat() if updated.processed_at else None,
+    }
+
+
 @router.get("/replacements")
-async def get_all_replacements(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
+async def get_all_replacements(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    pilot_sets = await _load_pilot_id_sets(db)
     res = await db.execute(select(Replacement).order_by(Replacement.created_at.desc()))
-    replacements = res.scalars().all()
+    replacements = [
+        rep for rep in res.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(rep.original_order_id) or is_reviewer_store_id(rep.store_id),
+            target_is_pilot=(
+                (rep.original_order_id in pilot_sets["orders"])
+                or (rep.store_id in pilot_sets["stores"])
+                or is_pilot_id(rep.original_order_id)
+                or is_pilot_id(rep.store_id)
+            ),
+        )
+    ]
     return [
         {
             "id": rep.id,
@@ -3723,7 +5102,8 @@ async def get_all_replacements(db: AsyncSession = Depends(get_db), _admin: dict 
             "customer_due": rep.customer_due,
             "delivery_otp": rep.delivery_otp,
             "admin_notes": rep.admin_notes,
-            "created_at": rep.created_at.isoformat() if rep.created_at else None
+            "created_at": rep.created_at.isoformat() if rep.created_at else None,
+            "is_pilot": (rep.original_order_id in pilot_sets["orders"]) or (rep.store_id in pilot_sets["stores"]),
         }
         for rep in replacements
     ]
@@ -3737,6 +5117,14 @@ async def approve_replacement(replacement_id: str, db: AsyncSession = Depends(ge
         raise HTTPException(status_code=404, detail="Replacement request not found")
     rep.status = "APPROVED"
     rep.updated_at = datetime.now(timezone.utc)
+    db.add(AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "admin",
+        action="REPLACEMENT_APPROVED",
+        target_type="REPLACEMENT",
+        target_id=rep.id,
+        details=f"Approved replacement {rep.id} for order {rep.original_order_id}",
+    ))
     await db.commit()
     return {"message": "Replacement approved successfully", "status": rep.status}
 
@@ -3755,11 +5143,34 @@ async def reject_replacement(
     rep.status = "REJECTED"
     rep.rejection_reason = rejection_reason
     rep.updated_at = datetime.now(timezone.utc)
+    db.add(AuditLog(
+        actor_id=_admin.get("sub") or "admin",
+        actor_role=_admin.get("role") or "admin",
+        action="REPLACEMENT_REJECTED",
+        target_type="REPLACEMENT",
+        target_id=rep.id,
+        details=f"Rejected replacement {rep.id} for order {rep.original_order_id}: {rejection_reason}",
+    ))
     await db.commit()
     return {"message": "Replacement rejected", "status": rep.status, "reason": rejection_reason}
 
 
 @router.get("/audit-logs")
-async def get_audit_logs(db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_super_admin)):
-    res = await db.execute(select(AuditLog).order_by(AuditLog.created_at.desc()))
+async def get_audit_logs(
+    action: Optional[str] = None,
+    target_type: Optional[str] = None,
+    actor_id: Optional[str] = None,
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_super_admin),
+):
+    q = select(AuditLog)
+    if action:
+        q = q.where(AuditLog.action.ilike(f"%{action.strip()}%"))
+    if target_type:
+        q = q.where(AuditLog.target_type.ilike(f"%{target_type.strip()}%"))
+    if actor_id:
+        q = q.where(AuditLog.actor_id == actor_id.strip())
+    res = await db.execute(q.order_by(AuditLog.created_at.desc()).offset(offset).limit(limit))
     return res.scalars().all()

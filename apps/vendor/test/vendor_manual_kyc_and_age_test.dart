@@ -267,7 +267,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Step 4 Review shows honest Manual Review status + submits to Pending Approval Screen
-      expect(find.textContaining('मैनुअल दस्तावेज़ जमा'), findsWidgets);
+      expect(find.textContaining('कागज़ात की फ़ोटो जमा हो गई है'), findsWidgets);
       await _scrollTo(tester, find.byKey(const Key('vendor_authenticity_checkbox')));
       await tester.tap(find.byKey(const Key('vendor_authenticity_checkbox')));
       await tester.pumpAndSettle();
@@ -276,7 +276,7 @@ void main() {
 
       expect(api.capturedOnboardPayload?['payout_method'], 'upi');
       expect(find.byType(VendorPendingApprovalScreen), findsOneWidget);
-      expect(find.text('मैनुअल दस्तावेज़ • एडमिन समीक्षा लंबित'), findsOneWidget);
+      expect(find.text('कागज़ात जमा • एडमिन जाँच बाकी'), findsOneWidget);
     },
   );
 }

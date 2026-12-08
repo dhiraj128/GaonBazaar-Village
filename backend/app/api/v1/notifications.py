@@ -28,10 +28,15 @@ async def list_notifications(
             id=n.id,
             user_id=n.user_id,
             title=n.title,
+            title_hi=getattr(n, "title_hi", None) or n.title,
             body=n.body,
+            body_hi=getattr(n, "body_hi", None) or n.body,
             type=n.type,
+            reference_type=getattr(n, "reference_type", None),
+            reference_id=getattr(n, "reference_id", None),
             is_read=n.is_read,
             created_at=n.created_at.isoformat() if n.created_at else "",
+            timestamp=n.created_at.isoformat() if n.created_at else "",
             metadata=json.loads(n.metadata_json) if n.metadata_json else None
         )
         for n in notifs

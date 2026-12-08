@@ -652,7 +652,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             SnackBar(
               content: Text(
                 isHi
-                    ? 'सटीक डिलीवरी पिन के लिए लोकेशन अनुमति आवश्यक है।'
+                    ? 'सही जगह डिलीवरी के लिए फ़ोन की लोकेशन चालू करना ज़रूरी है।'
                     : 'Precise location permission is needed to detect your current location.',
               ),
               backgroundColor: GBColors.error,
@@ -681,7 +681,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             SnackBar(
               content: Text(
                 isHi
-                    ? 'वर्तमान GPS लोकेशन प्राप्त नहीं हो सकी। कृपया खोजकर स्थान चुनें।'
+                    ? 'अभी की GPS लोकेशन नहीं मिल सकी। कृपया नाम लिखकर जगह चुनें।'
                     : 'Could not lock onto GPS signal. You can search or pick on the map.',
               ),
               backgroundColor: GBColors.warning,
@@ -1146,7 +1146,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   const SizedBox(height: 6),
                   Text(
                     isHi
-                        ? 'सटीक डिलीवरी के लिए मानचित्र पर स्थान चुनें या अपना वर्तमान जीपीएस स्थान उपयोग करें।'
+                        ? 'सही पते पर डिलीवरी के लिए नक्शे पर जगह चुनें या अपनी अभी की GPS लोकेशन लगाएं।'
                         : 'Choose a location on Google Maps or let your phone detect your exact GPS position.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
@@ -1246,7 +1246,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                         children: [
                           Text(
                             _isLocating
-                                ? (isHi ? 'वर्तमान स्थान खोजा जा रहा है...' : 'Detecting current location...')
+                                ? (isHi ? 'आपकी लोकेशन खोजी जा रही है...' : 'Detecting current location...')
                                 : loc.tr('use_my_current_location'),
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white),
                           ),

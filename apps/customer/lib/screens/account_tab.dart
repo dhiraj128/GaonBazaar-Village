@@ -148,7 +148,95 @@ class AccountTab extends StatelessWidget {
               ),
             ),
 
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
+
+            if (state.currentUser?.orderingRestricted == true ||
+                state.currentUser?.codDisabled == true ||
+                (state.currentUser?.consecutiveAbusiveCancels ?? 0) > 0) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: state.currentUser?.orderingRestricted == true
+                      ? GBColors.error.withValues(alpha: 0.08)
+                      : Colors.amber.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: state.currentUser?.orderingRestricted == true
+                        ? GBColors.error.withValues(alpha: 0.35)
+                        : Colors.amber.shade400,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            state.currentUser?.orderingRestricted == true
+                                ? loc.tr('ordering_restricted_title')
+                                : state.currentUser?.codDisabled == true
+                                    ? loc.tr('cod_disabled_title')
+                                    : (loc.isHindi
+                                        ? 'ऑर्डर कैंसिलेशन चेतावनी'
+                                        : 'Cancellation Warning'),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                              color: state.currentUser?.orderingRestricted == true
+                                  ? GBColors.error
+                                  : Colors.amber.shade900,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${state.currentUser?.consecutiveAbusiveCancels ?? 0}/3',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      state.currentUser?.orderingRestricted == true
+                          ? loc.tr('ordering_restricted_desc')
+                          : state.currentUser?.codDisabled == true
+                              ? loc.tr('cod_disabled_desc')
+                              : (loc.isHindi
+                                  ? 'ऑर्डर पूरा होने पर चेतावनी अपने-आप रीसेट हो जाती है।'
+                                  : 'Warning strike count resets automatically on a delivered order.'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    const SizedBox(height: 6),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const SupportHubScreen()),
+                        );
+                      },
+                      icon: const Icon(Icons.support_agent_outlined, size: 15),
+                      label: Text(
+                        loc.isHindi ? 'सहायता टीम से बात करें' : 'Contact Support / Review',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             // EXACTLY 7 PRIMARY ENTRIES LINKED TO DEDICATED FULL SCREENS
             Material(
@@ -192,21 +280,22 @@ class AccountTab extends StatelessWidget {
                   ),
                   const Divider(height: 1, indent: 56),
 
-                  // 3. Saved Payment Methods
-                  _buildMenuItem(
-                    context: context,
-                    icon: Icons.account_balance_wallet_outlined,
-                    title: loc.isHindi ? 'सहेजे गए भुगतान तरीके' : 'Saved Payment Methods',
-                    subtitle: state.savedUpiId != null
-                        ? (loc.isHindi ? 'सहेजी गई UPI: ${state.savedUpiId}' : 'Saved UPI: ${state.savedUpiId}')
-                        : (loc.isHindi ? 'बैंक खाते व UPI ID प्रबंधन' : 'Bank accounts & UPI IDs'),
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const PaymentSettingsScreen()),
-                      );
-                    },
-                  ),
-                  const Divider(height: 1, indent: 56),
+                  // 3. Payment Settings (Saved Cards — visible only when Razorpay COFT tokenization is active)
+                  if (state.paymentCapabilities.onlineEnabled &&
+                      state.paymentCapabilities.savedCardsEnabled) ...[
+                    _buildMenuItem(
+                      context: context,
+                      icon: Icons.credit_card_outlined,
+                      title: loc.tr('saved_cards_title'),
+                      subtitle: loc.tr('saved_cards_subtitle'),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const PaymentSettingsScreen()),
+                        );
+                      },
+                    ),
+                    const Divider(height: 1, indent: 56),
+                  ],
 
                   // 4. My Orders
                   _buildMenuItem(
@@ -276,7 +365,7 @@ class AccountTab extends StatelessWidget {
                     icon: Icons.security_outlined,
                     title: loc.tr('menu_privacy'),
                     subtitle: loc.isHindi
-                        ? 'गोपनीयता केंद्र, डेटा, सहमति व खाता नियंत्रण'
+                        ? 'प्राइवेसी केंद्र, डेटा, इजाज़त और खाता सेटिंग'
                         : 'Privacy Center, data, consents & account controls',
                     onTap: () {
                       Navigator.of(context).push(
@@ -303,7 +392,7 @@ class AccountTab extends StatelessWidget {
                 iconColor: GBColors.primary,
                 title: loc.tr('menu_logout'),
                 subtitle: loc.isHindi
-                    ? 'इस डिवाइस पर अपना सत्र समाप्त करें'
+                    ? 'इस फ़ोन से बाहर निकलें (लॉग आउट)'
                     : 'Sign out of your current session on this device',
                 onTap: () => _confirmLogout(context, state, loc),
               ),

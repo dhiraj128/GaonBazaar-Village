@@ -18,13 +18,27 @@ class GaonBazaarRunnerApp extends StatefulWidget {
   State<GaonBazaarRunnerApp> createState() => _GaonBazaarRunnerAppState();
 }
 
-class _GaonBazaarRunnerAppState extends State<GaonBazaarRunnerApp> {
+class _GaonBazaarRunnerAppState extends State<GaonBazaarRunnerApp> with WidgetsBindingObserver {
   final RunnerAppState _runnerState = RunnerAppState();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _runnerState.init();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _runnerState.refreshAndValidateSession();
+    }
   }
 
   @override

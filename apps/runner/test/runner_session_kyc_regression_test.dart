@@ -360,7 +360,7 @@ void main() {
 
     await HttpOverrides.runWithHttpOverrides(() async {
       await tester.pumpWidget(_wrapRunner(state, const RunnerSplashScreen()));
-      await tester.pump(const Duration(milliseconds: 2300));
+      await tester.pump(const Duration(milliseconds: 2600));
       await tester.pumpAndSettle();
 
       expect(find.byType(RunnerAuthScreen), findsNothing);
@@ -433,7 +433,7 @@ void main() {
       final relaunched = RunnerAppState(apiClient: api, skipHostProbe: true);
       relaunched.init();
       await tester.pumpWidget(_wrapRunner(relaunched, const RunnerSplashScreen()));
-      await tester.pump(const Duration(milliseconds: 2300));
+      await tester.pump(const Duration(milliseconds: 2600));
       await tester.pumpAndSettle();
 
       expect(find.byType(RunnerAuthScreen), findsNothing);

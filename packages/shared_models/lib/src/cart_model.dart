@@ -2,19 +2,43 @@ import 'product_model.dart';
 
 class GBCartItem {
   final GBProduct product;
+  final GBProductVariant? selectedVariant;
+  final List<Map<String, dynamic>> selectedAddons;
   int quantity;
 
   GBCartItem({
     required this.product,
+    this.selectedVariant,
+    this.selectedAddons = const [],
     this.quantity = 1,
   });
 
-  double get totalPrice => product.price * quantity;
+  String get uniqueKey {
+    final varKey = selectedVariant?.id ?? 'base';
+    final addonKey = selectedAddons.isEmpty
+        ? ''
+        : (selectedAddons.map((a) => (a['name'] ?? '').toString().trim()).toList()..sort()).join('|');
+    return '${product.id}__${varKey}__$addonKey';
+  }
+
+  double get addonsTotalPerUnit => selectedAddons.fold(
+        0.0,
+        (sum, a) => sum + ((a['price'] as num?)?.toDouble() ?? 0.0),
+      );
+
+  double get effectiveUnitPrice =>
+      (selectedVariant?.customerPrice ?? product.price) + addonsTotalPerUnit;
+
+  double get totalPrice => double.parse((effectiveUnitPrice * quantity).toStringAsFixed(2));
 
   Map<String, dynamic> toJson() {
     return {
       'product_id': product.id,
       'quantity': quantity,
+      if (selectedVariant != null) 'variant_id': selectedVariant!.id,
+      if (selectedVariant?.size != null) 'selected_size': selectedVariant!.size,
+      if (selectedVariant?.colour != null) 'selected_colour': selectedVariant!.colour,
+      if (selectedAddons.isNotEmpty) 'selected_addons': selectedAddons,
     };
   }
 }

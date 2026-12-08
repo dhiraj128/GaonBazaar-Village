@@ -202,7 +202,7 @@ void main() {
       unit: '1 L',
       price: 144.0,
       mrp: 165.0,
-      imageUrl: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=500',
+      imageUrl: '/product-images/cat_mustard_oil.jpg',
       inStock: true,
       stockQuantity: 12,
     );
@@ -215,7 +215,7 @@ void main() {
       unit: '5 kg',
       price: 192.0,
       mrp: 220.0,
-      imageUrl: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=500',
+      imageUrl: '/product-images/cat_atta.jpg',
       inStock: true,
       stockQuantity: 8,
     );

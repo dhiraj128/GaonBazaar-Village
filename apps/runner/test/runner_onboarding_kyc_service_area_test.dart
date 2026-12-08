@@ -579,4 +579,35 @@ void main() {
       expect(find.byType(RunnerPendingApprovalScreen), findsOneWidget);
     }, createHttpClient: (_) => _SilentTileHttpClient());
   });
+
+  testWidgets('RunnerPendingApprovalScreen removes both logout options while preserving Check Approval Status',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_runner_locale': 'en'});
+    final api = _OnboardingMockRunnerApi();
+    final state = RunnerAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..hasSavedLocale = true
+      ..authToken = 'tok_r'
+      ..currentUser = GBUser(id: 'u_r1', phone: '9800000003', name: 'Mahesh', role: 'runner')
+      ..runnerProfile = {
+        'id': 'rp_1',
+        'full_name': 'Mahesh Kumar',
+        'vehicle_type': 'Motorcycle',
+        'service_area_village': 'Chaturshi',
+        'is_approved': false,
+        'approval_status': 'PENDING_APPROVAL',
+      };
+
+    await tester.pumpWidget(_wrapRunner(state, const RunnerPendingApprovalScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Partner Verification Status'), findsOneWidget);
+    expect(find.text('Registration Submitted Successfully'), findsOneWidget);
+    expect(find.widgetWithText(GBPrimaryButton, 'Check Approval Status'), findsOneWidget);
+    expect(find.byIcon(Icons.language_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.logout_rounded), findsNothing);
+    expect(find.byIcon(Icons.logout), findsNothing);
+    expect(find.text('Sign Out'), findsNothing);
+    expect(find.text('लॉग आउट करें'), findsNothing);
+  });
 }

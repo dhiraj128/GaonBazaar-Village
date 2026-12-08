@@ -88,19 +88,27 @@ async def test_full_and_partial_refund_lifecycle(client: AsyncClient, db_session
     )
     assert resp_idor.status_code == 403
 
-    # 2. Rejection of zero or negative refund
+    # 2. Direct /payments/refund is restricted to Admin (customer self-refund blocked -> 403)
+    resp_cust_block = await client.post(
+        "/api/v1/payments/refund",
+        json={"order_id": order.id, "amount": 50.0, "reason": "Direct self-refund attempt"},
+        headers={"Authorization": f"Bearer {cust_token}"}
+    )
+    assert resp_cust_block.status_code == 403
+
+    # 2b. Admin rejection of zero or negative refund
     resp_zero = await client.post(
         "/api/v1/payments/refund",
         json={"order_id": order.id, "amount": 0.0},
-        headers={"Authorization": f"Bearer {cust_token}"}
+        headers={"Authorization": f"Bearer {admin_token}"}
     )
     assert resp_zero.status_code == 400
 
-    # 3. Partial Refund of ₹50.0
+    # 3. Partial Refund of ₹50.0 by Admin
     resp_partial = await client.post(
         "/api/v1/payments/refund",
         json={"order_id": order.id, "amount": 50.0, "reason": "Damaged biscuits item", "refund_type": "ITEM_LEVEL"},
-        headers={"Authorization": f"Bearer {cust_token}"}
+        headers={"Authorization": f"Bearer {admin_token}"}
     )
     assert resp_partial.status_code == 200
     p_data = resp_partial.json()
@@ -116,7 +124,7 @@ async def test_full_and_partial_refund_lifecycle(client: AsyncClient, db_session
     resp_excess = await client.post(
         "/api/v1/payments/refund",
         json={"order_id": order.id, "amount": 170.0},
-        headers={"Authorization": f"Bearer {cust_token}"}
+        headers={"Authorization": f"Bearer {admin_token}"}
     )
     assert resp_excess.status_code == 400
     assert "exceeds remaining refundable balance" in resp_excess.json()["detail"]
@@ -137,7 +145,7 @@ async def test_full_and_partial_refund_lifecycle(client: AsyncClient, db_session
     resp_already = await client.post(
         "/api/v1/payments/refund",
         json={"order_id": order.id, "amount": 10.0},
-        headers={"Authorization": f"Bearer {cust_token}"}
+        headers={"Authorization": f"Bearer {admin_token}"}
     )
     assert resp_already.status_code == 400
     assert "already been fully refunded" in resp_already.json()["detail"]

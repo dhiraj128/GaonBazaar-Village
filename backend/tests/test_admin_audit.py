@@ -29,7 +29,12 @@ async def test_admin_settings_dynamic_update_and_audit():
             actions = [l["action"] for l in logs]
             assert "SETTINGS_UPDATED" in actions
         finally:
-            # Always restore rural invariants
+            # Always restore rural invariants in both memory and persisted PlatformSetting
+            await client.patch("/api/v1/admin/settings", headers=adm_headers, json={
+                "platform_fee": 3.0,
+                "max_delivery_radius_km": 8.0,
+                "vendor_commission_pct": 0.0,
+            })
             settings.PLATFORM_FEE = 3.0
             settings.MAX_DELIVERY_RADIUS_KM = 8.0
             settings.DEFAULT_VENDOR_COMMISSION_PCT = 0.0

@@ -25,6 +25,7 @@ class _HomeTabState extends State<HomeTab> {
   List<GBProduct> _products = [];
   bool _isLoading = true;
   bool _locationRequired = false;
+  bool _networkError = false;
   String _selectedCategory = 'All';
   bool _isSearchListening = false;
 
@@ -33,7 +34,8 @@ class _HomeTabState extends State<HomeTab> {
     ['potato', 'potatoes', 'aloo', 'alu', 'aalu', 'आलू'],
     ['onion', 'onions', 'pyaz', 'pyaaz', 'kanda', 'प्याज', 'प्याज़'],
     ['tomato', 'tomatoes', 'tamatar', 'टमाटर'],
-    ['chili', 'chilli', 'hari mirch', 'mirch', 'mirchi', 'dhaniya', 'हरी मिर्च'],
+    ['chili', 'chilli', 'hari mirch', 'mirch', 'mirchi', 'हरी मिर्च', 'मिर्च'],
+    ['coriander', 'dhaniya', 'dhania', 'धनिया'],
     ['ginger', 'adrak', 'अदरक'],
     ['banana', 'kela', 'keela', 'केला'],
     ['apple', 'apples', 'seb', 'sev', 'सेब'],
@@ -57,21 +59,36 @@ class _HomeTabState extends State<HomeTab> {
     ['namkeen', 'bhujia', 'haldiram', 'नमकीन'],
     ['colgate', 'toothpaste', 'paste', 'brush', 'manjan', 'कोलगेट', 'टूथपेस्ट'],
     ['bulb', 'led', 'philips', '9w', '12w', 'बल्ब'],
-    ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'चार्जर', 'केबल'],
+    ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'headphone', 'neckband', 'powerbank', 'चार्जर', 'केबल', 'ईयरफोन'],
     ['agarbatti', 'diya', 'deepak', 'pooja', 'puja', 'अगरबत्ती', 'दीपक', 'पूजा'],
     ['notebook', 'copy', 'kopi', 'classmate', 'कॉपी'],
+    ['shirt', 'tshirt', 't-shirt', 'kurta', 'kurti', 'saree', 'sari', 'jeans', 'dress', 'kapda', 'kapde', 'fashion', 'कपड़े', 'शर्ट', 'साड़ी', 'कुर्ता', 'जींस'],
+    ['shoe', 'shoes', 'sandal', 'slipper', 'chappal', 'joota', 'jooti', 'footwear', 'sneaker', 'जूता', 'चप्पल', 'सैंडल'],
+    ['mobile', 'smartphone', 'phone', 'tablet', 'tab', '5g', 'मोबाइल', 'फ़ोन', 'टैबलेट'],
+    ['laptop', 'computer', 'notebook', 'ssd', 'ram', 'लैपटॉप', 'कंप्यूटर'],
+    ['tv', 'television', 'smart tv', 'speaker', 'electronics', 'mixer', 'mixi', 'grinder', 'juicer', 'fan', 'pankha', 'cooler', 'iron', 'press', 'मिक्सर', 'टीवी', 'पंखा', 'कूलर'],
+    ['thali', 'biryani', 'samosa', 'kachori', 'momos', 'roti', 'paratha', 'food', 'khana', 'nashta', 'थाली', 'बिरयानी', "समोसा", 'खाना'],
+    ['cream', 'lotion', 'lipstick', 'facewash', 'serum', 'kajal', 'shampoo', 'beauty', 'क्रीम', 'लोशन', 'सौंदर्य'],
   ];
 
   static const List<Map<String, dynamic>> _defaultCategories = [
     {'id': 'All', 'name_hi': 'सभी', 'name_en': 'All', 'icon': Icons.grid_view_rounded, 'image_url': ''},
+    {'id': 'Food', 'name_hi': 'तैयार भोजन', 'name_en': 'Food & Dining', 'icon': Icons.restaurant_rounded, 'image_url': ''},
     {'id': 'Vegetables', 'name_hi': 'ताज़ी सब्ज़ी', 'name_en': 'Fresh Vegetables', 'icon': Icons.eco_rounded, 'image_url': ''},
     {'id': 'Fruits', 'name_hi': 'ताज़े फल', 'name_en': 'Fresh Fruits', 'icon': Icons.apple_rounded, 'image_url': ''},
     {'id': 'Grocery', 'name_hi': 'किराना व राशन', 'name_en': 'Grocery & Ration', 'icon': Icons.shopping_basket_rounded, 'image_url': ''},
     {'id': 'Dairy', 'name_hi': 'दूध व डेयरी', 'name_en': 'Dairy & Milk', 'icon': Icons.water_drop_rounded, 'image_url': ''},
-    {'id': 'Snacks', 'name_hi': 'नाश्ता व स्नैक्स', 'name_en': 'Food & Snacks', 'icon': Icons.cookie_rounded, 'image_url': ''},
+    {'id': 'Fashion', 'name_hi': 'कपड़े व फ़ैशन', 'name_en': 'Fashion', 'icon': Icons.checkroom_rounded, 'image_url': ''},
+    {'id': 'Footwear', 'name_hi': 'जूते व चप्पल', 'name_en': 'Footwear', 'icon': Icons.directions_walk_rounded, 'image_url': ''},
+    {'id': 'Mobiles', 'name_hi': 'मोबाइल व टैबलेट', 'name_en': 'Mobiles', 'icon': Icons.smartphone_rounded, 'image_url': ''},
+    {'id': 'Laptops', 'name_hi': 'लैपटॉप व कंप्यूटर', 'name_en': 'Laptops', 'icon': Icons.laptop_mac_rounded, 'image_url': ''},
+    {'id': 'Electronics', 'name_hi': 'इलेक्ट्रॉनिक्स', 'name_en': 'Electronics', 'icon': Icons.devices_other_rounded, 'image_url': ''},
+    {'id': 'MobileAccessories', 'name_hi': 'मोबाइल एक्सेसरीज़', 'name_en': 'Mobile Acc.', 'icon': Icons.cable_rounded, 'image_url': ''},
+    {'id': 'HomeAppliances', 'name_hi': 'घरेलू उपकरण', 'name_en': 'Appliances', 'icon': Icons.kitchen_rounded, 'image_url': ''},
+    {'id': 'Beauty', 'name_hi': 'ब्यूटी व देखभाल', 'name_en': 'Beauty', 'icon': Icons.spa_rounded, 'image_url': ''},
+    {'id': 'Snacks', 'name_hi': 'नाश्ता व स्नैक्स', 'name_en': 'Snacks', 'icon': Icons.cookie_rounded, 'image_url': ''},
     {'id': 'Pooja', 'name_hi': 'पूजा सामग्री', 'name_en': 'Puja Items', 'icon': Icons.wb_sunny_rounded, 'image_url': ''},
     {'id': 'Electrical', 'name_hi': 'बिजली सामान', 'name_en': 'Electrical', 'icon': Icons.lightbulb_rounded, 'image_url': ''},
-    {'id': 'MobileAccessories', 'name_hi': 'मोबाइल एक्सेसरीज़', 'name_en': 'Mobile Acc.', 'icon': Icons.cable_rounded, 'image_url': ''},
     {'id': 'PersonalCare', 'name_hi': 'पर्सनल केयर', 'name_en': 'Personal Care', 'icon': Icons.face_retouching_natural_rounded, 'image_url': ''},
     {'id': 'Cleaning', 'name_hi': 'सफ़ाई सामग्री', 'name_en': 'Cleaning', 'icon': Icons.cleaning_services_rounded, 'image_url': ''},
     {'id': 'Household', 'name_hi': 'घरेलू सामान', 'name_en': 'Household', 'icon': Icons.home_rounded, 'image_url': ''},
@@ -81,6 +98,24 @@ class _HomeTabState extends State<HomeTab> {
 
   static IconData _iconFromKey(String key) {
     switch (key) {
+      case 'restaurant':
+      case 'fastfood':
+        return Icons.restaurant_rounded;
+      case 'checkroom':
+        return Icons.checkroom_rounded;
+      case 'directions_walk':
+      case 'hiking':
+        return Icons.directions_walk_rounded;
+      case 'smartphone':
+        return Icons.smartphone_rounded;
+      case 'laptop':
+      case 'laptop_mac':
+        return Icons.laptop_mac_rounded;
+      case 'devices_other':
+      case 'tv':
+        return Icons.devices_other_rounded;
+      case 'spa':
+        return Icons.spa_rounded;
       case 'eco':
         return Icons.eco_rounded;
       case 'apple':
@@ -157,6 +192,7 @@ class _HomeTabState extends State<HomeTab> {
     setState(() {
       _isLoading = true;
       _locationRequired = false;
+      _networkError = false;
     });
     final state = AppStateProvider.of(context);
     double? lat;
@@ -191,12 +227,12 @@ class _HomeTabState extends State<HomeTab> {
       return;
     }
 
-    // Refresh data-driven categories & nearby approved stores within 8.0 km
+    // Refresh data-driven categories & nearby approved stores dynamically
     state.fetchCategories();
     final storesRes = await state.apiClient.getNearbyStores(
       latitude: lat,
       longitude: lng,
-      radiusKm: 8.0,
+      radiusKm: state.platformDeliveryRadiusKm,
       featuredOnly: false,
     );
 
@@ -204,31 +240,36 @@ class _HomeTabState extends State<HomeTab> {
     if (storesRes.isSuccess && storesRes.data != null && storesRes.data!.isNotEmpty) {
       final onlineStores = storesRes.data!.where((s) => s.isApproved && s.isOnline).toList();
       state.cacheStores(onlineStores);
-      final targetStores = onlineStores.take(10).toList();
-      final productResults = await Future.wait(
-        targetStores.map((st) => state.apiClient.getStoreProducts(st.id)),
-      );
       final List<GBProduct> merged = [];
-      for (final prodsRes in productResults) {
-        if (prodsRes.isSuccess && prodsRes.data != null && prodsRes.data!.isNotEmpty) {
-          merged.addAll(prodsRes.data!);
+      for (var i = 0; i < onlineStores.length; i += 10) {
+        final chunk = onlineStores.skip(i).take(10).toList();
+        final productResults = await Future.wait(
+          chunk.map((st) => state.apiClient.getStoreProducts(st.id)),
+        );
+        for (final prodsRes in productResults) {
+          if (prodsRes.isSuccess && prodsRes.data != null && prodsRes.data!.isNotEmpty) {
+            merged.addAll(prodsRes.data!);
+          }
         }
       }
       if (!mounted) return;
       setState(() {
         _stores = onlineStores;
         _products = merged;
+        _networkError = false;
         _isLoading = false;
       });
     } else if (storesRes.isSuccess) {
       setState(() {
         _stores = [];
         _products = [];
+        _networkError = false;
         _isLoading = false;
       });
     } else {
       // Weak network failure: retain previously loaded stores/products instead of wiping UI blank
       setState(() {
+        _networkError = true;
         _isLoading = false;
       });
     }
@@ -428,13 +469,18 @@ class _HomeTabState extends State<HomeTab> {
                               return GBNotificationItemData(
                                 id: n.id,
                                 title: n.title,
+                                titleHi: n.titleHi,
                                 body: n.body,
+                                bodyHi: n.bodyHi,
                                 time: timeStr,
                                 isRead: n.isRead,
                                 type: n.type,
+                                referenceType: n.referenceType,
+                                referenceId: n.referenceId,
                               );
                             }).toList(),
                             onMarkAllRead: state.markAllNotificationsRead,
+                            onTapNotification: (item) => state.markNotificationRead(item.id),
                             isHindi: state.isHindi,
                           );
                         },
@@ -618,6 +664,25 @@ class _HomeTabState extends State<HomeTab> {
                             .then((_) {
                           if (mounted) _loadHomeData();
                         });
+                      },
+                    ),
+                  ),
+                )
+              else if (!_isLoading && _networkError && _stores.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: GBEmptyState(
+                      title: loc.isHindi
+                          ? 'इंटरनेट या सर्वर से संपर्क नहीं हो सका'
+                          : 'Unable to connect right now',
+                      message: loc.isHindi
+                          ? 'आपका सत्र सुरक्षित है। नेटवर्क ठीक होने पर पुनः प्रयास करें।'
+                          : 'Your session is saved safely. Please check your connection and retry.',
+                      actionLabel: loc.isHindi ? 'पुनः प्रयास करें' : 'Retry',
+                      onAction: () {
+                        state.refreshSessionIfNeeded();
+                        _loadHomeData();
                       },
                     ),
                   ),
@@ -826,7 +891,7 @@ class _HomeTabState extends State<HomeTab> {
                             unit: product.unit,
                             price: product.price,
                             mrp: product.mrp,
-                            imageUrl: product.imageUrl,
+                            imageUrl: product.thumbnailUrl ?? product.imageUrl,
                             quantityInCart: qty,
                             onTap: () {
                               Navigator.of(context).push(
@@ -840,13 +905,28 @@ class _HomeTabState extends State<HomeTab> {
                                 ),
                               );
                             },
-                            onAdd: () => state.addToCartWithValidation(
-                              context,
-                              product,
-                              storeName,
-                              storeLatitude: store?.latitude,
-                              storeLongitude: store?.longitude,
-                            ),
+                            onAdd: () {
+                              if (product.hasSelectableVariants) {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => ProductDetailsScreen(
+                                      product: product,
+                                      storeName: storeName,
+                                      storeLatitude: store?.latitude,
+                                      storeLongitude: store?.longitude,
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              state.addToCartWithValidation(
+                                context,
+                                product,
+                                storeName,
+                                storeLatitude: store?.latitude,
+                                storeLongitude: store?.longitude,
+                              );
+                            },
                             onIncrement: () {
                               if (qty >= product.stockQuantity) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -877,6 +957,21 @@ class _HomeTabState extends State<HomeTab> {
       ),
     );
   }
+}
+
+Future<String?> showCustomerVoiceSearchSheet(
+  BuildContext context, {
+  required bool isHindiUi,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _HomeVoiceSearchSheet(
+      initialLocaleId: isHindiUi ? 'hi_IN' : 'en_IN',
+      isHindiUi: isHindiUi,
+    ),
+  );
 }
 
 class _HomeVoiceSearchSheet extends StatefulWidget {

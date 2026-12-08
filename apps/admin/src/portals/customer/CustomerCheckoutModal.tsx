@@ -2,10 +2,14 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Banknote,
+  CalendarClock,
   CheckCircle2,
+  ChevronRight,
   CreditCard,
+  Landmark,
   Loader2,
   MapPin,
+  Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -17,12 +21,22 @@ import {
   type AddressItem,
   type CartPriceBreakdown,
   type OrderRecord,
+  type PaymentCapabilities,
   type PaymentGatewayStatus,
   type PortalLang,
   type PortalUser,
 } from '../shared/apiClient';
+import {
+  BankLogo,
+  CardNetworkLogo,
+  CardNetworkStrip,
+  getBankDisplayName,
+  mergeSupportedBanks,
+  UpiAppLogo,
+} from './PaymentLogos';
 
 export interface CartEntry {
+  cartKey?: string;
   productId: string;
   storeId: string;
   storeName: string;
@@ -33,7 +47,25 @@ export interface CartEntry {
   imageUrl?: string | null;
   quantity: number;
   maxStock: number;
+  variantId?: string;
+  variantLabel?: string;
+  selectedSize?: string;
+  selectedColour?: string;
+  selectedAddons?: Array<{ name: string; price: number }>;
 }
+
+type CheckoutPayMethod =
+  | 'COD'
+  | 'ONLINE'
+  | 'UPI_GPAY'
+  | 'UPI_PHONEPE'
+  | 'UPI_PAYTM'
+  | 'UPI_OTHER'
+  | 'UPI_STANDARD'
+  | 'CARD'
+  | 'NETBANKING'
+  | 'EMI'
+  | 'CARDLESS_EMI';
 
 interface RazorpaySuccessPayload {
   razorpay_order_id: string;
@@ -83,12 +115,48 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
 }) => {
   const isHi = lang === 'hi';
   const [addressId, setAddressId] = useState<string>(selectedAddressId || addresses[0]?.id || '');
-  const [paymentMethod, setPaymentMethod] = useState<'COD' | 'ONLINE'>('COD');
+  const [paymentMethod, setPaymentMethod] = useState<CheckoutPayMethod>('COD');
+  const [selectedBank, setSelectedBank] = useState<string>('');
+  const [bankSearch, setBankSearch] = useState<string>('');
+  const [savedCards, setSavedCards] = useState<
+    Array<{ token_id: string; network: string; last4: string; issuer?: string | null }>
+  >([]);
+  const [selectedCardTokenId, setSelectedCardTokenId] = useState<string>('');
+  const [caps, setCaps] = useState<PaymentCapabilities | null>(null);
   const [notes, setNotes] = useState('');
   const [breakdown, setBreakdown] = useState<CartPriceBreakdown | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    apiFetch<PaymentCapabilities>('customer', '/payments/capabilities', { auth: false })
+      .then((res) => {
+        if (!active) return;
+        setCaps(res);
+        if (res.saved_cards_enabled && user) {
+          apiFetch<{ cards?: Array<{ token_id: string; network: string; last4: string; issuer?: string | null }> }>(
+            'customer',
+            '/payments/saved-cards'
+          )
+            .then((cardsRes) => {
+              if (!active || !Array.isArray(cardsRes?.cards)) return;
+              setSavedCards(cardsRes.cards);
+              if (cardsRes.cards.length > 0) setSelectedCardTokenId(cardsRes.cards[0].token_id);
+            })
+            .catch(() => null);
+        }
+      })
+      .catch(() => null);
+    if (user?.cod_disabled) {
+      setPaymentMethod((prev) => (prev === 'COD' ? 'UPI_GPAY' : prev));
+    }
+    return () => {
+      active = false;
+    };
+  }, [open, user]);
 
   useEffect(() => {
     if (selectedAddressId) setAddressId(selectedAddressId);
@@ -113,8 +181,15 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
         store_id: storeId,
         delivery_latitude: activeAddr?.latitude,
         delivery_longitude: activeAddr?.longitude,
-        payment_method: paymentMethod,
-        items: cart.map((c) => ({ product_id: c.productId, quantity: c.quantity })),
+        payment_method: paymentMethod === 'COD' ? 'COD' : 'ONLINE',
+        items: cart.map((c) => ({
+          product_id: c.productId,
+          quantity: c.quantity,
+          variant_id: c.variantId,
+          selected_size: c.selectedSize,
+          selected_colour: c.selectedColour,
+          selected_addons: c.selectedAddons || [],
+        })),
       }),
     })
       .then((res) => {
@@ -136,14 +211,63 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
   const subtotal = breakdown?.subtotal ?? cart.reduce((s, it) => s + it.price * it.quantity, 0);
   const deliveryFee = breakdown?.delivery_fee ?? 15;
   const platformFee = breakdown?.platform_fee ?? PLATFORM_FEE_INR;
+  const codDisabled = Boolean(user?.cod_disabled);
+  const orderingRestricted = Boolean(user?.ordering_restricted);
   const codFee = paymentMethod === 'COD' ? breakdown?.cod_fee ?? COD_HANDLING_FEE_INR : 0;
   const totalAmount = breakdown?.total_amount ?? subtotal + deliveryFee + platformFee + codFee;
-  const onlineAvailable = gatewayStatus?.online_enabled !== false;
+  const onlineAvailable = (caps?.online_enabled ?? gatewayStatus?.online_enabled) === true;
+  const previewAll = !onlineAvailable;
+  const showCards = previewAll || Boolean(caps?.cards_enabled ?? gatewayStatus?.cards_enabled);
+  const showNetbanking = previewAll || Boolean(caps?.netbanking_enabled ?? gatewayStatus?.netbanking_enabled);
+  const showEmi = previewAll || Boolean(caps?.emi_enabled ?? gatewayStatus?.emi_enabled) || Boolean(caps?.cardless_emi_enabled ?? gatewayStatus?.cardless_emi_enabled);
+  const mergedBanks = mergeSupportedBanks(caps?.netbanking_banks ?? gatewayStatus?.netbanking_banks);
+  const nbQ = bankSearch.trim().toLowerCase();
+  const filteredBanks = nbQ
+    ? mergedBanks.filter(
+        (b) =>
+          b.name.toLowerCase().includes(nbQ) ||
+          b.code.toLowerCase().includes(nbQ) ||
+          (b.aliases || '').toLowerCase().includes(nbQ)
+      )
+    : mergedBanks;
 
   const handlePlaceOrder = async () => {
     setError(null);
     if (!user) {
       onRequireLogin();
+      return;
+    }
+    if (orderingRestricted) {
+      setError(
+        user?.ordering_restriction_reason ||
+          (isHi
+            ? 'समीक्षा जारी होने तक नए ऑर्डर पर अस्थायी रोक है। आपके पुराने ऑर्डर, रिफंड और सपोर्ट जारी हैं।'
+            : 'New order placement is temporarily restricted pending review. Existing orders, refunds, and support remain active.')
+      );
+      return;
+    }
+    if (paymentMethod !== 'COD' && !onlineAvailable) {
+      setError(
+        isHi
+          ? 'लोकल प्रीव्यू मोड में ऑनलाइन पेमेंट गेटवे सक्रिय नहीं है। ऑर्डर कन्फर्म करने के लिए कृपया कैश ऑन डिलीवरी (COD) चुनें।'
+          : 'Online payment requires active Razorpay gateway credentials. Please select Cash on Delivery (COD) for local preview orders.'
+      );
+      return;
+    }
+    if (paymentMethod === 'COD' && codDisabled) {
+      setError(
+        isHi
+          ? 'आपके खाते पर कैश ऑन डिलीवरी (COD) बंद है। कृपया UPI, कार्ड या नेट बैंकिंग चुनें।'
+          : 'Cash on Delivery (COD) is disabled on your account. Please select UPI, Card, or NetBanking.'
+      );
+      return;
+    }
+    if (paymentMethod === 'NETBANKING' && !selectedBank.trim()) {
+      setError(
+        isHi
+          ? 'कृपया नेट बैंकिंग के लिए सूची से अपना बैंक चुनें।'
+          : 'Please select your Net Banking bank from the list before continuing.'
+      );
       return;
     }
     if (!activeAddr) {
@@ -158,13 +282,23 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
     setPlacing(true);
     try {
       const idempotencyKey = `web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const backendPayMethod = paymentMethod === 'COD' ? 'COD' : 'ONLINE';
       const created = await apiFetch<OrderRecord>('customer', '/orders', {
         method: 'POST',
         body: JSON.stringify({
           store_id: storeId,
           delivery_address_id: activeAddr.id,
-          payment_method: paymentMethod,
-          items: cart.map((c) => ({ product_id: c.productId, quantity: c.quantity })),
+          payment_method: backendPayMethod,
+          payment_submethod: paymentMethod,
+          ...(paymentMethod === 'NETBANKING' && selectedBank ? { preferred_netbanking_bank: selectedBank } : {}),
+          items: cart.map((c) => ({
+            product_id: c.productId,
+            quantity: c.quantity,
+            variant_id: c.variantId,
+            selected_size: c.selectedSize,
+            selected_colour: c.selectedColour,
+            selected_addons: c.selectedAddons || [],
+          })),
           customer_notes: notes.trim() || undefined,
           idempotency_key: idempotencyKey,
         }),
@@ -175,12 +309,13 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
         return;
       }
 
-      // Online payment flow via Razorpay Checkout JS (loaded dynamically)
+      // Online payment flow via Razorpay Checkout JS (UPI / Card / NetBanking / EMI)
       const rzpOrder = await apiFetch<{
         razorpay_order_id: string;
         key_id: string;
         amount: number;
         currency: string;
+        customer_id?: string | null;
       }>('customer', '/payments/razorpay/order', {
         method: 'POST',
         body: JSON.stringify({ order_id: created.id }),
@@ -196,16 +331,53 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
         return;
       }
 
+      const rzpMethod =
+        paymentMethod === 'CARD'
+          ? 'card'
+          : paymentMethod === 'NETBANKING'
+          ? 'netbanking'
+          : paymentMethod === 'EMI'
+          ? 'emi'
+          : paymentMethod === 'CARDLESS_EMI'
+          ? 'cardless_emi'
+          : 'upi';
+
       const rzp = new RzpCtor({
         key: rzpOrder.key_id,
         amount: rzpOrder.amount,
         currency: rzpOrder.currency || 'INR',
         order_id: rzpOrder.razorpay_order_id,
+        ...(rzpOrder.customer_id && (rzpMethod === 'upi' || rzpMethod === 'card')
+          ? { customer_id: rzpOrder.customer_id }
+          : {}),
         name: 'Apna GaonBazaar',
         description: `Order #${created.order_id || created.id.slice(0, 8)}`,
         prefill: {
           name: user.name || activeAddr.recipient_name,
           contact: user.phone,
+          method: rzpMethod,
+          ...(rzpMethod === 'netbanking' && selectedBank ? { bank: selectedBank } : {}),
+        },
+        config: {
+          display: {
+            blocks: {
+              chosen_block: {
+                name:
+                  rzpMethod === 'card'
+                    ? 'Debit / Credit Card'
+                    : rzpMethod === 'netbanking'
+                    ? 'Net Banking'
+                    : rzpMethod === 'emi'
+                    ? 'Easy EMI'
+                    : rzpMethod === 'cardless_emi'
+                    ? 'Cardless EMI'
+                    : 'UPI',
+                instruments: [{ method: rzpMethod }],
+              },
+            },
+            sequence: ['block.chosen_block'],
+            preferences: { show_default_blocks: false },
+          },
         },
         theme: { color: '#0C8346' },
         handler: async (resp: RazorpaySuccessPayload) => {
@@ -227,10 +399,18 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
         },
         modal: {
           ondismiss: async () => {
+            await apiFetch('customer', '/payments/razorpay/mark-failed', {
+              method: 'POST',
+              body: JSON.stringify({
+                order_id: created.id,
+                reason: 'User dismissed Razorpay checkout',
+                abandon: true,
+              }),
+            }).catch(() => null);
             setError(
               isHi
-                ? 'भुगतान पूरा नहीं हुआ। आप चाहें तो ऑर्डर टैब से "Cash on Delivery" में बदल सकते हैं।'
-                : 'Payment cancelled. Your order is saved in Orders tab where you can retry or switch to COD.'
+                ? 'भुगतान पूरा नहीं हुआ। आप चाहें तो ऑर्डर सेक्शन से "Cash on Delivery" में बदल सकते हैं।'
+                : 'Payment cancelled. Your order is saved where you can retry or switch to COD.'
             );
             setPlacing(false);
           },
@@ -274,17 +454,22 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
             </button>
           </div>
           {activeAddr ? (
-            <select
-              value={activeAddr.id}
-              onChange={(e) => setAddressId(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800"
-            >
-              {addresses.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.title} — {a.village}, {a.block} ({a.phone})
-                </option>
-              ))}
-            </select>
+            <div className="space-y-1.5">
+              <select
+                value={activeAddr.id}
+                onChange={(e) => setAddressId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800"
+              >
+                {addresses.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.title} — {a.village}, {a.block} ({a.phone})
+                  </option>
+                ))}
+              </select>
+              <p id="checkout-active-addr-title" className="text-[11px] font-semibold text-slate-600 break-words">
+                {activeAddr.title} — {activeAddr.village}, {activeAddr.block}
+              </p>
+            </div>
           ) : (
             <p className="text-xs text-amber-700 font-semibold">
               {isHi ? 'ऑर्डर करने के लिए कृपया पहले एक पता जोड़ें।' : 'Add a saved address to calculate exact distance & place your order.'}
@@ -292,61 +477,434 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
           )}
         </div>
 
-        {/* 2. Payment Mode Selector (Aligned 1:1 with Flutter Checkout) */}
-        <div className="space-y-2">
-          <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-            {isHi ? 'भुगतान का तरीका चुनें' : 'Select Payment Method'}
-          </p>
+        {/* 2. Payment Mode Selector (Ordered 1. UPI -> 2. Card -> 3. Net Banking -> 4. EMI -> 5. COD) */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+              {isHi ? 'भुगतान का तरीका चुनें' : 'Select Payment Method'}
+            </p>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#0C8346]/10 text-[#0C8346]">
+              {isHi ? '100% सुरक्षित' : '100% Secure'}
+            </span>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => onlineAvailable && setPaymentMethod('ONLINE')}
-            disabled={!onlineAvailable}
-            className={`w-full p-3.5 rounded-2xl border-2 text-left flex items-center justify-between transition disabled:opacity-50 ${
-              paymentMethod === 'ONLINE'
-                ? 'border-[#0C8346] bg-[#0C8346]/5'
-                : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#0C8346]/10 text-[#0C8346] flex items-center justify-center">
-                <CreditCard className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
-                  {isHi ? 'ऑनलाइन UPI भुगतान (Razorpay)' : 'Pay Online (UPI via Razorpay)'}
-                </div>
-                <div className="text-[11px] font-semibold text-[#0C8346]">
-                  {isHi ? 'GPay, PhonePe, Paytm व अन्य UPI • ₹0 हैंडलिंग शुल्क' : 'GPay, PhonePe, Paytm & UPI QR • ₹0 COD fee — Save ₹10!'}
-                </div>
-              </div>
+          {!onlineAvailable && (
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+              {isHi
+                ? 'लोकल प्रीव्यू मोड: ऑनलाइन गेटवे कुंजी निष्क्रिय है। आप सभी पेमेंट विकल्प देख सकते हैं; ऑर्डर के लिए COD सक्रिय है।'
+                : 'Local preview mode: Razorpay gateway keys are inactive. All payment options are previewable; Cash on Delivery is live.'}
             </div>
-            {paymentMethod === 'ONLINE' && <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />}
-          </button>
+          )}
 
+          {/* 1. UPI */}
+          <div
+            data-testid="checkout-method-upi"
+            className={`p-3.5 rounded-2xl border-2 transition ${
+              paymentMethod === 'ONLINE' || paymentMethod.startsWith('UPI_')
+                ? 'border-[#0C8346] bg-[#0C8346]/5'
+                : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setPaymentMethod(paymentMethod.startsWith('UPI_') ? paymentMethod : 'UPI_GPAY')}
+              className="w-full text-left flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-3">
+                <UpiAppLogo optionKey={paymentMethod.startsWith('UPI_') ? paymentMethod : 'UPI_STANDARD'} size={38} />
+                <div>
+                  <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
+                    {isHi ? '1. UPI (Google Pay, PhonePe, Paytm)' : '1. UPI'}
+                  </div>
+                  <div className="text-[11px] font-semibold text-[#0C8346]">
+                    {isHi ? 'GPay, PhonePe, Paytm व अन्य UPI ऐप्स • ₹0 COD शुल्क' : 'Google Pay, PhonePe, Paytm & other UPI apps'}
+                  </div>
+                </div>
+              </div>
+              {paymentMethod === 'ONLINE' || paymentMethod.startsWith('UPI_') ? (
+                <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+            </button>
+            {(paymentMethod === 'ONLINE' || paymentMethod.startsWith('UPI_')) && (
+              <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-1.5">
+                {[
+                  { id: 'UPI_GPAY' as const, label: 'Google Pay', desktopOnly: false },
+                  { id: 'UPI_PHONEPE' as const, label: 'PhonePe', desktopOnly: false },
+                  { id: 'UPI_PAYTM' as const, label: 'Paytm', desktopOnly: false },
+                  { id: 'UPI_OTHER' as const, label: isHi ? 'अन्य UPI ऐप्स (BHIM, CRED आदि)' : 'Other Supported UPI Apps (BHIM, etc.)', desktopOnly: false },
+                  { id: 'UPI_STANDARD' as const, label: isHi ? 'डेस्कटॉप UPI QR (Razorpay)' : 'Desktop UPI QR / Razorpay UPI', desktopOnly: true },
+                ].map((opt) => {
+                  const selected = paymentMethod === opt.id || (paymentMethod === 'ONLINE' && opt.id === 'UPI_STANDARD');
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPaymentMethod(opt.id)}
+                      className={`${opt.desktopOnly ? 'hidden md:flex' : 'flex'} w-full px-3 py-2 rounded-xl border items-center justify-between gap-2 text-left transition ${
+                        selected
+                          ? 'bg-[#0C8346]/10 border-[#0C8346] text-[#111827]'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 text-xs font-bold">
+                        <UpiAppLogo optionKey={opt.id} size={26} />
+                        <span>{opt.label}</span>
+                      </span>
+                      {selected ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#0C8346] shrink-0" />
+                      ) : (
+                        <span className="w-4 h-4 rounded-full border border-slate-300 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Credit / Debit Card */}
+          {showCards && (
+            <div
+              data-testid="checkout-method-card"
+              className={`p-3.5 rounded-2xl border-2 transition ${
+                paymentMethod === 'CARD' ? 'border-[#0C8346] bg-[#0C8346]/5' : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('CARD')}
+                className="w-full text-left flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-[38px] h-[38px] rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+                    <CreditCard className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
+                      {isHi ? '2. क्रेडिट / डेबिट कार्ड' : '2. Credit / Debit Card'}
+                    </div>
+                    <div className="text-[11px] text-[#4B5563]">
+                      {isHi ? 'Visa, Mastercard, RuPay व अन्य कार्ड' : 'Visa, Mastercard, RuPay & supported cards'}
+                    </div>
+                  </div>
+                </div>
+                {paymentMethod === 'CARD' ? (
+                  <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+              </button>
+              {paymentMethod === 'CARD' && (
+                <div className="mt-2.5 pt-2.5 border-t border-slate-200 space-y-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <CardNetworkStrip height={20} />
+                    <CardNetworkLogo network="AMEX" height={20} />
+                    <CardNetworkLogo network="MAESTRO" height={20} />
+                  </div>
+                  {caps?.saved_cards_enabled && savedCards.length > 0 && (
+                    <div className="space-y-1.5">
+                      {savedCards.map((c) => (
+                        <button
+                          key={c.token_id}
+                          type="button"
+                          onClick={() => setSelectedCardTokenId(c.token_id)}
+                          className={`w-full px-3 py-2 rounded-xl border flex items-center justify-between text-xs font-bold ${
+                            selectedCardTokenId === c.token_id
+                              ? 'border-[#0C8346] bg-white text-[#111827]'
+                              : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <CardNetworkLogo network={c.network} height={20} />
+                            <span>
+                              {c.network} •••• {c.last4}
+                              {c.issuer ? ` (${c.issuer})` : ''}
+                            </span>
+                          </span>
+                          {selectedCardTokenId === c.token_id && <CheckCircle2 className="w-4 h-4 text-[#0C8346]" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-[11px] text-[#4B5563]">
+                    {isHi
+                      ? 'कार्ड विवरण सीधे Razorpay सुरक्षित चेकआउट में दर्ज होंगे।'
+                      : 'Card details enter securely inside Razorpay Checkout (raw PAN/CVV never stored).'}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 3. Net Banking (Searchable Banks + Official Logos) */}
+          {showNetbanking && (
+            <div
+              data-testid="checkout-method-netbanking"
+              className={`p-3.5 rounded-2xl border-2 transition ${
+                paymentMethod === 'NETBANKING'
+                  ? 'border-[#0C8346] bg-[#0C8346]/5'
+                  : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('NETBANKING')}
+                className="w-full text-left flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-3">
+                  {selectedBank ? (
+                    <BankLogo code={selectedBank} name={getBankDisplayName(selectedBank, mergedBanks)} size={38} />
+                  ) : (
+                    <span className="w-[38px] h-[38px] rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+                      <Landmark className="w-5 h-5" />
+                    </span>
+                  )}
+                  <div>
+                    <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
+                      {isHi ? '3. नेट बैंकिंग (Net Banking)' : '3. Net Banking'}
+                    </div>
+                    <div className="text-[11px] text-[#4B5563]">
+                      {selectedBank
+                        ? getBankDisplayName(selectedBank, mergedBanks)
+                        : isHi
+                        ? 'SBI, HDFC, ICICI, Axis व सभी प्रमुख बैंक'
+                        : 'Select from all supported Indian banks'}
+                    </div>
+                  </div>
+                </div>
+                {paymentMethod === 'NETBANKING' ? (
+                  <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+              </button>
+              {paymentMethod === 'NETBANKING' && (
+                <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {mergedBanks.slice(0, 6).map((b) => (
+                      <button
+                        key={b.code}
+                        type="button"
+                        onClick={() => setSelectedBank(b.code)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 transition ${
+                          selectedBank === b.code
+                            ? 'bg-[#0C8346] text-white border-[#0C8346]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <BankLogo code={b.code} name={b.name} size={18} />
+                        <span>
+                          {b.code === 'SBIN'
+                            ? 'SBI'
+                            : b.code === 'HDFC'
+                            ? 'HDFC'
+                            : b.code === 'ICIC'
+                            ? 'ICICI'
+                            : b.code === 'UTIB'
+                            ? 'Axis'
+                            : b.code === 'KKBK'
+                            ? 'Kotak'
+                            : b.code === 'BARB_R' || b.code === 'BARB'
+                            ? 'BoB'
+                            : b.code === 'PUNB_R' || b.code === 'PUNB'
+                            ? 'PNB'
+                            : b.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      data-testid="checkout-search-bank"
+                      value={bankSearch}
+                      onChange={(e) => setBankSearch(e.target.value)}
+                      placeholder={
+                        isHi
+                          ? 'बैंक का नाम या कोड खोजें (जैसे SBI, HDFC, PNB)...'
+                          : 'Search supported bank (e.g. SBI, HDFC, PNB)...'
+                      }
+                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold outline-none focus:border-[#0C8346]"
+                    />
+                  </div>
+
+                  <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                    {filteredBanks.length === 0 ? (
+                      <div className="p-3 text-center text-[11px] text-slate-500">
+                        {isHi ? 'कोई बैंक नहीं मिला' : 'No matching bank found'}
+                      </div>
+                    ) : (
+                      filteredBanks.map((b) => {
+                        const isSel = selectedBank.toUpperCase() === b.code.toUpperCase();
+                        return (
+                          <button
+                            key={b.code}
+                            type="button"
+                            onClick={() => setSelectedBank(b.code)}
+                            className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs transition ${
+                              isSel ? 'bg-[#0C8346]/8 font-extrabold text-[#0C8346]' : 'hover:bg-slate-50 text-slate-800 font-semibold'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <BankLogo code={b.code} name={b.name} size={24} />
+                              <span className="truncate">{b.name}</span>
+                            </span>
+                            {isSel && <CheckCircle2 className="w-4 h-4 text-[#0C8346] shrink-0" />}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 4. EMI */}
+          {showEmi && (
+            <div
+              data-testid="checkout-method-emi"
+              className={`p-3.5 rounded-2xl border-2 transition ${
+                paymentMethod === 'EMI' || paymentMethod === 'CARDLESS_EMI'
+                  ? 'border-[#0C8346] bg-[#0C8346]/5'
+                  : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setPaymentMethod(
+                    caps?.emi_enabled === false && caps?.cardless_emi_enabled ? 'CARDLESS_EMI' : 'EMI'
+                  )
+                }
+                className="w-full text-left flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="w-[38px] h-[38px] rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                    <CalendarClock className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
+                      {isHi ? '4. ईएमआई (EMI)' : '4. EMI'}
+                    </div>
+                    <div className="text-[11px] text-[#4B5563]">
+                      {isHi ? 'पात्र ऑर्डर पर बैंक / कार्डलेस मासिक किस्त' : 'Credit/Debit Card & approved EMI plans'}
+                    </div>
+                  </div>
+                </div>
+                {paymentMethod === 'EMI' || paymentMethod === 'CARDLESS_EMI' ? (
+                  <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+              </button>
+              {(paymentMethod === 'EMI' || paymentMethod === 'CARDLESS_EMI') && (
+                <div className="mt-2.5 pt-2.5 border-t border-slate-200 space-y-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <BankLogo code="HDFC" size={20} />
+                    <BankLogo code="ICIC" size={20} />
+                    <BankLogo code="SBIN" size={20} />
+                    <BankLogo code="UTIB" size={20} />
+                    <BankLogo code="KKBK" size={20} />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(caps?.credit_card_emi_enabled ?? (caps?.emi_enabled || previewAll)) && (
+                      <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
+                        {isHi ? 'क्रेडिट कार्ड EMI' : 'Credit Card EMI'}
+                      </span>
+                    )}
+                    {caps?.debit_card_emi_enabled && (
+                      <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
+                        {isHi ? 'डेबिट कार्ड EMI' : 'Debit Card EMI'}
+                      </span>
+                    )}
+                    {caps?.cardless_emi_enabled && (caps?.cardless_emi_providers?.length || 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
+                        {isHi ? 'कार्डलेस EMI' : 'Cardless EMI'}
+                      </span>
+                    )}
+                    {caps?.no_cost_emi_enabled && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                        No Cost EMI
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#4B5563]">
+                    {totalAmount < (caps?.emi_min_amount_inr || 3000)
+                      ? isHi
+                        ? `आमतौर पर अधिकांश बैंकों में EMI ₹${caps?.emi_min_amount_inr || 3000}+ की खरीदारी पर उपलब्ध होती है। योग्य प्लान Razorpay पर दिखेंगे।`
+                        : `Most banks enable EMI installments on purchases of ₹${caps?.emi_min_amount_inr || 3000}+. Eligible plans display inside Razorpay Checkout.`
+                      : isHi
+                      ? 'पात्र बैंक EMI किस्त और ब्याज दर Razorpay सुरक्षित चेकआउट में दिखेंगे।'
+                      : 'Approved bank EMI tenure options and schedules show inside Razorpay Checkout.'}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {orderingRestricted && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-800">
+              {isHi
+                ? `नए ऑर्डर पर रोक: ${user?.ordering_restriction_reason || 'खाता समीक्षा जारी है। सक्रिय ऑर्डर व रिफंड खुले हैं।'}`
+                : `New Orders Restricted: ${user?.ordering_restriction_reason || 'Account under review. Active orders and refunds remain available.'}`}
+            </div>
+          )}
+          {codDisabled && !orderingRestricted && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900">
+              {isHi
+                ? 'लगातार गलत कारण से ऑर्डर रद्द करने के कारण COD अस्थायी रूप से बंद है। कृपया UPI, कार्ड या नेटबैंकिंग से पेमेंट करें।'
+                : 'Cash on Delivery (COD) is disabled due to repeated unjustified cancellations. You can continue paying online via UPI, Card, or NetBanking.'}
+            </div>
+          )}
+
+          {/* 5. Cash on Delivery */}
           <button
             type="button"
-            onClick={() => setPaymentMethod('COD')}
+            data-testid="checkout-method-cod"
+            disabled={codDisabled || orderingRestricted}
+            onClick={() => !codDisabled && !orderingRestricted && setPaymentMethod('COD')}
             className={`w-full p-3.5 rounded-2xl border-2 text-left flex items-center justify-between transition ${
-              paymentMethod === 'COD'
+              codDisabled || orderingRestricted
+                ? 'border-slate-200 bg-slate-100 opacity-60 cursor-not-allowed'
+                : paymentMethod === 'COD'
                 ? 'border-[#0C8346] bg-[#0C8346]/5'
                 : 'border-[#E5E7EB] bg-white hover:bg-slate-50'
             }`}
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+              <div className="w-[38px] h-[38px] rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                 <Banknote className="w-5 h-5" />
               </div>
               <div>
                 <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
-                  {isHi ? 'कैश ऑन डिलीवरी (COD)' : 'Cash on Delivery (COD)'}
+                  {isHi ? '5. कैश ऑन डिलीवरी (COD)' : '5. Cash on Delivery (COD)'}
+                  {codDisabled && (
+                    <span className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700">
+                      {isHi ? 'बंद' : 'Disabled'}
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-[#4B5563]">
-                  {isHi ? `सामान मिलने पर नकद दें (+₹${COD_HANDLING_FEE_INR} हैंडलिंग शुल्क)` : `Pay cash on delivery (+₹${COD_HANDLING_FEE_INR} COD handling fee)`}
+                  {codDisabled
+                    ? isHi
+                      ? 'ऑनलाइन UPI / कार्ड का उपयोग करें'
+                      : 'Unavailable — Use Online UPI / Card'
+                    : isHi
+                    ? `सामान मिलने पर नकद दें (+₹${COD_HANDLING_FEE_INR} हैंडलिंग शुल्क)`
+                    : `Pay cash on delivery (+₹${COD_HANDLING_FEE_INR} COD handling fee)`}
                 </div>
               </div>
             </div>
-            {paymentMethod === 'COD' && <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />}
+            {paymentMethod === 'COD' && !codDisabled ? (
+              <CheckCircle2 className="w-5 h-5 text-[#0C8346] shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
           </button>
         </div>
 
@@ -410,14 +968,20 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
           className="w-full py-3.5 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] disabled:opacity-50 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-md transition"
         >
           {placing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-          {paymentMethod === 'ONLINE'
+          {paymentMethod !== 'COD'
             ? isHi
-              ? `ऑनलाइन भुगतान करें • ${formatInr(totalAmount)}`
-              : `Pay Online • ${formatInr(totalAmount)}`
+              ? `ऑनलाइन भुगतान करें (${paymentMethod}) • ${formatInr(totalAmount)}`
+              : `Pay Online (${paymentMethod === 'ONLINE' ? 'UPI' : paymentMethod}) • ${formatInr(totalAmount)}`
             : isHi
             ? `ऑर्डर कन्फर्म करें • ${formatInr(totalAmount)}`
             : `Place Order (COD) • ${formatInr(totalAmount)}`}
         </button>
+
+        <div className="text-center text-[11px] text-slate-500 pt-1">
+          <a href="https://www.apnagaonbazaar.in/terms#refunds" target="_blank" rel="noreferrer" className="underline hover:text-[#0C8346]">
+            {isHi ? 'ऑर्डर कैंसिल (120 सेकंड), वापसी और पेमेंट नियम' : 'Cancellation (120s), Category Return & Payment Terms'}
+          </a>
+        </div>
       </div>
     </div>
   );

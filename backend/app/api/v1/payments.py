@@ -7,11 +7,24 @@ import hmac
 import hashlib
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
+import importlib.util
 import httpx
-try:
-    import razorpay
-except ImportError:
-    razorpay = None
+razorpay = None
+_RAZORPAY_CHECKED = False
+
+
+def _get_razorpay_sdk():
+    """Lazy-load Razorpay SDK only when online payment routes are invoked."""
+    global razorpay, _RAZORPAY_CHECKED
+    if not _RAZORPAY_CHECKED:
+        _RAZORPAY_CHECKED = True
+        if importlib.util.find_spec("razorpay") is not None:
+            try:
+                import razorpay as _rzp
+                razorpay = _rzp
+            except ImportError:
+                razorpay = None
+    return razorpay
 from fastapi import APIRouter, Depends, HTTPException, Request, Header, status
 from pydantic import BaseModel
 from sqlalchemy import case, update
@@ -19,17 +32,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from app.db.session import get_db
-from app.models.base import Order, OrderTimeline, Refund, Store, StoreProduct, Address, User, Runner, PayoutAccount
-from app.core.security import get_current_user_payload
+from app.models.base import (
+    AuditLog,
+    Address,
+    Order,
+    OrderTimeline,
+    PartnerLedgerAdjustment,
+    PartnerPayout,
+    PayoutAccount,
+    Refund,
+    ReturnRequest,
+    Runner,
+    SavedCardToken,
+    Store,
+    StoreProduct,
+    User,
+)
+from app.core.security import get_current_user_payload, require_super_admin
 from app.core.config import settings
 from app.core.ws import ws_manager
+from app.services.fraud_service import expire_old_cancel_warnings, is_user_ordering_blocked
 from app.services.geo_service import calculate_haversine_distance
+from app.services.notification_service import create_user_notification, notify_refund_lifecycle
 from app.services.sms import is_isolated_test_harness
 from app.services.play_reviewer import is_reviewer_order_id, is_reviewer_payload, is_reviewer_user_id
 from app.services.pricing_service import (
     calculate_delivery_fee,
     calculate_runner_payout,
-    calculate_platform_delivery_share,
+    compute_authoritative_vendor_ledger,
     is_distance_deliverable,
     apply_vendor_online_deduction,
 )
@@ -79,12 +109,16 @@ async def _mark_order_paid_atomic(
     now: datetime,
     fee_paise: Optional[int] = None,
     tax_paise: Optional[int] = None,
+    payment_method_detail: Optional[str] = None,
+    razorpay_method_detail_json: Optional[str] = None,
 ) -> tuple[bool, Order]:
     """Atomically marks an unpaid online order PAID once across concurrent verify/webhook calls."""
     calc_proxy = SimpleNamespace(
         items=getattr(order, "items", None),
         subtotal=order.subtotal,
+        total_amount=order.total_amount,
         payment_method="ONLINE",
+        payment_submethod=getattr(order, "payment_submethod", None),
         payment_status="PAID",
         deduction_policy_version=getattr(order, "deduction_policy_version", None),
         vendor_processing_deduction=getattr(order, "vendor_processing_deduction", None),
@@ -97,6 +131,7 @@ async def _mark_order_paid_atomic(
         calc_proxy,
         razorpay_fee_paise=fee_paise,
         razorpay_tax_paise=tax_paise,
+        payment_method_detail=payment_method_detail,
     )
     next_status = "CONFIRMED" if order.status == "PLACED" else order.status
     values: Dict[str, Any] = {
@@ -112,6 +147,10 @@ async def _mark_order_paid_atomic(
         "razorpay_gateway_fee_actual": calc_proxy.razorpay_gateway_fee_actual,
         "razorpay_gateway_tax_actual": calc_proxy.razorpay_gateway_tax_actual,
     }
+    if payment_method_detail:
+        values["payment_submethod"] = payment_method_detail.strip().upper()[:40]
+    if razorpay_method_detail_json:
+        values["razorpay_method_detail"] = razorpay_method_detail_json
     if razorpay_order_id:
         values["payment_order_id"] = razorpay_order_id
 
@@ -165,12 +204,13 @@ async def _mark_order_paid_atomic(
 
 
 def get_razorpay_client():
-    if not razorpay:
+    sdk = _get_razorpay_sdk()
+    if not sdk:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Razorpay Python SDK is not installed or available."
         )
-    return razorpay.Client(auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET))
+    return sdk.Client(auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET))
 
 class RazorpayOrderRequest(BaseModel):
     order_id: str
@@ -259,19 +299,178 @@ def is_razorpay_webhook_configured() -> bool:
         return False
     return True
 
+_DEFAULT_NETBANKING_BANKS = [
+    {"code": "SBIN", "name": "State Bank of India (SBI)"},
+    {"code": "HDFC", "name": "HDFC Bank"},
+    {"code": "ICIC", "name": "ICICI Bank"},
+    {"code": "UTIB", "name": "Axis Bank"},
+    {"code": "KKBK", "name": "Kotak Mahindra Bank"},
+    {"code": "BARB_R", "name": "Bank of Baroda"},
+    {"code": "PUNB_R", "name": "Punjab National Bank (PNB)"},
+    {"code": "CNRB", "name": "Canara Bank"},
+    {"code": "UBIN", "name": "Union Bank of India"},
+    {"code": "IDIB", "name": "Indian Bank"},
+    {"code": "YESB", "name": "Yes Bank"},
+    {"code": "INDB", "name": "IndusInd Bank"},
+    {"code": "IDFB", "name": "IDFC FIRST Bank"},
+    {"code": "FDRL", "name": "Federal Bank"},
+    {"code": "IOBA", "name": "Indian Overseas Bank"},
+    {"code": "BKID", "name": "Bank of India"},
+    {"code": "CBIN", "name": "Central Bank of India"},
+    {"code": "MAHB", "name": "Bank of Maharashtra"},
+    {"code": "UCBA", "name": "UCO Bank"},
+    {"code": "PSIB", "name": "Punjab & Sind Bank"},
+    {"code": "BDBL", "name": "Bandhan Bank"},
+    {"code": "KARB", "name": "Karnataka Bank"},
+    {"code": "SIBL", "name": "South Indian Bank"},
+    {"code": "RATN", "name": "RBL Bank"},
+    {"code": "KVBL", "name": "Karur Vysya Bank"},
+    {"code": "CIUB", "name": "City Union Bank"},
+    {"code": "TMBL", "name": "Tamilnad Mercantile Bank"},
+    {"code": "JAKA", "name": "Jammu & Kashmir Bank"},
+    {"code": "IBKL", "name": "IDBI Bank"},
+]
+
+_CAPABILITIES_CACHE: Dict[str, Any] = {"ts": None, "data": None}
+
+
+async def resolve_razorpay_capabilities(force_refresh: bool = False) -> Dict[str, Any]:
+    """
+    Resolves verified Razorpay account payment method capabilities without exposing unavailable EMI or tokenization features.
+    Queries Razorpay GET /v1/methods cleanly in live/non-test runtimes and caches safely.
+    """
+    configured = is_razorpay_configured()
+    mode = settings.RAZORPAY_MODE
+    now = datetime.now(timezone.utc)
+
+    if (
+        not force_refresh
+        and _CAPABILITIES_CACHE["data"] is not None
+        and _CAPABILITIES_CACHE["ts"] is not None
+        and (now - _CAPABILITIES_CACHE["ts"]).total_seconds() < 600
+        and _CAPABILITIES_CACHE["data"].get("online_enabled") == configured
+    ):
+        cached = dict(_CAPABILITIES_CACHE["data"])
+        cached["saved_cards_enabled"] = bool(configured and settings.RAZORPAY_SAVED_CARDS_ENABLED)
+        return cached
+
+    cards_on = bool(configured and settings.RAZORPAY_CARDS_ENABLED)
+    debit_on = cards_on
+    credit_on = cards_on
+    nb_on = bool(configured and settings.RAZORPAY_NETBANKING_ENABLED)
+    emi_on = bool(configured and settings.RAZORPAY_EMI_ENABLED)
+    cardless_on = bool(configured and settings.RAZORPAY_CARDLESS_EMI_ENABLED)
+    nb_banks = list(_DEFAULT_NETBANKING_BANKS) if nb_on else []
+    emi_providers: List[str] = ["Credit/Debit Card EMI"] if emi_on else []
+    cardless_providers: List[str] = []
+    source = "config_fallback"
+
+    if configured and not settings.TESTING:
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                resp = await client.get(
+                    "https://api.razorpay.com/v1/methods",
+                    params={"key_id": settings.RESOLVED_RAZORPAY_KEY_ID},
+                )
+            if resp.status_code == 200 and isinstance(resp.json(), dict):
+                mdata = resp.json()
+                source = "razorpay_methods_api"
+                cards_on = bool(settings.RAZORPAY_CARDS_ENABLED and mdata.get("card", True))
+                card_nets = mdata.get("card_networks") or {}
+                debit_on = bool(cards_on and mdata.get("debit_card", True))
+                credit_on = bool(cards_on and mdata.get("credit_card", True))
+                nb_raw = mdata.get("netbanking")
+                if isinstance(nb_raw, dict):
+                    nb_on = bool(settings.RAZORPAY_NETBANKING_ENABLED and len(nb_raw) > 0)
+                    priority_order = {b["code"]: idx for idx, b in enumerate(_DEFAULT_NETBANKING_BANKS)}
+                    parsed_banks = [
+                        {"code": str(code), "name": str(label)}
+                        for code, label in nb_raw.items()
+                    ]
+                    parsed_banks.sort(
+                        key=lambda b: (priority_order.get(b["code"], 999), b["name"].lower())
+                    )
+                    nb_banks = parsed_banks[:120] if nb_on else []
+                elif nb_raw is False:
+                    nb_on = False
+                    nb_banks = []
+                emi_raw = mdata.get("emi")
+                emi_on = bool(settings.RAZORPAY_EMI_ENABLED and bool(emi_raw))
+                if isinstance(emi_raw, dict):
+                    emi_providers = [str(k) for k, enabled in emi_raw.items() if enabled]
+                cl_raw = mdata.get("cardless_emi")
+                if isinstance(cl_raw, dict):
+                    cardless_providers = [str(k) for k, enabled in cl_raw.items() if enabled]
+                    cardless_on = bool(settings.RAZORPAY_CARDLESS_EMI_ENABLED and len(cardless_providers) > 0)
+                else:
+                    cardless_on = False
+                    cardless_providers = []
+        except Exception as exc:
+            logger.debug("Razorpay /methods capability probe fallback cleanly: %s", type(exc).__name__)
+
+    supported_methods = ["COD"]
+    if configured:
+        supported_methods = ["UPI_GPAY", "UPI_PHONEPE", "UPI_PAYTM", "UPI_OTHER", "UPI_STANDARD"]
+        if cards_on:
+            supported_methods.extend(["CARD", "DEBIT_CARD", "CREDIT_CARD"])
+        if nb_on:
+            supported_methods.append("NETBANKING")
+        if emi_on:
+            supported_methods.append("EMI")
+        if cardless_on and cardless_providers:
+            supported_methods.append("CARDLESS_EMI")
+        supported_methods.append("COD")
+
+    result = {
+        "online_enabled": configured,
+        "cod_enabled": True,
+        "mode": mode,
+        "upi_intent_enabled": configured,
+        "upi_qr_enabled": configured,
+        "cards_enabled": cards_on,
+        "debit_card_enabled": debit_on,
+        "credit_card_enabled": credit_on,
+        "netbanking_enabled": nb_on,
+        "netbanking_banks": nb_banks,
+        "emi_enabled": emi_on,
+        "credit_card_emi_enabled": bool(emi_on and credit_on),
+        "debit_card_emi_enabled": bool(emi_on and debit_on),
+        "emi_min_amount_inr": 3000,
+        "emi_providers": emi_providers,
+        "cardless_emi_enabled": cardless_on and len(cardless_providers) > 0,
+        "cardless_emi_providers": cardless_providers,
+        "saved_cards_enabled": bool(configured and settings.RAZORPAY_SAVED_CARDS_ENABLED),
+        "saved_cards_status": (
+            "ACTIVE" if (configured and settings.RAZORPAY_SAVED_CARDS_ENABLED) else "PENDING_PROVIDER_ACTIVATION"
+        ),
+        "no_cost_emi_enabled": bool(configured and settings.RAZORPAY_NO_COST_EMI_ENABLED and emi_on),
+        "split_payments_enabled": False,
+        "supported_methods": supported_methods,
+        "source": source,
+    }
+    _CAPABILITIES_CACHE["ts"] = now
+    _CAPABILITIES_CACHE["data"] = dict(result)
+    return result
+
+
+@router.get("/capabilities")
+async def get_payment_capabilities(force_refresh: bool = False):
+    """Returns verified Razorpay payment method capabilities and tokenization activation status."""
+    return await resolve_razorpay_capabilities(force_refresh=force_refresh)
+
+
 @router.get("/status")
 async def get_payment_gateway_status():
     """
     Status endpoint for frontend payment gateway availability check.
-    Exposes gateway availability and public Key ID only (never secrets or hardcoded VPA bypasses).
+    Exposes gateway availability, public Key ID, and verified method capabilities.
     """
-    configured = is_razorpay_configured()
-    mode = settings.RAZORPAY_MODE
+    caps = await resolve_razorpay_capabilities()
+    configured = caps["online_enabled"]
+    mode = caps["mode"]
     return {
-        "online_enabled": configured,
-        "cod_enabled": True,
+        **caps,
         "default_method": "COD",
-        "mode": mode,
         "is_live_mode": mode == "live",
         "webhook_configured": is_razorpay_webhook_configured(),
         "key_id": settings.RESOLVED_RAZORPAY_KEY_ID if configured else None,
@@ -281,7 +480,7 @@ async def get_payment_gateway_status():
             f"Online payment gateway active ({mode} mode)"
             if configured
             else "Online payments unconfigured. Cash on Delivery (COD) is 100% operational."
-        )
+        ),
     }
 
 @router.get("/merchant-config")
@@ -436,8 +635,20 @@ async def create_razorpay_order(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if order.customer_id != user_id and payload.get("role") != "admin":
+    if order.customer_id != user_id and payload.get("role") not in ("admin", "super_admin"):
         raise HTTPException(status_code=403, detail="Not authorized to pay for this order")
+
+    if order.customer_id == user_id:
+        u_res = await db.execute(select(User).where(User.id == user_id))
+        cust_user = u_res.scalars().first()
+        if cust_user:
+            await expire_old_cancel_warnings(db, cust_user)
+            blocked, _rtype, r_reason = is_user_ordering_blocked(cust_user)
+            if blocked:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=r_reason or "New order placement is temporarily restricted on your account. Active orders and support remain available.",
+                )
 
     if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
         raise HTTPException(
@@ -458,9 +669,10 @@ async def create_razorpay_order(
     addr_lon = order.delivery_address.longitude if order.delivery_address else None
 
     if store_lat is not None and store_lon is not None and addr_lat is not None and addr_lon is not None:
-        max_km = settings.MAX_DELIVERY_RADIUS_KM
+        from app.services.geo_service import calculate_road_route_distance, resolve_store_delivery_radius_km
+        max_km = resolve_store_delivery_radius_km(order.store, fallback_km=settings.MAX_DELIVERY_RADIUS_KM)
         max_km_label = int(max_km) if float(max_km).is_integer() else max_km
-        dist_km = calculate_haversine_distance(store_lat, store_lon, addr_lat, addr_lon)
+        dist_km, _dist_src = await calculate_road_route_distance(store_lat, store_lon, addr_lat, addr_lon)
         if dist_km > max_km:
             raise HTTPException(
                 status_code=400,
@@ -477,7 +689,6 @@ async def create_razorpay_order(
         order.cod_fee = 0.0
         order.total_amount = recalculated_total
         order.runner_payout = calculate_runner_payout(dist_km)
-        order.platform_delivery_share = calculate_platform_delivery_share(dist_km)
     else:
         platform_fee = float(order.platform_fee if order.platform_fee is not None else 3.0)
         order.cod_fee = 0.0
@@ -488,7 +699,7 @@ async def create_razorpay_order(
         raise HTTPException(status_code=400, detail="Invalid order amount for online payment")
 
     # Prevent duplicate charge if a prior pending payment order already captured via Razorpay
-    if order.payment_order_id and razorpay:
+    if order.payment_order_id and _get_razorpay_sdk():
         try:
             client = get_razorpay_client()
             existing_payments = client.order.payments(order.payment_order_id) or {}
@@ -500,9 +711,17 @@ async def create_razorpay_order(
                     order.payment_method = "ONLINE"
                     order.collection_mode = "RAZORPAY"
                     order.transaction_id = p_ent.get("id")
+                    rzp_m = (p_ent.get("method") or "").strip().upper()[:40] or None
+                    if rzp_m:
+                        order.payment_submethod = rzp_m
                     if order.status == "PLACED":
                         order.status = "CONFIRMED"
-                    apply_vendor_online_deduction(order, razorpay_fee_paise=p_ent.get("fee"), razorpay_tax_paise=p_ent.get("tax"))
+                    apply_vendor_online_deduction(
+                        order,
+                        razorpay_fee_paise=p_ent.get("fee"),
+                        razorpay_tax_paise=p_ent.get("tax"),
+                        payment_method_detail=p_ent.get("method"),
+                    )
                     db.add(OrderTimeline(
                         order_id=order.id,
                         status=order.status,
@@ -533,7 +752,7 @@ async def create_razorpay_order(
     if rzp_cust_id:
         order_payload["customer_id"] = rzp_cust_id
 
-    if razorpay:
+    if _get_razorpay_sdk():
         try:
             client = get_razorpay_client()
             rzp_order = client.order.create(order_payload)
@@ -616,7 +835,7 @@ async def _fetch_and_validate_razorpay_payment(
         )
 
     fetched = None
-    if razorpay:
+    if _get_razorpay_sdk():
         try:
             client = get_razorpay_client()
             fetched = client.payment.fetch(razorpay_payment_id)
@@ -692,9 +911,20 @@ async def _fetch_and_validate_razorpay_payment(
             detail=f"Payment not captured on Razorpay (status: {p_status or 'unknown'})"
         )
 
+    rzp_method = (fetched.get("method") or "").strip().lower() or None
+    method_meta = {
+        "method": rzp_method,
+        "card_type": (fetched.get("card") or {}).get("type") if isinstance(fetched.get("card"), dict) else None,
+        "card_network": (fetched.get("card") or {}).get("network") if isinstance(fetched.get("card"), dict) else None,
+        "bank": fetched.get("bank"),
+        "emi": fetched.get("emi"),
+        "emi_plan_id": (fetched.get("emi") or {}).get("plan_id") if isinstance(fetched.get("emi"), dict) else None,
+    }
     return {
         "fee_paise": fetched.get("fee"),
         "tax_paise": fetched.get("tax"),
+        "method": rzp_method,
+        "method_detail_json": json.dumps({k: v for k, v in method_meta.items() if v is not None}),
     }
 
 
@@ -723,7 +953,7 @@ async def verify_razorpay_payment(
     role = payload.get("role")
 
     # 1. Authorization check: customer must own order, or must be admin
-    if order.customer_id != user_id and role != "admin":
+    if order.customer_id != user_id and role not in ("admin", "super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to verify payment for this order"
@@ -771,7 +1001,7 @@ async def verify_razorpay_payment(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Razorpay API secret not configured"
         )
-    if razorpay:
+    if _get_razorpay_sdk():
         try:
             client = get_razorpay_client()
             client.utility.verify_payment_signature({
@@ -819,6 +1049,8 @@ async def verify_razorpay_payment(
         now=now,
         fee_paise=gateway_meta.get("fee_paise"),
         tax_paise=gateway_meta.get("tax_paise"),
+        payment_method_detail=gateway_meta.get("method"),
+        razorpay_method_detail_json=gateway_meta.get("method_detail_json"),
     )
     if not updated:
         if final_order.payment_status == "PAID":
@@ -900,7 +1132,7 @@ async def confirm_upi_payment_admin(
         )
 
     res = await db.execute(
-        select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id))
+        select(Order).options(selectinload(Order.items)).where((Order.id == data.order_id) | (Order.order_id == data.order_id))
     )
     order = res.scalars().first()
     if not order:
@@ -909,25 +1141,64 @@ async def confirm_upi_payment_admin(
     if order.status == "CANCELLED":
         raise HTTPException(status_code=400, detail="Cannot confirm payment for cancelled order")
 
-    if order.payment_method == "COD":
-        raise HTTPException(status_code=400, detail="Order has been switched to Cash on Delivery (COD)")
+    is_admin_qr_cod = (
+        (order.payment_method or "").upper() == "COD"
+        and (order.collection_mode or "").upper() == "ADMIN_QR"
+    )
+    if (order.payment_method or "").upper() == "COD" and not is_admin_qr_cod:
+        raise HTTPException(
+            status_code=400,
+            detail="Order is Cash on Delivery (CASH). Confirm digital UPI/QR only for ADMIN_QR or online orders.",
+        )
+
+    clean_bank_ref = (data.bank_reference or "").strip().upper()
+    if len(clean_bank_ref) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Verified bank transaction reference / UTR (at least 6 characters) is required to confirm payment.",
+        )
+    if data.verified_amount is not None and abs(float(data.verified_amount) - float(order.total_amount or 0.0)) > 0.01:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Verified amount mismatch: expected ₹{order.total_amount:.2f}, got ₹{data.verified_amount:.2f}",
+        )
 
     now = datetime.now(timezone.utc)
-    order.payment_status = "PAID"
-    order.payment_method = "ONLINE"
-    order.collection_mode = order.collection_mode or "RAZORPAY"
-    order.status = "CONFIRMED"
-    if data.bank_reference:
-        order.transaction_id = data.bank_reference.strip().upper()
+    if is_admin_qr_cod:
+        order.payment_status = "PAID"
+        order.payment_method = "COD"
+        order.collection_mode = "ADMIN_QR"
+        order.transaction_id = clean_bank_ref
+        order.online_gateway_fee = 0.0
+        order.vendor_processing_deduction = 0.0
+        order.vendor_processing_gst = 0.0
+        order.deduction_policy_version = None
+        timeline_title = "Admin QR भुगतान बैंक द्वारा सत्यापित (Admin QR Payment Confirmed by Admin/Bank)"
+    else:
+        order.payment_status = "PAID"
+        order.payment_method = "ONLINE"
+        order.collection_mode = order.collection_mode or "RAZORPAY"
+        order.status = "CONFIRMED" if order.status == "PLACED" else order.status
+        order.transaction_id = clean_bank_ref
+        apply_vendor_online_deduction(order)
+        timeline_title = "UPI भुगतान बैंक द्वारा पुष्ट (UPI Payment Confirmed by Admin/Bank)"
 
     timeline_entry = OrderTimeline(
         order_id=order.id,
         status=order.status,
-        title="UPI भुगतान बैंक द्वारा पुष्ट (UPI Payment Confirmed by Admin/Bank)",
-        description=f"Verified credit: ₹{order.total_amount:.2f}. Notes: {data.notes or 'Bank statement verified'}",
+        title=timeline_title,
+        description=f"Verified credit: ₹{order.total_amount:.2f}. Ref: {clean_bank_ref}. Notes: {data.notes or 'Bank statement verified'}",
         timestamp=now
     )
     db.add(timeline_entry)
+    db.add(AuditLog(
+        actor_id=payload.get("sub") or "admin",
+        actor_role=payload.get("role") or "admin",
+        action="ADMIN_QR_PAYMENT_CONFIRMED" if is_admin_qr_cod else "UPI_PAYMENT_CONFIRMED",
+        target_type="ORDER",
+        target_id=order.id,
+        details=f"Confirmed {order.collection_mode} payment ₹{order.total_amount:.2f} with ref {clean_bank_ref}",
+    ))
     await db.commit()
 
     return UpiVerifyResponse(
@@ -985,7 +1256,7 @@ async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Orde
         or (order.payment_status or "").upper() in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED")
         or not order.payment_order_id
         or not is_razorpay_configured()
-        or not razorpay
+        or not _get_razorpay_sdk()
     ):
         return order
 
@@ -1012,6 +1283,7 @@ async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Orde
                     now=now,
                     fee_paise=p_ent.get("fee"),
                     tax_paise=p_ent.get("tax"),
+                    payment_method_detail=(p_ent.get("method") or "").strip().lower() or None,
                 )
                 return final_ord
 
@@ -1182,7 +1454,7 @@ async def razorpay_webhook(
         raise HTTPException(status_code=503, detail="Webhook secret not configured")
 
     sig_valid = False
-    if razorpay:
+    if _get_razorpay_sdk():
         try:
             client = get_razorpay_client()
             client.utility.verify_webhook_signature(
@@ -1243,8 +1515,16 @@ async def razorpay_webhook(
                         detail=f"Webhook amount mismatch: expected {expected_paise} paise, received {amount} paise"
                     )
 
-                # If order was already switched to COD, do not overwrite COD collection mode blindly
-                if order.payment_method == "COD" and order.payment_order_id != rzp_order_id:
+                is_admin_qr_cod_wh = (
+                    order.payment_method == "COD"
+                    and (
+                        (order.collection_mode or "").upper() == "ADMIN_QR"
+                        or str((payment_entity.get("notes") or {}).get("collection_mode") or "").upper() == "ADMIN_QR"
+                    )
+                )
+
+                # If order was already switched to physical CASH COD, do not overwrite COD collection mode blindly
+                if order.payment_method == "COD" and not is_admin_qr_cod_wh and order.payment_order_id != rzp_order_id:
                     db.add(OrderTimeline(
                         order_id=order.id,
                         status=order.status,
@@ -1254,6 +1534,39 @@ async def razorpay_webhook(
                     ))
                     await db.commit()
                     return {"status": "ignored_cod_switched"}
+
+                if is_admin_qr_cod_wh:
+                    if order.payment_status == "PAID":
+                        return {"status": "ok"}
+                    if order.status == "CANCELLED":
+                        order.refund_status = order.refund_status or "MANUAL_REVIEW_REQUIRED"
+                        if rzp_payment_id and not order.transaction_id:
+                            order.transaction_id = rzp_payment_id
+                        await db.commit()
+                        return {"status": "ok"}
+                    if event == "payment.authorized":
+                        await _fetch_and_validate_razorpay_payment(
+                            razorpay_payment_id=rzp_payment_id,
+                            expected_order_id=rzp_order_id or order.payment_order_id or "",
+                            expected_amount_paise=expected_paise,
+                        )
+                    order.collection_mode = "ADMIN_QR"
+                    order.payment_method = "COD"
+                    order.payment_status = "PAID"
+                    order.transaction_id = rzp_payment_id
+                    order.online_gateway_fee = 0.0
+                    order.vendor_processing_deduction = 0.0
+                    order.vendor_processing_gst = 0.0
+                    order.deduction_policy_version = None
+                    db.add(OrderTimeline(
+                        order_id=order.id,
+                        status=order.status,
+                        title="Admin QR भुगतान सत्यापित (Confirmed via Razorpay Webhook)",
+                        description=f"Verified Admin QR Razorpay Payment ID: {rzp_payment_id}",
+                        timestamp=now,
+                    ))
+                    await db.commit()
+                    return {"status": "ok"}
 
                 # Capture payment.authorized before marking PAID
                 fee_paise = payment_entity.get("fee")
@@ -1272,12 +1585,29 @@ async def razorpay_webhook(
                 # Idempotency & duplicate payment guard
                 if order.payment_status == "PAID":
                     if order.transaction_id == rzp_payment_id:
+                        wh_method_backfill = (payment_entity.get("method") or "").strip().lower() or None
+                        changed_backfill = False
+                        if wh_method_backfill and not order.payment_submethod:
+                            order.payment_submethod = wh_method_backfill.upper()[:40]
+                            changed_backfill = True
                         if fee_paise is not None and order.razorpay_gateway_fee_actual is None:
                             order.razorpay_gateway_fee_actual = round(float(fee_paise) / 100.0, 2)
+                            changed_backfill = True
                         if tax_paise is not None and order.razorpay_gateway_tax_actual is None:
                             order.razorpay_gateway_tax_actual = round(float(tax_paise) / 100.0, 2)
-                            await db.commit()
-                        elif fee_paise is not None:
+                            changed_backfill = True
+                        if (
+                            order.deduction_policy_version is None
+                            or (fee_paise is not None and wh_method_backfill and wh_method_backfill.upper() in ("CARD", "NETBANKING", "EMI"))
+                        ) and order.deduction_policy_version != "legacy_exempt":
+                            apply_vendor_online_deduction(
+                                order,
+                                razorpay_fee_paise=fee_paise,
+                                razorpay_tax_paise=tax_paise,
+                                payment_method_detail=wh_method_backfill,
+                            )
+                            changed_backfill = True
+                        if changed_backfill:
                             await db.commit()
                     elif rzp_payment_id and order.transaction_id != rzp_payment_id:
                         db.add(OrderTimeline(
@@ -1290,6 +1620,14 @@ async def razorpay_webhook(
                         await db.commit()
                     return {"status": "ok"}
 
+                wh_method = (payment_entity.get("method") or "").strip().lower() or None
+                wh_meta = {
+                    "method": wh_method,
+                    "card_type": (payment_entity.get("card") or {}).get("type") if isinstance(payment_entity.get("card"), dict) else None,
+                    "card_network": (payment_entity.get("card") or {}).get("network") if isinstance(payment_entity.get("card"), dict) else None,
+                    "bank": payment_entity.get("bank"),
+                    "emi": payment_entity.get("emi"),
+                }
                 updated, order = await _mark_order_paid_atomic(
                     db,
                     order,
@@ -1300,6 +1638,8 @@ async def razorpay_webhook(
                     now=now,
                     fee_paise=fee_paise,
                     tax_paise=tax_paise,
+                    payment_method_detail=wh_method,
+                    razorpay_method_detail_json=json.dumps({k: v for k, v in wh_meta.items() if v is not None}),
                 )
                 if not updated:
                     if order.payment_status == "PAID":
@@ -1357,7 +1697,8 @@ async def razorpay_webhook(
             rfnd_id = refund_entity.get("id")
             rfnd_amount = round((refund_entity.get("amount") or 0) / 100.0, 2)
             payment_id = refund_entity.get("payment_id")
-            notes_oid = refund_entity.get("notes", {}).get("order_id")
+            notes = refund_entity.get("notes", {}) or {}
+            notes_oid = notes.get("order_id")
 
             order = None
             if notes_oid:
@@ -1368,41 +1709,102 @@ async def razorpay_webhook(
                 order = res.scalars().first()
 
             if order:
-                order.payment_status = "REFUNDED"
-                order.refund_status = "PROCESSED"
-                order.refund_amount = rfnd_amount or order.total_amount
-                order.razorpay_refund_id = rfnd_id
+                existing_ref = None
+                if rfnd_id:
+                    dup_res = await db.execute(select(Refund).where(Refund.gateway_refund_id == rfnd_id))
+                    existing_ref = dup_res.scalars().first()
+                if not existing_ref:
+                    proc_res = await db.execute(
+                        select(Refund)
+                        .where(Refund.order_id == order.id, Refund.status.in_(["PROCESSING", "PENDING"]))
+                        .order_by(Refund.created_at.desc())
+                    )
+                    existing_ref = proc_res.scalars().first()
 
-                # Ensure Refund entry exists in DB
-                dup_check = await db.execute(select(Refund).where(Refund.gateway_refund_id == rfnd_id))
-                if not dup_check.scalars().first():
-                    db.add(Refund(
+                resolved_method = _resolve_refund_method(order)
+                timeline = _expected_refund_timeline(resolved_method)
+                if existing_ref:
+                    if rfnd_amount and rfnd_amount > 0:
+                        existing_ref.amount = rfnd_amount
+                    if rfnd_id:
+                        existing_ref.gateway_refund_id = rfnd_id
+                    existing_ref.source_payment_id = existing_ref.source_payment_id or payment_id or order.transaction_id
+                    existing_ref.refund_method = existing_ref.refund_method or resolved_method
+                    existing_ref.timeline_note = existing_ref.timeline_note or timeline
+                    existing_ref.status = "COMPLETED"
+                    existing_ref.failure_reason = None
+                    existing_ref.processed_at = existing_ref.processed_at or now
+                    existing_ref.updated_at = now
+                    target_refund = existing_ref
+                else:
+                    eff_amt = rfnd_amount or float(order.total_amount or 0.0)
+                    target_refund = Refund(
                         order_id=order.id,
+                        return_request_id=notes.get("return_request_id"),
                         payment_id=payment_id or order.transaction_id or f"rfnd_{order.id}",
+                        source_payment_id=payment_id or order.transaction_id,
                         gateway_refund_id=rfnd_id,
-                        amount=order.refund_amount,
+                        amount=eff_amt,
                         currency="INR",
-                        reason=refund_entity.get("notes", {}).get("reason", "Refund processed via Razorpay Webhook"),
+                        reason=notes.get("reason", "Refund processed via Razorpay Webhook"),
                         status="COMPLETED",
-                        refund_type="FULL" if order.refund_amount >= order.total_amount else "PARTIAL",
+                        refund_type="FULL" if eff_amt >= (order.total_amount or 0.0) - 0.01 else "PARTIAL",
+                        refund_scope="FULL" if eff_amt >= (order.total_amount or 0.0) - 0.01 else "PARTIAL",
+                        refund_method=resolved_method,
+                        timeline_note=timeline,
                         created_by="system_webhook",
+                        initiated_by="system_webhook",
+                        processed_at=now,
                         created_at=now,
-                        updated_at=now
-                    ))
+                        updated_at=now,
+                    )
+                    db.add(target_refund)
+                    await db.flush()
 
+                completed_res = await db.execute(
+                    select(Refund).where(Refund.order_id == order.id, Refund.status == "COMPLETED")
+                )
+                total_completed = round(sum(float(r.amount or 0.0) for r in completed_res.scalars().all()), 2)
+                order.refund_amount = total_completed
+                order.refund_status = "PROCESSED"
+                order.payment_status = "REFUNDED" if total_completed >= float(order.total_amount or 0.0) - 0.01 else "PARTIALLY_REFUNDED"
+                if rfnd_id:
+                    order.razorpay_refund_id = rfnd_id
+
+                await _sync_return_request_refund_state(db, order, target_refund, completed_status="COMPLETED", now=now)
+                await _record_vendor_refund_clawback_if_needed(db, order, target_refund, actor_role="system_webhook")
+                notify_refund_lifecycle(
+                    db,
+                    customer_id=order.customer_id,
+                    order_id=order.id,
+                    amount=float(target_refund.amount or 0.0),
+                    status="COMPLETED",
+                    refund_method=target_refund.refund_method or resolved_method,
+                    gateway_refund_id=rfnd_id or target_refund.gateway_refund_id,
+                    timeline_note=target_refund.timeline_note or timeline,
+                    return_request_id=target_refund.return_request_id,
+                )
                 db.add(OrderTimeline(
                     order_id=order.id,
                     status=order.status,
                     title="रिफ़ंड सफल (Refund Processed via Webhook)",
-                    description=f"Refund of ₹{order.refund_amount:.2f} processed. Razorpay Refund ID: {rfnd_id}",
+                    description=f"Refund of ₹{float(target_refund.amount or 0.0):.2f} processed. Razorpay Refund ID: {rfnd_id}",
                     timestamp=now
                 ))
                 await db.commit()
 
         elif event == "refund.failed":
             refund_entity = payload_data.get("payload", {}).get("refund", {}).get("entity", {})
+            rfnd_id = refund_entity.get("id")
             payment_id = refund_entity.get("payment_id")
-            notes_oid = refund_entity.get("notes", {}).get("order_id")
+            notes = refund_entity.get("notes", {}) or {}
+            notes_oid = notes.get("order_id")
+            failure_reason = (
+                refund_entity.get("error_description")
+                or refund_entity.get("failure_reason")
+                or notes.get("failure_reason")
+                or "Razorpay refund failed"
+            )
             order = None
             if notes_oid:
                 res = await db.execute(select(Order).where((Order.id == notes_oid) | (Order.order_id == notes_oid)))
@@ -1412,12 +1814,44 @@ async def razorpay_webhook(
                 order = res.scalars().first()
 
             if order:
-                order.refund_status = "FAILED"
+                target_refund = None
+                if rfnd_id:
+                    r_res = await db.execute(select(Refund).where(Refund.gateway_refund_id == rfnd_id))
+                    target_refund = r_res.scalars().first()
+                if not target_refund:
+                    r_res = await db.execute(
+                        select(Refund)
+                        .where(Refund.order_id == order.id, Refund.status.in_(["PROCESSING", "PENDING"]))
+                        .order_by(Refund.created_at.desc())
+                    )
+                    target_refund = r_res.scalars().first()
+                if target_refund:
+                    target_refund.status = "FAILED"
+                    target_refund.failure_reason = failure_reason
+                    target_refund.updated_at = now
+                    await _sync_return_request_refund_state(db, order, target_refund, completed_status="FAILED", now=now)
+
+                completed_res = await db.execute(
+                    select(Refund).where(Refund.order_id == order.id, Refund.status == "COMPLETED")
+                )
+                if not completed_res.scalars().all():
+                    order.refund_status = "FAILED"
+                notify_refund_lifecycle(
+                    db,
+                    customer_id=order.customer_id,
+                    order_id=order.id,
+                    amount=float((target_refund.amount if target_refund else None) or ((refund_entity.get("amount") or 0) / 100.0) or 0.0),
+                    status="FAILED",
+                    refund_method=(target_refund.refund_method if target_refund else _resolve_refund_method(order)),
+                    gateway_refund_id=rfnd_id,
+                    failure_reason=failure_reason,
+                    return_request_id=target_refund.return_request_id if target_refund else None,
+                )
                 db.add(OrderTimeline(
                     order_id=order.id,
                     status=order.status,
                     title="रिफ़ंड विफल (Refund Failed via Webhook)",
-                    description=f"Razorpay refund failed: {refund_entity.get('id')}",
+                    description=f"Razorpay refund failed: {rfnd_id} ({failure_reason})",
                     timestamp=now
                 ))
                 await db.commit()
@@ -1450,38 +1884,204 @@ class RefundDetailResponse(BaseModel):
     refund_type: str
     created_at: str
 
-@router.post("/refund", response_model=RefundDetailResponse)
-async def process_refund(
-    data: CreateRefundRequest,
-    payload: dict = Depends(get_current_user_payload),
-    db: AsyncSession = Depends(get_db)
-):
-    """
-    Processes authoritative order refund.
-    Validates ownership, remaining refundable balance, and idempotency.
-    Interacts with real Razorpay refund API via Razorpay SDK if configured.
-    Updates order payment status, refund status, and timeline.
-    """
-    user_id = payload.get("sub")
-    role = payload.get("role")
+def _resolve_refund_method(order: Order, manual_refund_method: Optional[str] = None) -> str:
+    if (order.payment_method or "COD").upper() == "COD":
+        cleaned = (manual_refund_method or "").strip().upper()
+        return f"COD_{cleaned}" if cleaned and not cleaned.startswith("COD_") else (cleaned or "COD_MANUAL")
+    sub = (getattr(order, "payment_submethod", None) or "").upper()
+    detail = (getattr(order, "razorpay_method_detail", None) or "").upper()
+    combined = f"{sub} {detail}"
+    if "UPI" in combined or "GPAY" in combined or "PHONEPE" in combined or "PAYTM" in combined:
+        return "RAZORPAY_UPI"
+    if "CARDLESS" in combined or "EMI" in combined:
+        return "RAZORPAY_EMI"
+    if "CARD" in combined or "DEBIT" in combined or "CREDIT" in combined:
+        return "RAZORPAY_CARD"
+    if "NETBANKING" in combined or "BANK" in combined:
+        return "RAZORPAY_NETBANKING"
+    if "WALLET" in combined:
+        return "RAZORPAY_WALLET"
+    return "RAZORPAY_SOURCE"
 
-    res = await db.execute(select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id)))
-    order = res.scalars().first()
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
 
-    if order.customer_id != user_id and role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to request refund for this order"
+def _expected_refund_timeline(refund_method: str) -> str:
+    m = (refund_method or "").upper()
+    if m == "RAZORPAY_UPI":
+        return "Instant to 24 hours (max 3-5 business days)"
+    if m.startswith("COD"):
+        return "Settled manually by Admin"
+    return "3-5 business days via Razorpay"
+
+
+async def _sync_return_request_refund_state(
+    db: AsyncSession,
+    order: Order,
+    refund: Refund,
+    *,
+    completed_status: str,
+    now: datetime,
+) -> None:
+    rr = None
+    if refund.return_request_id:
+        res = await db.execute(select(ReturnRequest).where(ReturnRequest.id == refund.return_request_id))
+        rr = res.scalars().first()
+    if not rr and refund.gateway_refund_id:
+        res = await db.execute(select(ReturnRequest).where(ReturnRequest.gateway_refund_id == refund.gateway_refund_id))
+        rr = res.scalars().first()
+    if not rr:
+        res = await db.execute(
+            select(ReturnRequest)
+            .where(ReturnRequest.order_id == order.id, ReturnRequest.refund_id == refund.id)
         )
-    if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
+        rr = res.scalars().first()
+    if rr:
+        rr.refund_id = refund.id
+        rr.gateway_refund_id = refund.gateway_refund_id
+        rr.refund_method = refund.refund_method
+        rr.refund_timeline = refund.timeline_note
+        rr.refund_status = completed_status
+        if completed_status == "COMPLETED":
+            rr.refund_amount = float(refund.amount or 0.0)
+            rr.held_vendor_amount = 0.0
+            rr.status = "COMPLETED"
+            rr.refunded_at = now
+        rr.updated_at = now
+
+
+async def _record_vendor_refund_clawback_if_needed(
+    db: AsyncSession,
+    order: Order,
+    refund: Refund,
+    *,
+    actor_id: Optional[str] = None,
+    actor_role: str = "system",
+) -> None:
+    """Record a clawback recovery adjustment against future vendor settlements if payouts already exceeded net earnings."""
+    if str(getattr(order, "status", "") or "").upper() != "DELIVERED":
+        return
+    if str(getattr(order, "responsibility", "") or "").upper() in ("RUNNER", "PLATFORM"):
+        return
+    if not order.store_id:
+        return
+
+    dup_adj = await db.execute(
+        select(PartnerLedgerAdjustment).where(
+            PartnerLedgerAdjustment.refund_id == refund.id,
+            PartnerLedgerAdjustment.adjustment_type == "REFUND_CLAWBACK_RECOVERY",
+        )
+    )
+    if dup_adj.scalars().first():
+        return
+
+    o_res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.store_id == order.store_id, Order.status == "DELIVERED")
+    )
+    store_orders = o_res.scalars().all()
+    p_res = await db.execute(
+        select(PartnerPayout).where(
+            PartnerPayout.partner_id == order.store_id,
+            PartnerPayout.partner_type == "vendor",
+        )
+    )
+    payouts = p_res.scalars().all()
+    if not payouts:
+        return
+
+    ledger = compute_authoritative_vendor_ledger(store_orders, payouts)
+    recovery_amt = round(float(ledger.get("recovery_pending_amount") or 0.0), 2)
+    if recovery_amt > 0.0:
+        db.add(
+            PartnerLedgerAdjustment(
+                partner_type="vendor",
+                partner_id=order.store_id,
+                user_id=order.vendor_id,
+                order_id=order.id,
+                return_request_id=refund.return_request_id,
+                refund_id=refund.id,
+                adjustment_type="REFUND_CLAWBACK_RECOVERY",
+                amount=-recovery_amt,
+                responsibility=getattr(order, "responsibility", None) or "VENDOR",
+                status="ACTIVE",
+                reason=f"Post-settlement refund clawback for order #{order.id[:8].upper()} (₹{refund.amount:.2f})",
+                actor_id=actor_id,
+                actor_role=actor_role,
+            )
+        )
+        create_user_notification(
+            db,
+            user_id=order.vendor_id,
+            title=f"Settlement Recovery Adjustment: ₹{recovery_amt:.2f}",
+            title_hi=f"सेटलमेंट रिकवरी समायोजन: ₹{recovery_amt:.2f}",
+            body=(
+                f"Order #{order.id[:8].upper()} was refunded after payout release. "
+                f"₹{recovery_amt:.2f} will be automatically adjusted against your future settlements."
+            ),
+            body_hi=(
+                f"पेमेंट जारी होने के बाद ऑर्डर #{order.id[:8].upper()} का रिफंड हुआ है। "
+                f"₹{recovery_amt:.2f} की राशि आपके आगामी सेटलमेंट से अपने-आप समायोजित की जाएगी।"
+            ),
+            notif_type="payment",
+            reference_type="order",
+            reference_id=order.id,
+            metadata={"order_id": order.id, "recovery_amount": recovery_amt},
+        )
+
+
+async def execute_order_refund(
+    db: AsyncSession,
+    order: Order,
+    *,
+    actor_user_id: str,
+    target_amount: Optional[float] = None,
+    reason: Optional[str] = "Customer refund request",
+    refund_type: Optional[str] = None,
+    refund_scope: Optional[str] = None,
+    return_request_id: Optional[str] = None,
+    approved_by: Optional[str] = None,
+    admin_notes: Optional[str] = None,
+    manual_refund_reference: Optional[str] = None,
+    manual_refund_method: Optional[str] = None,
+    require_cod_reference: bool = False,
+) -> Refund:
+    """Shared authoritative order refund executor for Gateway (Razorpay) and Verified Manual COD Refunds."""
+    # Lock order row on Postgres to serialize concurrent refund invocations
+    bind_dialect = ""
+    try:
+        bind_dialect = db.bind.dialect.name if db.bind else ""
+    except Exception:
+        bind_dialect = ""
+    if "postgres" in bind_dialect.lower():
+        await db.execute(select(Order.id).where(Order.id == order.id).with_for_update())
+
+    # Guard 1: Never generate a monetary refund for an unpaid Cash on Delivery (COD) order
+    pm = str(order.payment_method or "COD").upper()
+    ps = str(order.payment_status or "PENDING").upper()
+    o_status_u = str(order.status or "").upper()
+    if pm == "COD" and (
+        ps == "FAILED"
+        or (ps not in ("PAID", "PARTIALLY_REFUNDED", "REFUNDED") and not (o_status_u == "DELIVERED" and require_cod_reference and (manual_refund_reference or "").strip()))
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Live payment refunds are disabled for the Play review sandbox account."
+            detail="Cannot issue a monetary refund for an unpaid Cash on Delivery (COD) order."
         )
 
-    # Calculate existing valid refunds for this order
+    # Guard 2: Prevent duplicate active/completed refunds on the same ReturnRequest
+    if return_request_id:
+        dup_rr = await db.execute(
+            select(Refund).where(
+                Refund.return_request_id == return_request_id,
+                Refund.status.in_(["COMPLETED", "PROCESSING", "PENDING"]),
+            )
+        )
+        if dup_rr.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A refund is already active or completed for this return/complaint request."
+            )
+
     res_ref = await db.execute(
         select(Refund).where(
             Refund.order_id == order.id,
@@ -1489,8 +2089,8 @@ async def process_refund(
         )
     )
     existing_refunds = res_ref.scalars().all()
-    total_already_refunded = sum(r.amount for r in existing_refunds)
-    remaining_refundable = round(order.total_amount - total_already_refunded, 2)
+    total_already_refunded = round(sum(float(r.amount or 0.0) for r in existing_refunds), 2)
+    remaining_refundable = round(float(order.total_amount or 0.0) - total_already_refunded, 2)
 
     if remaining_refundable <= 0:
         raise HTTPException(
@@ -1498,53 +2098,70 @@ async def process_refund(
             detail="Order has already been fully refunded"
         )
 
-    target_amount = data.refund_amount if data.refund_amount is not None else data.amount
     refund_amount = round(target_amount if target_amount is not None else remaining_refundable, 2)
     if refund_amount <= 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Refund amount must be greater than zero"
         )
-    if refund_amount > remaining_refundable:
+    if refund_amount > remaining_refundable + 0.01:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Refund amount (₹{refund_amount}) exceeds remaining refundable balance (₹{remaining_refundable})"
         )
+    refund_amount = min(refund_amount, remaining_refundable)
 
+    resolved_method = _resolve_refund_method(order, manual_refund_method=manual_refund_method)
+    timeline = _expected_refund_timeline(resolved_method)
     gateway_refund_id = None
     refund_status = "COMPLETED"
+    failure_reason = None
 
-    if order.payment_method == "ONLINE" and order.transaction_id:
-        is_test_txn = any(k in order.transaction_id.lower() for k in ["mock", "test", "fake", "demo", "sample", "hook"])
+    if pm == "ONLINE" and order.transaction_id:
+        txn_l = order.transaction_id.lower()
+        is_test_txn = settings.TESTING and (
+            txn_l.startswith(("pay_test", "pay_mock", "pay_fake", "pay_demo", "pay_sample"))
+            or any(k in txn_l for k in ("_test", "_mock", "_fake", "_demo", "_sample"))
+        )
         if is_razorpay_configured() and not is_test_txn:
             amount_paise = int(round(refund_amount * 100))
-            if razorpay:
+            if _get_razorpay_sdk():
                 try:
                     client = get_razorpay_client()
                     rzp_refund = client.payment.refund(order.transaction_id, {
                         "amount": amount_paise,
-                        "notes": {"order_id": order.id, "reason": data.reason or "Admin refund"}
+                        "notes": {
+                            "order_id": order.id,
+                            "return_request_id": return_request_id or "",
+                            "reason": reason or "Super Admin approved refund",
+                        },
                     })
                     gateway_refund_id = rzp_refund.get("id")
-                    refund_status = "COMPLETED" if rzp_refund.get("status") in ("processed", "completed") else "PROCESSING"
+                    rzp_state = str(rzp_refund.get("status") or "").lower()
+                    refund_status = "COMPLETED" if rzp_state in ("processed", "completed") else "PROCESSING"
                 except Exception as e:
                     logger.warning(f"Razorpay SDK refund fallback to direct HTTP: {e}")
 
             if not gateway_refund_id:
                 try:
-                    async with httpx.AsyncClient(timeout=10.0) as client:
+                    async with httpx.AsyncClient(timeout=12.0) as client:
                         resp = await client.post(
                             f"https://api.razorpay.com/v1/payments/{order.transaction_id}/refund",
                             auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
                             json={
                                 "amount": amount_paise,
-                                "notes": {"order_id": order.id, "reason": data.reason or "Customer refund"}
-                            }
+                                "notes": {
+                                    "order_id": order.id,
+                                    "return_request_id": return_request_id or "",
+                                    "reason": reason or "Customer refund",
+                                },
+                            },
                         )
                         if resp.status_code in (200, 201):
                             rzp_refund = resp.json()
                             gateway_refund_id = rzp_refund.get("id")
-                            refund_status = "COMPLETED" if rzp_refund.get("status") in ("processed", "completed") else "PROCESSING"
+                            rzp_state = str(rzp_refund.get("status") or "").lower()
+                            refund_status = "COMPLETED" if rzp_state in ("processed", "completed") else "PROCESSING"
                         elif settings.TESTING and settings.ENVIRONMENT.lower() != "production" and ("does not exist" in resp.text.lower() or resp.status_code == 400):
                             import secrets
                             logger.warning(f"Test-mode simulated refund for local test order {order.transaction_id}: {resp.text}")
@@ -1569,47 +2186,226 @@ async def process_refund(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Online refund requires live Razorpay gateway configuration and captured transaction"
             )
+    elif pm == "ONLINE" and not order.transaction_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot refund online order without a captured payment transaction ID."
+        )
     else:
-        # COD Refund: Record as direct cash/UPI disbursement
-        gateway_refund_id = f"cod_disb_{order.id[:8]}"
+        cleaned_ref = (manual_refund_reference or "").strip()
+        if require_cod_reference and not cleaned_ref:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Manual COD refund confirmation reference (UPI/Bank/Cash receipt) is required."
+            )
+        gateway_refund_id = cleaned_ref or f"cod_disb_{order.id[:8]}"
         refund_status = "COMPLETED"
 
     now = datetime.now(timezone.utc)
+    eff_type = refund_type or ("FULL" if (total_already_refunded + refund_amount) >= float(order.total_amount or 0.0) - 0.01 else "PARTIAL")
+    note_bits = [b for b in (admin_notes, f"Method: {resolved_method}" if resolved_method else None) if b]
     new_refund = Refund(
         order_id=order.id,
+        return_request_id=return_request_id,
         payment_id=order.transaction_id or f"cod_{order.id}",
+        source_payment_id=order.transaction_id,
         gateway_refund_id=gateway_refund_id,
         amount=refund_amount,
         currency="INR",
-        reason=data.reason,
+        reason=reason,
         status=refund_status,
-        refund_type=data.refund_type or ("FULL" if refund_amount == order.total_amount else "PARTIAL"),
-        created_by=user_id,
-        admin_notes=data.admin_notes,
+        refund_type=eff_type,
+        refund_scope=refund_scope or ("CANCEL" if order.status == "CANCELLED" else eff_type),
+        refund_method=resolved_method,
+        created_by=actor_user_id,
+        initiated_by=actor_user_id,
+        approved_by=approved_by or actor_user_id,
+        admin_notes=" | ".join(note_bits) if note_bits else None,
+        timeline_note=timeline,
+        failure_reason=failure_reason,
+        processed_at=now if refund_status == "COMPLETED" else None,
         created_at=now,
-        updated_at=now
+        updated_at=now,
     )
     db.add(new_refund)
+    await db.flush()
 
-    order.refund_amount = round((order.refund_amount or 0.0) + refund_amount, 2)
-    order.refund_status = "PROCESSED" if refund_status == "COMPLETED" else "PENDING"
+    if refund_status == "COMPLETED":
+        order.refund_amount = round(total_already_refunded + refund_amount, 2)
+        order.refund_status = "PROCESSED"
+        if (total_already_refunded + refund_amount) >= float(order.total_amount or 0.0) - 0.01:
+            order.payment_status = "REFUNDED"
+        else:
+            order.payment_status = "PARTIALLY_REFUNDED"
+        await _sync_return_request_refund_state(db, order, new_refund, completed_status="COMPLETED", now=now)
+        await _record_vendor_refund_clawback_if_needed(db, order, new_refund, actor_id=actor_user_id, actor_role="admin")
+    else:
+        order.refund_status = "PROCESSING"
+        await _sync_return_request_refund_state(db, order, new_refund, completed_status="PROCESSING", now=now)
     order.razorpay_refund_id = gateway_refund_id
 
-    if (total_already_refunded + refund_amount) >= order.total_amount:
-        order.payment_status = "REFUNDED"
-    else:
-        order.payment_status = "PARTIALLY_REFUNDED"
+    notify_refund_lifecycle(
+        db,
+        customer_id=order.customer_id,
+        order_id=order.id,
+        amount=refund_amount,
+        status=refund_status,
+        refund_method=resolved_method,
+        gateway_refund_id=gateway_refund_id,
+        timeline_note=timeline,
+        return_request_id=return_request_id,
+    )
 
     timeline_entry = OrderTimeline(
         order_id=order.id,
         status=order.status,
-        title="रिफ़ंड सफल (Refund Processed)",
-        description=f"Refund of ₹{refund_amount:.2f} processed. Reference: {gateway_refund_id}",
-        timestamp=now
+        title="रिफ़ंड सफल (Refund Processed)" if refund_status == "COMPLETED" else "रिफ़ंड प्रक्रिया में (Refund Processing)",
+        description=(
+            f"Refund of ₹{refund_amount:.2f} {'processed' if refund_status == 'COMPLETED' else 'initiated via Razorpay'} "
+            f"({resolved_method}). Reference: {gateway_refund_id}"
+        ),
+        timestamp=now,
     )
     db.add(timeline_entry)
     await db.commit()
     await db.refresh(new_refund)
+    return new_refund
+
+
+async def sync_razorpay_refund_status(
+    db: AsyncSession,
+    refund: Refund,
+    *,
+    actor_user_id: Optional[str] = None,
+) -> Refund:
+    """Poll Razorpay Refunds API to synchronize PROCESSING/PENDING refunds and update order/return/notifications."""
+    if not refund.gateway_refund_id or refund.gateway_refund_id.startswith(("cod_", "rfnd_test_")):
+        return refund
+    if not is_razorpay_configured():
+        return refund
+
+    res_o = await db.execute(select(Order).where(Order.id == refund.order_id))
+    order = res_o.scalars().first()
+    if not order:
+        return refund
+
+    rzp_data: Optional[Dict[str, Any]] = None
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"https://api.razorpay.com/v1/refunds/{refund.gateway_refund_id}",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+            )
+            if resp.status_code == 200:
+                rzp_data = resp.json()
+    except Exception as exc:
+        logger.warning(f"Razorpay refund sync failed for {refund.gateway_refund_id}: {exc}")
+        return refund
+
+    if not rzp_data:
+        return refund
+
+    now = datetime.now(timezone.utc)
+    rzp_status = str(rzp_data.get("status") or "").lower()
+    if rzp_status == "processed" and refund.status != "COMPLETED":
+        refund.status = "COMPLETED"
+        refund.processed_at = now
+        refund.failure_reason = None
+        refund.updated_at = now
+        comp_res = await db.execute(
+            select(Refund).where(Refund.order_id == order.id, Refund.status == "COMPLETED")
+        )
+        completed_sum = round(sum(float(r.amount or 0.0) for r in comp_res.scalars().all()), 2)
+        order.refund_amount = completed_sum
+        order.refund_status = "PROCESSED"
+        order.payment_status = "REFUNDED" if completed_sum >= float(order.total_amount or 0.0) - 0.01 else "PARTIALLY_REFUNDED"
+        await _sync_return_request_refund_state(db, order, refund, completed_status="COMPLETED", now=now)
+        await _record_vendor_refund_clawback_if_needed(db, order, refund, actor_id=actor_user_id, actor_role="admin")
+        notify_refund_lifecycle(
+            db,
+            customer_id=order.customer_id,
+            order_id=order.id,
+            amount=float(refund.amount or 0.0),
+            status="COMPLETED",
+            refund_method=refund.refund_method or _resolve_refund_method(order),
+            gateway_refund_id=refund.gateway_refund_id,
+            timeline_note=refund.timeline_note,
+            return_request_id=refund.return_request_id,
+        )
+        await db.commit()
+        await db.refresh(refund)
+    elif rzp_status == "failed" and refund.status != "FAILED":
+        refund.status = "FAILED"
+        refund.failure_reason = rzp_data.get("error_description") or "Razorpay refund failed"
+        refund.updated_at = now
+        order.refund_status = "FAILED"
+        await _sync_return_request_refund_state(db, order, refund, completed_status="FAILED", now=now)
+        notify_refund_lifecycle(
+            db,
+            customer_id=order.customer_id,
+            order_id=order.id,
+            amount=float(refund.amount or 0.0),
+            status="FAILED",
+            refund_method=refund.refund_method or _resolve_refund_method(order),
+            gateway_refund_id=refund.gateway_refund_id,
+            failure_reason=refund.failure_reason,
+            return_request_id=refund.return_request_id,
+        )
+        await db.commit()
+        await db.refresh(refund)
+    return refund
+
+
+@router.post("/refund", response_model=RefundDetailResponse)
+async def process_refund(
+    data: CreateRefundRequest,
+    payload: dict = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Processes authoritative order refund (Super Admin only).
+    Customers must cancel within the 120s window or file a return/complaint request for Admin approval.
+    """
+    user_id = payload.get("sub")
+    role = payload.get("role")
+
+    if role not in ("admin", "super_admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can process direct monetary refunds. Submit a return/complaint request or cancel within 120 seconds."
+        )
+
+    res = await db.execute(select(Order).where((Order.id == data.order_id) | (Order.order_id == data.order_id)))
+    order = res.scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Live payment refunds are disabled for the Play review sandbox account."
+        )
+
+    target_amount = data.refund_amount if data.refund_amount is not None else data.amount
+    new_refund = await execute_order_refund(
+        db,
+        order,
+        actor_user_id=user_id,
+        target_amount=target_amount,
+        reason=data.reason,
+        refund_type=data.refund_type,
+        admin_notes=data.admin_notes,
+        approved_by=user_id,
+    )
+
+    db.add(AuditLog(
+        actor_id=user_id,
+        actor_role=role,
+        action="PROCESS_DIRECT_REFUND",
+        target_type="order",
+        target_id=order.id,
+        details=f"Refunded ₹{new_refund.amount:.2f} ({new_refund.refund_method or 'SOURCE'}) | Ref: {new_refund.gateway_refund_id}",
+    ))
+    await db.commit()
 
     return RefundDetailResponse(
         id=new_refund.id,
@@ -1623,6 +2419,7 @@ async def process_refund(
         refund_type=new_refund.refund_type,
         created_at=new_refund.created_at.isoformat()
     )
+
 
 @router.get("/refunds/{order_id}")
 async def get_order_refunds(
@@ -1641,7 +2438,7 @@ async def get_order_refunds(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if order.customer_id != user_id and role != "admin":
+    if order.customer_id != user_id and order.vendor_id != user_id and role not in ("admin", "super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to view refunds for this order"
@@ -1653,17 +2450,47 @@ async def get_order_refunds(
         {
             "id": r.id,
             "order_id": r.order_id,
+            "return_request_id": r.return_request_id,
             "payment_id": r.payment_id,
+            "source_payment_id": r.source_payment_id,
             "gateway_refund_id": r.gateway_refund_id,
             "amount": r.amount,
             "currency": r.currency,
             "reason": r.reason,
             "status": r.status,
             "refund_type": r.refund_type,
+            "refund_scope": r.refund_scope,
+            "refund_method": r.refund_method or _resolve_refund_method(order),
+            "timeline_note": r.timeline_note or _expected_refund_timeline(r.refund_method or _resolve_refund_method(order)),
+            "failure_reason": r.failure_reason,
+            "processed_at": r.processed_at.isoformat() if r.processed_at else None,
             "created_at": r.created_at.isoformat() if r.created_at else None
         }
         for r in refunds
     ]
+
+
+@router.post("/refunds/{refund_id}/sync")
+async def sync_refund_endpoint(
+    refund_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    role = payload.get("role")
+    if role not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Super Admin access required")
+    res = await db.execute(select(Refund).where(Refund.id == refund_id))
+    refund = res.scalars().first()
+    if not refund:
+        raise HTTPException(status_code=404, detail="Refund not found")
+    updated = await sync_razorpay_refund_status(db, refund, actor_user_id=payload.get("sub"))
+    return {
+        "id": updated.id,
+        "status": updated.status,
+        "gateway_refund_id": updated.gateway_refund_id,
+        "failure_reason": updated.failure_reason,
+        "processed_at": updated.processed_at.isoformat() if updated.processed_at else None,
+    }
 
 
 class PayoutSetupRequest(BaseModel):
@@ -2221,15 +3048,31 @@ async def verify_payout_destination(
 
 class CustomerPaymentPreferenceRequest(BaseModel):
     preferred_payment_method: Optional[str] = None
+    preferred_netbanking_bank: Optional[str] = None
     saved_upi_id: Optional[str] = None
     saved_upi_ids: Optional[List[Dict[str, Any]]] = None
 
 
 class CustomerPaymentPreferenceResponse(BaseModel):
     preferred_payment_method: Optional[str] = None
+    preferred_netbanking_bank: Optional[str] = None
     saved_upi_id: Optional[str] = None
     saved_upi_ids: List[Dict[str, Any]] = []
     online_gateway_configured: bool = False
+    cards_enabled: bool = False
+    netbanking_enabled: bool = False
+    emi_enabled: bool = False
+    credit_card_emi_enabled: bool = False
+    debit_card_emi_enabled: bool = False
+    emi_min_amount_inr: int = 3000
+    cardless_emi_enabled: bool = False
+    saved_cards_enabled: bool = False
+    saved_cards_status: str = "PENDING_PROVIDER_ACTIVATION"
+    no_cost_emi_enabled: bool = False
+    split_payments_enabled: bool = False
+    netbanking_banks: List[Dict[str, str]] = []
+    emi_providers: List[str] = []
+    cardless_emi_providers: List[str] = []
     supported_methods: list[str] = []
 
 
@@ -2286,17 +3129,29 @@ async def get_customer_payment_preferences(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    online_ok = is_razorpay_configured()
-    supported = ["UPI_GPAY", "UPI_PHONEPE", "UPI_PAYTM", "UPI_OTHER", "UPI_STANDARD", "COD"] if online_ok else ["COD"]
+    caps = await resolve_razorpay_capabilities()
     pref_val = getattr(user, "preferred_payment_method", None)
-    if pref_val in ("CARD", "NETBANKING"):
-        pref_val = None
     return CustomerPaymentPreferenceResponse(
         preferred_payment_method=pref_val,
+        preferred_netbanking_bank=getattr(user, "preferred_netbanking_bank", None),
         saved_upi_id=getattr(user, "saved_upi_id", None),
         saved_upi_ids=parse_saved_upi_ids(user),
-        online_gateway_configured=online_ok,
-        supported_methods=supported,
+        online_gateway_configured=caps["online_enabled"],
+        cards_enabled=caps["cards_enabled"],
+        netbanking_enabled=caps["netbanking_enabled"],
+        emi_enabled=caps["emi_enabled"],
+        credit_card_emi_enabled=caps.get("credit_card_emi_enabled", caps["emi_enabled"]),
+        debit_card_emi_enabled=caps.get("debit_card_emi_enabled", False),
+        emi_min_amount_inr=int(caps.get("emi_min_amount_inr", 3000)),
+        cardless_emi_enabled=caps["cardless_emi_enabled"],
+        saved_cards_enabled=caps["saved_cards_enabled"],
+        saved_cards_status=caps.get("saved_cards_status", "PENDING_PROVIDER_ACTIVATION"),
+        no_cost_emi_enabled=bool(caps.get("no_cost_emi_enabled", False)),
+        split_payments_enabled=bool(caps.get("split_payments_enabled", False)),
+        netbanking_banks=caps["netbanking_banks"],
+        emi_providers=caps["emi_providers"],
+        cardless_emi_providers=caps["cardless_emi_providers"],
+        supported_methods=caps["supported_methods"],
     )
 
 
@@ -2348,7 +3203,10 @@ async def update_customer_payment_preferences(
         elif pref in _ALLOWED_PREF_METHODS:
             user.preferred_payment_method = pref
         else:
-            raise HTTPException(status_code=400, detail="Unsupported payment preference. Use UPI or COD.")
+            raise HTTPException(status_code=400, detail="Unsupported payment preference.")
+    if req.preferred_netbanking_bank is not None:
+        cbank = req.preferred_netbanking_bank.strip().upper()
+        user.preferred_netbanking_bank = cbank[:32] if cbank else None
 
     if req.saved_upi_ids is not None:
         existing_entries = parse_saved_upi_ids(user)
@@ -2394,42 +3252,232 @@ async def update_customer_payment_preferences(
     await db.commit()
     await db.refresh(user)
 
-    online_ok = is_razorpay_configured()
-    supported = ["UPI_GPAY", "UPI_PHONEPE", "UPI_PAYTM", "UPI_OTHER", "UPI_STANDARD", "COD"] if online_ok else ["COD"]
+    caps = await resolve_razorpay_capabilities()
     return CustomerPaymentPreferenceResponse(
         preferred_payment_method=user.preferred_payment_method,
+        preferred_netbanking_bank=getattr(user, "preferred_netbanking_bank", None),
         saved_upi_id=user.saved_upi_id,
         saved_upi_ids=parse_saved_upi_ids(user),
-        online_gateway_configured=online_ok,
-        supported_methods=supported,
+        online_gateway_configured=caps["online_enabled"],
+        cards_enabled=caps["cards_enabled"],
+        netbanking_enabled=caps["netbanking_enabled"],
+        emi_enabled=caps["emi_enabled"],
+        credit_card_emi_enabled=caps.get("credit_card_emi_enabled", caps["emi_enabled"]),
+        debit_card_emi_enabled=caps.get("debit_card_emi_enabled", False),
+        emi_min_amount_inr=int(caps.get("emi_min_amount_inr", 3000)),
+        cardless_emi_enabled=caps["cardless_emi_enabled"],
+        saved_cards_enabled=caps["saved_cards_enabled"],
+        saved_cards_status=caps.get("saved_cards_status", "PENDING_PROVIDER_ACTIVATION"),
+        no_cost_emi_enabled=bool(caps.get("no_cost_emi_enabled", False)),
+        split_payments_enabled=bool(caps.get("split_payments_enabled", False)),
+        netbanking_banks=caps["netbanking_banks"],
+        emi_providers=caps["emi_providers"],
+        cardless_emi_providers=caps["cardless_emi_providers"],
+        supported_methods=caps["supported_methods"],
     )
 
 
-def _retired_card_feature_response():
+def _pending_saved_card_tokenization_response():
     raise HTTPException(
         status_code=410,
-        detail="Debit/Credit Card saving and card enrollment have been retired. Use UPI or Cash on Delivery (COD).",
+        detail="Saved-card tokenization is pending Razorpay activation. Regular debit/credit card payments work directly via Razorpay Checkout.",
     )
+
+
+class CardEnrollmentCreateRequest(BaseModel):
+    consent_given: bool = False
+
+
+class CardEnrollmentVerifyRequest(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+    consent_given: bool = True
 
 
 @router.get("/saved-cards")
-async def get_customer_saved_cards_retired(payload: dict = Depends(get_current_user_payload)):
-    _retired_card_feature_response()
+async def get_customer_saved_cards(
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    if not settings.RAZORPAY_SAVED_CARDS_ENABLED:
+        _pending_saved_card_tokenization_response()
+    user_id = payload.get("sub")
+    rows = (
+        await db.execute(
+            select(SavedCardToken)
+            .where(SavedCardToken.user_id == user_id, SavedCardToken.is_active == True)
+            .order_by(SavedCardToken.created_at.desc())
+        )
+    ).scalars().all()
+    return {
+        "saved_cards_enabled": True,
+        "cards": [
+            {
+                "id": c.id,
+                "token_id": c.token_id,
+                "network": c.network,
+                "card_type": c.card_type,
+                "issuer": c.issuer,
+                "last4": c.last4,
+                "expiry_month": c.expiry_month,
+                "expiry_year": c.expiry_year,
+            }
+            for c in rows
+        ],
+    }
 
 
 @router.delete("/saved-cards/{token_id}")
-async def delete_customer_saved_card_retired(token_id: str, payload: dict = Depends(get_current_user_payload)):
-    _retired_card_feature_response()
+async def delete_customer_saved_card(
+    token_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    if not settings.RAZORPAY_SAVED_CARDS_ENABLED:
+        _pending_saved_card_tokenization_response()
+    user_id = payload.get("sub")
+    tok = (
+        await db.execute(
+            select(SavedCardToken).where(
+                SavedCardToken.user_id == user_id,
+                (SavedCardToken.token_id == token_id) | (SavedCardToken.id == token_id),
+            )
+        )
+    ).scalars().first()
+    if not tok:
+        raise HTTPException(status_code=404, detail="Saved card token not found")
+    if is_razorpay_configured() and tok.razorpay_customer_id and not settings.TESTING:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                await client.delete(
+                    f"https://api.razorpay.com/v1/customers/{tok.razorpay_customer_id}/tokens/{tok.token_id}",
+                    auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                )
+        except Exception as exc:
+            logger.warning("Razorpay token delete notice: %s", type(exc).__name__)
+    tok.is_active = False
+    await db.commit()
+    return {"status": "DELETED", "token_id": tok.token_id}
 
 
 @router.post("/card-enrollment/create")
-async def create_card_enrollment_order_retired(payload: dict = Depends(get_current_user_payload)):
-    _retired_card_feature_response()
+async def create_card_enrollment_order(
+    req: Optional[CardEnrollmentCreateRequest] = None,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    if not settings.RAZORPAY_SAVED_CARDS_ENABLED:
+        _pending_saved_card_tokenization_response()
+    if not req or not req.consent_given:
+        raise HTTPException(status_code=400, detail="Explicit customer consent is required before tokenizing a card.")
+    user_id = payload.get("sub")
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not is_razorpay_configured():
+        raise HTTPException(status_code=503, detail="Razorpay credentials required for card tokenization.")
+    cust_id, err = await _ensure_razorpay_customer_id(user, db)
+    if not cust_id:
+        raise HTTPException(status_code=502, detail=f"Unable to prepare Razorpay Vault customer: {err}")
+    return {
+        "key_id": settings.RESOLVED_RAZORPAY_KEY_ID,
+        "customer_id": cust_id,
+        "amount": 100,
+        "currency": "INR",
+        "save": 1,
+        "description": "Apna GaonBazaar Card Verification (RBI COFT)",
+    }
 
 
 @router.post("/card-enrollment/verify")
-async def verify_card_enrollment_retired(payload: dict = Depends(get_current_user_payload)):
-    _retired_card_feature_response()
+async def verify_card_enrollment(
+    req: CardEnrollmentVerifyRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    if not settings.RAZORPAY_SAVED_CARDS_ENABLED:
+        _pending_saved_card_tokenization_response()
+    if not req.consent_given:
+        raise HTTPException(status_code=400, detail="Explicit consent is required to store tokenized card metadata.")
+    if not is_razorpay_configured():
+        raise HTTPException(status_code=503, detail="Razorpay credentials required.")
+    secret = settings.RESOLVED_RAZORPAY_KEY_SECRET
+    expected_sig = hmac.new(
+        secret.encode("utf-8"),
+        f"{req.razorpay_order_id}|{req.razorpay_payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected_sig, req.razorpay_signature):
+        raise HTTPException(status_code=400, detail="Invalid Razorpay signature for card enrollment.")
+
+    user_id = payload.get("sub")
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
+    token_id = f"tok_{req.razorpay_payment_id[-12:]}"
+    network = "CARD"
+    card_type = "card"
+    issuer = None
+    last4 = "0000"
+    exp_m = None
+    exp_y = None
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            p_res = await client.get(
+                f"https://api.razorpay.com/v1/payments/{req.razorpay_payment_id}",
+                auth=(settings.RESOLVED_RAZORPAY_KEY_ID, secret),
+            )
+            if p_res.status_code == 200:
+                pdata = p_res.json()
+                token_id = str(pdata.get("token_id") or token_id)
+                card_obj = pdata.get("card") if isinstance(pdata.get("card"), dict) else {}
+                network = str(card_obj.get("network") or network)
+                card_type = str(card_obj.get("type") or card_type)
+                issuer = card_obj.get("issuer")
+                last4 = str(card_obj.get("last4") or last4)[-4:]
+                exp_m = str(card_obj.get("expiry_month") or "") or None
+                exp_y = str(card_obj.get("expiry_year") or "") or None
+    except Exception as exc:
+        logger.warning("Card enrollment metadata lookup notice: %s", type(exc).__name__)
+
+    existing_tok = (
+        await db.execute(select(SavedCardToken).where(SavedCardToken.token_id == token_id))
+    ).scalars().first()
+    now = datetime.now(timezone.utc)
+    if existing_tok is not None:
+        if existing_tok.user_id != user_id:
+            raise HTTPException(
+                status_code=409,
+                detail="This tokenized card is already associated with another customer account.",
+            )
+        existing_tok.razorpay_customer_id = getattr(user, "razorpay_customer_id", None) if user else existing_tok.razorpay_customer_id
+        existing_tok.network = network
+        existing_tok.card_type = card_type
+        existing_tok.issuer = issuer
+        existing_tok.last4 = last4
+        existing_tok.expiry_month = exp_m
+        existing_tok.expiry_year = exp_y
+        existing_tok.consent_given_at = now
+        existing_tok.is_active = True
+        await db.commit()
+        return {"status": "SAVED", "token_id": existing_tok.token_id, "network": existing_tok.network, "last4": existing_tok.last4}
+
+    rec = SavedCardToken(
+        user_id=user_id,
+        razorpay_customer_id=getattr(user, "razorpay_customer_id", None) if user else None,
+        token_id=token_id,
+        network=network,
+        card_type=card_type,
+        issuer=issuer,
+        last4=last4,
+        expiry_month=exp_m,
+        expiry_year=exp_y,
+        consent_given_at=now,
+        is_active=True,
+        created_at=now,
+    )
+    db.add(rec)
+    await db.commit()
+    return {"status": "SAVED", "token_id": rec.token_id, "network": rec.network, "last4": rec.last4}
 
 
 @router.get("/ifsc/{ifsc_code}")
@@ -2491,7 +3539,7 @@ class SavedBankAccountItem(BaseModel):
 class SavedBankAccountsResponse(BaseModel):
     banks: List[SavedBankAccountItem] = []
     supported_purpose: str = "refunds_only"
-    note: str = "Saved bank accounts are used strictly for supported refund credits. Checkout payments support UPI and Cash on Delivery (COD)."
+    note: str = "Saved bank accounts are used strictly for supported refund credits. Checkout supports UPI, Cards, NetBanking, EMI, and Cash on Delivery (COD)."
 
 
 def _parse_saved_bank_accounts(user: User) -> List[Dict[str, Any]]:

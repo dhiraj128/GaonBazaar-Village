@@ -24,11 +24,13 @@ import {
   apiFetch,
   logoutRoleSession,
   type AddressItem,
+  type PaymentCapabilities,
   type PortalLang,
   type PortalUser,
   type SupportTicketItem,
 } from '../shared/apiClient';
 import { DeleteAccountModal, LegalFooter, StatusBadge } from '../shared/components';
+import { CustomerPaymentSettings } from './CustomerPaymentSettings';
 
 interface Props {
   lang: PortalLang;
@@ -69,10 +71,7 @@ export const CustomerAccountTab: React.FC<Props> = ({
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
 
-  // Payment pref state
-  const [prefMethod, setPrefMethod] = useState<string>('COD');
-  const [upiVpa, setUpiVpa] = useState<string>('');
-  const [savingPref, setSavingPref] = useState(false);
+  const [payCaps, setPayCaps] = useState<PaymentCapabilities | null>(null);
 
   // App Settings state
   const [orderNotifications, setOrderNotifications] = useState<boolean>(() => {
@@ -110,13 +109,12 @@ export const CustomerAccountTab: React.FC<Props> = ({
   const loadAccountDetails = useCallback(async () => {
     if (!user) return;
     try {
-      const [pref, tks, con] = await Promise.all([
-        apiFetch<{ preferred_method?: string; upi_id?: string }>('customer', '/payments/customer-preferences').catch(() => null),
+      const [capsRes, tks, con] = await Promise.all([
+        apiFetch<PaymentCapabilities>('customer', '/payments/capabilities', { auth: false }).catch(() => null),
         apiFetch<SupportTicketItem[]>('customer', '/support/tickets').catch(() => []),
         apiFetch<{ optional_consents?: typeof consents }>('customer', '/privacy/consents').catch(() => null),
       ]);
-      if (pref?.preferred_method) setPrefMethod(pref.preferred_method);
-      if (pref?.upi_id) setUpiVpa(pref.upi_id);
+      if (capsRes) setPayCaps(capsRes);
       if (Array.isArray(tks)) setTickets(tks);
       if (con?.optional_consents) setConsents(con.optional_consents);
     } catch {
@@ -175,25 +173,6 @@ export const CustomerAccountTab: React.FC<Props> = ({
       setProfileMsg(err instanceof Error ? err.message : 'Update failed');
     } finally {
       setSavingProfile(false);
-    }
-  };
-
-  const savePaymentPref = async () => {
-    setSavingPref(true);
-    setProfileMsg(null);
-    try {
-      await apiFetch('customer', '/payments/customer-preferences', {
-        method: 'PUT',
-        body: JSON.stringify({
-          preferred_method: prefMethod,
-          upi_id: upiVpa.trim() || undefined,
-        }),
-      });
-      setProfileMsg(isHi ? 'भुगतान प्राथमिकता सहेजी गई ✓' : 'Payment preference saved ✓');
-    } catch (err) {
-      setProfileMsg(err instanceof Error ? err.message : 'Failed to save payment preference');
-    } finally {
-      setSavingPref(false);
     }
   };
 
@@ -281,8 +260,8 @@ export const CustomerAccountTab: React.FC<Props> = ({
     {
       q: isHi ? '1. अपना गाँव बाज़ार पर ऑर्डर कैसे करें?' : '1. How do I place an order on Apna GaonBazaar?',
       a: isHi
-        ? 'अपना डिलीवरी पता चुनें, अपने 8.0 किमी दायरे की दुकान से सामान कार्ट में जोड़ें और UPI या कैश ऑन डिलीवरी (COD) से ऑर्डर पूरा करें।'
-        : 'Confirm your delivery location, pick any store within 8.0 km, add items to cart, and checkout via UPI or Cash on Delivery (COD).',
+        ? 'अपना डिलीवरी पता चुनें, अपने 8.0 किमी दायरे की दुकान से सामान कार्ट में जोड़ें और UPI, कार्ड, नेट बैंकिंग, EMI या कैश ऑन डिलीवरी (COD) से ऑर्डर पूरा करें।'
+        : 'Confirm your delivery location, pick any store within 8.0 km, add items to cart, and checkout via UPI, Card, Net Banking, eligible EMI, or Cash on Delivery (COD).',
     },
     {
       q: isHi ? '2. प्लेटफ़ॉर्म शुल्क और डिलीवरी शुल्क कितना लगता है?' : '2. What are the platform fee and delivery charges?',
@@ -293,20 +272,20 @@ export const CustomerAccountTab: React.FC<Props> = ({
     {
       q: isHi ? '3. कौन-कौन से भुगतान तरीके उपलब्ध हैं?' : '3. Which payment methods are accepted?',
       a: isHi
-        ? 'चेकआउट पर केवल UPI (GPay, PhonePe, Paytm, BHIM व Razorpay UPI) और कैश ऑन डिलीवरी (COD) उपलब्ध हैं। डेबिट/क्रेडिट कार्ड समर्थित नहीं हैं।'
-        : 'Checkout supports strictly UPI (GPay, PhonePe, Paytm, BHIM, or Razorpay UPI Checkout) and Cash on Delivery (COD). Debit and Credit Cards are not supported.',
+        ? 'चेकआउट पर UPI (GPay, PhonePe, Paytm, BHIM व Razorpay UPI), डेबिट/क्रेडिट कार्ड, नेट बैंकिंग, योग्य EMI विकल्प और कैश ऑन डिलीवरी (COD) समर्थित हैं। हम कभी आपका कार्ड नंबर या CVV सहेजते नहीं हैं।'
+        : 'Checkout supports UPI (GPay, PhonePe, Paytm, BHIM, Razorpay UPI), Debit & Credit Cards, Net Banking, eligible EMI options, and Cash on Delivery (COD). Raw card numbers and CVVs are never stored.',
     },
     {
-      q: isHi ? '4. कैश ऑन डिलीवरी (COD) पर ₹10 हैंडलिंग शुल्क क्यों है?' : '4. Why is there a ₹10 handling fee on Cash on Delivery (COD)?',
+      q: isHi ? '4. कैश ऑन डिलीवरी (COD) पर ₹10 हैंडलिंग चार्ज क्यों है?' : '4. Why is there a ₹10 handling fee on Cash on Delivery (COD)?',
       a: isHi
-        ? 'नकद संग्रह के लिए केवल COD ऑर्डर पर ₹10 हैंडलिंग शुल्क लगता है। ऑनलाइन UPI पर हैंडलिंग शुल्क ₹0 रहता है।'
-        : 'COD orders include a ₹10 cash handling fee. Paying online via UPI avoids this fee completely (₹0 handling charge).',
+        ? 'कैश लेने और संभालने के लिए सिर्फ COD ऑर्डर पर ₹10 हैंडलिंग चार्ज लगता है। ऑनलाइन पेमेंट (UPI, कार्ड, नेट बैंकिंग, EMI) पर हैंडलिंग चार्ज ₹0 रहता है।'
+        : 'COD orders include a ₹10 cash handling fee. Paying online (UPI, Card, Net Banking, EMI) avoids this fee completely (₹0 handling charge).',
     },
     {
-      q: isHi ? '5. क्या मैं अपना ऑर्डर रद्द कर सकता हूँ?' : '5. Can I cancel my order after placing it?',
+      q: isHi ? '5. अलग-अलग सामान पर वापसी और बदलने के नियम कैसे काम करते हैं?' : '5. How do category return & exchange windows work?',
       a: isHi
-        ? 'हाँ, ऑर्डर दर्ज करने के 180 सेकंड के भीतर आप ऑर्डर विवरण स्क्रीन से तुरंत रद्द कर सकते हैं।'
-        : 'Yes, within 180 seconds of placing your order from the Order Tracking details screen.',
+        ? 'ऑर्डर देने के 2 मिनट (120 सेकंड) में ऑर्डर कैंसिल कर सकते हैं। डिलीवरी के बाद: ताज़ा खाना/सब्ज़ी/फल/डेयरी (2 घंटे), ब्यूटी (24 घंटे), कपड़े/जूते साइज बदलना व इलेक्ट्रॉनिक्स (48 घंटे) के लिए ऑर्डर डिटेल से अर्जी दे सकते हैं।'
+        : 'Cancel within 120s (2 minutes) after placing an order. Post-delivery return/exchange windows: Food & perishables (2h), Beauty (24h), Fashion/Footwear size exchange & Electronics/Appliances (48h) directly from Order Details.',
     },
   ].filter(
     (item) =>
@@ -339,6 +318,8 @@ export const CustomerAccountTab: React.FC<Props> = ({
     </div>
   );
 
+  const showSavedCardsSettings = Boolean(payCaps?.online_enabled && payCaps?.saved_cards_enabled);
+
   const menuRows = [
     {
       key: 'profile',
@@ -354,19 +335,17 @@ export const CustomerAccountTab: React.FC<Props> = ({
       subtitle: addrSubtitle,
       onClick: onOpenLocationModal,
     },
-    {
-      key: 'payments',
-      Icon: Wallet,
-      title: isHi ? 'सहेजे गए भुगतान तरीके' : 'Saved Payment Methods',
-      subtitle: upiVpa
-        ? isHi
-          ? `सहेजी गई UPI: ${upiVpa}`
-          : `Saved UPI: ${upiVpa}`
-        : isHi
-        ? 'बैंक खाते व UPI ID प्रबंधन'
-        : 'Bank accounts & UPI IDs',
-      onClick: () => setView('payments'),
-    },
+    ...(showSavedCardsSettings
+      ? [
+          {
+            key: 'payments',
+            Icon: Wallet,
+            title: isHi ? 'सेव किए गए कार्ड' : 'Saved Cards',
+            subtitle: isHi ? 'Razorpay टोकनाइज़्ड कार्ड प्रबंधित करें' : 'Manage saved cards via Razorpay',
+            onClick: () => setView('payments'),
+          },
+        ]
+      : []),
     {
       key: 'orders',
       Icon: ReceiptText,
@@ -437,6 +416,56 @@ export const CustomerAccountTab: React.FC<Props> = ({
             <Edit3 className="w-5 h-5" />
           </button>
         </div>
+
+        {(user.ordering_restricted || user.cod_disabled || (user.consecutive_abusive_cancels ?? 0) > 0) && (
+          <div
+            className={`rounded-[14px] border p-3.5 text-xs space-y-1.5 ${
+              user.ordering_restricted
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-extrabold flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                {user.ordering_restricted
+                  ? isHi
+                    ? 'खाता समीक्षा के अधीन (नए ऑर्डर बंद)'
+                    : 'Account Under Review (Ordering Restricted)'
+                  : user.cod_disabled
+                  ? isHi
+                    ? 'COD अस्थायी रूप से बंद'
+                    : 'COD Temporarily Disabled'
+                  : isHi
+                  ? 'रद्दीकरण चेतावनी'
+                  : 'Cancellation Warning'}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-white/80 font-mono text-[10px] font-bold">
+                {user.consecutive_abusive_cancels ?? 0}/3
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed">
+              {user.ordering_restricted
+                ? isHi
+                  ? 'नए ऑर्डर अस्थायी रूप से रोके गए हैं। पुराने ऑर्डर, रिफंड, खाता डेटा और सहायता टिकट पूरी तरह उपलब्ध हैं।'
+                  : 'New ordering is temporarily paused. All active orders, refunds, account controls, and support remain accessible.'
+                : user.cod_disabled
+                ? isHi
+                  ? 'कृपया ऑर्डर करने के लिए UPI, कार्ड या नेट बैंकिंग का उपयोग करें।'
+                  : 'Please use UPI, Card, Net Banking, or EMI at checkout.'
+                : isHi
+                ? 'डिलीवरी पूरी होने पर चेतावनी रीसेट हो जाती है।'
+                : 'Strike count resets automatically upon a successful delivered order.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setView('support')}
+              className="text-[11px] font-extrabold underline"
+            >
+              {isHi ? 'सहायता टीम से संपर्क करें' : 'Contact Support / Request Review'}
+            </button>
+          </div>
+        )}
 
         {/* Exact 8 Menu Rows Card */}
         <div className="bg-white rounded-[14px] border border-[#E5E7EB] overflow-hidden divide-y divide-[#E5E7EB]">
@@ -553,47 +582,18 @@ export const CustomerAccountTab: React.FC<Props> = ({
         </>
       )}
 
-      {view === 'payments' && (
+      {showDetailPane('payments') && showSavedCardsSettings && (
         <>
-          {renderSubViewHeader(isHi ? 'सहेजे गए भुगतान तरीके' : 'Saved Payment Methods')}
-          <div className="p-4 space-y-4">
-            {profileMsg && (
-              <div className="p-3 rounded-xl bg-[#0C8346]/10 text-[#0C8346] text-xs font-bold">{profileMsg}</div>
-            )}
-            <div className="bg-white rounded-[14px] border border-[#E5E7EB] p-4 space-y-3">
-              <div className="text-xs font-bold text-[#4B5563]">
-                {isHi
-                  ? 'डिफ़ॉल्ट भुगतान विधि और UPI ID सहेजें (केवल UPI और COD समर्थित हैं)'
-                  : 'Default Checkout Preference & Saved UPI ID (UPI and COD only)'}
-              </div>
-              <select
-                value={prefMethod}
-                onChange={(e) => setPrefMethod(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-[10px] border border-[#E5E7EB] text-sm font-semibold bg-white"
-              >
-                <option value="COD">Cash on Delivery (COD)</option>
-                <option value="UPI_GPAY">Google Pay (UPI)</option>
-                <option value="UPI_PHONEPE">PhonePe (UPI)</option>
-                <option value="UPI_PAYTM">Paytm (UPI)</option>
-                <option value="UPI_OTHER">Other UPI / VPA</option>
-              </select>
-              <input
-                type="text"
-                value={upiVpa}
-                onChange={(e) => setUpiVpa(e.target.value)}
-                placeholder={isHi ? 'वैकल्पिक UPI ID (उदा. name@oksbi)' : 'Optional UPI VPA (e.g. name@oksbi)'}
-                className="w-full px-3 py-2.5 rounded-[10px] border border-[#E5E7EB] text-sm font-semibold outline-none focus:border-[#0C8346]"
-              />
-              <button
-                type="button"
-                disabled={savingPref}
-                onClick={savePaymentPref}
-                className="w-full py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold flex items-center justify-center gap-2"
-              >
-                {savingPref && <Loader2 className="w-4 h-4 animate-spin" />}
-                {isHi ? 'भुगतान प्राथमिकता सहेजें' : 'Save Payment Preference'}
-              </button>
-            </div>
+          {renderSubViewHeader(isHi ? 'सेव किए गए कार्ड' : 'Saved Cards')}
+          <div className="md:p-0 p-4 space-y-4">
+            <h3 className="hidden md:block text-lg font-extrabold text-[#111827]">
+              {isHi ? 'सेव किए गए कार्ड' : 'Saved Cards'}
+            </h3>
+            <CustomerPaymentSettings
+              lang={lang}
+              user={user}
+              caps={payCaps}
+            />
           </div>
         </>
       )}
@@ -800,24 +800,24 @@ export const CustomerAccountTab: React.FC<Props> = ({
             <div className="bg-white rounded-[14px] border border-[#E5E7EB] p-4 space-y-3">
               <h3 className="text-sm font-extrabold text-[#111827] flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[#0C8346]" />
-                {isHi ? 'गोपनीयता एवं डेटा नियंत्रण' : 'Privacy & Consent Controls'}
+                {isHi ? 'प्राइवेसी और डेटा कंट्रोल' : 'Privacy & Consent Controls'}
               </h3>
 
               {[
                 {
                   key: 'promotional_updates' as const,
                   en: 'Promotional offers & festival discounts',
-                  hi: 'प्रोमोशनल ऑफ़र और त्यौहार छूट संदेश',
+                  hi: 'ऑफ़र और त्योहार छूट की जानकारी',
                 },
                 {
                   key: 'personalized_suggestions' as const,
                   en: 'Personalized grocery suggestions in AI assistant',
-                  hi: 'AI सहायक में व्यक्तिगत राशन सुझाव',
+                  hi: 'बोलकर मदद में आपकी पसंद के सामान के सुझाव',
                 },
                 {
                   key: 'analytics_diagnostics' as const,
                   en: 'Crash & performance diagnostics',
-                  hi: 'ऐप प्रदर्शन और त्रुटि निदान',
+                  hi: 'ऐप की रफ़्तार और खराबी ठीक करने की जानकारी',
                 },
               ].map((item) => (
                 <label
@@ -841,18 +841,18 @@ export const CustomerAccountTab: React.FC<Props> = ({
                 className="w-full py-2.5 rounded-[10px] border border-[#E5E7EB] bg-white hover:bg-slate-50 text-xs font-bold text-[#111827] flex items-center justify-center gap-2"
               >
                 {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-[#0C8346]" />}
-                {isHi ? 'मेरा व्यक्तिगत डेटा डाउनलोड करें (JSON)' : 'Download My Personal Data (JSON)'}
+                {isHi ? 'मेरा निजी डेटा डाउनलोड करें (JSON)' : 'Download My Personal Data (JSON)'}
               </button>
             </div>
 
             <div className="bg-white rounded-[14px] border border-red-200 p-4 space-y-3">
               <h4 className="text-sm font-extrabold text-[#DC2626] flex items-center gap-1.5">
                 <ShieldAlert className="w-4 h-4" />
-                {isHi ? 'खाता नियंत्रण' : 'Account Deletion & Deactivation'}
+                {isHi ? 'खाता कंट्रोल' : 'Account Deletion & Deactivation'}
               </h4>
               <p className="text-xs text-[#4B5563]">
                 {isHi
-                  ? 'आप अस्थायी रूप से खाता निष्क्रिय कर सकते हैं या स्थायी रूप से हटा सकते हैं।'
+                  ? 'आप कुछ समय के लिए खाता बंद कर सकते हैं या अकाउंट डिलीट कर सकते हैं।'
                   : 'Deactivate your account temporarily or request permanent account deletion.'}
               </p>
               <button
@@ -860,7 +860,7 @@ export const CustomerAccountTab: React.FC<Props> = ({
                 onClick={() => setDeleteOpen(true)}
                 className="w-full py-2.5 rounded-[10px] bg-[#DC2626] hover:bg-red-700 text-white text-xs font-bold"
               >
-                {isHi ? 'खाता निष्क्रिय / हटाएँ' : 'Deactivate / Delete Account'}
+                {isHi ? 'खाता बंद / डिलीट करें' : 'Deactivate / Delete Account'}
               </button>
             </div>
 

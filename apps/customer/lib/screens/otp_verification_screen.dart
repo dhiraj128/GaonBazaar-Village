@@ -26,8 +26,12 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   bool _isLoading = false;
   bool _isResending = false;
   String? _errorMessage;
+  String? _slowNotice;
   int _secondsRemaining = 60;
   Timer? _timer;
+  Timer? _slowTimer;
+  String? _pendingResendRequestId;
+  int _resendCounter = 0;
 
   @override
   void initState() {
@@ -35,10 +39,14 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     _startCountdown();
   }
 
-  void _startCountdown() {
+  void _startCountdown([int seconds = 60]) {
     _timer?.cancel();
-    setState(() => _secondsRemaining = 60);
+    setState(() => _secondsRemaining = seconds);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
       if (_secondsRemaining > 0) {
         setState(() => _secondsRemaining--);
       } else {
@@ -50,12 +58,13 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _slowTimer?.cancel();
     _otpController.dispose();
     super.dispose();
   }
 
   Future<void> _handleVerify() async {
-    if (_isLoading) return;
+    if (_isLoading || _isResending) return;
     final loc = GBLocalizations.of(context);
     final otp = _otpController.text.trim();
     if (otp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(otp)) {
@@ -66,37 +75,55 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _slowNotice = null;
+    });
+    _slowTimer?.cancel();
+    _slowTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || !_isLoading) return;
+      setState(() {
+        _slowNotice = loc.isHindi
+            ? 'ओटीपी सत्यापित हो रहा है, कृपया प्रतीक्षा करें...'
+            : 'Verifying OTP, please wait...';
+      });
     });
 
-    final state = AppStateProvider.of(context);
-    final response = await state.apiClient.verifyOtp(
-      phone: widget.phone,
-      otp: otp,
-      sessionId: _sessionId,
-      role: 'customer',
-      preferredLanguage: state.currentLocale,
-    );
-
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    if (response.isSuccess && mounted) {
-      final data = response.data!;
-      final userJson = data['user'] as Map<String, dynamic>;
-      final user = GBUser.fromJson(userJson);
-      final token = data['access_token'] as String;
-      final refreshToken = data['refresh_token'] as String?;
-
-      state.setAuth(user, token, refreshToken: refreshToken);
-
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const MainNavScreen()),
-        (route) => false,
+    try {
+      final state = AppStateProvider.of(context);
+      final response = await state.apiClient.verifyOtp(
+        phone: widget.phone,
+        otp: otp,
+        sessionId: _sessionId,
+        role: 'customer',
+        preferredLanguage: state.currentLocale,
       );
-    } else if (mounted) {
-      setState(() {
-        _errorMessage = response.errorMessage ?? loc.tr('otp_invalid');
-      });
+
+      if (!mounted) return;
+      if (response.isSuccess) {
+        final data = response.data!;
+        final userJson = data['user'] as Map<String, dynamic>;
+        final user = GBUser.fromJson(userJson);
+        final token = data['access_token'] as String;
+        final refreshToken = data['refresh_token'] as String?;
+
+        state.setAuth(user, token, refreshToken: refreshToken);
+
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const MainNavScreen()),
+          (route) => false,
+        );
+      } else {
+        setState(() {
+          _errorMessage = response.errorMessage ?? loc.tr('otp_invalid');
+        });
+      }
+    } finally {
+      _slowTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _slowNotice = null;
+        });
+      }
     }
   }
 
@@ -168,6 +195,13 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                     style: const TextStyle(color: GBColors.error, fontSize: 13, fontWeight: FontWeight.w500),
                   ),
                 ],
+                if ((_isLoading || _isResending) && _slowNotice != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _slowNotice!,
+                    style: TextStyle(color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight, fontSize: 12, fontWeight: FontWeight.w500),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -184,27 +218,55 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                     TextButton(
                       onPressed: (_secondsRemaining == 0 && !_isResending && !_isLoading)
                           ? () async {
+                              if (_pendingResendRequestId == null) {
+                                _resendCounter += 1;
+                                _pendingResendRequestId = 'cust_resend_${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}_$_resendCounter';
+                              }
                               setState(() {
                                 _isResending = true;
                                 _errorMessage = null;
+                                _slowNotice = null;
                               });
-                              final resendRes = await AppStateProvider.of(context).apiClient.sendOtp(
-                                    phone: widget.phone,
-                                    role: 'customer',
-                                  );
-                              if (!mounted) return;
-                              setState(() => _isResending = false);
-                              if (resendRes.isSuccess) {
-                                final newSession = resendRes.data?['session_id'] as String?;
-                                if (newSession != null && newSession.isNotEmpty) {
-                                  _sessionId = newSession;
-                                }
-                                _otpController.clear();
-                                _startCountdown();
-                              } else {
+                              _slowTimer?.cancel();
+                              _slowTimer = Timer(const Duration(seconds: 4), () {
+                                if (!mounted || !_isResending) return;
                                 setState(() {
-                                  _errorMessage = resendRes.errorMessage ?? loc.tr('network_error');
+                                  _slowNotice = loc.isHindi
+                                      ? 'सर्वर तैयार हो रहा है, कृपया प्रतीक्षा करें...'
+                                      : 'Waking up server, please wait...';
                                 });
+                              });
+                              try {
+                                final resendRes = await AppStateProvider.of(context).apiClient.sendOtp(
+                                      phone: widget.phone,
+                                      role: 'customer',
+                                      clientRequestId: _pendingResendRequestId,
+                                    );
+                                if (!mounted) return;
+                                if (resendRes.isSuccess) {
+                                  _pendingResendRequestId = null;
+                                  final newSession = resendRes.data?['session_id'] as String?;
+                                  if (newSession != null && newSession.isNotEmpty) {
+                                    _sessionId = newSession;
+                                  }
+                                  _otpController.clear();
+                                  _startCountdown();
+                                } else {
+                                  if (resendRes.statusCode == 429 && resendRes.retryAfterSeconds != null) {
+                                    _startCountdown(resendRes.retryAfterSeconds!);
+                                  }
+                                  setState(() {
+                                    _errorMessage = resendRes.errorMessage ?? loc.tr('network_error');
+                                  });
+                                }
+                              } finally {
+                                _slowTimer?.cancel();
+                                if (mounted) {
+                                  setState(() {
+                                    _isResending = false;
+                                    _slowNotice = null;
+                                  });
+                                }
                               }
                             }
                           : null,
