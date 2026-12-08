@@ -16,7 +16,7 @@
       "mrp": null,
       "stock_quantity": 80,
       "in_stock": true,
-      "image_url": "/product-images/cat_potato.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_potato.jpg",
       "variants": [
         {
           "label": "1 kg",
@@ -60,7 +60,7 @@
       "mrp": null,
       "stock_quantity": 75,
       "in_stock": true,
-      "image_url": "/product-images/cat_onion.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_onion.jpg",
       "variants": [
         {
           "label": "1 kg",
@@ -104,7 +104,7 @@
       "mrp": null,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_potato.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_carrot.jpg",
       "variants": [],
       "specifications": {
         "description": "Tender seasonal red carrots rich in natural sweetness for sabzi and halwa.",
@@ -133,7 +133,7 @@
       "mrp": null,
       "stock_quantity": 65,
       "in_stock": true,
-      "image_url": "/product-images/cat_tomato.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tomato.jpg",
       "variants": [
         {
           "label": "500 g",
@@ -177,7 +177,7 @@
       "mrp": null,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_cauliflower.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_cauliflower.jpg",
       "variants": [],
       "specifications": {
         "description": "Tight white cauliflower florets ideal for aloo-gobhi and parathas.",
@@ -206,7 +206,7 @@
       "mrp": null,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_green_chili.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_okra.jpg",
       "variants": [],
       "specifications": {
         "description": "Tender green bhindi pods snap-checked for crisp bhindi bhujia.",
@@ -235,7 +235,7 @@
       "mrp": null,
       "stock_quantity": 55,
       "in_stock": true,
-      "image_url": "/product-images/cat_green_chili.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_green_chili.jpg",
       "variants": [],
       "specifications": {
         "description": "Fresh aromatic green chilies picked early morning for kitchen use.",
@@ -264,7 +264,7 @@
       "mrp": null,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_ginger.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_ginger.jpg",
       "variants": [],
       "specifications": {
         "description": "Juicy, fibrous ginger roots ideal for masala chai and tadka.",
@@ -293,7 +293,7 @@
       "mrp": null,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_green_chili.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_coriander_leaves.jpg",
       "variants": [],
       "specifications": {
         "description": "Fragrant leafy green coriander bunch washed and tied fresh.",
@@ -322,7 +322,7 @@
       "mrp": 175.0,
       "stock_quantity": 28,
       "in_stock": true,
-      "image_url": "/product-images/cat_apple.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_apple.jpg",
       "variants": [
         {
           "label": "500 g (3-4 pcs)",
@@ -366,7 +366,7 @@
       "mrp": 195.0,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_apple.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pomegranate.jpg",
       "variants": [],
       "specifications": {
         "description": "Ruby-red sweet arils ideal for fresh juice and immunity.",
@@ -395,7 +395,7 @@
       "mrp": null,
       "stock_quantity": 22,
       "in_stock": true,
-      "image_url": "/product-images/cat_banana.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_papaya.jpg",
       "variants": [],
       "specifications": {
         "description": "Naturally ripened juicy papaya rich in digestive enzymes.",
@@ -424,7 +424,7 @@
       "mrp": null,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_banana.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_banana.jpg",
       "variants": [
         {
           "label": "6 pcs",
@@ -468,7 +468,7 @@
       "mrp": null,
       "stock_quantity": 26,
       "in_stock": true,
-      "image_url": "/product-images/cat_apple.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_orange.jpg",
       "variants": [],
       "specifications": {
         "description": "Easy-peel tangy sweet oranges bursting with vitamin C.",
@@ -497,7 +497,7 @@
       "mrp": null,
       "stock_quantity": 32,
       "in_stock": true,
-      "image_url": "/product-images/cat_banana.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_guava.jpg",
       "variants": [],
       "specifications": {
         "description": "Crisp pink-heart guavas fresh from local village orchards.",
@@ -526,7 +526,7 @@
       "mrp": 260.0,
       "stock_quantity": 48,
       "in_stock": true,
-      "image_url": "/product-images/cat_atta.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_atta.jpg",
       "variants": [
         {
           "label": "5 kg Pack",
@@ -570,7 +570,7 @@
       "mrp": 115.0,
       "stock_quantity": 42,
       "in_stock": true,
-      "image_url": "/product-images/cat_besan.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_besan.jpg",
       "variants": [],
       "specifications": {
         "description": "Fine 100% chana dal besan ideal for pakoras, kadhi, and laddoo.",
@@ -599,7 +599,7 @@
       "mrp": 42.0,
       "stock_quantity": 50,
       "in_stock": true,
-      "image_url": "/product-images/cat_poha.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_sooji.jpg",
       "variants": [],
       "specifications": {
         "description": "Granular semolina ideal for halwa, idli, and upma.",
@@ -628,7 +628,7 @@
       "mrp": 495.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_rice.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_rice.jpg",
       "variants": [
         {
           "label": "1 kg Pack",
@@ -672,7 +672,7 @@
       "mrp": 170.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_toor_dal.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_toor_dal.jpg",
       "variants": [],
       "specifications": {
         "description": "Protein-rich golden arhar dal that cooks evenly and smells rich.",
@@ -701,7 +701,7 @@
       "mrp": 150.0,
       "stock_quantity": 38,
       "in_stock": true,
-      "image_url": "/product-images/cat_moong_dal.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_moong_dal.jpg",
       "variants": [],
       "specifications": {
         "description": "Light easy-to-digest yellow moong dal ideal for khichdi and daily meals.",
@@ -730,7 +730,7 @@
       "mrp": 175.0,
       "stock_quantity": 60,
       "in_stock": true,
-      "image_url": "/product-images/cat_mustard_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_mustard_oil.jpg",
       "variants": [
         {
           "label": "1 L Bottle",
@@ -774,7 +774,7 @@
       "mrp": 155.0,
       "stock_quantity": 50,
       "in_stock": true,
-      "image_url": "/product-images/cat_mustard_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_refined_oil.jpg",
       "variants": [],
       "specifications": {
         "description": "Light everyday cooking oil enriched with Vitamin A & D.",
@@ -803,7 +803,7 @@
       "mrp": 170.0,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_mustard_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_mustard_oil.jpg",
       "variants": [],
       "specifications": {
         "description": "Triple-filtered kachi ghani mustard oil for authentic flavour.",
@@ -832,7 +832,7 @@
       "mrp": 28.0,
       "stock_quantity": 90,
       "in_stock": true,
-      "image_url": "/product-images/cat_salt.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_salt.jpg",
       "variants": [],
       "specifications": {
         "description": "Desh Ka Namak — clean, free-flowing iodized salt.",
@@ -861,7 +861,7 @@
       "mrp": 52.0,
       "stock_quantity": 75,
       "in_stock": true,
-      "image_url": "/product-images/cat_sugar.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_sugar.jpg",
       "variants": [],
       "specifications": {
         "description": "Pure hygienic white crystal sugar for chai and mithai.",
@@ -890,7 +890,7 @@
       "mrp": 155.0,
       "stock_quantity": 50,
       "in_stock": true,
-      "image_url": "/product-images/cat_tea.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tea.jpg",
       "variants": [],
       "specifications": {
         "description": "Rich Assam tea with 15% gently rolled long leaves for strong aroma.",
@@ -919,7 +919,7 @@
       "mrp": 68.0,
       "stock_quantity": 55,
       "in_stock": true,
-      "image_url": "/product-images/cat_turmeric.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_turmeric.jpg",
       "variants": [],
       "specifications": {
         "description": "Bright golden Salem turmeric with natural curcumin goodness.",
@@ -948,7 +948,7 @@
       "mrp": 102.0,
       "stock_quantity": 48,
       "in_stock": true,
-      "image_url": "/product-images/cat_chilli_powder.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_chilli_powder.jpg",
       "variants": [],
       "specifications": {
         "description": "Vibrant natural red chili powder for rich gravy colour.",
@@ -977,7 +977,7 @@
       "mrp": 138.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_garam_masala.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_garam_masala.jpg",
       "variants": [],
       "specifications": {
         "description": "Aromatic roasted whole cumin paired with authentic 12-spice garam masala.",
@@ -1006,7 +1006,7 @@
       "mrp": 66.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_coriander_powder.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_coriander_powder.jpg",
       "variants": [],
       "specifications": {
         "description": "Freshly ground roasted coriander seeds for everyday curry thickening.",
@@ -1035,7 +1035,7 @@
       "mrp": 75.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_cumin.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_cumin.jpg",
       "variants": [],
       "specifications": {
         "description": "Clean bold jeera seeds ready for aromatic tempering.",
@@ -1064,7 +1064,7 @@
       "mrp": 58.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_amul_milk.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_amul_milk.jpg",
       "variants": [
         {
           "label": "500 ml",
@@ -1108,7 +1108,7 @@
       "mrp": 33.0,
       "stock_quantity": 50,
       "in_stock": true,
-      "image_url": "/product-images/cat_milk.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_milk.jpg",
       "variants": [],
       "specifications": {
         "description": "Thick creamy fresh milk ideal for curd setting, tea, and sweets.",
@@ -1137,7 +1137,7 @@
       "mrp": null,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_milk.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_milk.jpg",
       "variants": [],
       "specifications": {
         "description": "Chilled morning collection straight from local dairy co-op.",
@@ -1166,7 +1166,7 @@
       "mrp": 95.0,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_paneer.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_paneer.jpg",
       "variants": [],
       "specifications": {
         "description": "Soft milky cottage cheese block for mattar paneer and tikka.",
@@ -1195,7 +1195,7 @@
       "mrp": 38.0,
       "stock_quantity": 36,
       "in_stock": true,
-      "image_url": "/product-images/cat_curd.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_curd.jpg",
       "variants": [],
       "specifications": {
         "description": "Creamy probiotic cup curd ready for raita and meals.",
@@ -1224,7 +1224,7 @@
       "mrp": 345.0,
       "stock_quantity": 22,
       "in_stock": true,
-      "image_url": "/product-images/cat_ghee.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_ghee.jpg",
       "variants": [],
       "specifications": {
         "description": "Granular fragrant cow ghee crafted for rotis and festive prasad.",
@@ -1253,7 +1253,7 @@
       "mrp": null,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_food.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_food.jpg",
       "variants": [],
       "specifications": {
         "description": "4 Butter Tawa Roti, Jeera Rice, Dal Tadka, Paneer Curry, Raita, Pickle & Gulab Jamun.",
@@ -1298,7 +1298,7 @@
       "mrp": null,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_food.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_food.jpg",
       "variants": [],
       "specifications": {
         "description": "Fresh steam rice served with hot tadka arhar dal, crispy potato bhujia & chutney.",
@@ -1339,7 +1339,7 @@
       "mrp": null,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_biryani.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_biryani.jpg",
       "variants": [
         {
           "label": "Regular (350g)",
@@ -1393,7 +1393,7 @@
       "mrp": null,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_biryani.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_biryani.jpg",
       "variants": [],
       "specifications": {
         "description": "Spicy masala tawa rice tossed with 2 boiled & roasted masala eggs.",
@@ -1434,7 +1434,7 @@
       "mrp": null,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_samosa_snacks.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_samosa_snacks.jpg",
       "variants": [],
       "specifications": {
         "description": "Hot crispy potato-cashew samosas served with spicy matar chole and tamarind chutney.",
@@ -1475,7 +1475,7 @@
       "mrp": null,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_samosa_snacks.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kathi_roll.jpg",
       "variants": [],
       "specifications": {
         "description": "Flaky lachha paratha wrapped around smoky marinated paneer cubes and onions.",
@@ -1516,7 +1516,7 @@
       "mrp": null,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_tea.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kulhad_chai.jpg",
       "variants": [],
       "specifications": {
         "description": "Hot boiled full-cream ginger-cardamom tea packed with 2 eco clay kulhads.",
@@ -1557,7 +1557,7 @@
       "mrp": null,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_food.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_aloo_paratha.jpg",
       "variants": [],
       "specifications": {
         "description": "Stuffed tawa aloo parathas topped with white butter, fresh curd & mango pickle.",
@@ -1594,7 +1594,7 @@
       "mrp": null,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_samosa_snacks.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_gulab_jamun.jpg",
       "variants": [],
       "specifications": {
         "description": "Soft khoya dumplings soaked in warm cardamom saffron syrup.",
@@ -1631,7 +1631,7 @@
       "mrp": null,
       "stock_quantity": 8,
       "in_stock": true,
-      "image_url": "/product-images/cat_biscuits.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pineapple_cake.jpg",
       "variants": [],
       "specifications": {
         "description": "Soft eggless vanilla sponge layered with whipped cream and pineapple chunks.",
@@ -1668,7 +1668,7 @@
       "mrp": 45.0,
       "stock_quantity": 70,
       "in_stock": true,
-      "image_url": "/product-images/cat_biscuits.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_biscuits.jpg",
       "variants": [],
       "specifications": {
         "description": "Crunchy golden wheat biscuits loved with morning and evening tea.",
@@ -1697,7 +1697,7 @@
       "mrp": 40.0,
       "stock_quantity": 55,
       "in_stock": true,
-      "image_url": "/product-images/cat_biscuits.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_biscuits.jpg",
       "variants": [],
       "specifications": {
         "description": "Buttery melt-in-mouth cookies topped with roasted cashew bits.",
@@ -1726,7 +1726,7 @@
       "mrp": 60.0,
       "stock_quantity": 65,
       "in_stock": true,
-      "image_url": "/product-images/cat_noodles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_noodles.jpg",
       "variants": [],
       "specifications": {
         "description": "India's favourite masala instant noodles with classic tastemaker sachet.",
@@ -1755,7 +1755,7 @@
       "mrp": 10.0,
       "stock_quantity": 80,
       "in_stock": true,
-      "image_url": "/product-images/cat_noodles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_noodles.jpg",
       "variants": [],
       "specifications": {
         "description": "Fixed ₹10 quick evening snack pack (0% markup compliant).",
@@ -1784,7 +1784,7 @@
       "mrp": 58.0,
       "stock_quantity": 60,
       "in_stock": true,
-      "image_url": "/product-images/cat_namkeen.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_namkeen.jpg",
       "variants": [],
       "specifications": {
         "description": "Crispy spicy besan and potato sev perfect for tea time & guests.",
@@ -1813,7 +1813,7 @@
       "mrp": 20.0,
       "stock_quantity": 55,
       "in_stock": true,
-      "image_url": "/product-images/cat_namkeen.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_namkeen.jpg",
       "variants": [],
       "specifications": {
         "description": "Crispy spiced potato wafers.",
@@ -1842,7 +1842,7 @@
       "mrp": 52.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_poha.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_poha.jpg",
       "variants": [],
       "specifications": {
         "description": "Light crispy beaten rice flakes for healthy morning poha or chivda.",
@@ -1871,7 +1871,7 @@
       "mrp": 899.0,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_kurta_white.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_shirt_white.jpg",
       "variants": [
         {
           "label": "White / Size M",
@@ -1925,7 +1925,7 @@
       "mrp": 599.0,
       "stock_quantity": 24,
       "in_stock": true,
-      "image_url": "/product-images/cat_kurta_blue.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_polo_blue.jpg",
       "variants": [
         {
           "label": "Navy / Size M",
@@ -1971,7 +1971,7 @@
       "mrp": 999.0,
       "stock_quantity": 18,
       "in_stock": true,
-      "image_url": "/product-images/cat_kurta_blue.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kurta_blue.jpg",
       "variants": [
         {
           "label": "Royal Blue / Size L",
@@ -2017,7 +2017,7 @@
       "mrp": 1299.0,
       "stock_quantity": 15,
       "in_stock": true,
-      "image_url": "/product-images/cat_fashion.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_jeans.jpg",
       "variants": [
         {
           "label": "Dark Indigo / 30",
@@ -2071,7 +2071,7 @@
       "mrp": 1999.0,
       "stock_quantity": 14,
       "in_stock": true,
-      "image_url": "/product-images/cat_saree_red.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_saree_red.jpg",
       "variants": [
         {
           "label": "Crimson Red + Gold Zari",
@@ -2117,7 +2117,7 @@
       "mrp": 799.0,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_saree_red.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kurti_floral.jpg",
       "variants": [
         {
           "label": "Red / Size M",
@@ -2163,7 +2163,7 @@
       "mrp": 699.0,
       "stock_quantity": 16,
       "in_stock": true,
-      "image_url": "/product-images/cat_kurta_white.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kurta_white.jpg",
       "variants": [
         {
           "label": "White / 4-6 Years",
@@ -2209,7 +2209,7 @@
       "mrp": 499.0,
       "stock_quantity": 22,
       "in_stock": true,
-      "image_url": "/product-images/cat_fashion.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kids_tshirt_shorts.jpg",
       "variants": [],
       "specifications": {
         "description": "Play-ready pure cotton printed summer outfit.",
@@ -2238,7 +2238,7 @@
       "mrp": 799.0,
       "stock_quantity": 18,
       "in_stock": true,
-      "image_url": "/product-images/cat_fashion.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_belt_wallet.jpg",
       "variants": [],
       "specifications": {
         "description": "Reversible black/brown belt with multi-card wallet.",
@@ -2267,7 +2267,7 @@
       "mrp": 180.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_kurta_white.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_gamcha.jpg",
       "variants": [],
       "specifications": {
         "description": "Absorbent lightweight cotton gamcha for summer comfort.",
@@ -2296,7 +2296,7 @@
       "mrp": 999.0,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_leather_sandal_brown.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_leather_sandal_brown.jpg",
       "variants": [
         {
           "label": "Brown / UK 7",
@@ -2350,7 +2350,7 @@
       "mrp": 1399.0,
       "stock_quantity": 12,
       "in_stock": true,
-      "image_url": "/product-images/cat_footwear.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_formal_shoes.jpg",
       "variants": [],
       "specifications": {
         "description": "Cushioned insole formal shoes for office, exams, and weddings.",
@@ -2379,7 +2379,7 @@
       "mrp": 849.0,
       "stock_quantity": 16,
       "in_stock": true,
-      "image_url": "/product-images/cat_leather_sandal_brown.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_women_heels.jpg",
       "variants": [
         {
           "label": "Tan / UK 5",
@@ -2425,7 +2425,7 @@
       "mrp": 399.0,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_footwear.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_women_chappal.jpg",
       "variants": [],
       "specifications": {
         "description": "Lightweight textured sole waterproof slippers.",
@@ -2454,7 +2454,7 @@
       "mrp": 549.0,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_running_shoes_black.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_school_shoes.jpg",
       "variants": [],
       "specifications": {
         "description": "Easy Velcro fastening durable school shoes.",
@@ -2483,7 +2483,7 @@
       "mrp": 399.0,
       "stock_quantity": 22,
       "in_stock": true,
-      "image_url": "/product-images/cat_footwear.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kids_clogs.jpg",
       "variants": [],
       "specifications": {
         "description": "Breathable washable strap clogs for kids.",
@@ -2512,7 +2512,7 @@
       "mrp": 1199.0,
       "stock_quantity": 24,
       "in_stock": true,
-      "image_url": "/product-images/cat_running_shoes_black.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_running_shoes_black.jpg",
       "variants": [
         {
           "label": "Black / UK 7",
@@ -2566,7 +2566,7 @@
       "mrp": 249.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_footwear.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_women_chappal.jpg",
       "variants": [],
       "specifications": {
         "description": "Washable anti-skid daily indoor & outdoor hawai chappal.",
@@ -2595,7 +2595,7 @@
       "mrp": 55.0,
       "stock_quantity": 60,
       "in_stock": true,
-      "image_url": "/product-images/cat_pooja_agarbatti.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pooja_agarbatti.jpg",
       "variants": [],
       "specifications": {
         "description": "Long-burning soothing sandalwood fragrance sticks for daily prayer.",
@@ -2624,7 +2624,7 @@
       "mrp": 80.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_pooja_agarbatti.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_dhoop_cups.jpg",
       "variants": [],
       "specifications": {
         "description": "Charcoal-free natural resin sambrani cups for calming temple aroma.",
@@ -2653,7 +2653,7 @@
       "mrp": 60.0,
       "stock_quantity": 50,
       "in_stock": true,
-      "image_url": "/product-images/cat_pooja_diya.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pooja_diya.jpg",
       "variants": [],
       "specifications": {
         "description": "Traditional baked earthenware diyas crafted for puja and festivals.",
@@ -2682,7 +2682,7 @@
       "mrp": 120.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_pooja_diya.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_camphor_jar.jpg",
       "variants": [],
       "specifications": {
         "description": "Clean-burning smokeless pure pine-derived camphor crystals.",
@@ -2711,7 +2711,7 @@
       "mrp": 125.0,
       "stock_quantity": 50,
       "in_stock": true,
-      "image_url": "/product-images/cat_led_bulb.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_led_bulb.jpg",
       "variants": [],
       "specifications": {
         "description": "High-lumen 900 lm surge-protected B22 LED bulb with 1-year warranty.",
@@ -2740,7 +2740,7 @@
       "mrp": 449.0,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_led_bulb.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_led_bulb.jpg",
       "variants": [],
       "specifications": {
         "description": "Automatic 4-hour battery backup LED bulb during rural power cuts.",
@@ -2769,7 +2769,7 @@
       "mrp": 349.0,
       "stock_quantity": 28,
       "in_stock": true,
-      "image_url": "/product-images/cat_extension_board.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_extension_board.jpg",
       "variants": [],
       "specifications": {
         "description": "Heavy-duty 2-meter cord with master switch, fuse & child shutters.",
@@ -2798,7 +2798,7 @@
       "mrp": 520.0,
       "stock_quantity": 18,
       "in_stock": true,
-      "image_url": "/product-images/cat_extension_board.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_extension_board.jpg",
       "variants": [],
       "specifications": {
         "description": "Fire-retardant polycarbonate socket strip for appliances.",
@@ -2827,7 +2827,7 @@
       "mrp": 13999.0,
       "stock_quantity": 6,
       "in_stock": true,
-      "image_url": "/product-images/cat_smartphone_black.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_smartphone_black.jpg",
       "variants": [
         {
           "label": "Starlight Black • 4GB / 128GB",
@@ -2875,7 +2875,7 @@
       "mrp": 15999.0,
       "stock_quantity": 5,
       "in_stock": true,
-      "image_url": "/product-images/cat_mobiles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_mobiles.jpg",
       "variants": [],
       "specifications": {
         "description": "Super AMOLED FHD+ screen, long-lasting 6000mAh battery & 4 OS upgrades.",
@@ -2904,7 +2904,7 @@
       "mrp": 1599.0,
       "stock_quantity": 14,
       "in_stock": true,
-      "image_url": "/product-images/cat_mobiles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_feature_phone.jpg",
       "variants": [],
       "specifications": {
         "description": "Wireless FM radio, long standby battery, Hindi menu & bright LED torch.",
@@ -2933,7 +2933,7 @@
       "mrp": 1299.0,
       "stock_quantity": 15,
       "in_stock": true,
-      "image_url": "/product-images/cat_smartphone_black.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_feature_phone.jpg",
       "variants": [],
       "specifications": {
         "description": "4G Voice calling with JioPay UPI Scan-and-Pay built in.",
@@ -2962,7 +2962,7 @@
       "mrp": 14999.0,
       "stock_quantity": 4,
       "in_stock": true,
-      "image_url": "/product-images/cat_mobiles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tablet.jpg",
       "variants": [],
       "specifications": {
         "description": "Dual Dolby speakers & TUV eye-care display great for student classes.",
@@ -2991,7 +2991,7 @@
       "mrp": 16999.0,
       "stock_quantity": 3,
       "in_stock": true,
-      "image_url": "/product-images/cat_mobiles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tablet.jpg",
       "variants": [],
       "specifications": {
         "description": "Large 90Hz classroom screen with 8000mAh battery.",
@@ -3020,7 +3020,7 @@
       "mrp": 44990.0,
       "stock_quantity": 3,
       "in_stock": true,
-      "image_url": "/product-images/cat_laptop.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_laptop.jpg",
       "variants": [],
       "specifications": {
         "description": "15.6\" Anti-glare FHD screen, Windows 11 + MS Office Home & Student included.",
@@ -3049,7 +3049,7 @@
       "mrp": 39990.0,
       "stock_quantity": 4,
       "in_stock": true,
-      "image_url": "/product-images/cat_laptop.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_laptop.jpg",
       "variants": [],
       "specifications": {
         "description": "180-degree lay-flat hinge, fast SSD boot & compact carry size.",
@@ -3078,7 +3078,7 @@
       "mrp": 59990.0,
       "stock_quantity": 3,
       "in_stock": true,
-      "image_url": "/product-images/cat_laptop.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_laptop.jpg",
       "variants": [],
       "specifications": {
         "description": "Multi-tasking 16GB RAM powerhouse with webcam privacy shutter.",
@@ -3107,7 +3107,7 @@
       "mrp": 49990.0,
       "stock_quantity": 2,
       "in_stock": true,
-      "image_url": "/product-images/cat_laptop.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_laptop.jpg",
       "variants": [],
       "specifications": {
         "description": "Full numeric keyboard & spill-resistant keys for shop & CSC billing.",
@@ -3136,7 +3136,7 @@
       "mrp": 1795.0,
       "stock_quantity": 15,
       "in_stock": true,
-      "image_url": "/product-images/cat_laptop.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_keyboard_mouse.jpg",
       "variants": [],
       "specifications": {
         "description": "Space-saving wireless keyboard & optical mouse with USB nano receiver.",
@@ -3165,7 +3165,7 @@
       "mrp": 750.0,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_usb_cable.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pendrive.jpg",
       "variants": [],
       "specifications": {
         "description": "High-speed 130MB/s pendrive for documents & CSC backups.",
@@ -3194,7 +3194,7 @@
       "mrp": 19999.0,
       "stock_quantity": 4,
       "in_stock": true,
-      "image_url": "/product-images/cat_electronics.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_smart_tv.jpg",
       "variants": [],
       "specifications": {
         "description": "Frameless Smart TV with built-in Wi-Fi, YouTube, Chromecast & 20W Dolby speakers.",
@@ -3223,7 +3223,7 @@
       "mrp": 42990.0,
       "stock_quantity": 2,
       "in_stock": true,
-      "image_url": "/product-images/cat_electronics.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_smart_tv.jpg",
       "variants": [],
       "specifications": {
         "description": "α5 AI Processor 4K HDR10 Pro vibrant home cinema.",
@@ -3252,7 +3252,7 @@
       "mrp": 3490.0,
       "stock_quantity": 12,
       "in_stock": true,
-      "image_url": "/product-images/cat_earphones.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_bluetooth_speaker.jpg",
       "variants": [],
       "specifications": {
         "description": "IPX7 splashproof rugged wireless speaker with up to 12 hours playtime.",
@@ -3281,7 +3281,7 @@
       "mrp": 3999.0,
       "stock_quantity": 8,
       "in_stock": true,
-      "image_url": "/product-images/cat_electronics.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_bluetooth_speaker.jpg",
       "variants": [],
       "specifications": {
         "description": "Pocket-sized punchy audio with dust & waterproof fabric loop.",
@@ -3310,7 +3310,7 @@
       "mrp": 6990.0,
       "stock_quantity": 5,
       "in_stock": true,
-      "image_url": "/product-images/cat_electronics.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_inverter.jpg",
       "variants": [],
       "specifications": {
         "description": "Low-voltage charging support specifically engineered for rural grids.",
@@ -3339,7 +3339,7 @@
       "mrp": 3200.0,
       "stock_quantity": 10,
       "in_stock": true,
-      "image_url": "/product-images/cat_electronics.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_cctv_camera.jpg",
       "variants": [],
       "specifications": {
         "description": "360-degree pan/tilt night vision camera with 2-way talk & mobile alert.",
@@ -3368,7 +3368,7 @@
       "mrp": 499.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_usb_cable.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_usb_cable.jpg",
       "variants": [],
       "specifications": {
         "description": "Tangle-free rugged nylon-braided 3A fast charging & sync cable.",
@@ -3397,7 +3397,7 @@
       "mrp": 299.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_usb_cable.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_usb_cable.jpg",
       "variants": [],
       "specifications": {
         "description": "Sturdy everyday Micro-USB charging wire.",
@@ -3426,7 +3426,7 @@
       "mrp": 999.0,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_wall_adapter.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_wall_adapter.jpg",
       "variants": [],
       "specifications": {
         "description": "Surge & over-heat protected BIS-certified fast wall charger.",
@@ -3455,7 +3455,7 @@
       "mrp": 799.0,
       "stock_quantity": 22,
       "in_stock": true,
-      "image_url": "/product-images/cat_wall_adapter.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_wall_adapter.jpg",
       "variants": [],
       "specifications": {
         "description": "Charge two phones simultaneously safely.",
@@ -3484,7 +3484,7 @@
       "mrp": 399.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_smartphone_black.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tempered_glass.jpg",
       "variants": [],
       "specifications": {
         "description": "Bubble-free HD tempered screen protector with wipe kit.",
@@ -3513,7 +3513,7 @@
       "mrp": 399.0,
       "stock_quantity": 38,
       "in_stock": true,
-      "image_url": "/product-images/cat_mobiles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_phone_case.jpg",
       "variants": [],
       "specifications": {
         "description": "Raised camera lip protective silicone case.",
@@ -3542,7 +3542,7 @@
       "mrp": 2990.0,
       "stock_quantity": 14,
       "in_stock": true,
-      "image_url": "/product-images/cat_earphones.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_earphones.jpg",
       "variants": [],
       "specifications": {
         "description": "ASAP fast charge 10 min = 10h playback, magnetic earbuds & clear mic.",
@@ -3571,7 +3571,7 @@
       "mrp": 1699.0,
       "stock_quantity": 15,
       "in_stock": true,
-      "image_url": "/product-images/cat_earphones.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_power_bank.jpg",
       "variants": [],
       "specifications": {
         "description": "Dual output 12-layer circuit protection power bank.",
@@ -3600,7 +3600,7 @@
       "mrp": 3695.0,
       "stock_quantity": 8,
       "in_stock": true,
-      "image_url": "/product-images/cat_home_appliances.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_mixer_grinder.jpg",
       "variants": [],
       "specifications": {
         "description": "Copper motor mixer with liquidizing, dry masala & chutney stainless jars.",
@@ -3629,7 +3629,7 @@
       "mrp": 3295.0,
       "stock_quantity": 7,
       "in_stock": true,
-      "image_url": "/product-images/cat_home_appliances.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_induction.jpg",
       "variants": [],
       "specifications": {
         "description": "Push-button preset cooking modes for Indian roti, curry, milk & dosa.",
@@ -3658,7 +3658,7 @@
       "mrp": 2450.0,
       "stock_quantity": 10,
       "in_stock": true,
-      "image_url": "/product-images/cat_ceiling_fan.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_ceiling_fan.jpg",
       "variants": [],
       "specifications": {
         "description": "Double ball-bearing copper motor fan delivering 230 CMM powerful airflow.",
@@ -3687,7 +3687,7 @@
       "mrp": 2690.0,
       "stock_quantity": 8,
       "in_stock": true,
-      "image_url": "/product-images/cat_ceiling_fan.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_table_fan.jpg",
       "variants": [],
       "specifications": {
         "description": "Thermal overload protected quiet high-speed table fan.",
@@ -3716,7 +3716,7 @@
       "mrp": 1195.0,
       "stock_quantity": 14,
       "in_stock": true,
-      "image_url": "/product-images/cat_home_appliances.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_electric_iron.jpg",
       "variants": [],
       "specifications": {
         "description": "American Heritage non-stick soleplate with 360-degree swivel cord.",
@@ -3745,7 +3745,7 @@
       "mrp": 1245.0,
       "stock_quantity": 12,
       "in_stock": true,
-      "image_url": "/product-images/cat_home_appliances.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_electric_kettle.jpg",
       "variants": [],
       "specifications": {
         "description": "Auto cut-off fast boiling kettle for tea, hot water & noodles.",
@@ -3774,7 +3774,7 @@
       "mrp": 14990.0,
       "stock_quantity": 3,
       "in_stock": true,
-      "image_url": "/product-images/cat_home_appliances.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_washing_machine.jpg",
       "variants": [],
       "specifications": {
         "description": "Roller jet pulsator with rat-away technology and 5-star energy rating.",
@@ -3803,7 +3803,7 @@
       "mrp": 6990.0,
       "stock_quantity": 4,
       "in_stock": true,
-      "image_url": "/product-images/cat_ceiling_fan.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_air_cooler.jpg",
       "variants": [],
       "specifications": {
         "description": "Hexacool anti-bacterial pads & inverter-compatible turbo airflow.",
@@ -3832,7 +3832,7 @@
       "mrp": 340.0,
       "stock_quantity": 28,
       "in_stock": true,
-      "image_url": "/product-images/cat_hair_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_face_cream.jpg",
       "variants": [],
       "specifications": {
         "description": "Non-greasy vitamin E & jojoba oil daily face & hand cream.",
@@ -3861,7 +3861,7 @@
       "mrp": 195.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_colgate.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_face_wash.jpg",
       "variants": [],
       "specifications": {
         "description": "Soap-free herbal acne & dirt cleansing daily face wash.",
@@ -3890,7 +3890,7 @@
       "mrp": 220.0,
       "stock_quantity": 36,
       "in_stock": true,
-      "image_url": "/product-images/cat_hair_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_hair_oil.jpg",
       "variants": [],
       "specifications": {
         "description": "Pure vitamin E enriched virgin coconut hair nourishment.",
@@ -3919,7 +3919,7 @@
       "mrp": 280.0,
       "stock_quantity": 22,
       "in_stock": true,
-      "image_url": "/product-images/cat_hair_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_hair_serum.jpg",
       "variants": [],
       "specifications": {
         "description": "Frizz-control shine serum for smooth manageable hair.",
@@ -3948,7 +3948,7 @@
       "mrp": 390.0,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_hair_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kajal.jpg",
       "variants": [],
       "specifications": {
         "description": "Smudge-proof 22-hour deep black eye kajal.",
@@ -3977,7 +3977,7 @@
       "mrp": 310.0,
       "stock_quantity": 24,
       "in_stock": true,
-      "image_url": "/product-images/cat_bath_soap.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_razor.jpg",
       "variants": [],
       "specifications": {
         "description": "3-blade comfort smooth shave with lubrication strip.",
@@ -4006,7 +4006,7 @@
       "mrp": 130.0,
       "stock_quantity": 65,
       "in_stock": true,
-      "image_url": "/product-images/cat_colgate.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_colgate.jpg",
       "variants": [],
       "specifications": {
         "description": "Calcium boost amino-shakti formula toothpaste for strong family teeth.",
@@ -4035,7 +4035,7 @@
       "mrp": 120.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_colgate.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_toothbrush.jpg",
       "variants": [],
       "specifications": {
         "description": "Criss-cross gentle gum bristles for everyday dental hygiene.",
@@ -4064,7 +4064,7 @@
       "mrp": 168.0,
       "stock_quantity": 60,
       "in_stock": true,
-      "image_url": "/product-images/cat_bath_soap.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_bath_soap.jpg",
       "variants": [],
       "specifications": {
         "description": "Trusted antibacterial daily bath bar protecting against 100+ germs.",
@@ -4093,7 +4093,7 @@
       "mrp": 185.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_bath_soap.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_bath_soap.jpg",
       "variants": [],
       "specifications": {
         "description": "1/4 moisturising milk cream soap for soft skin.",
@@ -4122,7 +4122,7 @@
       "mrp": 215.0,
       "stock_quantity": 42,
       "in_stock": true,
-      "image_url": "/product-images/cat_hair_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_shampoo.jpg",
       "variants": [],
       "specifications": {
         "description": "Milk-protein shampoo leaving hair strong and shiny.",
@@ -4151,7 +4151,7 @@
       "mrp": 150.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_hair_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_hair_oil.jpg",
       "variants": [],
       "specifications": {
         "description": "Traditional Indian gooseberry oil for thick strong roots.",
@@ -4180,7 +4180,7 @@
       "mrp": 145.0,
       "stock_quantity": 55,
       "in_stock": true,
-      "image_url": "/product-images/cat_detergent.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_detergent.jpg",
       "variants": [
         {
           "label": "1 kg Pack",
@@ -4224,7 +4224,7 @@
       "mrp": 225.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_detergent.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_detergent.jpg",
       "variants": [],
       "specifications": {
         "description": "Trusted daily laundry washing powder.",
@@ -4253,7 +4253,7 @@
       "mrp": 210.0,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_broom.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_broom.jpg",
       "variants": [],
       "specifications": {
         "description": "Zero-bhusa long-handle soft indoor broom with durable grip.",
@@ -4282,7 +4282,7 @@
       "mrp": 215.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_dishwash.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_floor_cleaner.jpg",
       "variants": [],
       "specifications": {
         "description": "Kills 99.9% germs while leaving pleasant fresh fragrance on floors.",
@@ -4311,7 +4311,7 @@
       "mrp": 180.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_extension_board.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_battery.jpg",
       "variants": [],
       "specifications": {
         "description": "Long-lasting leak-proof cells for remotes, torches & wall clocks.",
@@ -4340,7 +4340,7 @@
       "mrp": 105.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_led_bulb.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_mosquito_repellent.jpg",
       "variants": [],
       "specifications": {
         "description": "Dual-mode mosquito protection for peaceful rural nights.",
@@ -4369,7 +4369,7 @@
       "mrp": 799.0,
       "stock_quantity": 10,
       "in_stock": true,
-      "image_url": "/product-images/cat_broom.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tarpaulin.jpg",
       "variants": [],
       "specifications": {
         "description": "UV-stabilized multi-purpose grain & roof protection tarpaulin.",
@@ -4398,7 +4398,7 @@
       "mrp": 95.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_broom.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_broom.jpg",
       "variants": [],
       "specifications": {
         "description": "Strong rigid coconut leaf sticks for courtyard, terrace & wet sweeping.",
@@ -4427,7 +4427,7 @@
       "mrp": 260.0,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_broom.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_spin_mop.jpg",
       "variants": [],
       "specifications": {
         "description": "Super-absorbent microfiber wet floor mop head.",
@@ -4456,7 +4456,7 @@
       "mrp": 195.0,
       "stock_quantity": 48,
       "in_stock": true,
-      "image_url": "/product-images/cat_dishwash.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_dishwash.jpg",
       "variants": [],
       "specifications": {
         "description": "Concentrated power of 100 lemons cuts grease effortlessly without residue.",
@@ -4485,7 +4485,7 @@
       "mrp": 50.0,
       "stock_quantity": 60,
       "in_stock": true,
-      "image_url": "/product-images/cat_dishwash.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_scrub_pad.jpg",
       "variants": [],
       "specifications": {
         "description": "Rust-free high-abrasive scrub pad for kadais and pressure cookers.",
@@ -4514,7 +4514,7 @@
       "mrp": 95.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_dishwash.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_aluminium_foil.jpg",
       "variants": [],
       "specifications": {
         "description": "Food-grade foil keeps rotis & tiffin meals warm and hygienic.",
@@ -4543,7 +4543,7 @@
       "mrp": 300.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_notebook.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_notebook.jpg",
       "variants": [
         {
           "label": "Single Pack (172 Pages)",
@@ -4587,7 +4587,7 @@
       "mrp": 100.0,
       "stock_quantity": 55,
       "in_stock": true,
-      "image_url": "/product-images/cat_notebook.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pens.jpg",
       "variants": [],
       "specifications": {
         "description": "Smooth low-viscosity ink pens for exam & office writing.",
@@ -4616,7 +4616,7 @@
       "mrp": 165.0,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_notebook.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_geometry_box.jpg",
       "variants": [],
       "specifications": {
         "description": "Complete school stationery kit with sharpener and eraser.",
@@ -4645,7 +4645,7 @@
       "mrp": null,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_onion.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_garlic.jpg",
       "variants": [],
       "specifications": {
         "description": "Pungent whole garlic bulbs ideal for pickles & curries.",
@@ -4674,7 +4674,7 @@
       "mrp": null,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_cauliflower.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_cabbage.jpg",
       "variants": [],
       "specifications": {
         "description": "Crisp layered cabbage for dry sabzi and chowmein.",
@@ -4703,7 +4703,7 @@
       "mrp": null,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_green_chili.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_mint.jpg",
       "variants": [],
       "specifications": {
         "description": "Cooling fresh mint leaves for green chutney and raita.",
@@ -4732,7 +4732,7 @@
       "mrp": null,
       "stock_quantity": 24,
       "in_stock": true,
-      "image_url": "/product-images/cat_apple.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_grapes.jpg",
       "variants": [],
       "specifications": {
         "description": "Sweet juicy table grapes washed and packed fresh.",
@@ -4761,7 +4761,7 @@
       "mrp": null,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_banana.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_coconut.jpg",
       "variants": [],
       "specifications": {
         "description": "Naturally hydrating sweet tender coconut.",
@@ -4790,7 +4790,7 @@
       "mrp": 62.0,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_besan.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_makki_atta.jpg",
       "variants": [],
       "specifications": {
         "description": "Stone-ground golden yellow cornflour for winters.",
@@ -4819,7 +4819,7 @@
       "mrp": 98.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_moong_dal.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kala_chana.jpg",
       "variants": [],
       "specifications": {
         "description": "Nutritious high-fibre whole black chana for sprouts & ghughni.",
@@ -4848,7 +4848,7 @@
       "mrp": 310.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_rice.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_rice.jpg",
       "variants": [],
       "specifications": {
         "description": "Soft fluffy Bihar everyday steam rice.",
@@ -4877,7 +4877,7 @@
       "mrp": 158.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_mustard_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_refined_oil.jpg",
       "variants": [],
       "specifications": {
         "description": "Low-absorb healthy cooking oil for frying.",
@@ -4906,7 +4906,7 @@
       "mrp": 75.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_sugar.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_jaggery.jpg",
       "variants": [],
       "specifications": {
         "description": "Chemical-free golden sugarcane jaggery rich in iron.",
@@ -4935,7 +4935,7 @@
       "mrp": 68.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_garam_masala.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_chole_masala.jpg",
       "variants": [],
       "specifications": {
         "description": "Tangy rich spice blend for Punjabi chole.",
@@ -4964,7 +4964,7 @@
       "mrp": 60.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_ghee.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_butter.jpg",
       "variants": [],
       "specifications": {
         "description": "Classic golden salted butter for bread, pav bhaji & parathas.",
@@ -4993,7 +4993,7 @@
       "mrp": null,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_food.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_chole_bhature.jpg",
       "variants": [],
       "specifications": {
         "description": "Fluffy hot bhaturas paired with pindi chole & chilled kulhad lassi.",
@@ -5030,7 +5030,7 @@
       "mrp": null,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_biryani.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_rajma_chawal.jpg",
       "variants": [],
       "specifications": {
         "description": "Slow-simmered jammu rajma masala over fragrant basmati rice.",
@@ -5067,7 +5067,7 @@
       "mrp": null,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_noodles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_chowmein.jpg",
       "variants": [],
       "specifications": {
         "description": "Smoky wok-tossed noodles with crisp cabbage, capsicum & chili garlic.",
@@ -5104,7 +5104,7 @@
       "mrp": null,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_samosa_snacks.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_jalebi.jpg",
       "variants": [],
       "specifications": {
         "description": "Crisp saffron syrup jalebi served morning fresh.",
@@ -5135,7 +5135,7 @@
       "mrp": 40.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_biscuits.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_biscuits.jpg",
       "variants": [],
       "specifications": {
         "description": "Rich molten chocolate inside a crunchy baked crust.",
@@ -5164,7 +5164,7 @@
       "mrp": 56.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_noodles.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_noodles.jpg",
       "variants": [],
       "specifications": {
         "description": "Non-sticky long round noodle block with vegetable bits.",
@@ -5193,7 +5193,7 @@
       "mrp": 20.0,
       "stock_quantity": 60,
       "in_stock": true,
-      "image_url": "/product-images/cat_namkeen.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_namkeen.jpg",
       "variants": [],
       "specifications": {
         "description": "Crunchy spiced corn puff snack.",
@@ -5222,7 +5222,7 @@
       "mrp": 799.0,
       "stock_quantity": 12,
       "in_stock": true,
-      "image_url": "/product-images/cat_kurta_white.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_shirt_white.jpg",
       "variants": [],
       "specifications": {
         "description": "Breezy cotton-linen weave casual shirt.",
@@ -5251,7 +5251,7 @@
       "mrp": 1199.0,
       "stock_quantity": 14,
       "in_stock": true,
-      "image_url": "/product-images/cat_saree_red.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_kurti_floral.jpg",
       "variants": [],
       "specifications": {
         "description": "Flared block-print pure cotton festive kurti.",
@@ -5280,7 +5280,7 @@
       "mrp": 65.0,
       "stock_quantity": 50,
       "in_stock": true,
-      "image_url": "/product-images/cat_pooja_agarbatti.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pooja_agarbatti.jpg",
       "variants": [],
       "specifications": {
         "description": "Three auspicious fragrances — Chandan, Mogra & Rose.",
@@ -5309,7 +5309,7 @@
       "mrp": 220.0,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "/product-images/cat_pooja_diya.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_pooja_diya.jpg",
       "variants": [],
       "specifications": {
         "description": "Traditional Akhand Jyoti style thick brass diya.",
@@ -5338,7 +5338,7 @@
       "mrp": 320.0,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_led_bulb.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_tubelight.jpg",
       "variants": [],
       "specifications": {
         "description": "Glare-free wide beam diffuser LED batten.",
@@ -5367,7 +5367,7 @@
       "mrp": 185.0,
       "stock_quantity": 35,
       "in_stock": true,
-      "image_url": "/product-images/cat_extension_board.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_multi_plug.jpg",
       "variants": [],
       "specifications": {
         "description": "Compact spike-protected wall adapter plug.",
@@ -5396,7 +5396,7 @@
       "mrp": 699.0,
       "stock_quantity": 16,
       "in_stock": true,
-      "image_url": "/product-images/cat_usb_cable.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_usb_cable.jpg",
       "variants": [],
       "specifications": {
         "description": "High-speed nylon charging cable compatible with iPhone & iPad.",
@@ -5425,7 +5425,7 @@
       "mrp": 1199.0,
       "stock_quantity": 12,
       "in_stock": true,
-      "image_url": "/product-images/cat_wall_adapter.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_wall_adapter.jpg",
       "variants": [],
       "specifications": {
         "description": "Fast charger for Redmi, Poco, Samsung & Realme devices.",
@@ -5454,7 +5454,7 @@
       "mrp": 599.0,
       "stock_quantity": 28,
       "in_stock": true,
-      "image_url": "/product-images/cat_earphones.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_earphones.jpg",
       "variants": [],
       "specifications": {
         "description": "Tangle-free aluminum sound chamber wired earphones.",
@@ -5483,7 +5483,7 @@
       "mrp": 399.0,
       "stock_quantity": 20,
       "in_stock": true,
-      "image_url": "/product-images/cat_hair_oil.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_sunscreen.jpg",
       "variants": [],
       "specifications": {
         "description": "Broad spectrum UV protection without white cast.",
@@ -5512,7 +5512,7 @@
       "mrp": 198.0,
       "stock_quantity": 40,
       "in_stock": true,
-      "image_url": "/product-images/cat_colgate.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_colgate.jpg",
       "variants": [],
       "specifications": {
         "description": "Clove, pudina & tomar herbal teeth protection.",
@@ -5541,7 +5541,7 @@
       "mrp": 109.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_bath_soap.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_handwash.jpg",
       "variants": [],
       "specifications": {
         "description": "10-second germ shield family liquid handwash.",
@@ -5570,7 +5570,7 @@
       "mrp": 88.0,
       "stock_quantity": 50,
       "in_stock": true,
-      "image_url": "/product-images/cat_detergent.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_detergent.jpg",
       "variants": [],
       "specifications": {
         "description": "Bright clean stain-fighter bar soap for collars & cuffs.",
@@ -5599,7 +5599,7 @@
       "mrp": 215.0,
       "stock_quantity": 42,
       "in_stock": true,
-      "image_url": "/product-images/cat_dishwash.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_toilet_cleaner.jpg",
       "variants": [],
       "specifications": {
         "description": "Thick disinfecting formula eliminates tough stains and odour.",
@@ -5628,7 +5628,7 @@
       "mrp": 850.0,
       "stock_quantity": 18,
       "in_stock": true,
-      "image_url": "/product-images/cat_wall_adapter.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_water_bottle.jpg",
       "variants": [],
       "specifications": {
         "description": "24-hour hot & cold vacuum insulated 304 steel flask.",
@@ -5657,7 +5657,7 @@
       "mrp": 220.0,
       "stock_quantity": 32,
       "in_stock": true,
-      "image_url": "/product-images/cat_broom.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_microfiber_cloth.jpg",
       "variants": [],
       "specifications": {
         "description": "Scratch-free high-absorbency wiping cloths.",
@@ -5686,7 +5686,7 @@
       "mrp": 110.0,
       "stock_quantity": 45,
       "in_stock": true,
-      "image_url": "/product-images/cat_dishwash.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_dishwash.jpg",
       "variants": [],
       "specifications": {
         "description": "Economical dishwash tub with built-in zero-wastage coating.",
@@ -5715,7 +5715,7 @@
       "mrp": 165.0,
       "stock_quantity": 30,
       "in_stock": true,
-      "image_url": "/product-images/cat_notebook.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_notebook.jpg",
       "variants": [],
       "specifications": {
         "description": "Numbered hardbound khata register ideal for shop & office accounting.",
@@ -5744,7 +5744,7 @@
       "mrp": 299.0,
       "stock_quantity": 2,
       "in_stock": true,
-      "image_url": "/product-images/cat_turmeric.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_saffron.jpg",
       "variants": [],
       "specifications": {
         "description": "Limited stock A++ Mongra Kashmiri kesar threads — tests quantity cap.",
@@ -5773,7 +5773,7 @@
       "mrp": 299.0,
       "stock_quantity": 0,
       "in_stock": false,
-      "image_url": "/product-images/cat_smartphone_black.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_phone_case.jpg",
       "variants": [],
       "specifications": {
         "description": "Intentional 0-stock item to verify sold-out customer UI filtering.",
