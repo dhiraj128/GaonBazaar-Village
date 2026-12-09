@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Banknote,
@@ -128,6 +128,16 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
   const [syncing, setSyncing] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reviewerSimOrder, setReviewerSimOrder] = useState<OrderRecord | null>(null);
+  const [simulatingOutcome, setSimulatingOutcome] = useState(false);
+  const idempotencyKeyRef = useRef<string>('');
+  const cartFingerprint = cart.map((c) => `${c.productId}:${c.variantId || ''}:${c.quantity}`).join('|');
+
+  useEffect(() => {
+    idempotencyKeyRef.current = `web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    setReviewerSimOrder(null);
+    setError(null);
+  }, [open, addressId, paymentMethod, cartFingerprint]);
 
   useEffect(() => {
     if (!open) return;
@@ -209,17 +219,24 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
   if (!open) return null;
 
   const subtotal = breakdown?.subtotal ?? cart.reduce((s, it) => s + it.price * it.quantity, 0);
-  const deliveryFee = breakdown?.delivery_fee ?? 15;
+  const deliveryFee = breakdown?.delivery_fee ?? null;
   const platformFee = breakdown?.platform_fee ?? PLATFORM_FEE_INR;
   const codDisabled = Boolean(user?.cod_disabled);
   const orderingRestricted = Boolean(user?.ordering_restricted);
   const codFee = paymentMethod === 'COD' ? breakdown?.cod_fee ?? COD_HANDLING_FEE_INR : 0;
-  const totalAmount = breakdown?.total_amount ?? subtotal + deliveryFee + platformFee + codFee;
+  const totalAmount = breakdown?.total_amount ?? subtotal + (deliveryFee ?? 0) + platformFee + codFee;
+  const isReviewer = Boolean(user?.is_reviewer);
   const onlineAvailable = (caps?.online_enabled ?? gatewayStatus?.online_enabled) === true;
-  const previewAll = !onlineAvailable;
-  const showCards = previewAll || Boolean(caps?.cards_enabled ?? gatewayStatus?.cards_enabled);
-  const showNetbanking = previewAll || Boolean(caps?.netbanking_enabled ?? gatewayStatus?.netbanking_enabled);
-  const showEmi = previewAll || Boolean(caps?.emi_enabled ?? gatewayStatus?.emi_enabled) || Boolean(caps?.cardless_emi_enabled ?? gatewayStatus?.cardless_emi_enabled);
+  const canUseOnline = onlineAvailable || isReviewer;
+  const showCards = canUseOnline && Boolean(caps?.cards_enabled ?? gatewayStatus?.cards_enabled ?? isReviewer);
+  const showNetbanking = canUseOnline && Boolean(caps?.netbanking_enabled ?? gatewayStatus?.netbanking_enabled ?? isReviewer);
+  const emiMinAmt = caps?.emi_min_amount_inr ?? 3000;
+  const showEmi =
+    canUseOnline &&
+    ((Boolean(caps?.emi_enabled ?? gatewayStatus?.emi_enabled) &&
+      (isReviewer || totalAmount >= emiMinAmt || Boolean(caps?.credit_card_emi_enabled))) ||
+      (Boolean(caps?.cardless_emi_enabled ?? gatewayStatus?.cardless_emi_enabled) &&
+        (caps?.cardless_emi_providers?.length ?? 0) > 0));
   const mergedBanks = mergeSupportedBanks(caps?.netbanking_banks ?? gatewayStatus?.netbanking_banks);
   const nbQ = bankSearch.trim().toLowerCase();
   const filteredBanks = nbQ
@@ -246,11 +263,11 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
       );
       return;
     }
-    if (paymentMethod !== 'COD' && !onlineAvailable) {
+    if (paymentMethod !== 'COD' && !canUseOnline) {
       setError(
         isHi
-          ? 'लोकल प्रीव्यू मोड में ऑनलाइन पेमेंट गेटवे सक्रिय नहीं है। ऑर्डर कन्फर्म करने के लिए कृपया कैश ऑन डिलीवरी (COD) चुनें।'
-          : 'Online payment requires active Razorpay gateway credentials. Please select Cash on Delivery (COD) for local preview orders.'
+          ? 'ऑनलाइन पेमेंट गेटवे अभी उपलब्ध नहीं है। कृपया कैश ऑन डिलीवरी (COD) चुनें।'
+          : 'Online payment requires active Razorpay gateway credentials. Please select Cash on Delivery (COD).'
       );
       return;
     }
@@ -274,38 +291,52 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
       setError(isHi ? 'कृपया पहले एक डिलीवरी पता जोड़ें।' : 'Please select or add a delivery address first.');
       return;
     }
-    if (breakdown && !breakdown.is_serviceable) {
-      setError(breakdown.warning || (isHi ? 'यह पता दुकान के 8 किमी डिलीवरी क्षेत्र से बाहर है।' : 'Selected address is beyond the 8 km delivery radius.'));
+    if (!breakdown || deliveryFee === null || !breakdown.is_serviceable) {
+      setError(
+        breakdown?.warning ||
+          (isHi ? 'इस पते पर डिलीवरी शुल्क और सेवा उपलब्धता जाँची जा रही है या यह 8 किमी से बाहर है।' : 'Delivery distance must be calculated within 8 km before checkout.')
+      );
       return;
     }
 
     setPlacing(true);
     try {
-      const idempotencyKey = `web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const idempotencyKey =
+        idempotencyKeyRef.current ||
+        (idempotencyKeyRef.current = `web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
       const backendPayMethod = paymentMethod === 'COD' ? 'COD' : 'ONLINE';
-      const created = await apiFetch<OrderRecord>('customer', '/orders', {
-        method: 'POST',
-        body: JSON.stringify({
-          store_id: storeId,
-          delivery_address_id: activeAddr.id,
-          payment_method: backendPayMethod,
-          payment_submethod: paymentMethod,
-          ...(paymentMethod === 'NETBANKING' && selectedBank ? { preferred_netbanking_bank: selectedBank } : {}),
-          items: cart.map((c) => ({
-            product_id: c.productId,
-            quantity: c.quantity,
-            variant_id: c.variantId,
-            selected_size: c.selectedSize,
-            selected_colour: c.selectedColour,
-            selected_addons: c.selectedAddons || [],
-          })),
-          customer_notes: notes.trim() || undefined,
-          idempotency_key: idempotencyKey,
-        }),
-      });
+      const created = reviewerSimOrder
+        ? reviewerSimOrder
+        : await apiFetch<OrderRecord>('customer', '/orders', {
+            method: 'POST',
+            body: JSON.stringify({
+              store_id: storeId,
+              delivery_address_id: activeAddr.id,
+              payment_method: backendPayMethod,
+              payment_submethod: paymentMethod,
+              ...(paymentMethod === 'NETBANKING' && selectedBank ? { preferred_netbanking_bank: selectedBank } : {}),
+              items: cart.map((c) => ({
+                product_id: c.productId,
+                quantity: c.quantity,
+                variant_id: c.variantId,
+                selected_size: c.selectedSize,
+                selected_colour: c.selectedColour,
+                selected_addons: c.selectedAddons || [],
+              })),
+              customer_notes: notes.trim() || undefined,
+              idempotency_key: idempotencyKey,
+            }),
+          });
 
       if (paymentMethod === 'COD') {
+        idempotencyKeyRef.current = '';
         onOrderSuccess(created);
+        return;
+      }
+
+      if (isReviewer && created.id.startsWith('rev_ord_')) {
+        setReviewerSimOrder(created);
+        setPlacing(false);
         return;
       }
 
@@ -488,11 +519,18 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
             </span>
           </div>
 
-          {!onlineAvailable && (
+          {!canUseOnline && (
             <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
               {isHi
-                ? 'लोकल प्रीव्यू मोड: ऑनलाइन गेटवे कुंजी निष्क्रिय है। आप सभी पेमेंट विकल्प देख सकते हैं; ऑर्डर के लिए COD सक्रिय है।'
-                : 'Local preview mode: Razorpay gateway keys are inactive. All payment options are previewable; Cash on Delivery is live.'}
+                ? 'ऑनलाइन भुगतान गेटवे अभी सक्रिय नहीं है। ऑर्डर के लिए कृपया कैश ऑन डिलीवरी (COD) चुनें।'
+                : 'Online payment gateway is currently inactive. Cash on Delivery (COD) is available.'}
+            </div>
+          )}
+          {isReviewer && (
+            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-900">
+              {isHi
+                ? 'Play Reviewer सैंडबॉक्स: ऑनलाइन भुगतान चुनने पर आप सुरक्षित डेमो भुगतान (Success/Failed/Cancelled/Pending) की जाँच कर सकते हैं।'
+                : 'Play Reviewer Sandbox: Online payments run through an isolated demo simulator (zero real charges).'}
             </div>
           )}
 
@@ -511,7 +549,7 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
               className="w-full text-left flex items-center justify-between gap-2"
             >
               <div className="flex items-center gap-3">
-                <UpiAppLogo optionKey={paymentMethod.startsWith('UPI_') ? paymentMethod : 'UPI_STANDARD'} size={38} />
+                <UpiAppLogo optionKey="UPI_STANDARD" size={38} />
                 <div>
                   <div className="text-xs sm:text-sm font-extrabold text-[#111827]">
                     {isHi ? '1. UPI (Google Pay, PhonePe, Paytm)' : '1. UPI'}
@@ -812,7 +850,7 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
                     <BankLogo code="KKBK" size={20} />
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {(caps?.credit_card_emi_enabled ?? (caps?.emi_enabled || previewAll)) && (
+                    {(caps?.credit_card_emi_enabled ?? caps?.emi_enabled) && (
                       <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
                         {isHi ? 'क्रेडिट कार्ड EMI' : 'Credit Card EMI'}
                       </span>
@@ -930,7 +968,9 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
               {isHi ? 'डिलीवरी शुल्क' : 'Delivery Fee'}
               {breakdown?.distance_km != null ? ` (${breakdown.distance_km.toFixed(1)} km)` : ''}
             </span>
-            <span className="font-bold text-slate-900">{formatInr(deliveryFee)}</span>
+            <span className="font-bold text-slate-900">
+              {deliveryFee !== null ? formatInr(deliveryFee) : (isHi ? 'पता चुनें' : 'Select address')}
+            </span>
           </div>
           <div className="flex justify-between text-slate-600">
             <span>{isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee'}</span>
@@ -961,9 +1001,115 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
           </div>
         )}
 
+        {reviewerSimOrder && (
+          <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-[#0C8346]/40 space-y-3">
+            <div className="text-xs font-extrabold text-[#0C8346]">
+              {isHi ? 'Play Reviewer डेमो ऑनलाइन भुगतान (Sandbox)' : 'Play Reviewer Demo Online Payment (Sandbox)'}
+            </div>
+            <p className="text-[11px] text-slate-700">
+              {isHi
+                ? `ऑर्डर #${reviewerSimOrder.id.slice(0, 10)} • राशि ${formatInr(reviewerSimOrder.total_amount)} • कोई वास्तविक शुल्क नहीं`
+                : `Order #${reviewerSimOrder.id.slice(0, 10)} • Amount ${formatInr(reviewerSimOrder.total_amount)} • Zero real charge`}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {(['SUCCESS', 'PENDING', 'FAILED', 'CANCELLED'] as const).map((outcome) => (
+                <button
+                  key={outcome}
+                  type="button"
+                  disabled={simulatingOutcome}
+                  onClick={async () => {
+                    setSimulatingOutcome(true);
+                    setError(null);
+                    try {
+                      const submethod = paymentMethod.startsWith('UPI') ? 'UPI' : paymentMethod;
+                      const res = await apiFetch<{
+                        status: string;
+                        payment_status: string;
+                        order_status: string;
+                        payment_id?: string | null;
+                        message?: string;
+                      }>('customer', '/payments/reviewer-demo/simulate', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          order_id: reviewerSimOrder.id,
+                          outcome,
+                          payment_submethod: submethod,
+                        }),
+                      });
+                      if (res.payment_status === 'PAID') {
+                        idempotencyKeyRef.current = '';
+                        const finalOrd: OrderRecord = {
+                          ...reviewerSimOrder,
+                          payment_status: 'PAID',
+                          status: res.order_status || 'CONFIRMED',
+                        };
+                        setReviewerSimOrder(null);
+                        onOrderSuccess(finalOrd);
+                        return;
+                      }
+                      if (outcome === 'CANCELLED') {
+                        setReviewerSimOrder(null);
+                        idempotencyKeyRef.current = '';
+                      }
+                      setError(res.message || `Simulated outcome: ${outcome}`);
+                    } catch (simErr) {
+                      setError(simErr instanceof Error ? simErr.message : 'Simulation failed');
+                    } finally {
+                      setSimulatingOutcome(false);
+                    }
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition ${
+                    outcome === 'SUCCESS'
+                      ? 'bg-[#0C8346] text-white border-[#0C8346] hover:bg-[#065F36]'
+                      : outcome === 'FAILED' || outcome === 'CANCELLED'
+                      ? 'bg-white text-red-700 border-red-200 hover:bg-red-50'
+                      : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50'
+                  }`}
+                >
+                  {outcome}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={simulatingOutcome}
+              onClick={async () => {
+                setSimulatingOutcome(true);
+                try {
+                  await apiFetch('customer', `/orders/${reviewerSimOrder.id}/switch-to-cod`, { method: 'POST' });
+                  idempotencyKeyRef.current = '';
+                  const codOrder: OrderRecord = {
+                    ...reviewerSimOrder,
+                    payment_method: 'COD',
+                    payment_status: 'PENDING',
+                  };
+                  setReviewerSimOrder(null);
+                  onOrderSuccess(codOrder);
+                } catch (swErr) {
+                  setError(swErr instanceof Error ? swErr.message : 'Could not switch to COD');
+                } finally {
+                  setSimulatingOutcome(false);
+                }
+              }}
+              className="w-full py-2 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold hover:bg-amber-200 transition"
+            >
+              {isHi ? 'कैश ऑन डिलीवरी (COD) में बदलें' : 'Switch Order to Cash on Delivery (COD)'}
+            </button>
+          </div>
+        )}
+
         <button
           type="button"
-          disabled={placing || syncing || cart.length === 0 || (breakdown != null && !breakdown.is_serviceable)}
+          disabled={
+            placing ||
+            syncing ||
+            simulatingOutcome ||
+            cart.length === 0 ||
+            !activeAddr ||
+            !breakdown ||
+            deliveryFee === null ||
+            !breakdown.is_serviceable
+          }
           onClick={handlePlaceOrder}
           className="w-full py-3.5 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] disabled:opacity-50 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-md transition"
         >
@@ -978,9 +1124,19 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
         </button>
 
         <div className="text-center text-[11px] text-slate-500 pt-1">
-          <a href="https://www.apnagaonbazaar.in/terms#refunds" target="_blank" rel="noreferrer" className="underline hover:text-[#0C8346]">
-            {isHi ? 'ऑर्डर कैंसिल (120 सेकंड), वापसी और पेमेंट नियम' : 'Cancellation (120s), Category Return & Payment Terms'}
-          </a>
+          <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] font-medium text-[#4B5563]">
+            <a href="https://www.apnagaonbazaar.in/terms#cancellation" target="_blank" rel="noreferrer" className="underline hover:text-[#0C8346]">
+              {isHi ? '120s कैंसिल' : 'Cancellation (120s)'}
+            </a>
+            <span>•</span>
+            <a href="https://www.apnagaonbazaar.in/terms#refunds" target="_blank" rel="noreferrer" className="underline hover:text-[#0C8346]">
+              {isHi ? 'वापसी नियम' : 'Return Policy'}
+            </a>
+            <span>•</span>
+            <a href="https://www.apnagaonbazaar.in/terms#payments" target="_blank" rel="noreferrer" className="underline hover:text-[#0C8346]">
+              {isHi ? 'पेमेंट नियम' : 'Payment Terms'}
+            </a>
+          </div>
         </div>
       </div>
     </div>

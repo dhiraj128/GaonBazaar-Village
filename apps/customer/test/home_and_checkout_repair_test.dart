@@ -327,6 +327,17 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // Filter by Dairy & Milk category
+      final categoryScrollable = find.descendant(
+        of: find.byKey(const ValueKey('home_category_strip')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Dairy & Milk'),
+        150,
+        scrollable: categoryScrollable,
+      );
+      await tester.ensureVisible(find.text('Dairy & Milk').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Dairy & Milk').first);
       await tester.pumpAndSettle();
 

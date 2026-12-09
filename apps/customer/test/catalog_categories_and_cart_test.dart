@@ -63,9 +63,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('All'), findsOneWidget);
-    expect(find.text('Fresh Vegetables'), findsOneWidget);
-    expect(find.text('Fresh Fruits'), findsOneWidget);
-    expect(find.text('Grocery & Ration'), findsOneWidget);
+    expect(find.text('Fruits & Vegetables'), findsOneWidget);
+    expect(find.text('Grocery & Essentials'), findsOneWidget);
+    final categoryScrollable = find.descendant(
+      of: find.byKey(const ValueKey('home_category_strip')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Electronics & Electricals'),
+      180,
+      scrollable: categoryScrollable,
+    );
+    await tester.ensureVisible(find.text('Electronics & Electricals'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Electronics & Electricals'), findsOneWidget);
+    expect(find.text('Fresh Vegetables'), findsNothing);
+    expect(find.text('Grocery & Ration'), findsNothing);
+    await tester.tap(find.text('Electronics & Electricals'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Electronics & Electrical'), findsWidgets);
+    expect(find.text('Mobile Accessories'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('Puja & Religious Items'),
+      180,
+      scrollable: categoryScrollable,
+    );
+    expect(find.text('Puja & Religious Items'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

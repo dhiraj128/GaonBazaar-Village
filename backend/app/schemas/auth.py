@@ -100,6 +100,7 @@ class UserInfo(BaseModel):
     warnings_count: int = 0
     is_pilot: bool = False
     pilot_tag: Optional[str] = None
+    is_reviewer: bool = False
 
 class UpdateProfileRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)

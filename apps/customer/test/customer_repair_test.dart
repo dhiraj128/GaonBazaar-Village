@@ -187,8 +187,8 @@ void main() {
 
     expect(find.text('Monthly Ration List'), findsNothing);
     expect(find.textContaining('8.0 km radius'), findsNothing);
-    expect(find.text('Grocery & Ration'), findsOneWidget);
-    expect(find.text('Fresh Vegetables'), findsOneWidget);
+    expect(find.text('Grocery & Essentials'), findsOneWidget);
+    expect(find.text('Fruits & Vegetables'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

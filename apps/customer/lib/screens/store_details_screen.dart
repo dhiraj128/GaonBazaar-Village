@@ -24,6 +24,55 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
   bool _vegOnly = false;
   final TextEditingController _searchCtrl = TextEditingController();
 
+  static String _formatStoreCategoryLabel(String raw, bool isHi) {
+    switch (raw.toLowerCase()) {
+      case 'vegetables':
+        return isHi ? 'सब्ज़ियाँ' : 'Vegetables';
+      case 'fruits':
+        return isHi ? 'फल' : 'Fruits';
+      case 'grocery':
+        return isHi ? 'किराना व राशन' : 'Grocery & Staples';
+      case 'dairy':
+        return isHi ? 'दूध व डेयरी' : 'Dairy & Milk';
+      case 'food':
+        return isHi ? 'खाना व रेस्टोरेंट' : 'Food & Dining';
+      case 'snacks':
+        return isHi ? 'स्नैक्स व बिस्कुट' : 'Packaged Snacks';
+      case 'fashion':
+        return isHi ? 'कपड़े व फ़ैशन' : 'Fashion';
+      case 'footwear':
+        return isHi ? 'जूते व चप्पल' : 'Footwear';
+      case 'mobiles':
+        return isHi ? 'मोबाइल व टैबलेट' : 'Mobiles & Tablets';
+      case 'laptops':
+        return isHi ? 'लैपटॉप' : 'Laptops';
+      case 'electronics':
+        return isHi ? 'टीवी व इलेक्ट्रॉनिक्स' : 'TVs & Electronics';
+      case 'mobileaccessories':
+        return isHi ? 'मोबाइल एक्सेसरीज़' : 'Mobile Accessories';
+      case 'electrical':
+        return isHi ? 'बिजली सामान' : 'Electrical & Bulbs';
+      case 'homeappliances':
+        return isHi ? 'घरेलू उपकरण' : 'Home Appliances';
+      case 'beauty':
+        return isHi ? 'सौंदर्य उत्पाद' : 'Beauty';
+      case 'personalcare':
+        return isHi ? 'पर्सनल केयर' : 'Personal Care';
+      case 'cleaning':
+        return isHi ? 'सफ़ाई सामग्री' : 'Cleaning & Laundry';
+      case 'household':
+        return isHi ? 'घरेलू सामान' : 'Household';
+      case 'kitchen':
+        return isHi ? 'रसोई सामान' : 'Home & Kitchen';
+      case 'stationery':
+        return isHi ? 'स्टेशनरी' : 'Stationery';
+      case 'pooja':
+        return isHi ? 'पूजा सामग्री' : 'Puja & Religious';
+      default:
+        return raw;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -247,7 +296,7 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           child: ChoiceChip(
                             label: Text(
-                              cat == 'All' ? (loc.isHindi ? 'सभी' : 'All') : cat,
+                              cat == 'All' ? (loc.isHindi ? 'सभी' : 'All') : _formatStoreCategoryLabel(cat, loc.isHindi),
                               style: const TextStyle(fontSize: 12),
                             ),
                             selected: selected,

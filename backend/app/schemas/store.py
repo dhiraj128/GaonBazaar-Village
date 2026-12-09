@@ -47,6 +47,21 @@ class CategoryResponse(BaseModel):
     return_window_hours: int = 24
     return_resolution: str = "REFUND_OR_REPLACEMENT"
     uses_existing_grocery_rules: bool = True
+    main_category_id: Optional[str] = None
+    main_category_en: Optional[str] = None
+    main_category_hi: Optional[str] = None
+    main_category_sort_order: Optional[int] = None
+
+
+class CategoryGroupResponse(BaseModel):
+    id: str
+    name_en: str
+    name_hi: str
+    icon_key: str = "category"
+    image_url: Optional[str] = None
+    sort_order: int = 100
+    member_category_ids: List[str] = Field(default_factory=list)
+    subcategories: List[str] = Field(default_factory=list)
 
 
 class StoreProductResponse(BaseModel):

@@ -49,6 +49,7 @@ import {
 import {
   apiFetch,
   calculateDeliveryFeeClient,
+  CUSTOMER_MAIN_CATEGORIES,
   DEFAULT_COORDS,
   fetchDeliveryConfig,
   formatInr,
@@ -59,6 +60,7 @@ import {
   haversineDistanceKm,
   MAX_DELIVERY_RADIUS_KM,
   PLATFORM_FEE_INR,
+  resolveMainCategoryIdForRaw,
   resolveMediaUrl,
   safeReadJson,
   safeWriteJson,
@@ -172,35 +174,37 @@ const HINGLISH_SYNONYMS: string[][] = [
 ];
 
 // Expanded marketplace categories aligned 1:1 with backend & Flutter apps
+const MAIN_CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  grocery_essentials: ShoppingBag,
+  fruits_vegetables: Apple,
+  dairy_milk: Package,
+  food_restaurants: Utensils,
+  fashion_footwear: Shirt,
+  electronics_electricals: Tv,
+  home_appliances: LampDesk,
+  beauty_personal_care: Sparkles,
+  home_kitchen: Home,
+  cleaning_laundry: Sparkles,
+  stationery_school: SquarePen,
+  puja_religious: Sun,
+};
+
 const DEFAULT_CATEGORIES: Array<{
   id: string;
   name_hi: string;
   name_en: string;
   Icon: React.ComponentType<{ className?: string }>;
   image_url?: string | null;
+  members?: string[];
 }> = [
   { id: 'All', name_hi: 'सभी', name_en: 'All', Icon: Grid },
-  { id: 'Food', name_hi: 'तैयार भोजन', name_en: 'Food & Dining', Icon: Utensils },
-  { id: 'Vegetables', name_hi: 'ताज़ी सब्ज़ी', name_en: 'Fresh Vegetables', Icon: Sparkles },
-  { id: 'Fruits', name_hi: 'ताज़े फल', name_en: 'Fresh Fruits', Icon: Apple },
-  { id: 'Grocery', name_hi: 'किराना व राशन', name_en: 'Grocery & Ration', Icon: ShoppingBag },
-  { id: 'Dairy', name_hi: 'दूध व डेयरी', name_en: 'Dairy & Milk', Icon: Package },
-  { id: 'Fashion', name_hi: 'कपड़े व फ़ैशन', name_en: 'Fashion', Icon: Shirt },
-  { id: 'Footwear', name_hi: 'जूते व चप्पल', name_en: 'Footwear', Icon: Footprints },
-  { id: 'Mobiles', name_hi: 'मोबाइल व टैबलेट', name_en: 'Mobiles', Icon: Smartphone },
-  { id: 'Laptops', name_hi: 'लैपटॉप व कंप्यूटर', name_en: 'Laptops', Icon: Laptop },
-  { id: 'Electronics', name_hi: 'इलेक्ट्रॉनिक्स', name_en: 'Electronics', Icon: Tv },
-  { id: 'MobileAccessories', name_hi: 'मोबाइल एक्सेसरीज़', name_en: 'Mobile Acc.', Icon: Plug },
-  { id: 'HomeAppliances', name_hi: 'घरेलू उपकरण', name_en: 'Appliances', Icon: LampDesk },
-  { id: 'Beauty', name_hi: 'ब्यूटी व देखभाल', name_en: 'Beauty', Icon: Sparkles },
-  { id: 'Snacks', name_hi: 'नाश्ता व स्नैक्स', name_en: 'Snacks', Icon: Cookie },
-  { id: 'Pooja', name_hi: 'पूजा सामग्री', name_en: 'Puja Items', Icon: Sun },
-  { id: 'Electrical', name_hi: 'बिजली सामान', name_en: 'Electrical', Icon: Lightbulb },
-  { id: 'PersonalCare', name_hi: 'पर्सनल केयर', name_en: 'Personal Care', Icon: User },
-  { id: 'Cleaning', name_hi: 'सफ़ाई सामग्री', name_en: 'Cleaning', Icon: Sparkles },
-  { id: 'Household', name_hi: 'घरेलू सामान', name_en: 'Household', Icon: Home },
-  { id: 'Kitchen', name_hi: 'घर व रसोई', name_en: 'Home & Kitchen', Icon: LampDesk },
-  { id: 'Stationery', name_hi: 'स्टेशनरी व पढ़ाई', name_en: 'Stationery', Icon: SquarePen },
+  ...CUSTOMER_MAIN_CATEGORIES.map((grp) => ({
+    id: grp.id,
+    name_hi: grp.name_hi,
+    name_en: grp.name_en,
+    Icon: MAIN_CATEGORY_ICONS[grp.id] || Package,
+    members: grp.memberIds,
+  })),
 ];
 
 export interface CustomerAppProps {
@@ -261,6 +265,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const [stores, setStores] = useState<StoreItem[]>([]);
   const [productsByStore, setProductsByStore] = useState<Record<string, ProductItem[]>>({});
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [listening, setListening] = useState(false);
 
@@ -698,22 +703,74 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const resolvedCategories = useMemo(() => {
     if (categories.length === 0) return DEFAULT_CATEGORIES;
     const defaultAll = DEFAULT_CATEGORIES[0];
+    const activeCats = categories.filter((c) => c.is_active !== false);
+    const grouped: Record<string, CategoryItem[]> = {};
+    for (const c of activeCats) {
+      const grpId = c.main_category_id || resolveMainCategoryIdForRaw(c.id);
+      if (!grouped[grpId]) grouped[grpId] = [];
+      grouped[grpId].push(c);
+    }
     return [
       defaultAll,
-      ...categories.filter((c) => c.is_active !== false).map((c) => {
-        const match =
-          DEFAULT_CATEGORIES.find((d) => d.id.toLowerCase() === c.id.toLowerCase()) ||
-          DEFAULT_CATEGORIES.find((d) => d.id.toLowerCase() === (c.name_en || '').toLowerCase());
+      ...CUSTOMER_MAIN_CATEGORIES.map((grp) => {
+        const members = grouped[grp.id] || [];
+        const imgUrl = members.find((m) => (m.image_url || '').trim())?.image_url || undefined;
         return {
-          id: c.id || c.name_en,
-          name_hi: c.name_hi,
-          name_en: c.name_en,
-          image_url: c.image_url || undefined,
-          Icon: match?.Icon || Package,
+          id: grp.id,
+          name_hi: members[0]?.main_category_hi || grp.name_hi,
+          name_en: members[0]?.main_category_en || grp.name_en,
+          image_url: imgUrl,
+          Icon: MAIN_CATEGORY_ICONS[grp.id] || Package,
+          members: members.length > 0 ? members.map((m) => m.id) : grp.memberIds,
         };
       }),
     ];
   }, [categories]);
+
+  const selectedMemberCategorySet = useMemo(() => {
+    if (selectedCategory === 'All') return new Set<string>();
+    const clean = selectedCategory.toLowerCase();
+    const grp = CUSTOMER_MAIN_CATEGORIES.find((g) => g.id === clean);
+    const set = new Set<string>([clean]);
+    if (grp) grp.memberIds.forEach((m) => set.add(m.toLowerCase()));
+    categories.forEach((c) => {
+      if ((c.main_category_id || '').toLowerCase() === clean) {
+        set.add(c.id.toLowerCase());
+      }
+    });
+    return set;
+  }, [selectedCategory, categories]);
+
+  const subcategoryChips = useMemo(() => {
+    if (selectedCategory === 'All') return [];
+    const chips: Array<{ id: string; name_en: string; name_hi: string }> = [
+      { id: 'All', name_en: 'All', name_hi: 'सभी' },
+    ];
+    const seen = new Set<string>(['All']);
+    const memberApiCats = categories.filter(
+      (c) => c.is_active !== false && selectedMemberCategorySet.has(c.id.toLowerCase())
+    );
+    if (memberApiCats.length > 1) {
+      for (const c of memberApiCats) {
+        const cid = `cat:${c.id}`;
+        if (!seen.has(cid)) {
+          seen.add(cid);
+          chips.push({ id: cid, name_en: c.name_en, name_hi: c.name_hi });
+        }
+      }
+    }
+    for (const st of stores) {
+      for (const p of productsByStore[st.id] || []) {
+        if (!selectedMemberCategorySet.has((p.category || '').toLowerCase())) continue;
+        const sub = (p.subcategory || '').trim();
+        if (sub && !seen.has(`sub:${sub}`)) {
+          seen.add(`sub:${sub}`);
+          chips.push({ id: `sub:${sub}`, name_en: sub, name_hi: sub });
+        }
+      }
+    }
+    return chips.length > 2 ? chips : [];
+  }, [selectedCategory, categories, selectedMemberCategorySet, stores, productsByStore]);
 
   const storeNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -729,11 +786,16 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       const filtered = rawList.filter((p) => {
         if (selectedCategory !== 'All') {
           const cat = (p.category || '').toLowerCase();
-          const sel = selectedCategory.toLowerCase();
-          const generalMatches =
-            sel === 'general' &&
-            ['household', 'personalcare', 'stationery', 'kitchen', 'cleaning', 'general'].includes(cat);
-          if (cat !== sel && !generalMatches) return false;
+          if (!selectedMemberCategorySet.has(cat)) return false;
+          if (selectedSubcategory !== 'All') {
+            if (selectedSubcategory.startsWith('cat:')) {
+              if (cat !== selectedSubcategory.slice(4).toLowerCase()) return false;
+            } else if (selectedSubcategory.startsWith('sub:')) {
+              if ((p.subcategory || '').trim().toLowerCase() !== selectedSubcategory.slice(4).toLowerCase()) {
+                return false;
+              }
+            }
+          }
         }
         return matchesSearchWithHinglish(p, searchQuery);
       });
@@ -742,18 +804,18 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       }
     }
     return sections;
-  }, [stores, productsByStore, selectedCategory, searchQuery]);
+  }, [stores, productsByStore, selectedCategory, selectedSubcategory, selectedMemberCategorySet, searchQuery]);
 
   const filteredStores = useMemo(() => {
     if (selectedCategory === 'All' && !searchQuery.trim()) return stores;
     return stores.filter((st) => {
       if (storeProductSections.some((sec) => sec.store.id === st.id)) return true;
-      if (selectedCategory !== 'All' && !searchQuery.trim()) {
-        return (st.category || '').toLowerCase() === selectedCategory.toLowerCase();
+      if (selectedCategory !== 'All' && selectedSubcategory === 'All' && !searchQuery.trim()) {
+        return selectedMemberCategorySet.has((st.category || '').toLowerCase());
       }
       return false;
     });
-  }, [stores, storeProductSections, selectedCategory, searchQuery]);
+  }, [stores, storeProductSections, selectedCategory, selectedSubcategory, selectedMemberCategorySet, searchQuery]);
 
   const totalFilteredCount = useMemo(
     () => storeProductSections.reduce((acc, s) => acc + s.products.length, 0),
@@ -1309,7 +1371,10 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() => setSelectedCategory(cat.id)}
+                      onClick={() => {
+                        setSelectedCategory(cat.id);
+                        setSelectedSubcategory('All');
+                      }}
                       className={`min-w-[84px] px-2.5 py-2 rounded-[14px] flex flex-col items-center justify-center shrink-0 transition border-[1.5px] ${
                         isSelected
                           ? 'bg-[#0C8346]/10 border-[#0C8346]'
@@ -1355,7 +1420,10 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() => setSelectedCategory(cat.id)}
+                      onClick={() => {
+                        setSelectedCategory(cat.id);
+                        setSelectedSubcategory('All');
+                      }}
                       className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left transition ${
                         isSelected
                           ? 'bg-[#0C8346]/10 text-[#0C8346] font-extrabold'
@@ -1460,7 +1528,10 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       {selectedCategory !== 'All' && (
                         <button
                           type="button"
-                          onClick={() => setSelectedCategory('All')}
+                          onClick={() => {
+                            setSelectedCategory('All');
+                            setSelectedSubcategory('All');
+                          }}
                           className="text-xs font-bold text-[#0C8346] hover:underline"
                         >
                           {isHi ? 'सभी दिखाएं' : 'View All'}
@@ -1513,6 +1584,28 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                   </section>
                 )}
 
+                {subcategoryChips.length > 0 && (
+                  <div className="px-4 md:px-0 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                    {subcategoryChips.map((sub) => {
+                      const activeSub = selectedSubcategory === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setSelectedSubcategory(sub.id)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                            activeSub
+                              ? 'bg-[#0C8346] text-white border-[#0C8346]'
+                              : 'bg-white text-[#374151] border-[#E5E7EB] hover:border-[#0C8346]/40'
+                          }`}
+                        >
+                          {isHi ? sub.name_hi : sub.name_en}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Popular Products + Per-Store Product Sections */}
                 <div className="px-4 md:px-0 pt-1">
                   <h2 className="text-[16px] md:text-lg font-extrabold text-[#111827]">
@@ -1520,7 +1613,10 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       ? isHi
                         ? 'लोकप्रिय उत्पाद'
                         : 'Popular Products'
-                      : `${selectedCategory} (${totalFilteredCount})`}
+                      : `${(() => {
+                          const grpObj = resolvedCategories.find((c) => c.id === selectedCategory);
+                          return grpObj ? (isHi ? grpObj.name_hi : grpObj.name_en) : selectedCategory;
+                        })()} (${totalFilteredCount})`}
                   </h2>
                 </div>
 

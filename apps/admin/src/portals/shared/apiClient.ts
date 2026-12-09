@@ -207,6 +207,9 @@ export interface PortalUser {
   ordering_restriction_reason?: string | null;
   ordering_restricted_until?: string | null;
   warnings_count?: number;
+  is_pilot?: boolean;
+  pilot_tag?: string | null;
+  is_reviewer?: boolean;
 }
 
 export function getRoleLang(role: PortalRole): PortalLang {
@@ -539,6 +542,43 @@ export interface CategoryItem {
   max_markup_amount?: number | null;
   return_window_hours?: number;
   return_resolution?: string;
+  main_category_id?: string | null;
+  main_category_en?: string | null;
+  main_category_hi?: string | null;
+  main_category_sort_order?: number | null;
+}
+
+export interface CustomerMainCategoryDef {
+  id: string;
+  name_en: string;
+  name_hi: string;
+  sort_order: number;
+  memberIds: string[];
+}
+
+export const CUSTOMER_MAIN_CATEGORIES: CustomerMainCategoryDef[] = [
+  { id: 'grocery_essentials', name_en: 'Grocery & Essentials', name_hi: 'किराना व दैनिक सामान', sort_order: 10, memberIds: ['Grocery', 'Snacks'] },
+  { id: 'fruits_vegetables', name_en: 'Fruits & Vegetables', name_hi: 'फल व सब्ज़ियाँ', sort_order: 20, memberIds: ['Vegetables', 'Fruits'] },
+  { id: 'dairy_milk', name_en: 'Dairy & Milk', name_hi: 'दूध व डेयरी', sort_order: 30, memberIds: ['Dairy'] },
+  { id: 'food_restaurants', name_en: 'Food & Restaurants', name_hi: 'खाना व रेस्टोरेंट', sort_order: 40, memberIds: ['Food'] },
+  { id: 'fashion_footwear', name_en: 'Fashion & Footwear', name_hi: 'कपड़े व फ़ुटवेयर', sort_order: 50, memberIds: ['Fashion', 'Footwear'] },
+  { id: 'electronics_electricals', name_en: 'Electronics & Electricals', name_hi: 'इलेक्ट्रॉनिक्स व बिजली', sort_order: 60, memberIds: ['Mobiles', 'Laptops', 'Electronics', 'MobileAccessories', 'Electrical'] },
+  { id: 'home_appliances', name_en: 'Home Appliances', name_hi: 'घरेलू उपकरण', sort_order: 70, memberIds: ['HomeAppliances'] },
+  { id: 'beauty_personal_care', name_en: 'Beauty & Personal Care', name_hi: 'सौंदर्य व पर्सनल केयर', sort_order: 80, memberIds: ['Beauty', 'PersonalCare'] },
+  { id: 'home_kitchen', name_en: 'Home & Kitchen', name_hi: 'घर व रसोई', sort_order: 90, memberIds: ['Kitchen', 'Household'] },
+  { id: 'cleaning_laundry', name_en: 'Cleaning & Laundry', name_hi: 'सफ़ाई व लॉन्ड्री', sort_order: 100, memberIds: ['Cleaning'] },
+  { id: 'stationery_school', name_en: 'Stationery & School Supplies', name_hi: 'स्टेशनरी व पढ़ाई', sort_order: 110, memberIds: ['Stationery'] },
+  { id: 'puja_religious', name_en: 'Puja & Religious Items', name_hi: 'पूजा व धार्मिक सामग्री', sort_order: 120, memberIds: ['Pooja'] },
+];
+
+export function resolveMainCategoryIdForRaw(rawCategory?: string | null): string {
+  const clean = (rawCategory || '').trim().toLowerCase();
+  for (const grp of CUSTOMER_MAIN_CATEGORIES) {
+    if (grp.id === clean || grp.memberIds.some((m) => m.toLowerCase() === clean)) {
+      return grp.id;
+    }
+  }
+  return 'grocery_essentials';
 }
 
 export interface ProductVariantItem {

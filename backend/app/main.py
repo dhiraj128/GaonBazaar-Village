@@ -9,7 +9,7 @@ from fastapi import FastAPI, Header, HTTPException, status, WebSocket, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.future import select
-from sqlalchemy import text
+from sqlalchemy import func, text
 
 from app.core.config import settings
 from app.core.ws import ws_manager
@@ -201,6 +201,18 @@ async def _pg_schema_fast_ready() -> bool:
                 SELECT 1 FROM global_catalog
                 WHERE id = 'cat_smartphone_black'
             )
+            AND EXISTS(
+                SELECT 1 FROM global_catalog
+                WHERE id = 'cat_face_cream'
+            )
+            AND NOT EXISTS(
+                SELECT 1 FROM global_catalog
+                WHERE name_en ILIKE '%minapur special%'
+            )
+            AND NOT EXISTS(
+                SELECT 1 FROM store_products
+                WHERE custom_name_en ILIKE '%minapur special%'
+            )
             AND EXISTS(SELECT 1 FROM users WHERE phone = '9800000099')
             AND EXISTS(SELECT 1 FROM users WHERE phone = '9800000098')
             AND NOT EXISTS(
@@ -234,11 +246,44 @@ async def _preprovision_play_reviewer_on_startup() -> None:
         logger.warning("[Play Reviewer Startup] Non-fatal pre-provisioning warning: %s", exc)
 
 
+async def _preprovision_pilot_marketplace_on_startup() -> None:
+    if not getattr(settings, "PILOT_ISOLATION_ENABLED", False):
+        return
+    try:
+        async with AsyncSessionLocal() as pilot_session:
+            existing_pilot_prods = int(
+                (
+                    await pilot_session.execute(
+                        select(func.count(StoreProduct.id)).where(StoreProduct.is_pilot == True)
+                    )
+                ).scalar()
+                or 0
+            )
+            if existing_pilot_prods >= 181:
+                return
+            from scripts.seed_pilot_marketplace import seed_pilot_marketplace
+
+            summary = await seed_pilot_marketplace(
+                pilot_session,
+                cluster_lat=settings.DEFAULT_CENTER_LAT,
+                cluster_lng=settings.DEFAULT_CENTER_LNG,
+                pilot_tag=settings.PILOT_COHORT_TAG or "PILOT_V1",
+            )
+            logger.info(
+                "[Pilot Startup] Seeded isolated pilot marketplace: stores=%s products=%s",
+                summary.get("stores_seeded"),
+                summary.get("products_seeded"),
+            )
+    except Exception as exc:
+        logger.warning("[Pilot Startup] Non-fatal pilot pre-provisioning warning: %s", exc)
+
+
 async def init_db_and_seed(force_full: bool = False):
     is_pg = "postgresql" in settings.ASYNC_DATABASE_URL
     if is_pg and not force_full and await _pg_schema_fast_ready():
         audit_info = await run_db_consistency_audit(async_engine)
         await _preprovision_play_reviewer_on_startup()
+        await _preprovision_pilot_marketplace_on_startup()
         logger.info(
             "[DB Fast Startup] Schema/indexes/RLS already current; skipped redundant DDL locks (users=%d, orders=%d)",
             audit_info["counts"]["users_total"],
@@ -882,6 +927,7 @@ async def init_db_and_seed(force_full: bool = False):
         audit_info["counts"],
     )
     await _preprovision_play_reviewer_on_startup()
+    await _preprovision_pilot_marketplace_on_startup()
     return audit_info
 
 async def run_resilient_init_db(app: FastAPI):

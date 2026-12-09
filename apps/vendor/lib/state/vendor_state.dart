@@ -1128,21 +1128,8 @@ class VendorAppState extends ChangeNotifier {
       final res = await apiClient.getNotifications();
       if (res.isSuccess && res.data != null) {
         notifications = res.data!;
-      } else if (notifications.isEmpty) {
-        notifications = [
-          GBNotification(
-            id: 'notif_ven_welcome',
-            title: isHindi ? 'विक्रेता ऐप में आपका स्वागत है!' : 'Welcome to Vendor App!',
-            body: isHindi
-                ? 'गाँव बाज़ार में आपका स्वागत है। अपनी दुकान चालू रखें और 0% कमीशन पर सीधे गाँव में उत्पाद बेचें।'
-                : 'Welcome to GaonBazaar! Keep your store online to fulfill rural quick-commerce orders with 0% commission.',
-            timestamp: DateTime.now().subtract(const Duration(minutes: 10)),
-            isRead: false,
-            type: 'system',
-          ),
-        ];
+        notifyListeners();
       }
-      notifyListeners();
     } catch (_) {}
   }
 

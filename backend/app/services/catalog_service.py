@@ -318,6 +318,162 @@ DEFAULT_CATEGORIES: List[Dict[str, Any]] = [
 ]
 
 
+CUSTOMER_CATEGORY_GROUPS: List[Dict[str, Any]] = [
+    {
+        "id": "grocery_essentials",
+        "name_en": "Grocery & Essentials",
+        "name_hi": "किराना व दैनिक सामान",
+        "icon_key": "shopping_basket",
+        "image_url": _cdn_img("cat_atta.jpg"),
+        "sort_order": 10,
+        "member_category_ids": ["Grocery", "Snacks"],
+    },
+    {
+        "id": "fruits_vegetables",
+        "name_en": "Fruits & Vegetables",
+        "name_hi": "फल व सब्ज़ियाँ",
+        "icon_key": "eco",
+        "image_url": _cdn_img("cat_tomato.jpg"),
+        "sort_order": 20,
+        "member_category_ids": ["Vegetables", "Fruits"],
+    },
+    {
+        "id": "dairy_milk",
+        "name_en": "Dairy & Milk",
+        "name_hi": "दूध व डेयरी",
+        "icon_key": "water_drop",
+        "image_url": _cdn_img("cat_milk.jpg"),
+        "sort_order": 30,
+        "member_category_ids": ["Dairy"],
+    },
+    {
+        "id": "food_restaurants",
+        "name_en": "Food & Restaurants",
+        "name_hi": "खाना व रेस्टोरेंट",
+        "icon_key": "restaurant",
+        "image_url": _local_img("cat_food.jpg"),
+        "sort_order": 40,
+        "member_category_ids": ["Food"],
+    },
+    {
+        "id": "fashion_footwear",
+        "name_en": "Fashion & Footwear",
+        "name_hi": "कपड़े व फ़ुटवेयर",
+        "icon_key": "checkroom",
+        "image_url": _local_img("cat_fashion.jpg"),
+        "sort_order": 50,
+        "member_category_ids": ["Fashion", "Footwear"],
+    },
+    {
+        "id": "electronics_electricals",
+        "name_en": "Electronics & Electricals",
+        "name_hi": "इलेक्ट्रॉनिक्स व बिजली",
+        "icon_key": "devices",
+        "image_url": _local_img("cat_electronics.jpg"),
+        "sort_order": 60,
+        "member_category_ids": ["Mobiles", "Laptops", "Electronics", "MobileAccessories", "Electrical"],
+    },
+    {
+        "id": "home_appliances",
+        "name_en": "Home Appliances",
+        "name_hi": "घरेलू उपकरण",
+        "icon_key": "blender",
+        "image_url": _local_img("cat_home_appliances.jpg"),
+        "sort_order": 70,
+        "member_category_ids": ["HomeAppliances"],
+    },
+    {
+        "id": "beauty_personal_care",
+        "name_en": "Beauty & Personal Care",
+        "name_hi": "सौंदर्य व पर्सनल केयर",
+        "icon_key": "spa",
+        "image_url": _local_img("cat_face_cream.jpg"),
+        "sort_order": 80,
+        "member_category_ids": ["Beauty", "PersonalCare"],
+    },
+    {
+        "id": "home_kitchen",
+        "name_en": "Home & Kitchen",
+        "name_hi": "घर व रसोई",
+        "icon_key": "kitchen",
+        "image_url": _cdn_img("cat_dishwash.jpg"),
+        "sort_order": 90,
+        "member_category_ids": ["Kitchen", "Household"],
+    },
+    {
+        "id": "cleaning_laundry",
+        "name_en": "Cleaning & Laundry",
+        "name_hi": "सफ़ाई व लॉन्ड्री",
+        "icon_key": "cleaning_services",
+        "image_url": _cdn_img("cat_detergent.jpg"),
+        "sort_order": 100,
+        "member_category_ids": ["Cleaning"],
+    },
+    {
+        "id": "stationery_school",
+        "name_en": "Stationery & School Supplies",
+        "name_hi": "स्टेशनरी व पढ़ाई",
+        "icon_key": "menu_book",
+        "image_url": _local_img("cat_notebook.jpg"),
+        "sort_order": 110,
+        "member_category_ids": ["Stationery"],
+    },
+    {
+        "id": "puja_religious",
+        "name_en": "Puja & Religious Items",
+        "name_hi": "पूजा व धार्मिक सामग्री",
+        "icon_key": "wb_sunny",
+        "image_url": _cdn_img("cat_pooja_diya.jpg"),
+        "sort_order": 120,
+        "member_category_ids": ["Pooja"],
+    },
+]
+
+
+_CATEGORY_TO_GROUP: Dict[str, Dict[str, Any]] = {
+    raw_id.lower(): grp
+    for grp in CUSTOMER_CATEGORY_GROUPS
+    for raw_id in grp["member_category_ids"]
+}
+
+
+def get_customer_category_group(category_id: Optional[str]) -> Dict[str, Any]:
+    raw_key = (category_id or "").strip().lower()
+    if raw_key in _CATEGORY_TO_GROUP:
+        return _CATEGORY_TO_GROUP[raw_key]
+    return CUSTOMER_CATEGORY_GROUPS[0]
+
+
+def serialize_customer_category_groups(categories: List[Category]) -> List[Dict[str, Any]]:
+    active_by_id = {c.id: c for c in categories if getattr(c, "is_active", True)}
+    groups_out: List[Dict[str, Any]] = []
+    for grp in CUSTOMER_CATEGORY_GROUPS:
+        member_ids: List[str] = []
+        subcategories: List[str] = []
+        for mid in grp["member_category_ids"]:
+            cat = active_by_id.get(mid)
+            if not cat:
+                continue
+            member_ids.append(mid)
+            # For merged groups (especially Electronics & Electricals), expose child labels + granular subcategories cleanly
+            for sub in parse_variants(cat.subcategories):
+                if sub and sub not in subcategories:
+                    subcategories.append(sub)
+        if not member_ids:
+            continue
+        groups_out.append({
+            "id": grp["id"],
+            "name_en": grp["name_en"],
+            "name_hi": grp["name_hi"],
+            "icon_key": grp["icon_key"],
+            "image_url": grp["image_url"],
+            "sort_order": grp["sort_order"],
+            "member_category_ids": member_ids,
+            "subcategories": subcategories,
+        })
+    return groups_out
+
+
 MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Fresh Vegetables ---
     {
@@ -1431,6 +1587,7 @@ def serialize_category(cat: Category) -> Dict[str, Any]:
 
     rule = get_category_pricing_rule(cat.id)
     uses_groc = getattr(cat, "uses_existing_grocery_rules", None)
+    main_group = get_customer_category_group(cat.id)
     return {
         "id": cat.id,
         "name_en": cat.name_en,
@@ -1445,6 +1602,10 @@ def serialize_category(cat: Category) -> Dict[str, Any]:
         "return_window_hours": int(getattr(cat, "return_window_hours", None) or rule.get("return_window_hours", 24)),
         "return_resolution": getattr(cat, "return_resolution", None) or rule.get("return_resolution", "REFUND_OR_REPLACEMENT"),
         "uses_existing_grocery_rules": bool(rule.get("uses_existing_grocery_rules", True) if uses_groc is None else uses_groc),
+        "main_category_id": main_group["id"],
+        "main_category_en": main_group["name_en"],
+        "main_category_hi": main_group["name_hi"],
+        "main_category_sort_order": main_group["sort_order"],
     }
 
 
@@ -1727,6 +1888,66 @@ EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
         "tags": "smartphone,mobile,5g,phone,मोबाइल",
         "aliases": "blue phone,android 5g,mobile",
     },
+    {
+        "id": "cat_face_cream",
+        "name_en": "Glow & Care Moisturising Face Cream",
+        "name_hi": "ग्लो एंड केयर मॉइस्चराइजिंग फेस क्रीम",
+        "category": "Beauty",
+        "subcategory": "Skin Care",
+        "brand": "Pond's / Glow",
+        "variant": "50 g",
+        "permitted_variants": ["25 g", "50 g", "100 g"],
+        "default_unit": "50 g",
+        "suggested_mrp": 149.0,
+        "image_url": _local_img("cat_face_cream.jpg"),
+        "tags": "cream,face cream,skincare,beauty,क्रीम",
+        "aliases": "face cream,moisturizer,fairness cream,सौंदर्य क्रीम",
+    },
+    {
+        "id": "cat_face_wash",
+        "name_en": "Herbal Neem & Tulsi Purifying Face Wash",
+        "name_hi": "नीम व तुलसी फेस वॉश",
+        "category": "Beauty",
+        "subcategory": "Skin Care",
+        "brand": "Himalaya Herbals",
+        "variant": "100 ml",
+        "permitted_variants": ["50 ml", "100 ml", "150 ml"],
+        "default_unit": "100 ml",
+        "suggested_mrp": 155.0,
+        "image_url": _local_img("cat_face_wash.jpg"),
+        "tags": "face wash,neem,cleanser,beauty,फेस वॉश",
+        "aliases": "facewash,neem face wash,skincare",
+    },
+    {
+        "id": "cat_hair_serum",
+        "name_en": "Silky Shine Anti-Frizz Hair Serum",
+        "name_hi": "सिल्की शाइन हेयर सीरम",
+        "category": "Beauty",
+        "subcategory": "Hair & Serum",
+        "brand": "Livon",
+        "variant": "50 ml",
+        "permitted_variants": ["50 ml", "100 ml"],
+        "default_unit": "50 ml",
+        "suggested_mrp": 199.0,
+        "image_url": _local_img("cat_hair_serum.jpg"),
+        "tags": "serum,hair serum,livon,beauty,हेयर सीरम",
+        "aliases": "hair serum,shine serum,livon serum",
+    },
+    {
+        "id": "cat_kajal",
+        "name_en": "Deep Black Waterproof Kajal Eye Pencil",
+        "name_hi": "डीप ब्लैक वाटरप्रूफ काजल",
+        "category": "Beauty",
+        "subcategory": "Cosmetics & Grooming",
+        "brand": "Lakme",
+        "variant": "0.35 g",
+        "permitted_variants": ["0.35 g"],
+        "default_unit": "1 piece",
+        "suggested_mrp": 185.0,
+        "image_url": _local_img("cat_kajal.jpg"),
+        "tags": "kajal,eyeliner,makeup,beauty,काजल",
+        "aliases": "kajal,eye kajal,makeup,cosmetics",
+    },
 ]
 
 
@@ -1844,6 +2065,11 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
                 row.name_hi = "32-इंच स्मार्ट LED टीवी"
             if mid == "cat_bath_soap" and "Dettol" in (row.brand or ""):
                 row.brand = "Herbal / Natural"
+            if mid == "cat_rice" and "minapur" in (row.name_en or "").lower():
+                row.name_en = m["name_en"]
+                row.name_hi = m["name_hi"]
+            if row.name_en and "minapur special" in row.name_en.lower():
+                row.name_en = re.sub(r"\s*\(?minapur\s+special\)?", "", row.name_en, flags=re.IGNORECASE).strip() or m["name_en"]
             # Upgrade legacy Unsplash/broken images OR replaced local assets ONLY; preserve custom uploads
             is_old_unsplash = "images.unsplash.com/" in (row.image_url or "")
             is_replaced_local = mid in REPLACED_LOCAL_ASSET_URLS and str(row.image_url or "").startswith(PRODUCT_IMAGE_CDN_BASE)
@@ -1858,6 +2084,10 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
     for gid, row in existing_global.items():
         if gid in repaired_urls:
             continue
+        if row.name_en and "minapur special" in row.name_en.lower():
+            row.name_en = re.sub(r"\s*\(?minapur\s+special\)?", "", row.name_en, flags=re.IGNORECASE).strip() or row.name_en
+        if row.name_hi and "मीनापुर स्पेशल" in row.name_hi:
+            row.name_hi = re.sub(r"\s*\(?मीनापुर\s+स्पेशल\)?", "", row.name_hi).strip() or row.name_hi
         if is_legacy_bad_image_url(row.image_url):
             gname = (row.name_en or "").lower()
             if "colgate" in gname or "toothpaste" in gname:
@@ -1877,6 +2107,13 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
     # 3. Repair legacy broken/wrong URLs on store_products without touching price/stock
     sp_res = await session.execute(select(StoreProduct))
     for sp in sp_res.scalars().all():
+        if sp.custom_name_en and "minapur special" in sp.custom_name_en.lower():
+            cleaned_sp_en = re.sub(
+                r"\s*\(?minapur\s+special\)?", "", sp.custom_name_en, flags=re.IGNORECASE
+            ).strip()
+            sp.custom_name_en = cleaned_sp_en or None
+        if sp.custom_name_hi and "मीनापुर स्पेशल" in sp.custom_name_hi:
+            sp.custom_name_hi = re.sub(r"\s*\(?मीनापुर\s+स्पेशल\)?", "", sp.custom_name_hi).strip() or None
         cname_low = (sp.custom_name_en or "").strip().lower()
         wrong_onion_for_atta = "atta" in cname_low and "cat_onion.jpg" in (sp.image_url or "")
         if wrong_onion_for_atta:

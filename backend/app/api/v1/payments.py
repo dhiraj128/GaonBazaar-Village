@@ -5,6 +5,7 @@ logger = logging.getLogger(__name__)
 import re
 import hmac
 import hashlib
+import secrets
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 import importlib.util
@@ -55,7 +56,12 @@ from app.services.fraud_service import expire_old_cancel_warnings, is_user_order
 from app.services.geo_service import calculate_haversine_distance
 from app.services.notification_service import create_user_notification, notify_refund_lifecycle
 from app.services.sms import is_isolated_test_harness
-from app.services.play_reviewer import is_reviewer_order_id, is_reviewer_payload, is_reviewer_user_id
+from app.services.play_reviewer import (
+    is_play_review_enabled,
+    is_reviewer_order_id,
+    is_reviewer_payload,
+    is_reviewer_user_id,
+)
 from app.services.pricing_service import (
     calculate_delivery_fee,
     calculate_runner_payout,
@@ -177,6 +183,29 @@ async def _mark_order_paid_atomic(
         description=timeline_description,
         timestamp=now,
     ))
+    create_user_notification(
+        db,
+        user_id=order.customer_id,
+        title=f"Payment Confirmed: #{order.id[:8].upper()}",
+        title_hi=f"ऑनलाइन भुगतान सफल: #{order.id[:8].upper()}",
+        body=f"Payment of ₹{float(order.total_amount or 0):.2f} confirmed. Your order is now confirmed.",
+        body_hi=f"₹{float(order.total_amount or 0):.2f} का भुगतान सफल रहा और ऑर्डर कन्फर्म हो गया है।",
+        notif_type="payment",
+        reference_type="order",
+        reference_id=order.id,
+    )
+    if order.vendor_id:
+        create_user_notification(
+            db,
+            user_id=order.vendor_id,
+            title=f"New Paid Order: #{order.id[:8].upper()}",
+            title_hi=f"नया भुगतानित ऑर्डर: #{order.id[:8].upper()}",
+            body=f"Online paid order of ₹{float(order.total_amount or 0):.2f} ready for acceptance.",
+            body_hi=f"₹{float(order.total_amount or 0):.2f} का नया ऑनलाइन भुगतानित ऑर्डर प्राप्त हुआ है।",
+            notif_type="order",
+            reference_type="order",
+            reference_id=order.id,
+        )
     await db.commit()
     refreshed = (
         await db.execute(
@@ -197,6 +226,8 @@ async def _mark_order_paid_atomic(
             "distance_km": final_ord.distance_km,
             "items_count": len(final_ord.items or []),
             "placed_at": placed_iso,
+            "is_pilot": bool(getattr(final_ord, "is_pilot", False)),
+            "is_reviewer": is_reviewer_order_id(final_ord.id),
         })
     except Exception:
         pass
@@ -653,7 +684,7 @@ async def create_razorpay_order(
     if is_reviewer_payload(payload) or is_reviewer_order_id(order.id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Live Razorpay transactions are disabled for the Play review sandbox account. Please use Cash on Delivery (COD)."
+            detail="Live Razorpay charges are disabled for the Play review sandbox account. Use the isolated Reviewer Demo Online Payment flow."
         )
 
     if order.payment_status == "PAID":
@@ -669,11 +700,11 @@ async def create_razorpay_order(
     addr_lon = order.delivery_address.longitude if order.delivery_address else None
 
     if store_lat is not None and store_lon is not None and addr_lat is not None and addr_lon is not None:
-        from app.services.geo_service import calculate_road_route_distance, resolve_store_delivery_radius_km
+        from app.services.geo_service import is_within_service_radius, resolve_store_delivery_radius_km
         max_km = resolve_store_delivery_radius_km(order.store, fallback_km=settings.MAX_DELIVERY_RADIUS_KM)
         max_km_label = int(max_km) if float(max_km).is_integer() else max_km
-        dist_km, _dist_src = await calculate_road_route_distance(store_lat, store_lon, addr_lat, addr_lon)
-        if dist_km > max_km:
+        is_serv, dist_km = is_within_service_radius(store_lat, store_lon, addr_lat, addr_lon, max_radius_km=max_km)
+        if not is_serv:
             raise HTTPException(
                 status_code=400,
                 detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
@@ -1254,7 +1285,9 @@ async def _reconcile_order_with_razorpay(db: AsyncSession, order: Order) -> Orde
     if (
         (order.payment_method or "COD").upper() == "COD"
         or (order.payment_status or "").upper() in ("PAID", "REFUNDED", "PARTIALLY_REFUNDED")
+        or is_reviewer_order_id(order.id)
         or not order.payment_order_id
+        or str(order.payment_order_id or "").startswith("rev_demo_")
         or not is_razorpay_configured()
         or not _get_razorpay_sdk()
     ):
@@ -1384,6 +1417,242 @@ async def mark_razorpay_payment_failed(
         "payment_status": next_payment_status,
         "status": final_status,
         "already_paid": False,
+    }
+
+
+class ReviewerDemoPaymentRequest(BaseModel):
+    order_id: str
+    outcome: str = "SUCCESS"  # SUCCESS | FAILED | CANCELLED | PENDING
+    payment_submethod: Optional[str] = "UPI"
+    upi_app: Optional[str] = None
+    reason: Optional[str] = None
+
+
+@router.post("/reviewer-demo/simulate")
+async def simulate_reviewer_demo_payment(
+    req: ReviewerDemoPaymentRequest,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Isolated online payment simulator strictly for verified Play Reviewer sandbox sessions.
+    Never calls Razorpay SDK, never alters PartnerPayout/settlement ledgers, and blocks any
+    non-reviewer caller or non-reviewer order with HTTP 403.
+    """
+    if not is_play_review_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Play reviewer sandbox mode is disabled.",
+        )
+
+    user_id = payload.get("sub")
+    role = (payload.get("role") or "").strip().lower()
+    if not is_reviewer_payload(payload) or not is_reviewer_user_id(user_id) or role != "customer":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Reviewer demo payment simulator is restricted to verified Play reviewer customer sessions.",
+        )
+
+    res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items), selectinload(Order.store))
+        .where((Order.id == req.order_id) | (Order.order_id == req.order_id))
+    )
+    order = res.scalars().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if not is_reviewer_order_id(order.id) or order.customer_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Online payment simulation is allowed only for reviewer sandbox orders.",
+        )
+
+    if order.status == "DELIVERED":
+        raise HTTPException(status_code=400, detail="Cannot simulate payment on a delivered order")
+    if (order.payment_status or "").upper() == "PAID":
+        return {
+            "status": "SUCCESS",
+            "payment_status": "PAID",
+            "order_status": order.status,
+            "order_id": order.id,
+            "payment_id": order.transaction_id,
+            "demo_mode": True,
+            "already_paid": True,
+            "message": "Order payment is already marked PAID in sandbox.",
+        }
+    if (order.payment_method or "").upper() == "COD":
+        raise HTTPException(status_code=400, detail="Order is set to Cash on Delivery (COD).")
+
+    outcome = (req.outcome or "SUCCESS").strip().upper()
+    if outcome not in ("SUCCESS", "FAILED", "CANCELLED", "PENDING"):
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported simulation outcome. Use SUCCESS, FAILED, CANCELLED, or PENDING.",
+        )
+
+    allowed_submethods = {"UPI", "CARD", "DEBIT_CARD", "CREDIT_CARD", "NETBANKING", "EMI", "CARDLESS_EMI"}
+    raw_sub = (req.payment_submethod or order.payment_submethod or "UPI").strip().upper()
+    if raw_sub.startswith("UPI"):
+        submethod = raw_sub[:40]
+    elif raw_sub in allowed_submethods:
+        submethod = raw_sub
+    else:
+        submethod = "UPI"
+    upi_note = f" ({req.upi_app.strip()})" if req.upi_app and req.upi_app.strip() else ""
+    now = datetime.now(timezone.utc)
+    demo_rzp_order_id = order.payment_order_id or f"rev_demo_ord_{secrets.token_hex(6)}"
+
+    if outcome == "SUCCESS":
+        if order.status == "CANCELLED":
+            raise HTTPException(status_code=400, detail="Cannot mark a cancelled order as paid")
+        demo_pay_id = f"rev_demo_pay_{secrets.token_hex(6)}"
+        next_status = "CONFIRMED" if order.status == "PLACED" else order.status
+        order.payment_status = "PAID"
+        order.status = next_status
+        order.payment_method = "ONLINE"
+        order.collection_mode = "REVIEWER_SANDBOX"
+        order.transaction_id = demo_pay_id
+        order.payment_order_id = demo_rzp_order_id
+        order.payment_submethod = submethod
+        order.vendor_processing_deduction = 0.0
+        order.vendor_processing_gst = 0.0
+        order.online_gateway_fee = 0.0
+        order.deduction_policy_version = "reviewer_sandbox_exempt"
+        db.add(OrderTimeline(
+            order_id=order.id,
+            status=next_status,
+            title="समीक्षा डेमो ऑनलाइन भुगतान सफल (Reviewer Sandbox Payment Success)",
+            description=f"Demo Payment ID: {demo_pay_id}, Method: {submethod}{upi_note}, Amount: ₹{float(order.total_amount or 0):.2f} (Zero real charge)",
+            timestamp=now,
+        ))
+        create_user_notification(
+            db,
+            user_id=order.customer_id,
+            title=f"Sandbox Payment Confirmed: #{order.id[:8].upper()}",
+            title_hi=f"डेमो ऑनलाइन भुगतान सफल: #{order.id[:8].upper()}",
+            body=f"Isolated demo payment ({submethod}{upi_note}) of ₹{float(order.total_amount or 0):.2f} succeeded.",
+            body_hi=f"₹{float(order.total_amount or 0):.2f} का डेमो ऑनलाइन भुगतान सफल रहा।",
+            notif_type="payment",
+            reference_type="order",
+            reference_id=order.id,
+        )
+        if order.vendor_id:
+            create_user_notification(
+                db,
+                user_id=order.vendor_id,
+                title=f"New Sandbox Paid Order: #{order.id[:8].upper()}",
+                title_hi=f"नया डेमो भुगतानित ऑर्डर: #{order.id[:8].upper()}",
+                body=f"Sandbox online order of ₹{float(order.total_amount or 0):.2f} ready for acceptance.",
+                body_hi=f"₹{float(order.total_amount or 0):.2f} का डेमो ऑनलाइन ऑर्डर स्वीकार करने के लिए तैयार है।",
+                notif_type="order",
+                reference_type="order",
+                reference_id=order.id,
+            )
+        await db.commit()
+        try:
+            await ws_manager.emit_new_order({
+                "order_id": order.id,
+                "status": order.status,
+                "store_id": order.store_id,
+                "store_name": order.store.shop_name if order.store else "Store",
+                "total_amount": order.total_amount,
+                "distance_km": order.distance_km,
+                "items_count": len(order.items or []),
+                "placed_at": (order.placed_at or now).isoformat(),
+                "is_pilot": False,
+                "is_reviewer": True,
+            })
+        except Exception:
+            pass
+        return {
+            "status": "SUCCESS",
+            "payment_status": "PAID",
+            "order_status": order.status,
+            "order_id": order.id,
+            "payment_id": demo_pay_id,
+            "demo_mode": True,
+            "message": "Reviewer demo online payment confirmed (zero real financial charge).",
+        }
+
+    if outcome == "PENDING":
+        order.payment_status = "PENDING_VERIFICATION"
+        order.payment_order_id = demo_rzp_order_id
+        order.payment_submethod = submethod
+        reason_text = (req.reason or "").strip() or f"Sandbox pending bank/UPI confirmation{upi_note}"
+        db.add(OrderTimeline(
+            order_id=order.id,
+            status=order.status,
+            title="डेमो भुगतान प्रतीक्षारत (Sandbox Payment Pending)",
+            description=reason_text[:240],
+            timestamp=now,
+        ))
+        create_user_notification(
+            db,
+            user_id=order.customer_id,
+            title=f"Sandbox Payment Pending: #{order.id[:8].upper()}",
+            title_hi=f"डेमो भुगतान प्रतीक्षारत: #{order.id[:8].upper()}",
+            body="Demo payment is pending confirmation. Complete payment or switch to COD.",
+            body_hi="डेमो भुगतान की पुष्टि प्रतीक्षारत है। आप पुनः प्रयास करें या COD चुनें।",
+            notif_type="payment",
+            reference_type="order",
+            reference_id=order.id,
+        )
+        await db.commit()
+        return {
+            "status": "PENDING",
+            "payment_status": "PENDING_VERIFICATION",
+            "order_status": order.status,
+            "order_id": order.id,
+            "payment_id": None,
+            "demo_mode": True,
+            "message": "Simulated pending payment state. You can retry payment or switch to COD.",
+        }
+
+    # FAILED or CANCELLED
+    reason_text = (req.reason or "").strip() or (
+        f"Reviewer simulated cancelled online payment{upi_note}"
+        if outcome == "CANCELLED"
+        else f"Reviewer simulated failed online payment{upi_note}"
+    )
+    order.payment_status = "FAILED"
+    order.payment_order_id = demo_rzp_order_id
+    order.payment_submethod = submethod
+    if outcome == "CANCELLED" and order.status != "CANCELLED":
+        order.status = "CANCELLED"
+        for itm in (order.items or []):
+            await db.execute(
+                update(StoreProduct)
+                .where(StoreProduct.id == itm.product_id, StoreProduct.stock_quantity.is_not(None))
+                .values(stock_quantity=StoreProduct.stock_quantity + itm.quantity, in_stock=True)
+            )
+    db.add(OrderTimeline(
+        order_id=order.id,
+        status=order.status,
+        title="डेमो भुगतान रद्द (Sandbox Payment Cancelled)" if outcome == "CANCELLED" else "डेमो भुगतान असफल (Sandbox Payment Failed)",
+        description=reason_text[:240],
+        timestamp=now,
+    ))
+    create_user_notification(
+        db,
+        user_id=order.customer_id,
+        title=f"Sandbox Payment {outcome.title()}: #{order.id[:8].upper()}",
+        title_hi=f"डेमो भुगतान {('रद्द' if outcome == 'CANCELLED' else 'असफल')}: #{order.id[:8].upper()}",
+        body=reason_text,
+        body_hi=reason_text,
+        notif_type="payment",
+        reference_type="order",
+        reference_id=order.id,
+    )
+    await db.commit()
+    return {
+        "status": outcome,
+        "payment_status": "FAILED",
+        "order_status": order.status,
+        "order_id": order.id,
+        "payment_id": None,
+        "demo_mode": True,
+        "message": reason_text,
     }
 
 
@@ -2119,11 +2388,19 @@ async def execute_order_refund(
 
     if pm == "ONLINE" and order.transaction_id:
         txn_l = order.transaction_id.lower()
+        is_rev_sandbox_txn = (
+            is_reviewer_order_id(order.id)
+            or str(getattr(order, "collection_mode", "") or "").upper() == "REVIEWER_SANDBOX"
+            or txn_l.startswith("rev_demo_pay_")
+        )
         is_test_txn = settings.TESTING and (
             txn_l.startswith(("pay_test", "pay_mock", "pay_fake", "pay_demo", "pay_sample"))
             or any(k in txn_l for k in ("_test", "_mock", "_fake", "_demo", "_sample"))
         )
-        if is_razorpay_configured() and not is_test_txn:
+        if is_rev_sandbox_txn:
+            gateway_refund_id = f"rev_demo_rfnd_{secrets.token_hex(6)}"
+            refund_status = "COMPLETED"
+        elif is_razorpay_configured() and not is_test_txn:
             amount_paise = int(round(refund_amount * 100))
             if _get_razorpay_sdk():
                 try:

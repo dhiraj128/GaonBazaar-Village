@@ -1452,35 +1452,11 @@ class CustomerAppState extends ChangeNotifier {
 
   Future<void> fetchNotifications() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final uid = currentUser?.id ?? 'guest';
-      final welcomeRead = prefs.getBool('gb_notif_welcome_read_$uid') ?? false;
       final res = await apiClient.getNotifications();
-      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+      if (res.isSuccess && res.data != null) {
         notifications = res.data!;
-      } else {
-        notifications = [
-          GBNotification(
-            id: 'notif_welcome',
-            title: isHindi ? 'अपना गाँव बाज़ार में आपका स्वागत है!' : 'Welcome to Apna GaonBazaar!',
-            body: isHindi ? 'नजदीकी स्वीकृत दुकानों से ताज़ा किराना व सब्जियाँ सीधे घर तक।' : 'Fresh groceries and daily essentials from approved stores near your location.',
-            timestamp: DateTime.now().subtract(const Duration(minutes: 15)),
-            isRead: welcomeRead,
-            type: 'system',
-          ),
-          GBNotification(
-            id: 'notif_fast_delivery',
-            title: isHindi ? 'स्थानीय दुकान डिलीवरी सेवा' : 'Local Store Delivery',
-            body: isHindi
-                ? 'आपके चुने पते पर पास की खुली दुकानों से तेज़ होम डिलीवरी चालू है।'
-                : 'Doorstep delivery available from active stores serving your address.',
-            timestamp: DateTime.now().subtract(const Duration(hours: 2)),
-            isRead: true,
-            type: 'order',
-          ),
-        ];
+        notifyListeners();
       }
-      notifyListeners();
     } catch (_) {}
   }
 
@@ -1488,9 +1464,6 @@ class CustomerAppState extends ChangeNotifier {
     notifications = notifications.map((n) => n.copyWith(isRead: true)).toList();
     notifyListeners();
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final uid = currentUser?.id ?? 'guest';
-      await prefs.setBool('gb_notif_welcome_read_$uid', true);
       await apiClient.markAllNotificationsRead();
     } catch (_) {}
   }

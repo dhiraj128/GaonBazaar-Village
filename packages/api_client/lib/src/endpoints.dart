@@ -117,6 +117,7 @@ class Endpoints {
   static const String razorpayOrder = '/payments/razorpay/order';
   static const String razorpayVerify = '/payments/razorpay/verify';
   static const String razorpayMarkFailed = '/payments/razorpay/mark-failed';
+  static const String reviewerDemoSimulate = '/payments/reviewer-demo/simulate';
   static const String pendingVerifications = '/payments/pending-verifications';
   static const String verifyUpi = '/payments/verify-upi';
   static String upiStatus(String id) => '/payments/upi-status/$id';

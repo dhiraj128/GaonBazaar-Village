@@ -1842,6 +1842,38 @@ class GBApiClient {
     }
   }
 
+  Future<ApiResponse<Map<String, dynamic>>> simulateReviewerDemoPayment({
+    required String orderId,
+    required String outcome, // SUCCESS | FAILED | CANCELLED | PENDING
+    String? paymentSubmethod,
+    String? upiApp,
+    String? reason,
+  }) async {
+    try {
+      final response = await _authedHttp
+          .post(
+            Uri.parse('$baseUrl${Endpoints.reviewerDemoSimulate}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'order_id': orderId,
+              'outcome': outcome,
+              if (paymentSubmethod != null && paymentSubmethod.trim().isNotEmpty)
+                'payment_submethod': paymentSubmethod.trim(),
+              if (upiApp != null && upiApp.trim().isNotEmpty) 'upi_app': upiApp.trim(),
+              if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ApiResponse(isSuccess: true, data: data, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(response), statusCode: response.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   Future<ApiResponse<Map<String, dynamic>>> getPendingVerifications() async {
     try {
       final response = await _authedHttp

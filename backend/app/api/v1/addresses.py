@@ -316,8 +316,9 @@ async def check_serviceability(
             )
         store_max_km = resolve_store_delivery_radius_km(st, fallback_km=max_km)
         if has_valid_coordinates(st.latitude, st.longitude) and has_valid_coordinates(data.latitude, data.longitude):
-            dist_km, _src = await calculate_road_route_distance(st.latitude, st.longitude, data.latitude, data.longitude)
-            is_serv = dist_km <= store_max_km
+            is_serv, dist_km = is_within_service_radius(
+                st.latitude, st.longitude, data.latitude, data.longitude, max_radius_km=store_max_km
+            )
         else:
             dist_km = 0.0
             is_serv = False
@@ -373,13 +374,8 @@ async def check_serviceability(
         key=lambda item: item[1],
     )
 
-    # Validate nearest candidate(s) via road-route distance cleanly
-    validated_online = []
-    for st, _h_dist, r_lim in online_in_radius[:5]:
-        road_km, _src = await calculate_road_route_distance(st.latitude, st.longitude, data.latitude, data.longitude)
-        if road_km <= r_lim:
-            validated_online.append((st, road_km, r_lim))
-    validated_online.sort(key=lambda item: item[1])
+    # Consistently rank and validate stores inside the Haversine service radius without flaky route-timeout rejections
+    validated_online = sorted(online_in_radius, key=lambda item: item[1])
 
     if validated_online:
         nearest_st, nearest_dist, nearest_lim = validated_online[0]

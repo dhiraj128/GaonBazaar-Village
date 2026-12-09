@@ -14,6 +14,7 @@ import 'package:customer/screens/account_tab.dart';
 import 'package:customer/screens/checkout_screen.dart';
 import 'package:customer/screens/payment_settings_screen.dart';
 import 'package:customer/state/app_state.dart';
+import 'package:customer/widgets/payment_logos.dart';
 
 class _StubResp {
   final int status;
@@ -376,6 +377,19 @@ void main() {
       await tester.tap(find.byKey(const Key('nb_bank_option_PUNB_R')));
       await tester.pumpAndSettle();
       expect(find.text('Punjab National Bank (PNB)'), findsWidgets);
+
+      // Main UPI header keeps official UPI logo permanently and policy links are concise
+      final upiHeaderLogo = tester.widget<UpiBrandLogo>(
+        find.descendant(
+          of: find.byKey(const Key('accordion_upi')),
+          matching: find.byType(UpiBrandLogo),
+        ).first,
+      );
+      expect(upiHeaderLogo.optionKey, 'UPI');
+      expect(find.text('120s Cancel Policy'), findsOneWidget);
+      expect(find.text('Return Rules'), findsOneWidget);
+      expect(find.text('Payment Terms'), findsOneWidget);
+      expect(find.text('View Cancellation (120s), Category Return & Payment Policies'), findsNothing);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _StubHttpClient(handler));
   });

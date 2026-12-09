@@ -1153,6 +1153,7 @@ def _build_user_info(user: User) -> UserInfo:
         warnings_count=int(getattr(user, "warnings_count", 0) or 0),
         is_pilot=bool(getattr(user, "is_pilot", False)),
         pilot_tag=getattr(user, "pilot_tag", None),
+        is_reviewer=is_reviewer_user_id(user.id),
     )
 
 

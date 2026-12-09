@@ -6,10 +6,12 @@ import re
 import secrets
 import weakref
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from functools import lru_cache
+import json
+from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -26,7 +28,11 @@ from app.models.base import (
     StoreProduct,
     User,
 )
-from app.services.catalog_service import ensure_categories_and_catalog_seeded
+from app.services.catalog_service import (
+    ensure_categories_and_catalog_seeded,
+    normalize_product_variants,
+)
+from app.services.pricing_service import compute_item_pricing
 
 logger = logging.getLogger("gaonbazaar.play_reviewer")
 
@@ -55,14 +61,106 @@ REVIEWER_USER_IDS = {
     REVIEWER_VENDOR_USER_ID,
     REVIEWER_RUNNER_USER_ID,
     REVIEWER_SANDBOX_CUSTOMER_HELPER_ID,
+    "rev_play_vendor_02",
+    "rev_play_vendor_03",
+    "rev_play_vendor_04",
+    "rev_play_vendor_05",
 }
 REVIEWER_USER_PREFIX = "rev_play_"
 REVIEWER_STORE_ID = "rev_play_demo_store_01"
-REVIEWER_STORE_IDS = {REVIEWER_STORE_ID}
+REVIEWER_STORE_IDS = {
+    REVIEWER_STORE_ID,
+    "rev_play_demo_store_02",
+    "rev_play_demo_store_03",
+    "rev_play_demo_store_04",
+    "rev_play_demo_store_05",
+}
 REVIEWER_RUNNER_ID = "rev_play_demo_runner_01"
 REVIEWER_RUNNER_IDS = {REVIEWER_RUNNER_ID}
 REVIEWER_ORDER_PREFIX = "rev_ord_"
 REVIEWER_PAYOUT_IDS = {"rev_play_payout_vnd", "rev_play_payout_run"}
+REVIEWER_MIN_CATALOG_PRODUCTS = 181
+
+REVIEWER_SANDBOX_STORES: List[Dict[str, Any]] = [
+    {
+        "role_key": "kirana_hub",
+        "store_id": REVIEWER_STORE_ID,
+        "owner_id": REVIEWER_VENDOR_USER_ID,
+        "payout_id": "rev_play_payout_vnd",
+        "shop_name": "Sharda Demo Gramin Kirana",
+        "owner_name": "Rakesh Demo Partner",
+        "category": "Grocery",
+        "latitude": 26.2665,
+        "longitude": 85.3218,
+        "landmark": "Main Bazaar Demo Chowk",
+        "upi_id": "demo.store@okaxis",
+    },
+    {
+        "role_key": "fresh_basket",
+        "store_id": "rev_play_demo_store_02",
+        "owner_id": "rev_play_vendor_02",
+        "payout_id": "rev_play_payout_vnd_02",
+        "shop_name": "Gramin Fresh Fruits, Veg & Dairy",
+        "owner_name": "Sunita Devi Fresh Mart",
+        "category": "Vegetables",
+        "latitude": 26.2692,
+        "longitude": 85.3242,
+        "landmark": "Sabzi Mandi Demo Lane",
+        "upi_id": "fresh.demo@okaxis",
+    },
+    {
+        "role_key": "rasoi_kitchen",
+        "store_id": "rev_play_demo_store_03",
+        "owner_id": "rev_play_vendor_03",
+        "payout_id": "rev_play_payout_vnd_03",
+        "shop_name": "Apna Gaon Rasoi & Snacks",
+        "owner_name": "Manoj Rasoi Kitchen",
+        "category": "Food",
+        "latitude": 26.2718,
+        "longitude": 85.3170,
+        "landmark": "Station Chowk Food Court",
+        "upi_id": "rasoi.demo@okaxis",
+    },
+    {
+        "role_key": "vastralay_fashion",
+        "store_id": "rev_play_demo_store_04",
+        "owner_id": "rev_play_vendor_04",
+        "payout_id": "rev_play_payout_vnd_04",
+        "shop_name": "Vastralay Fashion & Footwear",
+        "owner_name": "Kavita Garments & Shoes",
+        "category": "Fashion",
+        "latitude": 26.2602,
+        "longitude": 85.3275,
+        "landmark": "Kapda Patti Market",
+        "upi_id": "vastra.demo@okaxis",
+    },
+    {
+        "role_key": "digi_bazaar",
+        "store_id": "rev_play_demo_store_05",
+        "owner_id": "rev_play_vendor_05",
+        "payout_id": "rev_play_payout_vnd_05",
+        "shop_name": "DigiBazaar Electronics & Beauty",
+        "owner_name": "Vikram Tech & Care Hub",
+        "category": "Electronics",
+        "latitude": 26.2588,
+        "longitude": 85.3125,
+        "landmark": "Electronics & Apna Beauty Arcade",
+        "upi_id": "digi.demo@okaxis",
+    },
+]
+
+
+@lru_cache(maxsize=1)
+def _load_reviewer_catalog_seed() -> List[Dict[str, Any]]:
+    seed_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "data", "pilot_catalog_seed.json")
+    )
+    if not os.path.exists(seed_path):
+        logger.warning("Reviewer catalog seed file not found at %s", seed_path)
+        return []
+    with open(seed_path, "r", encoding="utf-8") as fh:
+        payload = json.load(fh)
+    return list(payload.get("products") or [])
 
 
 def _clean_flag(val: Any) -> bool:
@@ -436,122 +534,213 @@ async def _ensure_sandbox_store_and_products(
     vendor_phone: Optional[str],
     lang: str,
 ) -> tuple[User, Store, list[StoreProduct]]:
-    v_user = await _upsert_sandbox_user(
-        db,
-        user_id=REVIEWER_VENDOR_USER_ID,
-        storage_phone=sandbox_storage_phone("vendor", vendor_phone),
-        real_phone=vendor_phone,
-        name="Sharda Gramin Demo Store",
-        role="vendor",
-        lang=lang,
-        kyc_verified=True,
-        payout_verified=True,
-    )
+    v_user: Optional[User] = None
+    primary_store: Optional[Store] = None
+    stores_by_role_key: Dict[str, Store] = {}
 
-    store = (await db.execute(select(Store).where(Store.id == REVIEWER_STORE_ID))).scalars().first()
-    if store is None:
-        # Also guard against owner_id unique index
-        store = (await db.execute(select(Store).where(Store.owner_id == REVIEWER_VENDOR_USER_ID))).scalars().first()
-    if store is None:
-        store = Store(
-            id=REVIEWER_STORE_ID,
-            owner_id=REVIEWER_VENDOR_USER_ID,
-            shop_name="Sharda Demo Gramin Kirana",
-            owner_name="Rakesh Demo Partner",
-            category="Grocery",
-            latitude=26.2665,
-            longitude=85.3218,
-            village="Minapur",
-            panchayat="Minapur",
-            landmark="Main Bazaar Demo Chowk",
-            block="Minapur",
-            district="Muzaffarpur",
-            state="Bihar",
-            pin_code="843128",
-            is_online=True,
-            is_approved=True,
-            onboarding_submitted=True,
-            is_featured=True,
-            rating=4.8,
-            commission_rate=0.0,
-            upi_id="demo.store@okaxis",
+    for spec in REVIEWER_SANDBOX_STORES:
+        is_primary = spec["store_id"] == REVIEWER_STORE_ID
+        owner_u = await _upsert_sandbox_user(
+            db,
+            user_id=spec["owner_id"],
+            storage_phone=(
+                sandbox_storage_phone("vendor", vendor_phone)
+                if is_primary
+                else _safe_non_dialable_phone(spec["owner_id"][-10:])
+            ),
+            real_phone=vendor_phone if is_primary else None,
+            name=spec["owner_name"],
+            role="vendor",
+            lang=lang if is_primary else "en",
+            kyc_verified=True,
+            payout_verified=True,
         )
-        db.add(store)
-    else:
-        store.is_approved = True
-        store.onboarding_submitted = True
-        store.is_online = True
-        store.commission_rate = 0.0
-    await db.flush()
+        if is_primary:
+            v_user = owner_u
 
-    vnd_pa = (await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == REVIEWER_VENDOR_USER_ID))).scalars().first()
-    if vnd_pa is None:
-        db.add(
-            PayoutAccount(
-                id="rev_play_payout_vnd",
-                user_id=REVIEWER_VENDOR_USER_ID,
-                role="vendor",
-                shop_name="Sharda Demo Gramin Kirana",
-                account_holder_name="Rakesh Demo Partner",
-                payout_method="upi",
-                upi_id="demo.store@okaxis",
-                verification_status="VERIFIED",
-                is_active=True,
+        st = (await db.execute(select(Store).where(Store.id == spec["store_id"]))).scalars().first()
+        if st is None:
+            st = (await db.execute(select(Store).where(Store.owner_id == spec["owner_id"]))).scalars().first()
+        if st is None:
+            st = Store(
+                id=spec["store_id"],
+                owner_id=spec["owner_id"],
+                shop_name=spec["shop_name"],
+                owner_name=spec["owner_name"],
+                category=spec["category"],
+                latitude=spec["latitude"],
+                longitude=spec["longitude"],
+                village="Minapur",
+                panchayat="Minapur",
+                landmark=spec["landmark"],
+                block="Minapur",
+                district="Muzaffarpur",
+                state="Bihar",
+                pin_code="843128",
+                is_online=True,
+                is_approved=True,
+                onboarding_submitted=True,
+                is_featured=True,
+                rating=4.8,
+                commission_rate=0.0,
+                upi_id=spec["upi_id"],
             )
-        )
-    else:
-        vnd_pa.is_active = True
-        vnd_pa.verification_status = "VERIFIED"
+            db.add(st)
+        else:
+            st.is_approved = True
+            st.onboarding_submitted = True
+            st.is_online = True
+            st.commission_rate = 0.0
+            st.shop_name = spec["shop_name"]
+            st.category = spec["category"]
+            st.latitude = spec["latitude"]
+            st.longitude = spec["longitude"]
+        await db.flush()
+        stores_by_role_key[spec["role_key"]] = st
+        if is_primary:
+            primary_store = st
 
-    existing_products = (
-        await db.execute(select(StoreProduct).where(StoreProduct.store_id == store.id))
+        pa = (await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == spec["owner_id"]))).scalars().first()
+        if pa is None:
+            db.add(
+                PayoutAccount(
+                    id=spec["payout_id"],
+                    user_id=spec["owner_id"],
+                    role="vendor",
+                    shop_name=spec["shop_name"],
+                    account_holder_name=spec["owner_name"],
+                    payout_method="upi",
+                    upi_id=spec["upi_id"],
+                    verification_status="VERIFIED",
+                    is_active=True,
+                )
+            )
+        else:
+            pa.is_active = True
+            pa.verification_status = "VERIFIED"
+
+    assert v_user is not None and primary_store is not None
+
+    all_rev_store_ids = [s["store_id"] for s in REVIEWER_SANDBOX_STORES]
+    existing_rev_products = (
+        await db.execute(select(StoreProduct).where(StoreProduct.store_id.in_(all_rev_store_ids)))
     ).scalars().all()
-    if not existing_products:
-        items = (await db.execute(select(GlobalCatalogItem))).scalars().all()
-        by_cat: Dict[str, list[GlobalCatalogItem]] = {}
-        for it in items:
-            by_cat.setdefault(it.category, []).append(it)
-        picks = (
-            by_cat.get("Grocery", [])[:4]
-            + by_cat.get("Vegetables", [])[:2]
-            + by_cat.get("Dairy", [])[:1]
-            + by_cat.get("Snacks", [])[:1]
-        )
-        for idx, gi in enumerate(picks):
-            sp = StoreProduct(
-                id=f"rev_play_sp_{idx+1:02d}",
-                store_id=store.id,
-                global_product_id=gi.id,
-                custom_name_en=gi.name_en,
-                custom_name_hi=gi.name_hi,
-                category=gi.category,
-                subcategory=gi.subcategory,
-                brand=gi.brand,
-                variant=gi.variant,
-                unit=gi.default_unit,
-                price=gi.suggested_mrp,
-                customer_price=gi.suggested_mrp,
-                vendor_price=gi.suggested_mrp,
-                mrp=gi.suggested_mrp,
-                stock_quantity=250,
-                in_stock=True,
-                image_url=gi.image_url,
-                approval_status="APPROVED",
-                image_status="VERIFIED",
-                image_source="master_catalog",
-                is_master_linked=True,
+    existing_by_id: Dict[str, StoreProduct] = {sp.id: sp for sp in existing_rev_products}
+
+    # Repair any stale legacy labels and restock existing sandbox products
+    for sp in existing_rev_products:
+        if sp.custom_name_en and "minapur special" in sp.custom_name_en.lower():
+            sp.custom_name_en = re.sub(
+                r"\s*\(?minapur\s+special\)?", "", sp.custom_name_en, flags=re.IGNORECASE
+            ).strip() or sp.custom_name_en
+        if (sp.stock_quantity or 0) < 25:
+            sp.stock_quantity = 250
+            sp.in_stock = True
+
+    seed_items = _load_reviewer_catalog_seed()
+    primary_store_products: list[StoreProduct] = []
+
+    if seed_items:
+        for item in seed_items:
+            raw_role = str(item.get("store_role") or "kirana_hub")
+            if raw_role == "boundary_mart":
+                mapped_role = "vastralay_fashion" if item.get("category") == "Fashion" else "kirana_hub"
+            else:
+                mapped_role = raw_role if raw_role in stores_by_role_key else "kirana_hub"
+            target_store = stores_by_role_key[mapped_role]
+
+            pilot_key = str(item.get("pilot_key") or "").strip()
+            sp_id = f"rev_play_{pilot_key.lower()}"
+            vp = float(item.get("vendor_price") or item.get("price") or 50.0)
+            mrp_val = float(item["mrp"]) if item.get("mrp") is not None else None
+            category = str(item.get("category") or "Grocery")
+            pricing = compute_item_pricing(vendor_price=vp, mrp=mrp_val, category=category)
+            img_url = str(item.get("image_url") or "").strip()
+            variants = normalize_product_variants(
+                item.get("variants") or [],
+                category=category,
+                fallback_mrp=pricing["mrp"],
+                fallback_image_url=img_url,
             )
-            db.add(sp)
-            existing_products.append(sp)
+            specs_json = json.dumps(item.get("specifications") or {}, ensure_ascii=False)
+            variants_json = json.dumps(variants, ensure_ascii=False)
+            clean_name_en = re.sub(
+                r"\s*\(?minapur\s+special\)?", "", str(item.get("name_en") or "Product"), flags=re.IGNORECASE
+            ).strip()
+            clean_name_hi = str(item.get("name_hi") or clean_name_en)
+            qty = max(25, int(item.get("stock_quantity") or 50))
+
+            existing_sp = existing_by_id.get(sp_id)
+            if existing_sp is None:
+                sp = StoreProduct(
+                    id=sp_id,
+                    store_id=target_store.id,
+                    global_product_id=None,
+                    custom_name_en=clean_name_en,
+                    custom_name_hi=clean_name_hi,
+                    category=category,
+                    subcategory=item.get("subcategory"),
+                    brand=item.get("brand"),
+                    variant=item.get("variant"),
+                    sku_barcode=pilot_key or None,
+                    unit=str(item.get("unit") or item.get("variant") or "1 unit"),
+                    price=pricing["customer_price"],
+                    vendor_price=pricing["vendor_price"],
+                    customer_price=pricing["customer_price"],
+                    item_margin=pricing["item_margin"],
+                    mrp=pricing["mrp"],
+                    stock_quantity=qty,
+                    in_stock=True,
+                    image_url=img_url,
+                    approval_status="APPROVED",
+                    image_status="VERIFIED",
+                    image_source="reviewer_catalog_seed",
+                    is_master_linked=False,
+                    specifications_json=specs_json,
+                    variants_json=variants_json,
+                    warranty_info=item.get("warranty_info"),
+                    return_policy_summary=item.get("return_policy_summary"),
+                    requires_serial_tracking=bool(item.get("requires_serial_tracking", False)),
+                )
+                db.add(sp)
+                existing_by_id[sp_id] = sp
+            else:
+                sp = existing_sp
+                sp.store_id = target_store.id
+                sp.custom_name_en = clean_name_en
+                sp.custom_name_hi = clean_name_hi
+                sp.category = category
+                sp.subcategory = item.get("subcategory")
+                sp.brand = item.get("brand")
+                sp.variant = item.get("variant")
+                sp.unit = str(item.get("unit") or item.get("variant") or "1 unit")
+                sp.price = pricing["customer_price"]
+                sp.vendor_price = pricing["vendor_price"]
+                sp.customer_price = pricing["customer_price"]
+                sp.item_margin = pricing["item_margin"]
+                sp.mrp = pricing["mrp"]
+                sp.in_stock = True
+                if (sp.stock_quantity or 0) < 25:
+                    sp.stock_quantity = qty
+                sp.image_url = img_url
+                sp.approval_status = "APPROVED"
+                sp.image_status = "VERIFIED"
+                sp.specifications_json = specs_json
+                sp.variants_json = variants_json
+                sp.warranty_info = item.get("warranty_info")
+                sp.return_policy_summary = item.get("return_policy_summary")
+                sp.requires_serial_tracking = bool(item.get("requires_serial_tracking", False))
+
+            if target_store.id == REVIEWER_STORE_ID:
+                primary_store_products.append(sp)
         await db.flush()
     else:
-        # Keep sandbox demo products well stocked across repeated reviewer sessions
-        await db.execute(
-            update(StoreProduct)
-            .where(StoreProduct.store_id == store.id, StoreProduct.stock_quantity < 50)
-            .values(stock_quantity=250, in_stock=True)
-        )
-    return v_user, store, existing_products
+        primary_store_products = [sp for sp in existing_rev_products if sp.store_id == REVIEWER_STORE_ID]
+
+    if not primary_store_products:
+        primary_store_products = [sp for sp in existing_by_id.values() if sp.store_id == REVIEWER_STORE_ID]
+
+    return v_user, primary_store, primary_store_products
 
 
 async def _ensure_sandbox_runner(
@@ -675,7 +864,7 @@ async def _ensure_sandbox_order(
         collection_mode="CASH",
         delivery_otp="4829",
         placed_at=placed,
-        cancel_until=placed + timedelta(seconds=180),
+        cancel_until=placed + timedelta(seconds=settings.CUSTOMER_CANCEL_WINDOW_SECONDS),
         delivered_at=(placed + timedelta(minutes=18)) if delivered else None,
         customer_notes="Sandbox demonstration order for app review",
     )
@@ -976,7 +1165,18 @@ async def _ensure_sandbox_all_records(
     )
 
     await db.flush()
-    return c_user, v_user, r_user, len(products), role_diag
+    total_rev_products = int(
+        (
+            await db.execute(
+                select(func.count(StoreProduct.id)).where(
+                    StoreProduct.store_id.in_(list(REVIEWER_STORE_IDS)),
+                    StoreProduct.approval_status == "APPROVED",
+                )
+            )
+        ).scalar()
+        or len(products)
+    )
+    return c_user, v_user, r_user, total_rev_products, role_diag
 
 
 async def ensure_play_reviewer_sandbox_seeded(
@@ -1070,12 +1270,18 @@ async def _reviewer_role_sandbox_ready(
         ).scalars().first()
         if not store_ok:
             return False
-        prod_ok = (
-            await db.execute(
-                select(StoreProduct.id).where(StoreProduct.store_id == REVIEWER_STORE_ID).limit(1)
-            )
-        ).scalars().first()
-        if not prod_ok:
+        total_rev_prods = int(
+            (
+                await db.execute(
+                    select(func.count(StoreProduct.id)).where(
+                        StoreProduct.store_id.in_(list(REVIEWER_STORE_IDS)),
+                        StoreProduct.approval_status == "APPROVED",
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        if total_rev_prods < REVIEWER_MIN_CATALOG_PRODUCTS:
             return False
         pa_ok = (
             await db.execute(
@@ -1110,23 +1316,32 @@ async def _reviewer_role_sandbox_ready(
         ).scalars().first()
         return pa_ok is not None
 
-    store_ok = (
-        await db.execute(
-            select(Store.id).where(
-                Store.id == REVIEWER_STORE_ID,
-                Store.is_approved == True,
-                Store.is_online == True,
+    approved_store_cnt = int(
+        (
+            await db.execute(
+                select(func.count(Store.id)).where(
+                    Store.id.in_(list(REVIEWER_STORE_IDS)),
+                    Store.is_approved == True,
+                    Store.is_online == True,
+                )
             )
-        )
-    ).scalars().first()
-    if not store_ok:
+        ).scalar()
+        or 0
+    )
+    if approved_store_cnt < len(REVIEWER_STORE_IDS):
         return False
-    prod_ok = (
-        await db.execute(
-            select(StoreProduct.id).where(StoreProduct.store_id == REVIEWER_STORE_ID).limit(1)
-        )
-    ).scalars().first()
-    if not prod_ok:
+    total_rev_prods = int(
+        (
+            await db.execute(
+                select(func.count(StoreProduct.id)).where(
+                    StoreProduct.store_id.in_(list(REVIEWER_STORE_IDS)),
+                    StoreProduct.approval_status == "APPROVED",
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    if total_rev_prods < REVIEWER_MIN_CATALOG_PRODUCTS:
         return False
     addr_ok = (
         await db.execute(

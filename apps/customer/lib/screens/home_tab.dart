@@ -27,6 +27,7 @@ class _HomeTabState extends State<HomeTab> {
   bool _locationRequired = false;
   bool _networkError = false;
   String _selectedCategory = 'All';
+  String _selectedSubcategory = 'All';
   bool _isSearchListening = false;
 
   static const List<List<String>> _hinglishSynonyms = [
@@ -71,29 +72,17 @@ class _HomeTabState extends State<HomeTab> {
     ['cream', 'lotion', 'lipstick', 'facewash', 'serum', 'kajal', 'shampoo', 'beauty', 'क्रीम', 'लोशन', 'सौंदर्य'],
   ];
 
-  static const List<Map<String, dynamic>> _defaultCategories = [
+  static final List<Map<String, dynamic>> _defaultCategories = [
     {'id': 'All', 'name_hi': 'सभी', 'name_en': 'All', 'icon': Icons.grid_view_rounded, 'image_url': ''},
-    {'id': 'Food', 'name_hi': 'तैयार भोजन', 'name_en': 'Food & Dining', 'icon': Icons.restaurant_rounded, 'image_url': ''},
-    {'id': 'Vegetables', 'name_hi': 'ताज़ी सब्ज़ी', 'name_en': 'Fresh Vegetables', 'icon': Icons.eco_rounded, 'image_url': ''},
-    {'id': 'Fruits', 'name_hi': 'ताज़े फल', 'name_en': 'Fresh Fruits', 'icon': Icons.apple_rounded, 'image_url': ''},
-    {'id': 'Grocery', 'name_hi': 'किराना व राशन', 'name_en': 'Grocery & Ration', 'icon': Icons.shopping_basket_rounded, 'image_url': ''},
-    {'id': 'Dairy', 'name_hi': 'दूध व डेयरी', 'name_en': 'Dairy & Milk', 'icon': Icons.water_drop_rounded, 'image_url': ''},
-    {'id': 'Fashion', 'name_hi': 'कपड़े व फ़ैशन', 'name_en': 'Fashion', 'icon': Icons.checkroom_rounded, 'image_url': ''},
-    {'id': 'Footwear', 'name_hi': 'जूते व चप्पल', 'name_en': 'Footwear', 'icon': Icons.directions_walk_rounded, 'image_url': ''},
-    {'id': 'Mobiles', 'name_hi': 'मोबाइल व टैबलेट', 'name_en': 'Mobiles', 'icon': Icons.smartphone_rounded, 'image_url': ''},
-    {'id': 'Laptops', 'name_hi': 'लैपटॉप व कंप्यूटर', 'name_en': 'Laptops', 'icon': Icons.laptop_mac_rounded, 'image_url': ''},
-    {'id': 'Electronics', 'name_hi': 'इलेक्ट्रॉनिक्स', 'name_en': 'Electronics', 'icon': Icons.devices_other_rounded, 'image_url': ''},
-    {'id': 'MobileAccessories', 'name_hi': 'मोबाइल एक्सेसरीज़', 'name_en': 'Mobile Acc.', 'icon': Icons.cable_rounded, 'image_url': ''},
-    {'id': 'HomeAppliances', 'name_hi': 'घरेलू उपकरण', 'name_en': 'Appliances', 'icon': Icons.kitchen_rounded, 'image_url': ''},
-    {'id': 'Beauty', 'name_hi': 'ब्यूटी व देखभाल', 'name_en': 'Beauty', 'icon': Icons.spa_rounded, 'image_url': ''},
-    {'id': 'Snacks', 'name_hi': 'नाश्ता व स्नैक्स', 'name_en': 'Snacks', 'icon': Icons.cookie_rounded, 'image_url': ''},
-    {'id': 'Pooja', 'name_hi': 'पूजा सामग्री', 'name_en': 'Puja Items', 'icon': Icons.wb_sunny_rounded, 'image_url': ''},
-    {'id': 'Electrical', 'name_hi': 'बिजली सामान', 'name_en': 'Electrical', 'icon': Icons.lightbulb_rounded, 'image_url': ''},
-    {'id': 'PersonalCare', 'name_hi': 'पर्सनल केयर', 'name_en': 'Personal Care', 'icon': Icons.face_retouching_natural_rounded, 'image_url': ''},
-    {'id': 'Cleaning', 'name_hi': 'सफ़ाई सामग्री', 'name_en': 'Cleaning', 'icon': Icons.cleaning_services_rounded, 'image_url': ''},
-    {'id': 'Household', 'name_hi': 'घरेलू सामान', 'name_en': 'Household', 'icon': Icons.home_rounded, 'image_url': ''},
-    {'id': 'Kitchen', 'name_hi': 'घर व रसोई', 'name_en': 'Home & Kitchen', 'icon': Icons.kitchen_rounded, 'image_url': ''},
-    {'id': 'Stationery', 'name_hi': 'स्टेशनरी व पढ़ाई', 'name_en': 'Stationery', 'icon': Icons.menu_book_rounded, 'image_url': ''},
+    for (final grp in GBCustomerCategoryGroup.mainGroups)
+      {
+        'id': grp.id,
+        'name_hi': grp.nameHi,
+        'name_en': grp.nameEn,
+        'icon': _iconFromKey(grp.iconKey),
+        'image_url': '',
+        'members': grp.memberCategoryIds,
+      },
   ];
 
   static IconData _iconFromKey(String key) {
@@ -111,9 +100,12 @@ class _HomeTabState extends State<HomeTab> {
       case 'laptop':
       case 'laptop_mac':
         return Icons.laptop_mac_rounded;
+      case 'devices':
       case 'devices_other':
       case 'tv':
         return Icons.devices_other_rounded;
+      case 'blender':
+        return Icons.blender_rounded;
       case 'spa':
         return Icons.spa_rounded;
       case 'eco':
@@ -151,16 +143,139 @@ class _HomeTabState extends State<HomeTab> {
     if (state.categories.isEmpty) {
       return _defaultCategories;
     }
-    return [
-      _defaultCategories.first,
-      ...state.categories.where((c) => c.isActive).map((c) => {
-            'id': c.id,
-            'name_hi': c.nameHi,
-            'name_en': c.nameEn,
-            'icon': _iconFromKey(c.iconKey),
-            'image_url': c.imageUrl ?? '',
-          }),
+    final activeCats = state.categories.where((c) => c.isActive).toList();
+    final Map<String, List<GBCategory>> grouped = {};
+    for (final c in activeCats) {
+      final grpId = (c.mainCategoryId != null && c.mainCategoryId!.isNotEmpty)
+          ? c.mainCategoryId!
+          : GBCustomerCategoryGroup.mainGroupIdForRaw(c.id);
+      grouped.putIfAbsent(grpId, () => []).add(c);
+    }
+
+    final List<Map<String, dynamic>> out = [_defaultCategories.first];
+    for (final grp in GBCustomerCategoryGroup.mainGroups) {
+      final members = grouped[grp.id] ?? const <GBCategory>[];
+      String? imageUrl;
+      for (final m in members) {
+        if (m.imageUrl != null && m.imageUrl!.trim().isNotEmpty) {
+          imageUrl = m.imageUrl!.trim();
+          break;
+        }
+      }
+      out.add({
+        'id': grp.id,
+        'name_hi': members.isNotEmpty && members.first.mainCategoryHi != null && members.first.mainCategoryHi!.isNotEmpty
+            ? members.first.mainCategoryHi!
+            : grp.nameHi,
+        'name_en': members.isNotEmpty && members.first.mainCategoryEn != null && members.first.mainCategoryEn!.isNotEmpty
+            ? members.first.mainCategoryEn!
+            : grp.nameEn,
+        'icon': _iconFromKey(grp.iconKey),
+        'image_url': imageUrl ?? '',
+        'members': members.isNotEmpty ? members.map((m) => m.id).toList() : grp.memberCategoryIds,
+      });
+    }
+    return out;
+  }
+
+  Set<String> _memberRawCategoryIds(CustomerAppState state, String selectedCatId) {
+    final clean = selectedCatId.trim().toLowerCase();
+    final grp = GBCustomerCategoryGroup.findById(clean);
+    final set = <String>{clean};
+    if (grp != null) {
+      set.addAll(grp.memberCategoryIds.map((m) => m.toLowerCase()));
+      set.add(grp.nameEn.toLowerCase());
+      set.add(grp.nameHi.toLowerCase());
+    }
+    for (final c in state.categories) {
+      final resolvedGroup = (c.mainCategoryId != null && c.mainCategoryId!.isNotEmpty)
+          ? c.mainCategoryId!.trim().toLowerCase()
+          : GBCustomerCategoryGroup.mainGroupIdForRaw(c.id);
+      if (resolvedGroup == clean) {
+        set.add(c.id.toLowerCase());
+        set.add(c.nameEn.toLowerCase());
+        set.add(c.nameHi.toLowerCase());
+      }
+    }
+    return set;
+  }
+
+  List<Map<String, String>> _resolvedSubcategoryChips(CustomerAppState state) {
+    if (_selectedCategory == 'All') return const [];
+    final memberIds = _memberRawCategoryIds(state, _selectedCategory);
+    final List<Map<String, String>> chips = [
+      {'id': 'All', 'name_en': 'All', 'name_hi': 'सभी'},
     ];
+    final seenIds = <String>{'All'};
+    final matchingApiCats = state.categories
+        .where((c) => c.isActive && memberIds.contains(c.id.toLowerCase()))
+        .toList();
+
+    if (matchingApiCats.length > 1) {
+      for (final c in matchingApiCats) {
+        final cid = 'cat:${c.id}';
+        if (seenIds.add(cid)) {
+          chips.add({'id': cid, 'name_en': c.nameEn, 'name_hi': c.nameHi});
+        }
+      }
+    } else {
+      final grp = GBCustomerCategoryGroup.findById(_selectedCategory);
+      if (grp != null && grp.memberCategoryIds.length > 1) {
+        for (final rawId in grp.memberCategoryIds) {
+          final cid = 'cat:$rawId';
+          if (seenIds.add(cid)) {
+            chips.add({'id': cid, 'name_en': _prettyRawCategory(rawId, false), 'name_hi': _prettyRawCategory(rawId, true)});
+          }
+        }
+      }
+    }
+
+    // Also include granular product subcategories inside current main group
+    for (final p in _products) {
+      if (!memberIds.contains(p.category.toLowerCase())) continue;
+      final sub = (p.subcategory ?? '').trim();
+      if (sub.isNotEmpty && seenIds.add('sub:$sub')) {
+        chips.add({'id': 'sub:$sub', 'name_en': sub, 'name_hi': sub});
+      }
+    }
+    return chips.length > 2 ? chips : const [];
+  }
+
+  static String _prettyRawCategory(String raw, bool isHi) {
+    switch (raw.toLowerCase()) {
+      case 'mobiles':
+        return isHi ? 'मोबाइल व टैबलेट' : 'Mobiles & Tablets';
+      case 'laptops':
+        return isHi ? 'लैपटॉप' : 'Laptops';
+      case 'electronics':
+        return isHi ? 'टीवी व इलेक्ट्रॉनिक्स' : 'TVs & Electronics';
+      case 'mobileaccessories':
+        return isHi ? 'मोबाइल एक्सेसरीज़' : 'Mobile Accessories';
+      case 'electrical':
+        return isHi ? 'बिजली सामान' : 'Electrical & Bulbs';
+      case 'grocery':
+        return isHi ? 'किराना व राशन' : 'Staples & Grocery';
+      case 'snacks':
+        return isHi ? 'पैकेट स्नैक्स व बिस्कुट' : 'Packaged Snacks';
+      case 'vegetables':
+        return isHi ? 'ताज़ी सब्ज़ी' : 'Vegetables';
+      case 'fruits':
+        return isHi ? 'ताज़े फल' : 'Fruits';
+      case 'fashion':
+        return isHi ? 'कपड़े व फ़ैशन' : 'Fashion';
+      case 'footwear':
+        return isHi ? 'जूते व चप्पल' : 'Footwear';
+      case 'beauty':
+        return isHi ? 'सौंदर्य उत्पाद' : 'Beauty';
+      case 'personalcare':
+        return isHi ? 'पर्सनल केयर' : 'Personal Care';
+      case 'kitchen':
+        return isHi ? 'रसोई सामान' : 'Kitchen';
+      case 'household':
+        return isHi ? 'घरेलू सामान' : 'Household';
+      default:
+        return raw;
+    }
   }
 
   @override
@@ -334,14 +449,23 @@ class _HomeTabState extends State<HomeTab> {
 
     final query = _searchController.text.trim();
     final categoriesList = _resolvedCategories(state);
+    final selectedMembers = _selectedCategory == 'All'
+        ? const <String>{}
+        : _memberRawCategoryIds(state, _selectedCategory);
     final filteredProducts = _products.where((p) {
       if (_selectedCategory != 'All') {
-        final catMatches = p.category.toLowerCase() == _selectedCategory.toLowerCase();
-        final generalMatches = _selectedCategory == 'General' &&
-            ['household', 'personalcare', 'stationery', 'kitchen', 'cleaning', 'general']
-                .contains(p.category.toLowerCase());
-        if (!catMatches && !generalMatches) {
+        final catMatches = selectedMembers.contains(p.category.toLowerCase());
+        if (!catMatches) {
           return false;
+        }
+        if (_selectedSubcategory != 'All') {
+          if (_selectedSubcategory.startsWith('cat:')) {
+            final rawTarget = _selectedSubcategory.substring(4).toLowerCase();
+            if (p.category.toLowerCase() != rawTarget) return false;
+          } else if (_selectedSubcategory.startsWith('sub:')) {
+            final subTarget = _selectedSubcategory.substring(4).toLowerCase();
+            if ((p.subcategory ?? '').trim().toLowerCase() != subTarget) return false;
+          }
         }
       }
       return _matchesSearchQuery(p, query);
@@ -357,8 +481,9 @@ class _HomeTabState extends State<HomeTab> {
       if (!isFilteredByCategory && query.isEmpty) return true;
       if ((productsByStore[store.id]?.isNotEmpty ?? false)) return true;
       if (isFilteredByCategory &&
+          _selectedSubcategory == 'All' &&
           query.isEmpty &&
-          store.category.toLowerCase() == _selectedCategory.toLowerCase()) {
+          selectedMembers.contains(store.category.toLowerCase())) {
         return true;
       }
       return false;
@@ -558,6 +683,7 @@ class _HomeTabState extends State<HomeTab> {
                   child: SizedBox(
                     height: 98,
                     child: ListView.separated(
+                      key: const ValueKey('home_category_strip'),
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       itemCount: categoriesList.length,
@@ -572,6 +698,7 @@ class _HomeTabState extends State<HomeTab> {
                           onTap: () {
                             setState(() {
                               _selectedCategory = cat['id'] as String;
+                              _selectedSubcategory = 'All';
                             });
                           },
                           borderRadius: BorderRadius.circular(14),
@@ -646,6 +773,36 @@ class _HomeTabState extends State<HomeTab> {
                   ),
                 ),
               ),
+
+              if (_resolvedSubcategoryChips(state).isNotEmpty)
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 44,
+                    child: Builder(
+                      builder: (context) {
+                        final subChips = _resolvedSubcategoryChips(state);
+                        return ListView.separated(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                          scrollDirection: Axis.horizontal,
+                          itemCount: subChips.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (ctx, idx) {
+                            final sub = subChips[idx];
+                            final sid = sub['id']!;
+                            final selected = _selectedSubcategory == sid;
+                            final label = loc.isHindi ? sub['name_hi']! : sub['name_en']!;
+                            return ChoiceChip(
+                              label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                              selected: selected,
+                              selectedColor: GBColors.primary.withValues(alpha: 0.16),
+                              onSelected: (_) => setState(() => _selectedSubcategory = sid),
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ),
 
               // Available Stores Section (Backend-driven delivery availability for chosen location)
               if (_locationRequired && _stores.isEmpty)
@@ -731,7 +888,10 @@ class _HomeTabState extends State<HomeTab> {
                               ),
                               if (isFilteredByCategory)
                                 TextButton(
-                                  onPressed: () => setState(() => _selectedCategory = 'All'),
+                                  onPressed: () => setState(() {
+                                    _selectedCategory = 'All';
+                                    _selectedSubcategory = 'All';
+                                  }),
                                   child: Text(
                                     loc.isHindi ? 'सभी दिखाएं' : 'View All',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
@@ -820,6 +980,7 @@ class _HomeTabState extends State<HomeTab> {
                       onAction: () {
                         setState(() {
                           _selectedCategory = 'All';
+                          _selectedSubcategory = 'All';
                           _searchController.clear();
                         });
                       },

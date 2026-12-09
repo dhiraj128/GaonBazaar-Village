@@ -233,6 +233,152 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     super.dispose();
   }
 
+  String _reviewerPaymentLabel(bool isHi) {
+    switch (_selectedPaymentOption) {
+      case 'UPI_GPAY':
+        return 'UPI — Google Pay';
+      case 'UPI_PHONEPE':
+        return 'UPI — PhonePe';
+      case 'UPI_PAYTM':
+        return 'UPI — Paytm';
+      case 'CARD':
+        return isHi ? 'क्रेडिट / डेबिट कार्ड' : 'Credit / Debit Card';
+      case 'NETBANKING':
+        return isHi ? 'नेट बैंकिंग' : 'Net Banking';
+      case 'EMI':
+        return 'EMI';
+      default:
+        return isHi ? 'अन्य UPI ऐप' : 'UPI App';
+    }
+  }
+
+  Future<RazorpayFlowOutcome> _runReviewerDemoPaymentFlow({
+    required CustomerAppState state,
+    required GBOrder order,
+    required bool isHi,
+  }) async {
+    final chosen = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.verified_user_outlined, color: GBColors.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isHi ? 'समीक्षा डेमो ऑनलाइन भुगतान (Sandbox)' : 'Reviewer Demo Payment (Sandbox)',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: GBColors.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: GBColors.primary.withValues(alpha: 0.25)),
+              ),
+              child: Text(
+                isHi
+                    ? 'चयनित विधि: ${_reviewerPaymentLabel(true)}\nराशि: ₹${order.totalAmount.toStringAsFixed(0)}\nनोट: यह अलग डेमो भुगतान मोड है — कोई असली पैसा या Razorpay चार्ज नहीं कटेगा।'
+                    : 'Method: ${_reviewerPaymentLabel(false)}\nAmount: ₹${order.totalAmount.toStringAsFixed(0)}\nIsolated demo mode — zero real money, Razorpay charge, or payout impact.',
+                style: const TextStyle(fontSize: 12.5, height: 1.4),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: GBColors.success, foregroundColor: Colors.white),
+                icon: const Icon(Icons.check_circle_outline, size: 18),
+                label: Text(isHi ? 'सफल भुगतान (Success)' : 'Simulate Payment Success'),
+                onPressed: () => Navigator.of(ctx).pop('SUCCESS'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.hourglass_top_outlined, size: 18),
+                label: Text(isHi ? 'लंबित स्थिति (Pending)' : 'Simulate Pending Status'),
+                onPressed: () => Navigator.of(ctx).pop('PENDING'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: GBColors.error),
+                icon: const Icon(Icons.error_outline, size: 18),
+                label: Text(isHi ? 'असफल भुगतान (Failed)' : 'Simulate Failed Payment'),
+                onPressed: () => Navigator.of(ctx).pop('FAILED'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton(
+                style: TextButton.styleFrom(foregroundColor: Colors.grey.shade700),
+                onPressed: () => Navigator.of(ctx).pop('CANCELLED'),
+                child: Text(isHi ? 'भुगतान रद्द करें (Cancelled)' : 'Simulate Cancelled Checkout'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final outcomeStr = chosen ?? 'CANCELLED';
+    final submethod = _selectedPaymentOption.startsWith('UPI') ? 'UPI' : _selectedPaymentOption;
+    final simRes = await state.apiClient.simulateReviewerDemoPayment(
+      orderId: order.id,
+      outcome: outcomeStr,
+      paymentSubmethod: submethod,
+      upiApp: _selectedPaymentOption.startsWith('UPI') ? _reviewerPaymentLabel(false) : null,
+    );
+
+    if (simRes.isSuccess && simRes.data != null) {
+      final d = simRes.data!;
+      if (d['payment_status'] == 'PAID') {
+        final freshOrder = await state.apiClient.getOrderDetails(order.id);
+        return RazorpayFlowOutcome(
+          paid: true,
+          paymentId: d['payment_id']?.toString(),
+          updatedOrder: freshOrder.isSuccess ? freshOrder.data : null,
+          message: d['message']?.toString(),
+        );
+      }
+      if (outcomeStr == 'PENDING') {
+        return RazorpayFlowOutcome(
+          paid: false,
+          pendingConfirmation: true,
+          message: d['message']?.toString(),
+        );
+      }
+      if (outcomeStr == 'CANCELLED') {
+        return const RazorpayFlowOutcome(
+          paid: false,
+          message: 'CANCELLED_ORDER',
+        );
+      }
+      return RazorpayFlowOutcome(
+        paid: false,
+        message: d['message']?.toString() ?? 'Simulated failed payment. Retry online or switch to COD.',
+      );
+    }
+
+    return RazorpayFlowOutcome(
+      paid: false,
+      message: simRes.errorMessage ?? 'Unable to run reviewer demo payment simulation.',
+    );
+  }
+
   Future<void> _handlePlaceOrder() async {
     if (_isSubmitting) return;
 
@@ -270,7 +416,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    if (_isOnlinePayment && !state.paymentCapabilities.onlineEnabled) {
+    if (_isOnlinePayment && !state.paymentCapabilities.onlineEnabled && state.currentUser?.isReviewer != true) {
       setState(() {
         _errorMessage = isHi
             ? 'ऑनलाइन पेमेंट के लिए सक्रिय Razorpay कुंजी आवश्यक है। लोकल प्रीव्यू में कृपया कैश ऑन डिलीवरी (COD) चुनें।'
@@ -322,10 +468,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           servCheck.data != null &&
           servCheck.data!.containsKey('is_serviceable') &&
           servCheck.data!['is_serviceable'] == false) {
+        final serverMsg = (servCheck.data!['message'] ?? '').toString().trim();
         setState(() {
-          _errorMessage = isHi
-              ? 'इस पते पर डिलीवरी उपलब्ध नहीं है। कृपया दूसरा स्टोर या डिलीवरी पता चुनें।'
-              : 'Delivery unavailable at this address. Please choose another store or delivery location.';
+          _errorMessage = serverMsg.isNotEmpty
+              ? serverMsg
+              : (isHi
+                  ? 'इस पते पर डिलीवरी उपलब्ध नहीं है। कृपया दूसरा स्टोर या डिलीवरी पता चुनें।'
+                  : 'Delivery unavailable at this address. Please choose another store or delivery location.');
         });
         return;
       }
@@ -407,26 +556,32 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     // Direct UPI App Intent via Razorpay Custom UI (or direct UPI Intent chooser without QR / intermediate prompts)
     setState(() => _pendingOnlineOrder = targetOrder);
 
-    final resolvedTargetPkg = _resolvedTargetPackage();
-    final useStandardIntentOnly = !_selectedPaymentOption.startsWith('UPI_') ||
-        resolvedTargetPkg == null ||
-        resolvedTargetPkg.isEmpty;
+    late RazorpayFlowOutcome outcome;
+    if (state.currentUser?.isReviewer == true && targetOrder.id.startsWith('rev_ord_')) {
+      outcome = await _runReviewerDemoPaymentFlow(
+        state: state,
+        order: targetOrder,
+        isHi: isHi,
+      );
+      if (!mounted) return;
+      if (!outcome.paid && outcome.message?.contains('CANCELLED_ORDER') == true) {
+        _attemptSalt = DateTime.now().microsecondsSinceEpoch.toString();
+        setState(() {
+          _isSubmitting = false;
+          _pendingOnlineOrder = null;
+          _pendingVerificationFlag = false;
+          _pendingStatusNote = isHi
+              ? 'डेमो ऑनलाइन भुगतान रद्द किया गया (कोई शुल्क नहीं कटा)। आप दूसरा भुगतान विकल्प चुन सकते हैं।'
+              : 'Demo online payment cancelled (no real charge). Select any payment method to try again.';
+        });
+        return;
+      }
+    } else {
+      final resolvedTargetPkg = _resolvedTargetPackage();
+      final useStandardIntentOnly = !_selectedPaymentOption.startsWith('UPI_') ||
+          resolvedTargetPkg == null ||
+          resolvedTargetPkg.isEmpty;
 
-    var outcome = await _razorpayHelper.payForOrder(
-      apiClient: state.apiClient,
-      order: targetOrder,
-      customerName: state.currentUser?.name ?? state.selectedAddress.recipientName,
-      customerPhone: state.currentUser?.phone ?? state.selectedAddress.phone,
-      customerEmail: state.currentUser?.email,
-      preferredMethod: _selectedPaymentOption,
-      preferredBankCode: _selectedNetbankingBank ?? state.preferredNetbankingBank,
-      targetUpiPackageName: resolvedTargetPkg,
-      forceStandardFallback: useStandardIntentOnly,
-    );
-
-    if (!mounted) return;
-
-    if (!outcome.paid && outcome.customUiUnsupported) {
       outcome = await _razorpayHelper.payForOrder(
         apiClient: state.apiClient,
         order: targetOrder,
@@ -435,9 +590,25 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         customerEmail: state.currentUser?.email,
         preferredMethod: _selectedPaymentOption,
         preferredBankCode: _selectedNetbankingBank ?? state.preferredNetbankingBank,
-        forceStandardFallback: true,
+        targetUpiPackageName: resolvedTargetPkg,
+        forceStandardFallback: useStandardIntentOnly,
       );
+
       if (!mounted) return;
+
+      if (!outcome.paid && outcome.customUiUnsupported) {
+        outcome = await _razorpayHelper.payForOrder(
+          apiClient: state.apiClient,
+          order: targetOrder,
+          customerName: state.currentUser?.name ?? state.selectedAddress.recipientName,
+          customerPhone: state.currentUser?.phone ?? state.selectedAddress.phone,
+          customerEmail: state.currentUser?.email,
+          preferredMethod: _selectedPaymentOption,
+          preferredBankCode: _selectedNetbankingBank ?? state.preferredNetbankingBank,
+          forceStandardFallback: true,
+        );
+        if (!mounted) return;
+      }
     }
 
     if (outcome.paid) {
@@ -864,10 +1035,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 final codTotal = state.cartTotalForPayment(isCod: true);
                 final activeTotal = state.cartTotalForPayment(isCod: !_isOnlinePayment);
                 final caps = state.paymentCapabilities;
-                final previewAll = !caps.onlineEnabled;
-                final showCards = previewAll || caps.cardsEnabled;
-                final showNetbanking = previewAll || caps.netbankingEnabled;
-                final showEmi = previewAll || caps.emiEnabled || caps.cardlessEmiEnabled;
+                final isReviewerSandbox = state.currentUser?.isReviewer == true;
+                final onlineAvailable = caps.onlineEnabled || isReviewerSandbox;
+                final showCards = onlineAvailable && caps.cardsEnabled;
+                final showNetbanking = onlineAvailable && caps.netbankingEnabled;
+                final showEmi = onlineAvailable &&
+                    ((caps.emiEnabled && (isReviewerSandbox || onlineTotal >= caps.emiMinAmountInr || caps.creditCardEmiEnabled)) ||
+                        (caps.cardlessEmiEnabled && caps.cardlessEmiProviders.isNotEmpty));
                 final netbankingBanks = mergeSupportedBanks(caps.netbankingBanks);
                 final nbQuery = _bankSearchQuery.trim().toLowerCase();
                 final filteredBanks = nbQuery.isEmpty
@@ -935,7 +1109,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       sectionKey: 'UPI',
                       cardKey: const Key('accordion_upi'),
                       icon: Icons.account_balance_wallet_outlined,
-                      leadingWidget: UpiBrandLogo(optionKey: _selectedUpiSubOption, size: 36),
+                      leadingWidget: const UpiBrandLogo(optionKey: 'UPI', size: 36),
                       title: isHi ? '1. UPI भुगतान' : '1. UPI',
                       subtitle: isHi ? 'Google Pay, PhonePe, Paytm व अन्य UPI ऐप्स' : 'Google Pay, PhonePe, Paytm & Other UPI Apps',
                       isDark: isDark,
@@ -1360,7 +1534,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               spacing: 6,
                               runSpacing: 6,
                               children: [
-                                if (caps.creditCardEmiEnabled || !caps.onlineEnabled)
+                                if (caps.creditCardEmiEnabled)
                                   Chip(
                                     label: Text(
                                       isHi ? 'क्रेडिट कार्ड EMI' : 'Credit Card EMI',
@@ -1708,16 +1882,54 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
             const SizedBox(height: 12),
             Center(
-              child: TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const PoliciesScreen()),
-                ),
-                child: Text(
-                  isHi
-                      ? 'ऑर्डर कैंसिल (120 सेकंड), वापसी और पेमेंट नियम देखें'
-                      : 'View Cancellation (120s), Category Return & Payment Policies',
-                  style: const TextStyle(fontSize: 11.5, decoration: TextDecoration.underline),
-                ),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PoliciesScreen()),
+                    ),
+                    child: Text(
+                      isHi ? '120s कैंसिल नियम' : '120s Cancel Policy',
+                      style: const TextStyle(fontSize: 11.5, decoration: TextDecoration.underline),
+                    ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PoliciesScreen()),
+                    ),
+                    child: Text(
+                      isHi ? 'वापसी नियम' : 'Return Rules',
+                      style: const TextStyle(fontSize: 11.5, decoration: TextDecoration.underline),
+                    ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PoliciesScreen()),
+                    ),
+                    child: Text(
+                      isHi ? 'पेमेंट नियम' : 'Payment Terms',
+                      style: const TextStyle(fontSize: 11.5, decoration: TextDecoration.underline),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 16),

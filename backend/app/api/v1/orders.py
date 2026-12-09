@@ -317,11 +317,14 @@ async def sync_cart(
     max_km = resolve_store_delivery_radius_km(store)
     is_serv = False
     if has_coords:
-        distance_km, route_src = await calculate_road_route_distance(
-            store.latitude, store.longitude, data.delivery_latitude, data.delivery_longitude
+        is_serv, distance_km = is_within_service_radius(
+            store.latitude,
+            store.longitude,
+            data.delivery_latitude,
+            data.delivery_longitude,
+            max_radius_km=max_km,
         )
-        distance_source = route_src
-        is_serv = distance_km <= max_km
+        distance_source = "approximate_straight_line"
 
     # 3. Handle empty cart (allows customers to clear cart without error)
     if not data.items or len(data.items) == 0:
@@ -483,10 +486,14 @@ async def create_order(
         )
     max_km = resolve_store_delivery_radius_km(store)
     max_km_label = int(max_km) if float(max_km).is_integer() else max_km
-    dist_km, _dist_src = await calculate_road_route_distance(
-        store.latitude, store.longitude, address.latitude, address.longitude
+    is_serv, dist_km = is_within_service_radius(
+        store.latitude,
+        store.longitude,
+        address.latitude,
+        address.longitude,
+        max_radius_km=max_km,
     )
-    if dist_km > max_km:
+    if not is_serv:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Out of delivery area. We currently deliver within {max_km_label} km of the store."
@@ -683,11 +690,6 @@ async def create_order(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported payment method '{effective_method}'. Use UPI, Card, Net Banking, EMI, or COD."
         )
-    if is_rev and payment_method == "ONLINE":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Live online payment transactions are disabled for the review demo account; please select Cash on Delivery (COD)."
-        )
     if payment_method == "COD" and getattr(cust_user, "cod_disabled", False):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -778,6 +780,31 @@ async def create_order(
             order_id=order.id,
             created_at=now,
         ))
+
+    if payment_method == "COD":
+        create_user_notification(
+            db,
+            user_id=customer_id,
+            title=f"Order Placed: #{order.id[:8].upper()}",
+            title_hi=f"ऑर्डर दर्ज हुआ: #{order.id[:8].upper()}",
+            body=f"Your COD order from {store.shop_name} (₹{totals['total_amount']:.2f}) has been placed.",
+            body_hi=f"{store.shop_name} से आपका ₹{totals['total_amount']:.2f} का COD ऑर्डर दर्ज हो गया है।",
+            notif_type="order",
+            reference_type="order",
+            reference_id=order.id,
+        )
+        if store.owner_id:
+            create_user_notification(
+                db,
+                user_id=store.owner_id,
+                title=f"New Order Received: #{order.id[:8].upper()}",
+                title_hi=f"नया ऑर्डर प्राप्त: #{order.id[:8].upper()}",
+                body=f"New COD order of ₹{totals['total_amount']:.2f} ({len(order_items_to_create)} items) awaiting acceptance.",
+                body_hi=f"₹{totals['total_amount']:.2f} ({len(order_items_to_create)} आइटम) का नया COD ऑर्डर स्वीकृति की प्रतीक्षा में है।",
+                notif_type="order",
+                reference_type="order",
+                reference_id=order.id,
+            )
 
     try:
         await db.commit()
@@ -2466,6 +2493,18 @@ async def vendor_order_action(
                 oi.device_serial_or_imei = serial_val.strip()[:120]
         
     db.add(OrderTimeline(order_id=order.id, status=order.status, title=title, timestamp=now))
+    if act in ["ACCEPT", "PREPARING", "PREPARE", "FOOD_READY", "PACK", "PACKED", "READY_FOR_PICKUP", "HANDOFF", "HANDED_OFF"]:
+        create_user_notification(
+            db,
+            user_id=order.customer_id,
+            title=f"Order Update: #{order.id[:8].upper()} — {order.status.replace('_', ' ').title()}",
+            title_hi=f"ऑर्डर अपडेट: #{order.id[:8].upper()} — {title}",
+            body=f"Your order status is now {order.status.replace('_', ' ').lower()}.",
+            body_hi=f"आपके ऑर्डर की वर्तमान स्थिति: {title}",
+            notif_type="order",
+            reference_type="order",
+            reference_id=order.id,
+        )
     await db.commit()
 
     try:
@@ -2683,8 +2722,32 @@ async def runner_job_action(
         )
     else:
         raise HTTPException(status_code=400, detail="Invalid runner action")
-        
+
     db.add(OrderTimeline(order_id=order.id, status=order.status, title=title, timestamp=now))
+    if act in ["ACCEPT", "PICKUP", "PICKED_UP", "OUT_FOR_DELIVERY", "OUT"]:
+        create_user_notification(
+            db,
+            user_id=order.customer_id,
+            title=f"Delivery Update: #{order.id[:8].upper()} — {order.status.replace('_', ' ').title()}",
+            title_hi=f"डिलीवरी अपडेट: #{order.id[:8].upper()} — {title}",
+            body=f"Delivery status updated to {order.status.replace('_', ' ').lower()}.",
+            body_hi=f"डिलीवरी स्थिति: {title}",
+            notif_type="delivery",
+            reference_type="order",
+            reference_id=order.id,
+        )
+    elif act in ["DELIVER", "DELIVERED"] and order.vendor_id:
+        create_user_notification(
+            db,
+            user_id=order.vendor_id,
+            title=f"Order Delivered: #{order.id[:8].upper()}",
+            title_hi=f"ऑर्डर डिलीवर हुआ: #{order.id[:8].upper()}",
+            body=f"Order #{order.id[:8].upper()} was delivered and OTP verified.",
+            body_hi=f"ऑर्डर #{order.id[:8].upper()} सफलतापूर्वक डिलीवर हो गया है।",
+            notif_type="delivery",
+            reference_type="order",
+            reference_id=order.id,
+        )
     await db.commit()
 
     try:
@@ -3294,7 +3357,7 @@ async def switch_order_to_cod(
         }
 
     # Duplicate collection guard: verify with Razorpay Orders API that pending payment didn't just capture
-    if order.payment_order_id:
+    if order.payment_order_id and not str(order.payment_order_id).startswith("rev_demo_"):
         try:
             from app.api.v1.payments import is_razorpay_configured, get_razorpay_client, razorpay as rzp_sdk
             if is_razorpay_configured() and rzp_sdk:

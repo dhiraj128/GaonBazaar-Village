@@ -990,31 +990,8 @@ class RunnerAppState extends ChangeNotifier {
       final res = await apiClient.getNotifications();
       if (res.isSuccess && res.data != null) {
         notifications = res.data!;
-      } else if (notifications.isEmpty) {
-        notifications = [
-          GBNotification(
-            id: 'notif_run_welcome',
-            title: isHindi ? 'डिलीवरी साथी ऐप में आपका स्वागत है!' : 'Welcome to Runner Partner App!',
-            body: isHindi
-                ? 'पारदर्शी 4-स्तरीय दूरी पेआउट और डायरेक्ट बैंक/यूपीआई सेटलमेंट।'
-                : 'Transparent 4-tier distance payouts and direct bank/UPI settlements.',
-            timestamp: DateTime.now().subtract(const Duration(minutes: 20)),
-            isRead: false,
-            type: 'system',
-          ),
-          GBNotification(
-            id: 'notif_run_safety',
-            title: isHindi ? 'सड़क सुरक्षा एवं डिलीवरी दिशानिर्देश' : 'Road Safety & Delivery Guidelines',
-            body: isHindi
-                ? 'सुरक्षित गति बनाए रखें एवं सामान सौंपते समय ग्राहक से 4-अंकीय ओटीपी अवश्य सत्यापित करें।'
-                : 'Maintain safe speeds and always verify the 4-digit PIN before completing delivery.',
-            timestamp: DateTime.now().subtract(const Duration(hours: 3)),
-            isRead: true,
-            type: 'safety',
-          ),
-        ];
+        notifyListeners();
       }
-      notifyListeners();
     } catch (_) {}
   }
 

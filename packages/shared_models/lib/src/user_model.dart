@@ -62,6 +62,9 @@ class GBUser {
   final String? orderingRestrictionReason;
   final DateTime? orderingRestrictedUntil;
   final int warningsCount;
+  final bool isPilot;
+  final String? pilotTag;
+  final bool isReviewer;
 
   GBUser({
     required this.id,
@@ -93,6 +96,9 @@ class GBUser {
     this.orderingRestrictionReason,
     this.orderingRestrictedUntil,
     this.warningsCount = 0,
+    this.isPilot = false,
+    this.pilotTag,
+    this.isReviewer = false,
   });
 
   factory GBUser.fromJson(Map<String, dynamic> json) {
@@ -140,6 +146,9 @@ class GBUser {
           ? DateTime.tryParse(json['ordering_restricted_until'].toString())?.toLocal()
           : null,
       warningsCount: (json['warnings_count'] as num?)?.toInt() ?? 0,
+      isPilot: json['is_pilot'] as bool? ?? false,
+      pilotTag: json['pilot_tag'] as String?,
+      isReviewer: json['is_reviewer'] as bool? ?? false,
     );
   }
 
@@ -174,6 +183,9 @@ class GBUser {
       'ordering_restriction_reason': orderingRestrictionReason,
       'ordering_restricted_until': orderingRestrictedUntil?.toIso8601String(),
       'warnings_count': warningsCount,
+      'is_pilot': isPilot,
+      'pilot_tag': pilotTag,
+      'is_reviewer': isReviewer,
     };
   }
 
@@ -207,6 +219,9 @@ class GBUser {
     String? orderingRestrictionReason,
     DateTime? orderingRestrictedUntil,
     int? warningsCount,
+    bool? isPilot,
+    String? pilotTag,
+    bool? isReviewer,
   }) {
     return GBUser(
       id: id,
@@ -238,6 +253,9 @@ class GBUser {
       orderingRestrictionReason: orderingRestrictionReason ?? this.orderingRestrictionReason,
       orderingRestrictedUntil: orderingRestrictedUntil ?? this.orderingRestrictedUntil,
       warningsCount: warningsCount ?? this.warningsCount,
+      isPilot: isPilot ?? this.isPilot,
+      pilotTag: pilotTag ?? this.pilotTag,
+      isReviewer: isReviewer ?? this.isReviewer,
     );
   }
 }

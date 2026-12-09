@@ -1,7 +1,7 @@
 name: customer
 description: "GaonBazaar Customer Android Application"
 publish_to: 'none'
-version: 1.0.4+5004
+version: 1.0.5+5005
 
 environment:
   sdk: ">=3.0.0 <4.0.0"

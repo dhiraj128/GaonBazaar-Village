@@ -13,6 +13,7 @@ from app.services.play_reviewer import (
     REVIEWER_RUNNER_ID,
     REVIEWER_RUNNER_USER_ID,
     REVIEWER_STORE_ID,
+    REVIEWER_STORE_IDS,
     REVIEWER_USER_PREFIX,
     REVIEWER_VENDOR_USER_ID,
 )
@@ -249,18 +250,33 @@ async def test_complete_sandbox_isolation_and_demo_flows_across_all_apps(monkeyp
         rev_stores = (
             await client.get("/api/v1/stores/nearby?latitude=26.2650&longitude=85.3200&radius_km=8.0", headers=hdrs["customer"])
         ).json()
-        assert [s["id"] for s in rev_stores] == [REVIEWER_STORE_ID]
+        assert set(s["id"] for s in rev_stores) == REVIEWER_STORE_IDS
 
-        # Real anonymous caller MUST NOT see sandbox demo store
+        # Verify >= 181 reviewer products across all 21 categories & 62 subcategories
+        all_rev_products = []
+        for s in rev_stores:
+            s_prods = (await client.get(f"/api/v1/stores/{s['id']}/products", headers=hdrs["customer"])).json()
+            all_rev_products.extend(s_prods)
+        assert len(all_rev_products) >= 181
+        assert len({p["category"] for p in all_rev_products}) == 21
+        assert len({(p["category"], p.get("subcategory")) for p in all_rev_products if p.get("subcategory")}) >= 62
+        assert all("minapur special" not in (p.get("name_en") or "").lower() for p in all_rev_products)
+
+        # Real anonymous caller MUST NOT see sandbox demo stores
         anon_stores = (
             await client.get("/api/v1/stores/nearby?latitude=26.2650&longitude=85.3200&radius_km=8.0")
         ).json()
-        assert all(s["id"] != REVIEWER_STORE_ID for s in anon_stores)
+        assert all(s["id"] not in REVIEWER_STORE_IDS for s in anon_stores)
         assert (await client.get(f"/api/v1/stores/{REVIEWER_STORE_ID}")).status_code == 404
 
-        # Reviewer customer sees demo store products and can place isolated COD order
+        # Reviewer customer sees demo store products and can place isolated COD + Sandbox Online orders
         prods = (await client.get(f"/api/v1/stores/{REVIEWER_STORE_ID}/products", headers=hdrs["customer"])).json()
         assert len(prods) >= 4
+        # Pick a product with simple base options or pass its variant_id cleanly
+        simple_prod = next((p for p in prods if not (p.get("variants") or [])), prods[0])
+        sample_item = {"product_id": simple_prod["id"], "quantity": 1}
+        if simple_prod.get("variants"):
+            sample_item["variant_id"] = simple_prod["variants"][0]["id"]
         # Ordering from real store is blocked
         bad_order = await client.post(
             "/api/v1/orders",
@@ -269,22 +285,33 @@ async def test_complete_sandbox_isolation_and_demo_flows_across_all_apps(monkeyp
                 "store_id": real_store.id,
                 "delivery_address_id": cust_addrs[0]["id"],
                 "payment_method": "COD",
-                "items": [{"product_id": prods[0]["id"], "quantity": 1}],
+                "items": [sample_item],
             },
         )
         assert bad_order.status_code in (400, 404)
-        # Live Razorpay order blocked for reviewer
-        bad_online = await client.post(
+        # Isolated reviewer online order succeeds cleanly without touching real Razorpay
+        rev_online = await client.post(
             "/api/v1/orders",
             headers=hdrs["customer"],
             json={
                 "store_id": REVIEWER_STORE_ID,
                 "delivery_address_id": cust_addrs[0]["id"],
                 "payment_method": "ONLINE",
-                "items": [{"product_id": prods[0]["id"], "quantity": 1}],
+                "payment_submethod": "UPI_GPAY",
+                "items": [sample_item],
             },
         )
-        assert bad_online.status_code == 400
+        assert rev_online.status_code == 201, rev_online.text
+        rev_online_id = rev_online.json()["id"]
+        assert rev_online_id.startswith(REVIEWER_ORDER_PREFIX)
+        sim_ok = await client.post(
+            "/api/v1/payments/reviewer-demo/simulate",
+            headers=hdrs["customer"],
+            json={"order_id": rev_online_id, "outcome": "SUCCESS", "payment_submethod": "UPI", "upi_app": "Google Pay"},
+        )
+        assert sim_ok.status_code == 200 and sim_ok.json()["payment_status"] == "PAID"
+        assert sim_ok.json()["demo_mode"] is True
+
         # Safe COD sandbox order succeeds
         good_order = await client.post(
             "/api/v1/orders",
@@ -293,15 +320,15 @@ async def test_complete_sandbox_isolation_and_demo_flows_across_all_apps(monkeyp
                 "store_id": REVIEWER_STORE_ID,
                 "delivery_address_id": cust_addrs[0]["id"],
                 "payment_method": "COD",
-                "items": [{"product_id": prods[0]["id"], "quantity": 1}],
+                "items": [sample_item],
             },
         )
         assert good_order.status_code == 201, good_order.text
         created_ord_id = good_order.json()["id"]
         assert created_ord_id.startswith(REVIEWER_ORDER_PREFIX)
-        # Razorpay create-order explicitly refuses sandbox orders
+        # Real Razorpay create-order explicitly refuses sandbox orders
         rzp_block = await client.post(
-            "/api/v1/payments/create-order",
+            "/api/v1/payments/razorpay/order",
             headers=hdrs["customer"],
             json={"order_id": created_ord_id},
         )
@@ -466,7 +493,7 @@ async def test_shared_reviewer_phone_and_code_across_all_three_apps(monkeypatch,
         cust_addrs = (await client.get("/api/v1/addresses", headers=hdrs["customer"])).json()
         assert len(cust_addrs) >= 1 and cust_addrs[0]["village"] == "Chaturshi"
         rev_stores = (await client.get("/api/v1/stores/nearby?latitude=26.2650&longitude=85.3200&radius_km=8.0", headers=hdrs["customer"])).json()
-        assert [s["id"] for s in rev_stores] == [REVIEWER_STORE_ID]
+        assert set(s["id"] for s in rev_stores) == REVIEWER_STORE_IDS
 
         # Vendor lands cleanly on approved store dashboard (never alters real payout/KYC)
         v_store = await client.get("/api/v1/stores/me", headers=hdrs["vendor"])

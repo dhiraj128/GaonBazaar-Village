@@ -188,9 +188,22 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('All'), findsOneWidget);
+    final categoryScrollable = find.descendant(
+      of: find.byKey(const ValueKey('home_category_strip')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Food & Restaurants'),
+      160,
+      scrollable: categoryScrollable,
+    );
     expect(find.text('Food & Restaurants'), findsOneWidget);
-    expect(find.text('Fashion & Apparel'), findsOneWidget);
-    expect(find.text('Footwear & Sandals'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Fashion & Footwear'),
+      160,
+      scrollable: categoryScrollable,
+    );
+    expect(find.text('Fashion & Footwear'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

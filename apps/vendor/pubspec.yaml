@@ -1,7 +1,7 @@
 name: vendor
 description: "GaonBazaar Vendor Android Application"
 publish_to: 'none'
-version: 1.0.4+7004
+version: 1.0.5+7005
 
 environment:
   sdk: ">=3.0.0 <4.0.0"

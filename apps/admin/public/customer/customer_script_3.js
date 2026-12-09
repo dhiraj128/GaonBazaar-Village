@@ -642,8 +642,8 @@ var GMAPS_API_KEY = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY)
         {
           q: 'Can I cancel my order after placing it?',
           qHi: 'क्या मैं ऑर्डर देने के बाद उसे रद्द कर सकता हूँ?',
-          a: 'Yes. Every order has a strict 180-second (3-minute) zero-fee cancellation window. You can cancel instantly from the Orders tab with a single tap before the shopkeeper starts packing.',
-          aHi: 'हाँ। हर ऑर्डर के लिए 180 सेकेंड (3 मिनट) की शून्य-शुल्क रद्दीकरण सुविधा उपलब्ध है। आप दुकानदार द्वारा पैकिंग शुरू करने से पहले ऑर्डर्स टैब से एक टैप में रद्द कर सकते हैं।'
+          a: 'Yes. Every order has a strict 120-second (2-minute) zero-fee cancellation window. You can cancel instantly from the Orders tab with a single tap before the shopkeeper starts packing.',
+          aHi: 'हाँ। हर ऑर्डर के लिए 120 सेकेंड (2 मिनट) की शून्य-शुल्क रद्दीकरण सुविधा उपलब्ध है। आप दुकानदार द्वारा पैकिंग शुरू करने से पहले ऑर्डर्स टैब से एक टैप में रद्द कर सकते हैं।'
         },
         {
           q: 'What is the 4-digit Delivery Verification OTP?',
@@ -702,8 +702,8 @@ var GMAPS_API_KEY = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY)
         {
           q: 'How are refunds handled for cancelled orders?',
           qHi: 'रद्द किए गए ऑर्डरों का रिफंड कैसे मिलता है?',
-          a: 'For Cash on Delivery orders, you pay nothing if cancelled within the 180s window. If paid via UPI during trial, refunds are credited back to the source account within 2 hours.',
-          aHi: 'कैश ऑन डिलीवरी ऑर्डर 180 सेकंड में रद्द करने पर कुछ भी नहीं देना होता। UPI से भुगतान होने पर 2 घंटे के भीतर रिफंड वापस आ जाता है।'
+          a: 'For Cash on Delivery orders, you pay nothing if cancelled within the 120s window. If paid via UPI during trial, refunds are credited back to the source account within 2 hours.',
+          aHi: 'कैश ऑन डिलीवरी ऑर्डर 120 सेकंड में रद्द करने पर कुछ भी नहीं देना होता। UPI से भुगतान होने पर 2 घंटे के भीतर रिफंड वापस आ जाता है।'
         }
       ];
 
@@ -1153,7 +1153,7 @@ var GMAPS_API_KEY = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY)
         otp_handover_title: "Delivery Verification OTP",
         otp_handover_sub: "Share with runner ONLY after inspecting goods",
         runner_badge: "Hero Splendor • GaonBazaar Partner",
-        cancel_window_title: "180s Zero-Fee Cancellation",
+        cancel_window_title: "120s Zero-Fee Cancellation",
         cancel_order_btn: "Cancel Order (Full Refund)",
         past_orders_title: "Past Orders",
         view_receipt_btn: "Receipt",
@@ -1321,7 +1321,7 @@ var GMAPS_API_KEY = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_MAPS_API_KEY)
         otp_handover_title: "डिलीवरी सत्यापन OTP",
         otp_handover_sub: "सामान जांचने के बाद ही राइडर को OTP बताएं",
         runner_badge: "हीरो स्प्लेंडर • गांवबाजार पार्टनर",
-        cancel_window_title: "180 सेकेंड शून्य-शुल्क रद्दीकरण",
+        cancel_window_title: "120 सेकेंड शून्य-शुल्क रद्दीकरण",
         cancel_order_btn: "ऑर्डर रद्द करें (पूरा रिफंड)",
         past_orders_title: "पुराने ऑर्डर",
         view_receipt_btn: "रसीद",
@@ -6723,7 +6723,7 @@ function createProductCardElement(p) {
         savePersistedCart();
         updateCartBadge();
 
-        // Reset active order placed timestamp for 180s cancellation timer
+        // Reset active order placed timestamp for 120s cancellation timer
         localStorage.setItem('gb_order_placed_time', Date.now().toString());
         if (res && res.id) {
           localStorage.setItem('gb_active_order_id', res.id);
@@ -7520,7 +7520,7 @@ function createProductCardElement(p) {
       const updateCountdown = () => {
         const now = Date.now();
         const diffSeconds = Math.floor((now - parseInt(placedTime)) / 1000);
-        const remaining = 180 - diffSeconds;
+        const remaining = 120 - diffSeconds;
 
         const timerDisplay = document.getElementById('cancel-countdown-timer');
         const container = document.getElementById('cancel-order-container');
@@ -7552,7 +7552,7 @@ function createProductCardElement(p) {
     async function cancelActiveOrderBinary() {
       if (confirm(currentLang === 'hi' ? "क्या आप सच में इस ऑर्डर को रद्द करना चाहते हैं? आपका पूरा भुगतान तुरंत रिफंड कर दिया जाएगा।" : "Are you sure you want to cancel this order? You will receive a 100% full instant refund.")) {
         const targetOrderId = localStorage.getItem('gb_active_order_id') || 'GB-9821';
-        await apiRequest('/api/v1/orders/' + targetOrderId + '/cancel', 'POST', { reason: 'Customer requested 180s cancellation' });
+        await apiRequest('/api/v1/orders/' + targetOrderId + '/cancel', 'POST', { reason: 'Customer requested 120s cancellation' });
 
         const container = document.getElementById('cancel-order-container');
         if (container) container.remove();
