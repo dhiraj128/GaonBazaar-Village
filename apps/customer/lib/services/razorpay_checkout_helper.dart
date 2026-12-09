@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:razorpay_flutter_customui/razorpay_flutter_customui.dart' as rzp_custom;
 import 'package:api_client/api_client.dart';
+import 'package:design_system/design_system.dart';
 import 'package:shared_models/shared_models.dart';
 import '../widgets/payment_logos.dart';
 
@@ -765,5 +766,141 @@ class RazorpayCheckoutHelper {
     _apiClient = null;
     _activeOrderId = null;
     _activeRzpOrderId = null;
+  }
+
+  /// Isolated Play-Reviewer online payment simulator dialog.
+  /// Keeps checkout & Order Tracking retry consistent while leaving live Razorpay
+  /// flows strictly untouched for real/pilot users.
+  static Future<RazorpayFlowOutcome> runReviewerDemoPaymentDialog({
+    required BuildContext context,
+    required GBApiClient apiClient,
+    required GBOrder order,
+    required String paymentOption,
+    required String methodLabel,
+    required bool isHi,
+  }) async {
+    final chosen = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.verified_user_outlined, color: GBColors.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isHi ? 'समीक्षा डेमो ऑनलाइन भुगतान (Sandbox)' : 'Reviewer Demo Payment (Sandbox)',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: GBColors.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: GBColors.primary.withValues(alpha: 0.25)),
+              ),
+              child: Text(
+                isHi
+                    ? 'चयनित विधि: $methodLabel\nराशि: ₹${order.totalAmount.toStringAsFixed(0)}\nनोट: यह अलग डेमो भुगतान मोड है — कोई असली पैसा या Razorpay चार्ज नहीं कटेगा।'
+                    : 'Method: $methodLabel\nAmount: ₹${order.totalAmount.toStringAsFixed(0)}\nIsolated demo mode — zero real money, Razorpay charge, or payout impact.',
+                style: const TextStyle(fontSize: 12.5, height: 1.4),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: GBColors.success, foregroundColor: Colors.white),
+                icon: const Icon(Icons.check_circle_outline, size: 18),
+                label: Text(isHi ? 'सफल भुगतान (Success)' : 'Simulate Payment Success'),
+                onPressed: () => Navigator.of(ctx).pop('SUCCESS'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.hourglass_top_outlined, size: 18),
+                label: Text(isHi ? 'लंबित स्थिति (Pending)' : 'Simulate Pending Status'),
+                onPressed: () => Navigator.of(ctx).pop('PENDING'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: GBColors.error),
+                icon: const Icon(Icons.error_outline, size: 18),
+                label: Text(isHi ? 'असफल भुगतान (Failed)' : 'Simulate Failed Payment'),
+                onPressed: () => Navigator.of(ctx).pop('FAILED'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton(
+                style: TextButton.styleFrom(foregroundColor: Colors.grey.shade700),
+                onPressed: () => Navigator.of(ctx).pop('CANCELLED'),
+                child: Text(isHi ? 'भुगतान रद्द करें (Cancelled)' : 'Simulate Cancelled Checkout'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final outcomeStr = chosen ?? 'CANCELLED';
+    final submethod = paymentOption.startsWith('UPI') ? 'UPI' : paymentOption;
+    final simRes = await apiClient.simulateReviewerDemoPayment(
+      orderId: order.id,
+      outcome: outcomeStr,
+      paymentSubmethod: submethod,
+      upiApp: paymentOption.startsWith('UPI') ? methodLabel : null,
+    );
+
+    if (simRes.isSuccess && simRes.data != null) {
+      final d = simRes.data!;
+      if (d['payment_status'] == 'PAID') {
+        final freshOrder = await apiClient.getOrderDetails(order.id);
+        return RazorpayFlowOutcome(
+          paid: true,
+          paymentId: d['payment_id']?.toString(),
+          updatedOrder: freshOrder.isSuccess ? freshOrder.data : null,
+          message: d['message']?.toString(),
+        );
+      }
+      if (outcomeStr == 'PENDING') {
+        return RazorpayFlowOutcome(
+          paid: false,
+          pendingConfirmation: true,
+          message: d['message']?.toString(),
+        );
+      }
+      if (outcomeStr == 'CANCELLED') {
+        return const RazorpayFlowOutcome(
+          paid: false,
+          cancelledOrFailed: true,
+          message: 'CANCELLED_ORDER',
+        );
+      }
+      return RazorpayFlowOutcome(
+        paid: false,
+        cancelledOrFailed: true,
+        message: d['message']?.toString() ?? 'Simulated failed payment. Retry online or switch to COD.',
+      );
+    }
+
+    return RazorpayFlowOutcome(
+      paid: false,
+      cancelledOrFailed: true,
+      message: simRes.errorMessage ?? 'Unable to run reviewer demo payment simulation.',
+    );
   }
 }

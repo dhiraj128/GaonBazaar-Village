@@ -230,12 +230,23 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     final loc = GBLocalizations.of(context);
     final isHi = loc.isHindi;
 
-    final outcome = await _razorpayHelper.payForOrder(
-      apiClient: state.apiClient,
-      order: _order,
-      customerName: state.currentUser?.name ?? _order.customerName ?? 'Customer',
-      customerPhone: state.currentUser?.phone ?? _order.customerPhone ?? '',
-    );
+    final isReviewerSandbox =
+        state.currentUser?.isReviewer == true && _order.id.startsWith('rev_ord_');
+    final outcome = isReviewerSandbox
+        ? await RazorpayCheckoutHelper.runReviewerDemoPaymentDialog(
+            context: context,
+            apiClient: state.apiClient,
+            order: _order,
+            paymentOption: _order.paymentSubmethod ?? 'UPI',
+            methodLabel: _order.paymentSubmethod ?? (isHi ? 'डेमो ऑनलाइन भुगतान' : 'Online Payment'),
+            isHi: isHi,
+          )
+        : await _razorpayHelper.payForOrder(
+            apiClient: state.apiClient,
+            order: _order,
+            customerName: state.currentUser?.name ?? _order.customerName ?? 'Customer',
+            customerPhone: state.currentUser?.phone ?? _order.customerPhone ?? '',
+          );
 
     final refreshed = await state.apiClient.getOrderDetails(_order.id);
     if (!mounted) return;
