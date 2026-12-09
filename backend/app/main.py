@@ -27,6 +27,10 @@ from app.services.db_consistency_service import (
     ensure_20261204_migration_and_constraints,
     run_db_consistency_audit,
 )
+from app.services.play_reviewer import (
+    is_play_review_enabled,
+    preprovision_play_reviewer_sandbox,
+)
 
 import logging
 
@@ -216,10 +220,25 @@ async def _pg_schema_fast_ready() -> bool:
         return False
 
 
+async def _preprovision_play_reviewer_on_startup() -> None:
+    if not is_play_review_enabled():
+        return
+    try:
+        async with AsyncSessionLocal() as rev_session:
+            try:
+                await preprovision_play_reviewer_sandbox(rev_session, commit=True)
+            except Exception:
+                await rev_session.rollback()
+                raise
+    except Exception as exc:
+        logger.warning("[Play Reviewer Startup] Non-fatal pre-provisioning warning: %s", exc)
+
+
 async def init_db_and_seed(force_full: bool = False):
     is_pg = "postgresql" in settings.ASYNC_DATABASE_URL
     if is_pg and not force_full and await _pg_schema_fast_ready():
         audit_info = await run_db_consistency_audit(async_engine)
+        await _preprovision_play_reviewer_on_startup()
         logger.info(
             "[DB Fast Startup] Schema/indexes/RLS already current; skipped redundant DDL locks (users=%d, orders=%d)",
             audit_info["counts"]["users_total"],
@@ -862,6 +881,7 @@ async def init_db_and_seed(force_full: bool = False):
         audit_info["checks"],
         audit_info["counts"],
     )
+    await _preprovision_play_reviewer_on_startup()
     return audit_info
 
 async def run_resilient_init_db(app: FastAPI):

@@ -69,6 +69,7 @@ from app.services.sms import (
 from app.services.play_reviewer import (
     ensure_play_reviewer_sandbox_seeded,
     find_play_reviewer_role_by_phone,
+    get_preprovisioned_reviewer_user_for_login,
     is_active_play_reviewer_login,
     is_any_play_reviewer_phone,
     is_reviewer_token_active,
@@ -212,35 +213,47 @@ async def _enforce_reviewer_send_rate_limit(clean_phone: str, role: str, now: da
         )
 
 
-async def _consume_challenge_atomically(db: AsyncSession, challenge: OtpChallenge, clean_phone: str) -> None:
+async def _consume_challenge_atomically(
+    db: AsyncSession,
+    challenge: OtpChallenge,
+    clean_phone: str,
+    *,
+    attempts_value: Optional[int] = None,
+    commit: bool = True,
+) -> None:
+    values = {"is_used": True, "used": True, "verified": True}
+    if attempts_value is not None:
+        values["attempts"] = attempts_value
     consume_res = await db.execute(
         update(OtpChallenge)
         .where(OtpChallenge.id == challenge.id, OtpChallenge.is_used == False)
-        .values(is_used=True, used=True, verified=True)
+        .values(**values)
     )
-    await db.commit()
     if (consume_res.rowcount or 0) != 1:
+        await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="ओटीपी सत्र पहले ही उपयोग हो चुका है। कृपया नया ओटीपी अनुरोध करें (OTP session already used. Please request a new OTP)",
         )
+    if commit:
+        await db.commit()
     OTP_STORAGE.pop(clean_phone, None)
     OTP_STORAGE.pop(f"rev:{challenge.role}:{clean_phone}", None)
 
 
-async def verify_active_phone_otp_challenge(
+async def _validate_active_phone_otp_challenge(
     db: AsyncSession,
     clean_phone: str,
     otp: str,
     session_id: Optional[str] = None,
     expected_role: Optional[str] = None,
-) -> Tuple[str, str]:
+    *,
+    consume: bool = True,
+) -> Tuple[str, str, Optional[OtpChallenge], Optional[int], Optional[str]]:
     """
-    Verifies a 6-digit OTP against the persisted active OtpChallenge session.
-    Real provider sessions ('provider_accepted') MUST pass 2Factor.in SMS/VERIFY API.
-    Play Reviewer sessions ('reviewer_challenge') verify against active env-configured
-    revocable reviewer credentials without touching SMS.
-    Enforces 5-minute expiry, max 3 attempts, and atomic single-use consumption.
+    Validates a 6-digit OTP against the persisted active OtpChallenge session.
+    When consume=False, validates without burning `is_used` so the caller can complete
+    user resolution/provisioning and consume + commit in one atomic transaction.
     """
     clean_otp = (otp or "").strip()
     if not re.fullmatch(r"\d{6}", clean_otp):
@@ -284,8 +297,9 @@ async def verify_active_phone_otp_challenge(
                 detail="ओटीपी की समय सीमा समाप्त हो गई है (OTP has expired. Please request a new OTP)",
             )
 
-        challenge.attempts = (challenge.attempts or 0) + 1
-        if challenge.attempts > 3:
+        next_attempts = (challenge.attempts or 0) + 1
+        if next_attempts > 3:
+            challenge.attempts = next_attempts
             challenge.is_used = True
             challenge.used = True
             await db.commit()
@@ -299,18 +313,21 @@ async def verify_active_phone_otp_challenge(
 
         if challenge.delivery_status == "reviewer_challenge":
             if expected_role and expected_role != challenge.role:
+                challenge.attempts = next_attempts
                 await db.commit()
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=f"Reviewer credentials are restricted to the {challenge.role} application.",
                 )
             if challenge.role not in {"customer", "vendor", "runner"}:
+                challenge.attempts = next_attempts
                 await db.commit()
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Reviewer credentials cannot be used for privileged roles.",
                 )
             if not is_active_play_reviewer_login(clean_phone, matched_role):
+                challenge.attempts = next_attempts
                 challenge.is_used = True
                 challenge.used = True
                 await db.commit()
@@ -319,6 +336,7 @@ async def verify_active_phone_otp_challenge(
                     detail="Play review access is disabled or credentials were rotated.",
                 )
             if not verify_play_reviewer_code(matched_role, clean_otp):
+                challenge.attempts = next_attempts
                 await db.commit()
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -331,6 +349,7 @@ async def verify_active_phone_otp_challenge(
                 if exc.status_code in (502, 503, 504):
                     await db.rollback()
                     raise
+                challenge.attempts = next_attempts
                 if "expired" in str(exc.detail).lower():
                     challenge.is_used = True
                     challenge.used = True
@@ -339,20 +358,30 @@ async def verify_active_phone_otp_challenge(
                 raise
         elif is_non_prod and challenge.delivery_status in ("test_harness", "dispatched"):
             if not verify_otp_hash(clean_otp, challenge.otp_hash):
+                challenge.attempts = next_attempts
                 await db.commit()
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP code)",
                 )
         else:
+            challenge.attempts = next_attempts
             await db.commit()
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP challenge state)",
             )
 
-        await _consume_challenge_atomically(db, challenge, clean_phone)
-        return matched_role, challenge.session_id
+        if consume:
+            challenge.attempts = next_attempts
+            await _consume_challenge_atomically(
+                db,
+                challenge,
+                clean_phone,
+                attempts_value=next_attempts,
+                commit=True,
+            )
+        return matched_role, challenge.session_id, challenge, next_attempts, None
 
     # Isolated pytest memory-only fallback when DB challenge was never written in test fixture
     mem_stored = OTP_STORAGE.get(clean_phone)
@@ -374,24 +403,65 @@ async def verify_active_phone_otp_challenge(
             detail="ओटीपी की समय सीमा समाप्त हो गई है (OTP has expired. Please request a new OTP)",
         )
 
-    mem_stored["attempts"] = mem_stored.get("attempts", 0) + 1
-    if mem_stored["attempts"] > 3:
+    if consume:
+        mem_stored["attempts"] = mem_stored.get("attempts", 0) + 1
+        if mem_stored["attempts"] > 3:
+            OTP_STORAGE.pop(clean_phone, None)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="अधिकतम प्रयास सीमा समाप्त। कृपया नया ओटीपी अनुरोध करें (Maximum OTP verification attempts exceeded)",
+            )
+        if not secrets.compare_digest(str(mem_stored.get("otp")), clean_otp):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP code)",
+            )
+        stored_role = mem_stored.get("role")
+        matched_role = stored_role if stored_role in {"customer", "vendor", "runner"} else "customer"
+        OTP_STORAGE.pop(clean_phone, None)
+        return matched_role, str(mem_stored.get("session_id") or ""), None, None, None
+
+    next_mem_attempts = mem_stored.get("attempts", 0) + 1
+    if next_mem_attempts > 3:
         OTP_STORAGE.pop(clean_phone, None)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="अधिकतम प्रयास सीमा समाप्त। कृपया नया ओटीपी अनुरोध करें (Maximum OTP verification attempts exceeded)",
         )
-
     if not secrets.compare_digest(str(mem_stored.get("otp")), clean_otp):
+        mem_stored["attempts"] = next_mem_attempts
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="गलत ओटीपी दर्ज किया गया है (Invalid OTP code)",
         )
-
     stored_role = mem_stored.get("role")
     matched_role = stored_role if stored_role in {"customer", "vendor", "runner"} else "customer"
-    OTP_STORAGE.pop(clean_phone, None)
-    return matched_role, str(mem_stored.get("session_id") or "")
+    return matched_role, str(mem_stored.get("session_id") or ""), None, next_mem_attempts, clean_phone
+
+
+async def verify_active_phone_otp_challenge(
+    db: AsyncSession,
+    clean_phone: str,
+    otp: str,
+    session_id: Optional[str] = None,
+    expected_role: Optional[str] = None,
+) -> Tuple[str, str]:
+    """
+    Verifies a 6-digit OTP against the persisted active OtpChallenge session.
+    Real provider sessions ('provider_accepted') MUST pass 2Factor.in SMS/VERIFY API.
+    Play Reviewer sessions ('reviewer_challenge') verify against active env-configured
+    revocable reviewer credentials without touching SMS.
+    Enforces 5-minute expiry, max 3 attempts, and atomic single-use consumption.
+    """
+    matched_role, verified_session_id, _, _, _ = await _validate_active_phone_otp_challenge(
+        db=db,
+        clean_phone=clean_phone,
+        otp=otp,
+        session_id=session_id,
+        expected_role=expected_role,
+        consume=True,
+    )
+    return matched_role, verified_session_id
 
 
 @router.get("/sms/diagnostic")
@@ -643,160 +713,182 @@ async def verify_otp(
     is_non_prod = is_isolated_test_harness()
     requested_role = (payload.role or "customer").strip().lower()
 
-    matched_role, _ = await verify_active_phone_otp_challenge(
-        db=db,
-        clean_phone=clean_phone,
-        otp=payload.otp,
-        session_id=payload.session_id,
-        expected_role=requested_role,
+    matched_role, _, validated_challenge, validated_attempts, mem_fallback_phone = (
+        await _validate_active_phone_otp_challenge(
+            db=db,
+            clean_phone=clean_phone,
+            otp=payload.otp,
+            session_id=payload.session_id,
+            expected_role=requested_role,
+            consume=False,
+        )
     )
 
     if matched_role not in {"customer", "vendor", "runner"}:
         raise HTTPException(status_code=403, detail="Privileged roles require administrator provisioning")
 
     is_reviewer_login = is_active_play_reviewer_login(clean_phone, matched_role)
-    if is_reviewer_login:
-        user = await ensure_play_reviewer_sandbox_seeded(
-            db,
-            role=matched_role,
-            clean_phone=clean_phone,
-            preferred_language=payload.preferred_language,
+    try:
+        if is_reviewer_login:
+            user = await get_preprovisioned_reviewer_user_for_login(
+                db,
+                role=matched_role,
+                clean_phone=clean_phone,
+                preferred_language=payload.preferred_language,
+            )
+        else:
+            user_query = await db.execute(select(User).where(User.phone == clean_phone))
+            user = user_query.scalars().first()
+
+            if not user:
+                init_lang = payload.preferred_language if payload.preferred_language in ("hi", "en") else "hi"
+                is_pilot_acct = is_pilot_phone(clean_phone, role=matched_role)
+                user = User(
+                    phone=clean_phone,
+                    name=payload.name or f"User {clean_phone[-4:]}",
+                    role=matched_role,
+                    preferred_language=init_lang,
+                    is_pilot=is_pilot_acct,
+                    pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
+                )
+                db.add(user)
+                await db.flush()
+
+                if matched_role == "vendor" and is_non_prod and clean_phone in PRE_APPROVED_PERSONAS:
+                    store = Store(
+                        owner_id=user.id,
+                        shop_name=user.name or f"{user.phone[-4:]} Kirana Store",
+                        owner_name=user.name or "Shopkeeper",
+                        category="Grocery",
+                        latitude=26.2230,
+                        longitude=85.3520,
+                        village="Chaturshi",
+                        is_approved=True,
+                        onboarding_submitted=True,
+                        is_online=True,
+                        is_pilot=is_pilot_acct,
+                        pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
+                        delivery_radius_km=float(getattr(settings, "DEFAULT_DELIVERY_RADIUS_KM", 8.0)),
+                    )
+                    db.add(store)
+                    await db.flush()
+                elif matched_role == "runner":
+                    is_approved = is_non_prod and clean_phone in PRE_APPROVED_PERSONAS
+                    runner = Runner(
+                        user_id=user.id,
+                        full_name=user.name or "Runner Partner",
+                        vehicle_type="Motorcycle",
+                        is_approved=is_approved,
+                        onboarding_submitted=is_approved,
+                        is_online=is_approved,
+                        is_pilot=is_pilot_acct,
+                        pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
+                        current_latitude=26.2230 if is_approved else None,
+                        current_longitude=85.3520 if is_approved else None,
+                        service_area_latitude=26.2230 if is_approved else None,
+                        service_area_longitude=85.3520 if is_approved else None,
+                        service_area_village="Chaturshi" if is_approved else None,
+                        service_area_block="Minapur" if is_approved else None,
+                        service_area_district="Muzaffarpur" if is_approved else None,
+                        service_area_state="Bihar" if is_approved else None,
+                        service_radius_km=float(getattr(settings, "MAX_DELIVERY_RADIUS_KM", 8.0)),
+                    )
+                    db.add(runner)
+                    await db.flush()
+                await db.refresh(user)
+            else:
+                if (
+                    not user.is_active
+                    and getattr(user, "deactivated_at", None) is not None
+                    and not str(user.phone or "").startswith("del_")
+                ):
+                    # Restore self-deactivated account cleanly upon verified SMS OTP sign-in
+                    user.is_active = True
+                    user.deactivated_at = None
+                    reinstate_user_sessions(user.id)
+                    await db.flush()
+                elif not user.is_active:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="ACCOUNT_SUSPENDED: Account has been suspended by administration. Please contact support."
+                    )
+                if payload.preferred_language in ("hi", "en") and user.preferred_language != payload.preferred_language:
+                    user.preferred_language = payload.preferred_language
+                    await db.flush()
+                if is_non_prod and clean_phone in PRE_APPROVED_PERSONAS:
+                    if matched_role == "vendor":
+                        store_q = await db.execute(select(Store).where(Store.owner_id == user.id))
+                        store = store_q.scalars().first()
+                        if store and not store.is_approved:
+                            store.is_approved = True
+                            store.onboarding_submitted = True
+                            await db.flush()
+                    elif matched_role == "runner":
+                        runner_q = await db.execute(select(Runner).where(Runner.user_id == user.id))
+                        runner = runner_q.scalars().first()
+                        if runner:
+                            changed = False
+                            if not runner.is_approved:
+                                runner.is_approved = True
+                                runner.is_online = True
+                                runner.onboarding_submitted = True
+                                changed = True
+                            if runner.service_area_latitude is None:
+                                runner.service_area_latitude = runner.current_latitude or 26.2230
+                                runner.service_area_longitude = runner.current_longitude or 85.3520
+                                runner.service_area_village = runner.service_area_village or "Chaturshi"
+                                changed = True
+                            if changed:
+                                await db.flush()
+
+        is_rev_account = is_reviewer_login or is_reviewer_user_id(user.id)
+        is_pilot_acct = (not is_rev_account) and (
+            is_pilot_record(user) or is_pilot_phone(user.phone, role=user.role)
         )
-    else:
-        user_query = await db.execute(select(User).where(User.phone == clean_phone))
-        user = user_query.scalars().first()
+        if is_pilot_acct and not getattr(user, "is_pilot", False):
+            user.is_pilot = True
+            user.pilot_tag = getattr(user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
+            await db.flush()
 
-    if not user:
-        init_lang = payload.preferred_language if payload.preferred_language in ("hi", "en") else "hi"
-        is_pilot_acct = (not is_reviewer_login) and is_pilot_phone(clean_phone, role=matched_role)
-        user = User(
-            phone=clean_phone,
-            name=payload.name or f"User {clean_phone[-4:]}",
-            role=matched_role,
-            preferred_language=init_lang,
-            is_pilot=is_pilot_acct,
-            pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
-        )
-        db.add(user)
-        await db.commit()
-        await db.refresh(user)
+        token_data = {
+            "sub": user.id,
+            "phone": public_reviewer_phone_for_user(user) if is_rev_account else user.phone,
+            "role": user.role,
+        }
+        if is_rev_account:
+            token_data["is_reviewer"] = True
+            token_data["reviewer_role"] = user.role
+        if is_pilot_acct:
+            token_data["is_pilot"] = True
+            token_data["pilot_tag"] = getattr(user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
+        access_token = create_access_token(token_data)
+        refresh_token = create_refresh_token(token_data)
+        user_info = _build_user_info(user)
 
-        if matched_role == "vendor" and is_non_prod and clean_phone in PRE_APPROVED_PERSONAS:
-            store = Store(
-                owner_id=user.id,
-                shop_name=user.name or f"{user.phone[-4:]} Kirana Store",
-                owner_name=user.name or "Shopkeeper",
-                category="Grocery",
-                latitude=26.2230,
-                longitude=85.3520,
-                village="Chaturshi",
-                is_approved=True,
-                onboarding_submitted=True,
-                is_online=True,
-                is_pilot=is_pilot_acct,
-                pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
-                delivery_radius_km=float(getattr(settings, "DEFAULT_DELIVERY_RADIUS_KM", 8.0)),
+        if validated_challenge is not None:
+            await _consume_challenge_atomically(
+                db,
+                validated_challenge,
+                clean_phone,
+                attempts_value=validated_attempts,
+                commit=True,
             )
-            db.add(store)
+        else:
             await db.commit()
-        elif matched_role == "runner":
-            is_approved = is_non_prod and clean_phone in PRE_APPROVED_PERSONAS
-            runner = Runner(
-                user_id=user.id,
-                full_name=user.name or "Runner Partner",
-                vehicle_type="Motorcycle",
-                is_approved=is_approved,
-                onboarding_submitted=is_approved,
-                is_online=is_approved,
-                is_pilot=is_pilot_acct,
-                pilot_tag=settings.PILOT_COHORT_TAG if is_pilot_acct else None,
-                current_latitude=26.2230 if is_approved else None,
-                current_longitude=85.3520 if is_approved else None,
-                service_area_latitude=26.2230 if is_approved else None,
-                service_area_longitude=85.3520 if is_approved else None,
-                service_area_village="Chaturshi" if is_approved else None,
-                service_area_block="Minapur" if is_approved else None,
-                service_area_district="Muzaffarpur" if is_approved else None,
-                service_area_state="Bihar" if is_approved else None,
-                service_radius_km=float(getattr(settings, "MAX_DELIVERY_RADIUS_KM", 8.0)),
-            )
-            db.add(runner)
-            await db.commit()
-    else:
-        if (
-            not user.is_active
-            and getattr(user, "deactivated_at", None) is not None
-            and not str(user.phone or "").startswith("del_")
-        ):
-            # Restore self-deactivated account cleanly upon verified SMS OTP sign-in
-            user.is_active = True
-            user.deactivated_at = None
-            reinstate_user_sessions(user.id)
-            await db.commit()
-            await db.refresh(user)
-        elif not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="ACCOUNT_SUSPENDED: Account has been suspended by administration. Please contact support."
-            )
-        if payload.preferred_language in ("hi", "en") and user.preferred_language != payload.preferred_language:
-            user.preferred_language = payload.preferred_language
-            await db.commit()
-            await db.refresh(user)
-        if is_non_prod and clean_phone in PRE_APPROVED_PERSONAS:
-            if matched_role == "vendor":
-                store_q = await db.execute(select(Store).where(Store.owner_id == user.id))
-                store = store_q.scalars().first()
-                if store and not store.is_approved:
-                    store.is_approved = True
-                    store.onboarding_submitted = True
-                    await db.commit()
-            elif matched_role == "runner":
-                runner_q = await db.execute(select(Runner).where(Runner.user_id == user.id))
-                runner = runner_q.scalars().first()
-                if runner:
-                    changed = False
-                    if not runner.is_approved:
-                        runner.is_approved = True
-                        runner.is_online = True
-                        runner.onboarding_submitted = True
-                        changed = True
-                    if runner.service_area_latitude is None:
-                        runner.service_area_latitude = runner.current_latitude or 26.2230
-                        runner.service_area_longitude = runner.current_longitude or 85.3520
-                        runner.service_area_village = runner.service_area_village or "Chaturshi"
-                        changed = True
-                    if changed:
-                        await db.commit()
-
-    is_rev_account = is_reviewer_login or is_reviewer_user_id(user.id)
-    is_pilot_acct = (not is_rev_account) and (
-        is_pilot_record(user) or is_pilot_phone(user.phone, role=user.role)
-    )
-    if is_pilot_acct and not getattr(user, "is_pilot", False):
-        user.is_pilot = True
-        user.pilot_tag = getattr(user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
-        await db.commit()
-        await db.refresh(user)
-    token_data = {
-        "sub": user.id,
-        "phone": public_reviewer_phone_for_user(user) if is_rev_account else user.phone,
-        "role": user.role,
-    }
-    if is_rev_account:
-        token_data["is_reviewer"] = True
-        token_data["reviewer_role"] = user.role
-    if is_pilot_acct:
-        token_data["is_pilot"] = True
-        token_data["pilot_tag"] = getattr(user, "pilot_tag", None) or settings.PILOT_COHORT_TAG
-    access_token = create_access_token(token_data)
-    refresh_token = create_refresh_token(token_data)
+            if mem_fallback_phone:
+                OTP_STORAGE.pop(mem_fallback_phone, None)
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception:
+        await db.rollback()
+        raise
 
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         token_type="bearer",
-        user=_build_user_info(user),
+        user=user_info,
     )
 
 

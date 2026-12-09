@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import logging
 import os
 import re
 import secrets
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -27,6 +29,20 @@ from app.models.base import (
 from app.services.catalog_service import ensure_categories_and_catalog_seeded
 
 logger = logging.getLogger("gaonbazaar.play_reviewer")
+
+_REVIEWER_PROVISION_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_reviewer_provision_lock() -> asyncio.Lock:
+    """Returns an event-loop-scoped lock so startup and concurrent logins serialize safely."""
+    loop = asyncio.get_running_loop()
+    lock = _REVIEWER_PROVISION_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _REVIEWER_PROVISION_LOCKS[loop] = lock
+    return lock
 
 REVIEWER_ROLES = ("customer", "vendor", "runner")
 REVIEWER_CUSTOMER_USER_ID = "rev_play_customer_user"
@@ -301,11 +317,12 @@ def public_reviewer_phone_for_user(user: Any) -> str:
     return normalized or raw_phone
 
 
-async def check_reviewer_real_user_phone_collision(db: AsyncSession, clean_phone: Optional[str]) -> None:
+async def _find_real_user_phone_conflict(db: AsyncSession, clean_phone: Optional[str]) -> Optional[User]:
+    """Returns an existing non-reviewer User holding `clean_phone`, or None."""
     normalized = _normalize_reviewer_phone(clean_phone)
     if not normalized:
-        return
-    conflict = (
+        return None
+    return (
         await db.execute(
             select(User).where(
                 User.phone == normalized,
@@ -313,6 +330,10 @@ async def check_reviewer_real_user_phone_collision(db: AsyncSession, clean_phone
             )
         )
     ).scalars().first()
+
+
+async def check_reviewer_real_user_phone_collision(db: AsyncSession, clean_phone: Optional[str]) -> None:
+    conflict = await _find_real_user_phone_conflict(db, clean_phone)
     if conflict is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -692,39 +713,114 @@ async def _ensure_sandbox_order(
     )
 
 
-async def ensure_play_reviewer_sandbox_seeded(
-    db: AsyncSession,
-    *,
-    role: str,
-    clean_phone: str,
-    preferred_language: Optional[str] = None,
-) -> User:
-    """
-    Idempotently provisions isolated Play Reviewer user, saved village address,
-    verified demo store/products, demo runner, and safe COD sample orders.
-    Never modifies real user, store, runner, order, or Razorpay records.
-    """
-    lang = preferred_language if preferred_language in ("hi", "en") else "en"
+async def _ensure_catalog_ready_for_reviewer(db: AsyncSession) -> None:
+    """Only runs full catalog seeding when fewer than 8 master catalog SKUs exist."""
+    sample_items = (
+        await db.execute(select(GlobalCatalogItem.id).limit(8))
+    ).scalars().all()
+    if len(sample_items) >= 8:
+        return
     await ensure_categories_and_catalog_seeded(db)
 
+
+async def _resolve_non_colliding_role_phone(
+    db: AsyncSession,
+    *,
+    target_role: str,
+    candidate_phone: Optional[str],
+    strict: bool,
+) -> tuple[Optional[str], Dict[str, Any]]:
+    """
+    Resolves a role's sandbox phone safely.
+    - When strict=True (explicit logging-in role), raises HTTP 409 on non-reviewer collision.
+    - When strict=False (startup pre-provisioning or unrelated sibling role), logs privacy-safe
+      conflict metadata and falls back to None so sibling sandbox records still provision cleanly.
+    """
+    normalized = _normalize_reviewer_phone(candidate_phone)
+    if not normalized:
+        return None, {"status": "unconfigured"}
+    conflict = await _find_real_user_phone_conflict(db, normalized)
+    if conflict is not None:
+        if strict:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Configured reviewer phone collides with an existing non-reviewer user account.",
+            )
+        logger.warning(
+            "[Play Reviewer Startup] Role %s phone collides with non-reviewer account id=%s role=%s is_active=%s deactivated=%s; using fallback sandbox key.",
+            target_role,
+            conflict.id,
+            conflict.role,
+            conflict.is_active,
+            conflict.deactivated_at is not None,
+        )
+        return None, {
+            "status": "collision",
+            "conflict_id": conflict.id,
+            "conflict_role": conflict.role,
+            "is_active": bool(conflict.is_active),
+        }
+    return normalized, {"status": "ready"}
+
+
+async def _ensure_sandbox_all_records(
+    db: AsyncSession,
+    *,
+    active_role: Optional[str],
+    active_clean_phone: Optional[str],
+    preferred_language: Optional[str] = None,
+) -> tuple[User, User, User, int, Dict[str, Any]]:
+    """
+    Idempotently upserts all 3 reviewer users, demo store + 8 products, demo runner,
+    helper customer + addresses, and 6 isolated COD demo orders using flush() only.
+    Caller controls commit/rollback transaction boundaries.
+    """
+    if active_role and active_clean_phone:
+        await check_reviewer_real_user_phone_collision(db, active_clean_phone)
+
+    await _ensure_catalog_ready_for_reviewer(db)
+
+    lang = preferred_language if preferred_language in ("hi", "en") else "en"
     cust_cfg = get_play_reviewer_role_config("customer")
     vnd_cfg = get_play_reviewer_role_config("vendor")
     run_cfg = get_play_reviewer_role_config("runner")
 
+    role_diag: Dict[str, Any] = {}
+    v_candidate = active_clean_phone if active_role == "vendor" else (vnd_cfg["phone"] if vnd_cfg else None)
+    v_phone, role_diag["vendor"] = await _resolve_non_colliding_role_phone(
+        db,
+        target_role="vendor",
+        candidate_phone=v_candidate,
+        strict=(active_role == "vendor"),
+    )
+
+    r_candidate = active_clean_phone if active_role == "runner" else (run_cfg["phone"] if run_cfg else None)
+    r_phone, role_diag["runner"] = await _resolve_non_colliding_role_phone(
+        db,
+        target_role="runner",
+        candidate_phone=r_candidate,
+        strict=(active_role == "runner"),
+    )
+
+    c_candidate = active_clean_phone if active_role == "customer" else (cust_cfg["phone"] if cust_cfg else None)
+    c_phone, role_diag["customer"] = await _resolve_non_colliding_role_phone(
+        db,
+        target_role="customer",
+        candidate_phone=c_candidate,
+        strict=(active_role == "customer"),
+    )
+
     v_user, store, products = await _ensure_sandbox_store_and_products(
         db,
-        vendor_phone=clean_phone if role == "vendor" else (vnd_cfg["phone"] if vnd_cfg else None),
-        lang=lang,
+        vendor_phone=v_phone,
+        lang=lang if active_role in (None, "vendor") else "en",
     )
     r_user, runner = await _ensure_sandbox_runner(
         db,
-        runner_phone=clean_phone if role == "runner" else (run_cfg["phone"] if run_cfg else None),
-        lang=lang,
+        runner_phone=r_phone,
+        lang=lang if active_role in (None, "runner") else "en",
     )
 
-    await check_reviewer_real_user_phone_collision(db, clean_phone)
-
-    c_phone = clean_phone if role == "customer" else (cust_cfg["phone"] if cust_cfg else "")
     c_user = await _upsert_sandbox_user(
         db,
         user_id=REVIEWER_CUSTOMER_USER_ID,
@@ -732,7 +828,7 @@ async def ensure_play_reviewer_sandbox_seeded(
         real_phone=c_phone,
         name="Asha Demo Customer",
         role="customer",
-        lang=lang,
+        lang=lang if active_role in (None, "customer") else "en",
     )
 
     c_addr_id = "rev_play_cust_addr_01"
@@ -794,7 +890,6 @@ async def ensure_play_reviewer_sandbox_seeded(
     p0 = products[0] if products else None
     p1 = products[1] if len(products) > 1 else p0
 
-    # Safe sample orders anchored inside rev_ord_* namespace
     await _ensure_sandbox_order(
         db,
         order_pk="rev_ord_cust_active_01",
@@ -880,12 +975,234 @@ async def ensure_play_reviewer_sandbox_seeded(
         delivered=True,
     )
 
-    await db.commit()
+    await db.flush()
+    return c_user, v_user, r_user, len(products), role_diag
+
+
+async def ensure_play_reviewer_sandbox_seeded(
+    db: AsyncSession,
+    *,
+    role: str,
+    clean_phone: str,
+    preferred_language: Optional[str] = None,
+    commit: bool = True,
+) -> User:
+    """
+    Idempotently provisions isolated Play Reviewer user, saved village address,
+    verified demo store/products, demo runner, and safe COD sample orders.
+    Never modifies real user, store, runner, order, or Razorpay records.
+    """
+    norm_role = (role or "customer").strip().lower()
+    async with _get_reviewer_provision_lock():
+        c_user, v_user, r_user, _, _ = await _ensure_sandbox_all_records(
+            db,
+            active_role=norm_role,
+            active_clean_phone=clean_phone,
+            preferred_language=preferred_language,
+        )
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
+
+    target = v_user if norm_role == "vendor" else (r_user if norm_role == "runner" else c_user)
+    if commit:
+        await db.refresh(target)
+    return target
+
+
+async def preprovision_play_reviewer_sandbox(
+    db: AsyncSession,
+    *,
+    commit: bool = True,
+) -> Dict[str, Any]:
+    """
+    Pre-provisions all three Play Reviewer role accounts and sandbox marketplace data
+    once during application startup so interactive OTP verification stays fast and lightweight.
+    """
+    if not is_play_review_enabled():
+        return {"enabled": False, "seeded": False, "roles": {}}
+
+    async with _get_reviewer_provision_lock():
+        _, _, _, products_count, role_diag = await _ensure_sandbox_all_records(
+            db,
+            active_role=None,
+            active_clean_phone=None,
+            preferred_language="en",
+        )
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
+
+    logger.info(
+        "[Play Reviewer Startup] Pre-provisioned sandbox accounts (customer=%s vendor=%s runner=%s products=%d)",
+        role_diag.get("customer", {}).get("status"),
+        role_diag.get("vendor", {}).get("status"),
+        role_diag.get("runner", {}).get("status"),
+        products_count,
+    )
+    return {
+        "enabled": True,
+        "seeded": True,
+        "products_count": products_count,
+        "roles": role_diag,
+    }
+
+
+async def _reviewer_role_sandbox_ready(
+    db: AsyncSession,
+    *,
+    role: str,
+    user_id: str,
+) -> bool:
+    """Lightweight PK-indexed readiness check for a pre-provisioned reviewer role."""
     if role == "vendor":
-        await db.refresh(v_user)
-        return v_user
+        store_ok = (
+            await db.execute(
+                select(Store.id).where(
+                    Store.id == REVIEWER_STORE_ID,
+                    Store.owner_id == user_id,
+                    Store.is_approved == True,
+                    Store.onboarding_submitted == True,
+                )
+            )
+        ).scalars().first()
+        if not store_ok:
+            return False
+        prod_ok = (
+            await db.execute(
+                select(StoreProduct.id).where(StoreProduct.store_id == REVIEWER_STORE_ID).limit(1)
+            )
+        ).scalars().first()
+        if not prod_ok:
+            return False
+        pa_ok = (
+            await db.execute(
+                select(PayoutAccount.id).where(
+                    PayoutAccount.user_id == user_id,
+                    PayoutAccount.is_active == True,
+                )
+            )
+        ).scalars().first()
+        return pa_ok is not None
+
     if role == "runner":
-        await db.refresh(r_user)
-        return r_user
-    await db.refresh(c_user)
-    return c_user
+        runner_ok = (
+            await db.execute(
+                select(Runner.id).where(
+                    Runner.id == REVIEWER_RUNNER_ID,
+                    Runner.user_id == user_id,
+                    Runner.is_approved == True,
+                    Runner.onboarding_submitted == True,
+                )
+            )
+        ).scalars().first()
+        if not runner_ok:
+            return False
+        pa_ok = (
+            await db.execute(
+                select(PayoutAccount.id).where(
+                    PayoutAccount.user_id == user_id,
+                    PayoutAccount.is_active == True,
+                )
+            )
+        ).scalars().first()
+        return pa_ok is not None
+
+    store_ok = (
+        await db.execute(
+            select(Store.id).where(
+                Store.id == REVIEWER_STORE_ID,
+                Store.is_approved == True,
+                Store.is_online == True,
+            )
+        )
+    ).scalars().first()
+    if not store_ok:
+        return False
+    prod_ok = (
+        await db.execute(
+            select(StoreProduct.id).where(StoreProduct.store_id == REVIEWER_STORE_ID).limit(1)
+        )
+    ).scalars().first()
+    if not prod_ok:
+        return False
+    addr_ok = (
+        await db.execute(
+            select(Address.id).where(
+                Address.id == "rev_play_cust_addr_01",
+                Address.user_id == user_id,
+            )
+        )
+    ).scalars().first()
+    return addr_ok is not None
+
+
+async def get_preprovisioned_reviewer_user_for_login(
+    db: AsyncSession,
+    *,
+    role: str,
+    clean_phone: str,
+    preferred_language: Optional[str] = None,
+) -> User:
+    """
+    Fast login resolver for Play Reviewer OTP verification.
+    Uses pre-provisioned records directly without re-seeding the global catalog,
+    falling back inside an in-process async lock only if sandbox records do not exist yet.
+    Never commits the transaction so caller can commit OTP consumption atomically.
+    """
+    norm_role = (role or "customer").strip().lower()
+    if norm_role not in REVIEWER_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid reviewer role")
+
+    await check_reviewer_real_user_phone_collision(db, clean_phone)
+
+    target_user_id = reviewer_user_id_for_role(norm_role)
+    expected_phone = sandbox_storage_phone(norm_role, clean_phone)[:15]
+    user = (await db.execute(select(User).where(User.id == target_user_id))).scalars().first()
+
+    if user is not None and await _reviewer_role_sandbox_ready(db, role=norm_role, user_id=target_user_id):
+        dirty = False
+        if user.phone != expected_phone:
+            conflict = (await db.execute(select(User).where(User.phone == expected_phone))).scalars().first()
+            if conflict is not None and conflict.id != user.id:
+                if is_reviewer_user_id(conflict.id):
+                    conflict.phone = _safe_non_dialable_phone(f"rev_old_{secrets.token_hex(3)}")
+                else:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Configured reviewer phone collides with an existing non-reviewer user account.",
+                    )
+            user.phone = expected_phone
+            dirty = True
+        if user.role != norm_role:
+            user.role = norm_role
+            dirty = True
+        if not user.is_active:
+            user.is_active = True
+            dirty = True
+        if user.deactivated_at is not None:
+            user.deactivated_at = None
+            dirty = True
+        if preferred_language in ("hi", "en") and user.preferred_language != preferred_language:
+            user.preferred_language = preferred_language
+            dirty = True
+        if norm_role in ("vendor", "runner"):
+            if user.kyc_status != "sandbox_demo_approved":
+                user.kyc_status = "sandbox_demo_approved"
+                dirty = True
+            if not user.payout_account_verified:
+                user.payout_account_verified = True
+                dirty = True
+        if dirty:
+            await db.flush()
+        return user
+
+    return await ensure_play_reviewer_sandbox_seeded(
+        db,
+        role=norm_role,
+        clean_phone=clean_phone,
+        preferred_language=preferred_language,
+        commit=False,
+    )
