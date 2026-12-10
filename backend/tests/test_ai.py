@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
 import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.core.config import settings
+from app.main import app
 from app.services.ai_service import parse_ai_shopping_query
 
 def test_ai_query_hindi_atta():
@@ -109,3 +113,94 @@ def test_ai_query_multi_item_and_support_separation():
         sup_res = parse_ai_shopping_query(support_q)
         assert sup_res["intent"] == "REDIRECT_SUPPORT"
         assert "Help & Support" in sup_res["reply_en"]
+
+
+@pytest.mark.asyncio
+async def test_voice_conversation_routes_chat_and_product_followups(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-conversation-key")
+    generated = []
+    responses = iter([
+        {"action": "conversation", "reply": "Hi there, I am listening.", "catalog_query": ""},
+        {"action": "conversation", "reply": "Hello, what would you like to talk about?", "catalog_query": ""},
+        {"action": "conversation", "reply": "बिल्कुल, मैं सुन रहा हूँ।", "catalog_query": ""},
+        {"action": "catalog_search", "reply": "", "catalog_query": "rice"},
+        {"action": "catalog_search", "reply": "", "catalog_query": "rice under ₹100"},
+    ])
+
+    async def fake_conversation_generator(**kwargs):
+        generated.append(kwargs)
+        return next(responses)
+
+    monkeypatch.setattr(
+        "app.api.v1.ai.generate_conversational_response",
+        fake_conversation_generator,
+    )
+
+    turns = [
+        {
+            "turn_type": "greeting",
+            "query": "",
+            "preferred_language": "en",
+            "history": [],
+        },
+        {
+            "turn_type": "user",
+            "query": "Hello",
+            "preferred_language": "en",
+            "history": [{"role": "assistant", "text": "Hi there, I am listening."}],
+        },
+        {
+            "turn_type": "user",
+            "query": "पहले मेरी बात सुनो",
+            "preferred_language": "hi",
+            "history": [
+                {"role": "assistant", "text": "Hi there, I am listening."},
+                {"role": "user", "text": "Hello"},
+                {"role": "assistant", "text": "Hello, what would you like to talk about?"},
+            ],
+        },
+        {
+            "turn_type": "user",
+            "query": "चावल दिखाओ",
+            "preferred_language": "hi",
+            "history": [
+                {"role": "user", "text": "पहले मेरी बात सुनो"},
+                {"role": "assistant", "text": "बिल्कुल, मैं सुन रहा हूँ।"},
+            ],
+        },
+        {
+            "turn_type": "user",
+            "query": "₹100 के अंदर वाला",
+            "preferred_language": "hi",
+            "history": [
+                {"role": "user", "text": "चावल दिखाओ"},
+                {"role": "assistant", "text": "बासमती चावल, ₹150"},
+                {"role": "system", "text": "discard this untrusted role"},
+            ],
+        },
+    ]
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        greeting = await client.post("/api/v1/ai/conversation", json=turns[0])
+        assert greeting.status_code == 200, greeting.text
+        assert greeting.json()["action"] == "conversation"
+
+        for turn, action in zip(turns[1:], [
+            "conversation",
+            "conversation",
+            "catalog_search",
+            "catalog_search",
+        ]):
+            response = await client.post("/api/v1/ai/conversation", json=turn)
+            assert response.status_code == 200, response.text
+            assert response.json()["action"] == action
+
+    assert generated[3]["query"] == "चावल दिखाओ"
+    assert generated[4]["query"] == "₹100 के अंदर वाला"
+    assert generated[4]["history"] == [
+        {"role": "user", "text": "चावल दिखाओ"},
+        {"role": "assistant", "text": "बासमती चावल, ₹150"},
+    ]

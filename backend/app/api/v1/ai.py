@@ -13,13 +13,20 @@ from app.core.config import settings
 from app.core.security import decode_access_token, security_bearer, HTTPAuthorizationCredentials
 from app.db.session import get_db
 from app.models.base import Address, MonthlyRationList, Order, Store, StoreProduct
-from app.schemas.ai import AIQueryRequest, AIQueryResponse, MatchedProductInfo
+from app.schemas.ai import (
+    AIConversationRequest,
+    AIConversationResponse,
+    AIQueryRequest,
+    AIQueryResponse,
+    MatchedProductInfo,
+)
 from app.services.ai_service import (
     is_support_or_out_of_scope_query,
     parse_ai_shopping_query,
 )
 from app.services.catalog_service import is_legacy_bad_image_url
 from app.services.gemini_service import (
+    generate_conversational_response,
     generate_structured_shopping_response,
     get_gemini_diagnostic,
 )
@@ -48,6 +55,68 @@ async def gemini_ai_diagnostic(
             detail="Forbidden: Administrative access required",
         )
     return get_gemini_diagnostic()
+
+
+@router.post("/conversation", response_model=AIConversationResponse)
+async def process_ai_conversation(data: AIConversationRequest):
+    if not settings.RESOLVED_GEMINI_API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Voice conversation is unavailable because the conversational model is not configured.",
+        )
+
+    history: List[Dict[str, str]] = []
+    for item in data.history[-8:]:
+        role = item.get("role")
+        text = item.get("text")
+        if role in ("user", "assistant") and isinstance(text, str):
+            clean_text = text.strip()[:500]
+            if clean_text:
+                history.append({"role": role, "text": clean_text})
+
+    result = await generate_conversational_response(
+        query=data.query.strip(),
+        turn_type=data.turn_type,
+        preferred_language=data.preferred_language,
+        history=history,
+    )
+    if not isinstance(result, dict):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The conversational model did not return a usable response.",
+        )
+
+    action = result.get("action")
+    if action not in ("conversation", "catalog_search"):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The conversational model returned an unsupported action.",
+        )
+    if data.turn_type == "greeting" and action != "conversation":
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The conversational model returned an invalid greeting action.",
+        )
+
+    if action == "catalog_search":
+        catalog_query = result.get("catalog_query")
+        if not isinstance(catalog_query, str) or not catalog_query.strip():
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="The conversational model did not provide a catalog query.",
+            )
+        return AIConversationResponse(
+            action="catalog_search",
+            catalog_query=catalog_query.strip()[:300],
+        )
+
+    reply = result.get("reply")
+    if not isinstance(reply, str) or not reply.strip():
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The conversational model did not provide a conversational reply.",
+        )
+    return AIConversationResponse(action="conversation", reply=reply.strip()[:600])
 
 
 def _tokenize_product_keywords(p: StoreProduct) -> List[str]:

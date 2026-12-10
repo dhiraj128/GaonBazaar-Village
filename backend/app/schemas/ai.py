@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Literal, Optional
 
 class AIQueryRequest(BaseModel):
     query: str
@@ -41,3 +41,16 @@ class AIQueryResponse(BaseModel):
     candidate_products: Optional[List[MatchedProductInfo]] = None
     unavailable_items: Optional[List[str]] = None
     ai_provider: str = "deterministic"
+
+
+class AIConversationRequest(BaseModel):
+    turn_type: Literal["greeting", "user"] = "user"
+    query: str = Field(default="", max_length=700)
+    preferred_language: Literal["en", "hi", "hinglish"] = "en"
+    history: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AIConversationResponse(BaseModel):
+    action: Literal["conversation", "catalog_search"]
+    reply: str = Field(default="", max_length=600)
+    catalog_query: str = Field(default="", max_length=300)
