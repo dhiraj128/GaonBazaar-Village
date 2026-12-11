@@ -73,6 +73,9 @@ class Endpoints {
   static const String supportRefundStatus = '/support/refund-status';
   static const String supportAiChat = '/support/ai-chat';
 
+  // AI Assistant
+  static const String aiConversation = '/ai/conversation';
+
   // Vendor actions
   static const String myStore = '/stores/me';
   static const String storeStatus = '/stores/status';

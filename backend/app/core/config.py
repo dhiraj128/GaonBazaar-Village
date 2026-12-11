@@ -209,6 +209,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GOOGLE_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-4-hydrogen"
+    AI_CONVERSATION_DAILY_LIMIT: int = 30
 
     @property
     def RESOLVED_GEMINI_API_KEY(self) -> str:

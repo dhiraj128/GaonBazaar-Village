@@ -22,17 +22,61 @@ class MainActivity : FlutterActivity() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
-    private fun ensureTts(onReady: (() -> Unit)? = null) {
-        if (tts != null) {
-            if (ttsReady) onReady?.invoke()
-            return
+    private val recognizer by lazy { AssistantRecognizer(this) }
+    private var utterance = 0L
+    private var pendingSpeech: MethodChannel.Result? = null
+    private var whenReady: (() -> Unit)? = null
+
+    private fun stopSpeech() {
+        utterance++
+        whenReady = null
+        tts?.stop()
+        pendingSpeech?.success(false)
+        pendingSpeech = null
+    }
+
+    private fun finishSpeech(id: String?, ok: Boolean) = runOnUiThread {
+        if (id == utterance.toString()) {
+            pendingSpeech?.success(ok)
+            pendingSpeech = null
         }
-        tts = TextToSpeech(this) { status ->
-            ttsReady = (status == TextToSpeech.SUCCESS)
-            if (ttsReady) {
-                onReady?.invoke()
+    }
+
+    private fun speak(text: String, hindi: Boolean, result: MethodChannel.Result) {
+        stopSpeech()
+        pendingSpeech = result
+        val id = utterance.toString()
+        val play = {
+            val engine = tts
+            val locale = Locale(if (hindi) "hi" else "en", "IN")
+            var langStatus = engine?.setLanguage(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+            if (langStatus < 0 && hindi) {
+                langStatus = engine?.setLanguage(Locale("en", "IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+            }
+            if (engine == null || langStatus < 0 ||
+                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
+                finishSpeech(id, false)
             }
         }
+        if (ttsReady) { play(); return }
+        whenReady = play
+        if (tts != null) return
+        tts = TextToSpeech(this) { status -> runOnUiThread {
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) = finishSpeech(id, true)
+                    override fun onError(id: String?) = finishSpeech(id, false)
+                })
+                whenReady?.invoke()
+            } else {
+                finishSpeech(utterance.toString(), false)
+                tts?.shutdown()
+                tts = null
+            }
+            whenReady = null
+        } }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -49,38 +93,14 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ttsChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "speak" -> {
-                        val text = call.argument<String>("text")?.trim().orEmpty()
-                        val isHindi = call.argument<Boolean>("isHindi") ?: false
-                        if (text.isEmpty()) {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
-                        try {
-                            ensureTts {
-                                val targetLocale = if (isHindi) Locale("hi", "IN") else Locale("en", "IN")
-                                tts?.language = targetLocale
-                                tts?.setSpeechRate(0.95f)
-                                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "gb_assistant_tts")
-                            }
-                            if (ttsReady) {
-                                val targetLocale = if (isHindi) Locale("hi", "IN") else Locale("en", "IN")
-                                tts?.language = targetLocale
-                                tts?.setSpeechRate(0.95f)
-                                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "gb_assistant_tts")
-                            }
-                            result.success(true)
-                        } catch (_: Exception) {
-                            result.success(false)
-                        }
-                    }
-                    "stop" -> {
-                        try {
-                            tts?.stop()
-                        } catch (_: Exception) {
-                        }
-                        result.success(true)
-                    }
+                    "speak" -> speak(call.argument<String>("text").orEmpty(), call.argument<Boolean>("isHindi") == true, result)
+                    "stop" -> { stopSpeech(); result.success(true) }
+                    "assistantListen" -> recognizer.listen(call.argument<String>("locale") ?: "hi-IN", call.argument<String>("echo"), {
+                        pendingSpeech?.success(null)
+                        pendingSpeech = null
+                        stopSpeech()
+                    }, result)
+                    "assistantCancel" -> { recognizer.cancel(); result.success(null) }
                     else -> result.notImplemented()
                 }
             }
@@ -227,7 +247,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         try {
-            tts?.stop()
+            recognizer.cancel()
+            stopSpeech()
             tts?.shutdown()
             tts = null
             ttsReady = false

@@ -2410,6 +2410,47 @@ class GBApiClient {
   }
 
   // --- Smart Shopping Assistant (Gemini / Grounded Backend) ---
+  Future<ApiResponse<Map<String, dynamic>>> queryAssistantConversation({
+    required String query,
+    required String turnType,
+    required String preferredLanguage,
+    List<Map<String, dynamic>>? history,
+    List<Map<String, dynamic>>? cartItems,
+    Map<String, dynamic>? activeSearch,
+  }) async {
+    try {
+      final response = await _authedHttp
+          .post(
+            Uri.parse('$baseUrl${Endpoints.aiConversation}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'query': query,
+              'turn_type': turnType,
+              'preferred_language': preferredLanguage,
+              if (history != null) 'history': history,
+              if (cartItems != null) 'cart_items': cartItems,
+              if (activeSearch != null) 'active_search': activeSearch,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   Future<ApiResponse<Map<String, dynamic>>> querySmartAssistant({
     required String query,
     String? storeId,
