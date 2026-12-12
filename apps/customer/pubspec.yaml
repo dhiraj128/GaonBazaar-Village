@@ -1,7 +1,7 @@
 name: customer
 description: "GaonBazaar Customer Android Application"
 publish_to: 'none'
-version: 1.0.5+5005
+version: 1.0.6+7011
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -35,6 +35,11 @@ dev_dependencies:
   integration_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+  http: ^1.2.0
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/apna_gaonbazaar_logo.jpg
+    - assets/images/banners/
+    - assets/images/categories/

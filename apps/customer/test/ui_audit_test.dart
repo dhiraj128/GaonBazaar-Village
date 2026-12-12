@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:customer/screens/account_tab.dart';
 import 'package:customer/screens/cart_tab.dart';
+import 'package:customer/screens/categories_tab.dart';
 import 'package:customer/screens/checkout_screen.dart';
 import 'package:customer/screens/home_tab.dart';
 import 'package:customer/screens/language_selection_screen.dart';
@@ -289,6 +290,7 @@ void main() {
           'cust_phone': () => const PhoneAuthScreen(),
           'cust_otp': () => const OtpVerificationScreen(phone: '9800000000'),
           'cust_home': () => HomeTab(onTabChange: (_) {}),
+          'cust_categories': () => CategoriesTab(onTabChange: (_) {}),
           'cust_cart': () => CartTab(onTabChange: (_) {}),
           'cust_checkout': () => const CheckoutScreen(),
           'cust_orders': () => OrdersTab(onTabChange: (_) {}),

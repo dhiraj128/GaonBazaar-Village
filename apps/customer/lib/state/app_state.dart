@@ -73,8 +73,13 @@ class CustomerAppState extends ChangeNotifier {
   String? _resolvingStoreId;
   double platformDeliveryRadiusKm = 8.0;
 
-  // Categories (Data-driven from Admin/Backend)
+  // Categories & cached browse catalog (shared across HomeTab & CategoriesTab)
   List<GBCategory> categories = [];
+  List<GBStore> browseStores = [];
+  Map<String, List<GBProduct>> browseProductsByStore = {};
+  String? _browseAddressKey;
+  bool isLoadingBrowseCatalog = false;
+  Future<void>? _browseCatalogInFlight;
 
   // Orders
   List<GBOrder> myOrders = [];
@@ -379,7 +384,7 @@ class CustomerAppState extends ChangeNotifier {
           notifyListeners();
           ok = true;
         }
-      } else if (res.statusCode == 401 || res.statusCode == 403 || res.statusCode == 404) {
+      } else if (res.statusCode == 401 || res.statusCode == 403) {
         _lastRefreshTerminallyRejected = true;
         terminal = true;
       } else {
@@ -435,7 +440,7 @@ class CustomerAppState extends ChangeNotifier {
 
     var meRes = await apiClient.getCurrentUser();
     if (epoch != _authEpoch) return;
-    if (meRes.statusCode == 401) {
+    if (meRes.statusCode == 401 || meRes.statusCode == 403) {
       if (_lastRefreshTerminallyRejected) {
         await expireSessionForReauth();
         return;
@@ -453,7 +458,7 @@ class CustomerAppState extends ChangeNotifier {
       }
     }
 
-    if (meRes.statusCode == 401 || meRes.statusCode == 403 || meRes.statusCode == 404) {
+    if (meRes.statusCode == 401 || meRes.statusCode == 403) {
       await expireSessionForReauth();
       return;
     }
@@ -620,6 +625,9 @@ class CustomerAppState extends ChangeNotifier {
     myOrders.clear();
     pendingVerificationOrders.clear();
     savedAddresses.clear();
+    browseStores = [];
+    browseProductsByStore = {};
+    _browseAddressKey = null;
     notifyListeners();
 
     await sessionStore.clearTokens();
@@ -1052,6 +1060,7 @@ class CustomerAppState extends ChangeNotifier {
 
   void setAddress(GBAddress address) async {
     selectedAddress = address;
+    _browseAddressKey = null;
     notifyListeners();
     if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
       resolveCartStoreCoordinates();
@@ -1060,6 +1069,85 @@ class CustomerAppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('gb_selected_address', jsonEncode(address.toJson()));
     } catch (_) {}
+  }
+
+  void cacheBrowseCatalog(
+    List<GBStore> stores,
+    Map<String, List<GBProduct>> productsByStore,
+  ) {
+    browseStores = List<GBStore>.from(stores);
+    browseProductsByStore = {
+      for (final e in productsByStore.entries) e.key: List<GBProduct>.from(e.value),
+    };
+    for (final s in stores) {
+      _knownStoresById[s.id] = s;
+    }
+    _browseAddressKey = hasConfirmedAddress
+        ? '${selectedAddress.latitude.toStringAsFixed(4)},${selectedAddress.longitude.toStringAsFixed(4)}'
+        : null;
+  }
+
+  bool get hasCurrentBrowseCatalog => hasConfirmedAddress && _browseAddressKey ==
+      '${selectedAddress.latitude.toStringAsFixed(4)},${selectedAddress.longitude.toStringAsFixed(4)}';
+
+  Future<void> refreshBrowseCatalogIfNeeded({bool force = false}) async {
+    if (!hasConfirmedAddress) return;
+    final addrKey =
+        '${selectedAddress.latitude.toStringAsFixed(4)},${selectedAddress.longitude.toStringAsFixed(4)}';
+    if (!force &&
+        _browseAddressKey == addrKey &&
+        browseStores.isNotEmpty &&
+        browseProductsByStore.isNotEmpty) {
+      return;
+    }
+    final existing = _browseCatalogInFlight;
+    if (existing != null) {
+      return existing;
+    }
+
+    late final Future<void> runFuture;
+    runFuture = () async {
+      isLoadingBrowseCatalog = true;
+      notifyListeners();
+      try {
+        await fetchCategories();
+        final storesRes = await apiClient.getNearbyStores(
+          latitude: selectedAddress.latitude,
+          longitude: selectedAddress.longitude,
+          radiusKm: platformDeliveryRadiusKm,
+          featuredOnly: false,
+        );
+        if (!storesRes.isSuccess || storesRes.data == null) {
+          return;
+        }
+        final stores = List<GBStore>.from(storesRes.data!);
+        final Map<String, List<GBProduct>> prods = {};
+        const batchSize = 4;
+        for (var i = 0; i < stores.length; i += batchSize) {
+          final chunk = stores.sublist(
+            i,
+            i + batchSize > stores.length ? stores.length : i + batchSize,
+          );
+          await Future.wait(
+            chunk.map((store) async {
+              final pRes = await apiClient.getStoreProducts(store.id);
+              if (pRes.isSuccess && pRes.data != null) {
+                prods[store.id] = pRes.data!;
+              }
+            }),
+          );
+        }
+        cacheBrowseCatalog(stores, prods);
+      } finally {
+        isLoadingBrowseCatalog = false;
+        if (identical(_browseCatalogInFlight, runFuture)) {
+          _browseCatalogInFlight = null;
+        }
+        notifyListeners();
+      }
+    }();
+    _browseCatalogInFlight = runFuture;
+    return runFuture;
   }
 
   Future<void> fetchCategories() async {

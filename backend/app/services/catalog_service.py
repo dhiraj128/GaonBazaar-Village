@@ -478,8 +478,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Fresh Vegetables ---
     {
         "id": "cat_onion",
-        "name_en": "Red Onion (Pyaz)",
-        "name_hi": "लाल प्याज़",
+        "name_en": "Pyaaz",
+        "name_hi": "प्याज़",
         "category": "Vegetables",
         "subcategory": "Root Vegetables",
         "brand": "Farm Fresh",
@@ -494,8 +494,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_potato",
-        "name_en": "Fresh Local Potato (Aloo)",
-        "name_hi": "ताज़ा देशी आलू",
+        "name_en": "Aloo",
+        "name_hi": "आलू",
         "category": "Vegetables",
         "subcategory": "Root Vegetables",
         "brand": "Farm Fresh",
@@ -510,8 +510,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_tomato",
-        "name_en": "Desi Red Tomato (Tamatar)",
-        "name_hi": "देशी लाल टमाटर",
+        "name_en": "Tamatar",
+        "name_hi": "टमाटर",
         "category": "Vegetables",
         "subcategory": "Daily Cooking",
         "brand": "Farm Fresh",
@@ -526,8 +526,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_green_chili",
-        "name_en": "Fresh Green Chili & Coriander",
-        "name_hi": "ताज़ा हरी मिर्च और धनिया",
+        "name_en": "Hari Mirch & Hara Dhania",
+        "name_hi": "हरी मिर्च और हरा धनिया",
         "category": "Vegetables",
         "subcategory": "Herbs & Chilies",
         "brand": "Farm Fresh",
@@ -537,13 +537,13 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "default_unit": "250 g",
         "suggested_mrp": 20.0,
         "image_url": _cdn_img("cat_green_chili.jpg"),
-        "tags": "chili,coriander,mirch,dhaniya",
-        "aliases": "hari mirch,mirchi,dhaniya,green chilli,coriander,हरी मिर्च,धनिया",
+        "tags": "chili,coriander,mirch,dhania,dhaniya",
+        "aliases": "hari mirch,mirchi,dhania,dhaniya,hara dhania,hara dhaniya,green chilli,coriander,हरी मिर्च,धनिया",
     },
     {
         "id": "cat_ginger",
-        "name_en": "Fresh Ginger (Adrak)",
-        "name_hi": "ताज़ा अदरक",
+        "name_en": "Adrak",
+        "name_hi": "अदरक",
         "category": "Vegetables",
         "subcategory": "Root Vegetables",
         "brand": "Farm Fresh",
@@ -558,8 +558,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_cauliflower",
-        "name_en": "Fresh Farm Cauliflower (Gobi)",
-        "name_hi": "ताज़ा फूल गोभी",
+        "name_en": "Phool Gobhi",
+        "name_hi": "फूल गोभी",
         "category": "Vegetables",
         "subcategory": "Daily Cooking",
         "brand": "Farm Fresh",
@@ -575,8 +575,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Fresh Fruits ---
     {
         "id": "cat_banana",
-        "name_en": "Fresh Ripe Banana (Kela)",
-        "name_hi": "ताज़ा पका केला",
+        "name_en": "Kela",
+        "name_hi": "केला",
         "category": "Fruits",
         "subcategory": "Everyday Fruits",
         "brand": "Farm Fresh",
@@ -591,8 +591,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_apple",
-        "name_en": "Fresh Red Apple (Seb)",
-        "name_hi": "ताज़ा लाल सेब",
+        "name_en": "Seb",
+        "name_hi": "सेब",
         "category": "Fruits",
         "subcategory": "Seasonal Fruits",
         "brand": "Himachal Fresh",
@@ -608,8 +608,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Dairy & Milk ---
     {
         "id": "cat_milk",
-        "name_en": "Fresh Cow Milk (Gaay Ka Doodh)",
-        "name_hi": "ताज़ा गाय का दूध",
+        "name_en": "Gaay Ka Doodh",
+        "name_hi": "गाय का दूध",
         "category": "Dairy",
         "subcategory": "Fresh Milk",
         "brand": "Local Dairy",
@@ -624,8 +624,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_amul_milk",
-        "name_en": "Amul Taaza Full Cream Milk Pouch",
-        "name_hi": "अमूल ताज़ा फुल क्रीम दूध पैक",
+        "name_en": "Amul Taaza Doodh",
+        "name_hi": "अमूल ताज़ा दूध",
         "category": "Dairy",
         "subcategory": "Fresh Milk",
         "brand": "Amul",
@@ -640,8 +640,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_paneer",
-        "name_en": "Fresh Malai Paneer",
-        "name_hi": "ताज़ा मलाई पनीर",
+        "name_en": "Malai Paneer",
+        "name_hi": "मलाई पनीर",
         "category": "Dairy",
         "subcategory": "Curd & Paneer",
         "brand": "Fresh Dairy",
@@ -656,8 +656,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_curd",
-        "name_en": "Fresh Creamy Dahi (Curd)",
-        "name_hi": "ताज़ा मलाईदार दही",
+        "name_en": "Dahi",
+        "name_hi": "दही",
         "category": "Dairy",
         "subcategory": "Curd & Paneer",
         "brand": "Sudha / Amul",
@@ -673,8 +673,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Grocery & Ration ---
     {
         "id": "cat_atta",
-        "name_en": "Chakki Fresh Wheat Atta",
-        "name_hi": "ताज़ा चक्की आटा",
+        "name_en": "Chakki Atta",
+        "name_hi": "चक्की आटा",
         "category": "Grocery",
         "subcategory": "Atta & Flours",
         "brand": "Chakki / Aashirvaad",
@@ -685,11 +685,11 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "suggested_mrp": 45.0,
         "image_url": _cdn_img("cat_atta.jpg"),
         "tags": "atta,wheat,flour,ration,grocery",
-        "aliases": "atta,aata,gehu aata,wheat flour,aashirvaad,आटा",
+        "aliases": "atta,aata,gehu aata,wheat flour,whole wheat flour,chakki fresh wheat atta,aashirvaad,आटा",
     },
     {
         "id": "cat_rice",
-        "name_en": "Sonam & Basmati Rice (Chawal)",
+        "name_en": "Sonam & Basmati Rice",
         "name_hi": "सोनम व बासमती चावल",
         "category": "Grocery",
         "subcategory": "Rice & Pulses",
@@ -705,7 +705,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_mustard_oil",
-        "name_en": "Kachhi Ghani Mustard Oil (Sarson Tel)",
+        "name_en": "Kachhi Ghani Mustard Oil",
         "name_hi": "कच्ची घानी सरसों तेल",
         "category": "Grocery",
         "subcategory": "Edible Oils",
@@ -721,8 +721,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_toor_dal",
-        "name_en": "Desi Toor / Arhar Dal",
-        "name_hi": "देशी अरहर (तुअर) दाल",
+        "name_en": "Toor / Arhar Dal",
+        "name_hi": "अरहर (तुअर) दाल",
         "category": "Grocery",
         "subcategory": "Rice & Pulses",
         "brand": "Desi Farm",
@@ -737,7 +737,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_moong_dal",
-        "name_en": "Yellow Split Moong Dal",
+        "name_en": "Yellow Moong Dal",
         "name_hi": "पीली मूंग दाल",
         "category": "Grocery",
         "subcategory": "Rice & Pulses",
@@ -753,8 +753,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_salt",
-        "name_en": "Tata Iodized Salt (Namak)",
-        "name_hi": "टाटा आयोडीन नमक",
+        "name_en": "Tata Namak",
+        "name_hi": "टाटा नमक",
         "category": "Grocery",
         "subcategory": "Salt, Sugar & Tea",
         "brand": "Tata Salt",
@@ -769,8 +769,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_sugar",
-        "name_en": "Pure Refined White Sugar (Cheeni)",
-        "name_hi": "सफ़ेद चीनी (शक्कर)",
+        "name_en": "Cheeni",
+        "name_hi": "चीनी",
         "category": "Grocery",
         "subcategory": "Salt, Sugar & Tea",
         "brand": "Refined Mill",
@@ -785,8 +785,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_tea",
-        "name_en": "Tata Tea Gold Assam Chai Patti",
-        "name_hi": "असम चायपत्ती 250 ग्राम",
+        "name_en": "Tata Tea Gold",
+        "name_hi": "टाटा टी गोल्ड चायपत्ती",
         "category": "Grocery",
         "subcategory": "Salt, Sugar & Tea",
         "brand": "Tata Tea",
@@ -801,8 +801,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_turmeric",
-        "name_en": "Pure Turmeric Powder (Haldi)",
-        "name_hi": "शुद्ध हल्दी पाउडर",
+        "name_en": "Haldi Powder",
+        "name_hi": "हल्दी पाउडर",
         "category": "Grocery",
         "subcategory": "Spices & Masala",
         "brand": "MDH / Catch",
@@ -817,8 +817,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_cumin",
-        "name_en": "Whole Cumin Seeds (Sabut Jeera)",
-        "name_hi": "साबुत जीरा",
+        "name_en": "Jeera",
+        "name_hi": "जीरा",
         "category": "Grocery",
         "subcategory": "Spices & Masala",
         "brand": "Catch / Desi",
@@ -833,7 +833,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_chilli_powder",
-        "name_en": "Red Chilli Powder (Lal Mirch)",
+        "name_en": "Lal Mirch Powder",
         "name_hi": "लाल मिर्च पाउडर",
         "category": "Grocery",
         "subcategory": "Spices & Masala",
@@ -849,7 +849,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_coriander_powder",
-        "name_en": "Coriander Powder (Dhaniya)",
+        "name_en": "Dhania Powder",
         "name_hi": "धनिया पाउडर",
         "category": "Grocery",
         "subcategory": "Spices & Masala",
@@ -860,12 +860,12 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "default_unit": "200 g",
         "suggested_mrp": 60.0,
         "image_url": _local_img("cat_coriander_powder.jpg"),
-        "tags": "coriander,dhaniya,dhania,masala,spices",
-        "aliases": "dhaniya powder,dhania,pisa dhaniya,coriander powder,धनिया पाउडर",
+        "tags": "coriander,dhania,dhaniya,masala,spices",
+        "aliases": "dhania powder,dhaniya powder,dhania,dhaniya,pisa dhaniya,coriander powder,धनिया पाउडर",
     },
     {
         "id": "cat_garam_masala",
-        "name_en": "Pure Garam Masala Powder",
+        "name_en": "Garam Masala Powder",
         "name_hi": "गरम मसाला पाउडर",
         "category": "Grocery",
         "subcategory": "Spices & Masala",
@@ -881,8 +881,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_besan",
-        "name_en": "Pure Chana Besan (Gram Flour)",
-        "name_hi": "शुद्ध चना बेसन",
+        "name_en": "Chana Besan",
+        "name_hi": "चना बेसन",
         "category": "Grocery",
         "subcategory": "Atta & Flours",
         "brand": "Fortune / Rajdhani",
@@ -897,8 +897,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_poha",
-        "name_en": "Flattened Rice (Poha / Chura)",
-        "name_hi": "चूड़ा / पोहा",
+        "name_en": "Poha",
+        "name_hi": "पोहा",
         "category": "Grocery",
         "subcategory": "Rice & Pulses",
         "brand": "Desi Grain",
@@ -913,8 +913,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_ghee",
-        "name_en": "Pure Desi Cow Ghee",
-        "name_hi": "शुद्ध देसी गाय का घी",
+        "name_en": "Desi Cow Ghee",
+        "name_hi": "देसी गाय का घी",
         "category": "Dairy",
         "subcategory": "Curd & Paneer",
         "brand": "Amul / Sudha",
@@ -979,8 +979,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Puja & Religious Items ---
     {
         "id": "cat_pooja_agarbatti",
-        "name_en": "Chandan Agarbatti Incense Sticks",
-        "name_hi": "चंदन अगरबत्ती पूजा पैक",
+        "name_en": "Chandan Agarbatti",
+        "name_hi": "चंदन अगरबत्ती",
         "category": "Pooja",
         "subcategory": "Incense & Dhoop",
         "brand": "Mangaldeep / Cycle",
@@ -995,8 +995,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_pooja_diya",
-        "name_en": "Terracotta Clay Earthen Diya Set",
-        "name_hi": "मिट्टी के पूजा दीपक (सेट)",
+        "name_en": "Clay Diya Set",
+        "name_hi": "मिट्टी के दीपक सेट",
         "category": "Pooja",
         "subcategory": "Diya & Lamps",
         "brand": "Mitti Craft",
@@ -1007,13 +1007,13 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "suggested_mrp": 40.0,
         "image_url": _cdn_img("cat_pooja_diya.jpg"),
         "tags": "diya,deepak,lamp,pooja,puja",
-        "aliases": "diya,deepak,mitti diya,clay lamp,puja,pooja,दीपक,दिया",
+        "aliases": "diya,deepak,mitti diya,clay lamp,terracotta diya,puja,pooja,दीपक,दिया",
     },
     # --- Electronics & Electrical ---
     {
         "id": "cat_led_bulb",
-        "name_en": "Philips 9W LED Energy Saver Bulb",
-        "name_hi": "फिलिप्स 9 वॉट एलईडी बल्ब",
+        "name_en": "Philips 9W LED Bulb",
+        "name_hi": "फिलिप्स 9W एलईडी बल्ब",
         "category": "Electrical",
         "subcategory": "LED Bulbs & Lighting",
         "brand": "Philips",
@@ -1028,8 +1028,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_extension_board",
-        "name_en": "4-Socket Surge Extension Power Board",
-        "name_hi": "4-सॉकेट बिजली एक्सटेंशन बोर्ड",
+        "name_en": "4-Socket Extension Board",
+        "name_hi": "4-सॉकेट एक्सटेंशन बोर्ड",
         "category": "Electrical",
         "subcategory": "Extension Boards",
         "brand": "Anchor",
@@ -1045,8 +1045,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Mobile Accessories ---
     {
         "id": "cat_usb_cable",
-        "name_en": "Braided USB Type-C Fast Charging Cable",
-        "name_hi": "फास्ट टाइप-सी मोबाइल चार्जिंग केबल",
+        "name_en": "USB Type-C Cable",
+        "name_hi": "टाइप-सी चार्जिंग केबल",
         "category": "MobileAccessories",
         "subcategory": "Charging Cables",
         "brand": "boAt / Portronics",
@@ -1061,8 +1061,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_wall_adapter",
-        "name_en": "20W Fast USB Mobile Wall Charger",
-        "name_hi": "20W फास्ट मोबाइल चार्जर एडॉप्टर",
+        "name_en": "20W Fast USB Charger",
+        "name_hi": "20W फास्ट मोबाइल चार्जर",
         "category": "MobileAccessories",
         "subcategory": "Adapters & Chargers",
         "brand": "Portronics",
@@ -1077,8 +1077,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_earphones",
-        "name_en": "Wired 3.5mm Earphones with Mic",
-        "name_hi": "माइक के साथ वायर्ड ईयरफोन",
+        "name_en": "Wired Earphones with Mic",
+        "name_hi": "माइक वाला वायर्ड ईयरफोन",
         "category": "MobileAccessories",
         "subcategory": "Earphones & Power Banks",
         "brand": "boAt",
@@ -1089,7 +1089,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "suggested_mrp": 299.0,
         "image_url": _cdn_img("cat_earphones.jpg"),
         "tags": "earphone,headphones,mobile,audio",
-        "aliases": "earphone,earphones,headphone,lead,handsfree,ईयरफोन",
+        "aliases": "earphone,earphones,earbuds,wireless earbuds,wireless audio peripheral,headphone,lead,handsfree,ईयरफोन",
     },
     # --- Personal Care ---
     {
@@ -1110,7 +1110,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_bath_soap",
-        "name_en": "Natural Bathing Soap Bar",
+        "name_en": "Bath Soap Bar",
         "name_hi": "नहाने का साबुन",
         "category": "PersonalCare",
         "subcategory": "Bath & Soap",
@@ -1160,8 +1160,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Household Essentials ---
     {
         "id": "cat_broom",
-        "name_en": "Gala Natural Phool Jhadu Broom",
-        "name_hi": "फूल झाड़ू (सफ़ाई झाड़ू)",
+        "name_en": "Phool Jhadu",
+        "name_hi": "फूल झाड़ू",
         "category": "Household",
         "subcategory": "Home Utility",
         "brand": "Gala",
@@ -1260,8 +1260,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Fashion ---
     {
         "id": "cat_kurta_white",
-        "name_en": "Classic Cotton Men's Kurta",
-        "name_hi": "सूती कॉटन पुरुष कुर्ता",
+        "name_en": "Men's Cotton Kurta",
+        "name_hi": "पुरुष कॉटन कुर्ता",
         "category": "Fashion",
         "subcategory": "Men's Jeans & Kurtas",
         "brand": "Gramin Vastra",
@@ -1272,12 +1272,12 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "suggested_mrp": 699.0,
         "image_url": _local_img("cat_kurta_white.jpg"),
         "tags": "kurta,cotton,fashion,shirt,clothes,kapda",
-        "aliases": "kurta,pajama,kapda,kapde,vastra,कुर्ता,कपड़ा",
+        "aliases": "kurta,pajama,kapda,kapde,vastra,upperwear,कुर्ता,कपड़ा",
     },
     {
         "id": "cat_saree_red",
-        "name_en": "Festive Woven Red Zari Saree",
-        "name_hi": "लाल ज़रीदार त्योहारी साड़ी",
+        "name_en": "Festive Red Saree",
+        "name_hi": "लाल त्योहारी साड़ी",
         "category": "Fashion",
         "subcategory": "Women's Sarees & Kurtis",
         "brand": "Gramin Vastra",
@@ -1293,8 +1293,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Footwear ---
     {
         "id": "cat_running_shoes_black",
-        "name_en": "Sports Lightweight Running Shoes",
-        "name_hi": "स्पोर्ट्स रनिंग जूता (काला)",
+        "name_en": "Sports Running Shoes",
+        "name_hi": "स्पोर्ट्स रनिंग जूता",
         "category": "Footwear",
         "subcategory": "Sports & Slippers",
         "brand": "Campus Fit",
@@ -1309,8 +1309,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_leather_sandal_brown",
-        "name_en": "Men's Brown Leather Casual Sandals",
-        "name_hi": "भूरे चमड़े के आरामदायक सैंडल",
+        "name_en": "Men's Brown Sandals",
+        "name_hi": "भूरे चमड़े के सैंडल",
         "category": "Footwear",
         "subcategory": "Men's Shoes & Sandals",
         "brand": "Bata Comfort",
@@ -1326,8 +1326,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Mobiles ---
     {
         "id": "cat_smartphone_black",
-        "name_en": "Android 5G Smartphone (128GB)",
-        "name_hi": "5G एंड्रॉइड स्मार्टफोन (128GB)",
+        "name_en": "Android 5G Phone (128GB)",
+        "name_hi": "5G एंड्रॉइड फ़ोन (128GB)",
         "category": "Mobiles",
         "subcategory": "5G Smartphones",
         "brand": "SmartPhone 5G",
@@ -1343,8 +1343,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Laptops ---
     {
         "id": "cat_laptop",
-        "name_en": "Student & Office Thin Laptop (15.6\" FHD)",
-        "name_hi": "पढ़ाई और ऑफिस लैपटॉप (15.6 इंच)",
+        "name_en": "Student Laptop (15.6\" FHD)",
+        "name_hi": "स्टूडेंट लैपटॉप (15.6 इंच)",
         "category": "Laptops",
         "subcategory": "Student Laptops",
         "brand": "ProBook",
@@ -1377,8 +1377,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Home Appliances ---
     {
         "id": "cat_ceiling_fan",
-        "name_en": "High-Speed Ceiling Fan (1200mm)",
-        "name_hi": "तेज़ हवा सीलिंग पंखा (1200mm)",
+        "name_en": "High-Speed Ceiling Fan",
+        "name_hi": "तेज़ हवा सीलिंग पंखा",
         "category": "HomeAppliances",
         "subcategory": "Fans & Coolers",
         "brand": "Havells / Usha",
@@ -1393,8 +1393,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_home_appliances",
-        "name_en": "500W Heavy-Duty Mixer Grinder (3 Jars)",
-        "name_hi": "500W मिक्सर ग्राइंडर (3 जार सेट)",
+        "name_en": "500W Mixer Grinder (3 Jars)",
+        "name_hi": "500W मिक्सर ग्राइंडर (3 जार)",
         "category": "HomeAppliances",
         "subcategory": "Mixers & Kitchen Appliances",
         "brand": "Bajaj Classic",
@@ -1414,17 +1414,30 @@ HINGLISH_SYNONYM_GROUPS: List[Tuple[str, ...]] = [
     ("onion", "pyaz", "pyaaz", "piyaz", "kanda", "प्याज", "प्याज़"),
     ("potato", "potatoes", "aloo", "alu", "aalu", "आलू"),
     ("tomato", "tomatoes", "tamatar", "टमाटर"),
-    ("cauliflower", "gobi", "gobhi", "phoolgobi", "gobhee", "फूल गोभी", "गोभी"),
+    ("cauliflower", "gobi", "gobhi", "phoolgobi", "phool gobhi", "gobhee", "फूल गोभी", "गोभी"),
     ("chilli", "chili", "mirch", "mirchi", "lal mirch", "हरी मिर्च", "लाल मिर्च", "मिर्च"),
-    ("coriander", "dhaniya", "dhania", "धनिया"),
+    ("coriander", "dhania", "dhaniya", "hara dhania", "hara dhaniya", "धनिया", "हरा धनिया"),
     ("ginger", "adrak", "अदरक"),
+    ("garlic", "lahsun", "lasun", "लहसुन"),
+    ("okra", "lady finger", "ladyfinger", "bhindi", "भिंडी"),
+    ("pomegranate", "anaar", "anar", "अनार"),
+    ("carrot", "gajar", "गाजर"),
+    ("cabbage", "patta gobhi", "pattagobhi", "पत्ता गोभी"),
+    ("mint", "pudina", "पुदीना"),
+    ("papaya", "papita", "पपीता"),
+    ("orange", "santra", "संतरा"),
+    ("guava", "amrood", "amrud", "अमरूद"),
+    ("grapes", "angoor", "angur", "अंगूर"),
     ("banana", "kela", "keela", "केला"),
     ("apple", "apples", "seb", "sev", "सेब"),
     ("milk", "doodh", "dudh", "amul", "sudha", "दूध"),
+    ("butter", "makkhan", "मक्खन"),
     ("paneer", "panir", "पनीर"),
     ("curd", "dahi", "yogurt", "दही"),
     ("ghee", "desighee", "घी", "देसी घी"),
-    ("atta", "aata", "wheat", "flour", "gehu", "aashirvaad", "आटा", "गेहूं"),
+    ("atta", "aata", "chakki atta", "whole wheat flour", "wheat", "flour", "gehu", "aashirvaad", "आटा", "गेहूं"),
+    ("sooji", "suji", "rava", "semolina", "सूजी"),
+    ("maida", "refined flour", "मैदा"),
     ("besan", "gram flour", "chana flour", "बेसन"),
     ("poha", "chura", "choora", "chiwda", "पोहा", "चूड़ा"),
     ("rice", "chawal", "sonam", "basmati", "चावल"),
@@ -1432,18 +1445,19 @@ HINGLISH_SYNONYM_GROUPS: List[Tuple[str, ...]] = [
     ("dal", "daal", "arhar", "toor", "moong", "mung", "दाल", "अरहर"),
     ("salt", "namak", "tata", "नमक"),
     ("sugar", "cheeni", "chini", "shakkar", "चीनी"),
+    ("jaggery", "gud", "jaggery block", "गुड़"),
     ("tea", "chai", "chaipatti", "चाय"),
     ("turmeric", "haldi", "हल्दी"),
-    ("cumin", "jeera", "jira", "जीरा"),
+    ("cumin", "jeera", "jira", "zeera", "cumin seeds", "जीरा"),
     ("masala", "garam masala", "spices", "मसाला"),
     ("biscuit", "biscuits", "parle", "बिस्कुट"),
     ("noodles", "maggi", "maggie", "मैगी"),
     ("namkeen", "bhujia", "haldiram", "नमकीन"),
     ("agarbatti", "dhoop", "incense", "pooja", "puja", "अगरबत्ती", "पूजा"),
     ("diya", "deepak", "clay", "lamp", "pooja", "puja", "दीपक", "दिया"),
-    ("bulb", "led", "philips", "9w", "12w", "light", "बल्ब"),
+    ("bulb", "led", "philips", "9w", "12w", "light", "tubelight", "बल्ब", "ट्यूबलाइट"),
     ("extension", "board", "socket", "plug", "anchor", "बोर्ड"),
-    ("cable", "charger", "usb", "type-c", "type", "adapter", "earphone", "earbuds", "powerbank", "power bank", "neckband", "tempered glass", "mobile cover", "back cover", "केबल", "चार्जर", "ईयरफोन", "पावर बैंक", "कवर"),
+    ("cable", "charger", "usb", "type-c", "type", "adapter", "earphone", "earbuds", "wireless earbuds", "wireless audio", "audio peripheral", "powerbank", "power bank", "neckband", "tempered glass", "mobile cover", "back cover", "केबल", "चार्जर", "ईयरफोन", "पावर बैंक", "कवर"),
     ("colgate", "toothpaste", "paste", "manjan", "कोलगेट", "टूथपेस्ट"),
     ("soap", "sabun", "dettol", "साबुन"),
     ("hair", "coconut", "parachute", "नारियल"),
@@ -1451,11 +1465,11 @@ HINGLISH_SYNONYM_GROUPS: List[Tuple[str, ...]] = [
     ("dishwash", "vim", "bartan", "बर्तन"),
     ("broom", "jhadu", "jhaadu", "gala", "झाड़ू"),
     ("notebook", "copy", "kopi", "classmate", "कॉपी"),
-    ("shirt", "tshirt", "t-shirt", "kurta", "kurti", "saree", "sari", "jeans", "trouser", "pant", "dress", "suit", "lehenga", "dupatta", "kapda", "kapde", "fashion", "कपड़े", "शर्ट", "साड़ी", "कुर्ता", "कुर्ती", "जींस"),
+    ("shirt", "tshirt", "t-shirt", "upperwear", "casual shirt", "kurta", "kurti", "saree", "sari", "jeans", "trouser", "pant", "dress", "suit", "lehenga", "dupatta", "kapda", "kapde", "fashion", "कपड़े", "शर्ट", "साड़ी", "कुर्ता", "कुर्ती", "जींस"),
     ("shoe", "shoes", "sandal", "slipper", "chappal", "joota", "jooti", "footwear", "sneaker", "loafer", "heel", "जूता", "चप्पल", "सैंडल"),
     ("mobile", "smartphone", "phone", "tablet", "tab", "5g", "मोबाइल", "फ़ोन", "टैबलेट"),
     ("laptop", "computer", "notebook", "ssd", "ram", "keyboard", "mouse", "लैपटॉप", "कंप्यूटर"),
-    ("tv", "television", "smart tv", "speaker", "bluetooth", "electronics", "mixer", "grinder", "fan", "cooler", "iron", "kettle", "induction", "trimmer", "appliance", "मिक्सर", "टीवी", "पंखा", "कूलर", "इस्त्री", "केतली"),
+    ("tv", "television", "smart tv", "speaker", "bluetooth", "electronics", "mixer", "grinder", "fan", "cooler", "iron", "istree", "kettle", "induction", "trimmer", "appliance", "मिक्सर", "टीवी", "पंखा", "कूलर", "इस्त्री", "केतली"),
     ("thali", "biryani", "samosa", "momos", "chowmein", "roti", "paratha", "paneer butter", "dosa", "idli", "pizza", "burger", "food", "khana", "nashta", "थाली", "बिरयानी", "समोसा", "पराठा", "खाना", "नाश्ता"),
     ("cream", "lotion", "lipstick", "facewash", "serum", "kajal", "shampoo", "perfume", "makeup", "beauty", "cosmetic", "क्रीम", "लोशन", "शैम्पू", "सौंदर्य"),
 ]
@@ -1688,6 +1702,8 @@ def serialize_store_product(p: StoreProduct) -> Dict[str, Any]:
         "brand": getattr(p, "brand", None) or (gitem.brand if gitem else None),
         "variant": getattr(p, "variant", None) or p.unit,
         "sku_barcode": getattr(p, "sku_barcode", None) or (gitem.sku_barcode if gitem else None),
+        "tags": gitem.tags if gitem else None,
+        "aliases": gitem.aliases if gitem else None,
         "unit": p.unit,
         "price": p.customer_price or p.price,
         "mrp": p.mrp,
@@ -1807,6 +1823,7 @@ def matches_store_product_query(p_dict: Dict[str, Any], raw_query: str) -> bool:
         str(p_dict.get("category") or ""),
         str(p_dict.get("subcategory") or ""),
         str(p_dict.get("tags") or ""),
+        str(p_dict.get("aliases") or ""),
         str(p_dict.get("sku_barcode") or ""),
         *var_parts,
     ]).lower()
@@ -1830,8 +1847,8 @@ def matches_store_product_query(p_dict: Dict[str, Any], raw_query: str) -> bool:
 EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
     {
         "id": "cat_kurta_blue",
-        "name_en": "Classic Cotton Men's Kurta (Navy Blue)",
-        "name_hi": "क्लासिक कॉटन पुरुष कुर्ता (नीला)",
+        "name_en": "Men's Navy Cotton Kurta",
+        "name_hi": "पुरुष नीला कॉटन कुर्ता",
         "category": "Fashion",
         "subcategory": "Men's Jeans & Kurtas",
         "brand": "Gramin Vastra",
@@ -1841,12 +1858,12 @@ EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
         "suggested_mrp": 699.0,
         "image_url": _local_img("cat_kurta_blue.jpg"),
         "tags": "kurta,kapda,blue,menswear,fashion,कुर्ता",
-        "aliases": "neela kurta,navy kurta,menswear",
+        "aliases": "neela kurta,navy kurta,menswear,upperwear",
     },
     {
         "id": "cat_fashion",
-        "name_en": "Men's Classic Light Blue Cotton Shirt",
-        "name_hi": "पुरुष क्लासिक कॉटन शर्ट (हल्का नीला)",
+        "name_en": "Men's Light Blue Shirt",
+        "name_hi": "पुरुष हल्का नीला कॉटन शर्ट",
         "category": "Fashion",
         "subcategory": "Men's Jeans & Kurtas",
         "brand": "Gramin Vastra",
@@ -1856,12 +1873,12 @@ EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
         "suggested_mrp": 799.0,
         "image_url": _local_img("cat_fashion.jpg"),
         "tags": "shirt,kapda,cotton,fashion,शर्ट",
-        "aliases": "formal shirt,blue shirt,kapde",
+        "aliases": "formal shirt,casual shirt,upperwear,blue shirt,kapde",
     },
     {
         "id": "cat_footwear",
-        "name_en": "Navy Breathable Sports Sneakers",
-        "name_hi": "नेवी स्पोर्ट्स रनिंग जूते",
+        "name_en": "Navy Sports Shoes",
+        "name_hi": "नेवी स्पोर्ट्स जूते",
         "category": "Footwear",
         "subcategory": "Sports & Slippers",
         "brand": "Campus Fit",
@@ -1875,8 +1892,8 @@ EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_mobiles",
-        "name_en": "Android 5G Smartphone (128GB, Ice Blue)",
-        "name_hi": "एंड्रॉइड 5G स्मार्टफोन (128GB, नीला)",
+        "name_en": "Android 5G Phone (128GB, Blue)",
+        "name_hi": "5G एंड्रॉइड फ़ोन (128GB, नीला)",
         "category": "Mobiles",
         "subcategory": "5G Smartphones",
         "brand": "SmartPhone 5G",
@@ -1890,8 +1907,8 @@ EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_face_cream",
-        "name_en": "Glow & Care Moisturising Face Cream",
-        "name_hi": "ग्लो एंड केयर मॉइस्चराइजिंग फेस क्रीम",
+        "name_en": "Glow & Care Face Cream",
+        "name_hi": "ग्लो एंड केयर फेस क्रीम",
         "category": "Beauty",
         "subcategory": "Skin Care",
         "brand": "Pond's / Glow",
@@ -1905,7 +1922,7 @@ EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_face_wash",
-        "name_en": "Herbal Neem & Tulsi Purifying Face Wash",
+        "name_en": "Neem & Tulsi Face Wash",
         "name_hi": "नीम व तुलसी फेस वॉश",
         "category": "Beauty",
         "subcategory": "Skin Care",
@@ -1920,8 +1937,8 @@ EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_hair_serum",
-        "name_en": "Silky Shine Anti-Frizz Hair Serum",
-        "name_hi": "सिल्की शाइन हेयर सीरम",
+        "name_en": "Livon Silky Hair Serum",
+        "name_hi": "लिवॉन हेयर सीरम",
         "category": "Beauty",
         "subcategory": "Hair & Serum",
         "brand": "Livon",
@@ -1935,8 +1952,8 @@ EXTRA_VERIFIED_CATALOG_ITEMS: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_kajal",
-        "name_en": "Deep Black Waterproof Kajal Eye Pencil",
-        "name_hi": "डीप ब्लैक वाटरप्रूफ काजल",
+        "name_en": "Waterproof Black Kajal",
+        "name_hi": "वाटरप्रूफ काला काजल",
         "category": "Beauty",
         "subcategory": "Cosmetics & Grooming",
         "brand": "Lakme",
@@ -2068,6 +2085,13 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
             if mid == "cat_rice" and "minapur" in (row.name_en or "").lower():
                 row.name_en = m["name_en"]
                 row.name_hi = m["name_hi"]
+            if mid != "cat_electronics" or "Speaker" not in (row.name_en or ""):
+                row.name_en = m["name_en"]
+                row.name_hi = m["name_hi"]
+            if m.get("aliases"):
+                row.aliases = m["aliases"]
+            if m.get("tags"):
+                row.tags = m["tags"]
             if row.name_en and "minapur special" in row.name_en.lower():
                 row.name_en = re.sub(r"\s*\(?minapur\s+special\)?", "", row.name_en, flags=re.IGNORECASE).strip() or m["name_en"]
             # Upgrade legacy Unsplash/broken images OR replaced local assets ONLY; preserve custom uploads

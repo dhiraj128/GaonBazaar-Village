@@ -163,7 +163,7 @@ void main() {
     expect(find.textContaining('Live Mode'), findsNothing);
   });
 
-  testWidgets('OrdersTab organizes Current Orders, Past Orders, and Monthly Ration List', (tester) async {
+  testWidgets('OrdersTab organizes All, Active, Delivered, and Cancelled filters with Monthly Ration button', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -171,9 +171,11 @@ void main() {
     await tester.pumpWidget(_wrap(state, OrdersTab(onTabChange: (_) {})));
     await tester.pump(const Duration(milliseconds: 250));
 
-    expect(find.textContaining('Current Orders'), findsOneWidget);
-    expect(find.textContaining('Past Orders'), findsOneWidget);
-    expect(find.text('Monthly Ration List'), findsOneWidget);
+    expect(find.textContaining('All ('), findsOneWidget);
+    expect(find.textContaining('Active ('), findsOneWidget);
+    expect(find.textContaining('Delivered ('), findsOneWidget);
+    expect(find.textContaining('Cancelled ('), findsOneWidget);
+    expect(find.byKey(const Key('btn_open_monthly_ration')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -200,7 +202,8 @@ void main() {
     await tester.pumpWidget(_wrap(state, AiAssistantTab(onTabChange: (_) {})));
     await tester.pump(const Duration(milliseconds: 250));
 
-    expect(find.text('Smart Shopping Assistant'), findsOneWidget);
+    expect(find.text('Bolo'), findsOneWidget);
+    expect(find.text('Speak to find products'), findsOneWidget);
     expect(find.text('Tap to Speak'), findsOneWidget);
     expect(find.byIcon(Icons.mic_rounded), findsOneWidget);
     expect(find.textContaining('Where is my order?'), findsNothing);

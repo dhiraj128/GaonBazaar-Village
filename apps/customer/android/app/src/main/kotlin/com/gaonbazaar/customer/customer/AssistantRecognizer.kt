@@ -74,7 +74,12 @@ class AssistantRecognizer(private val context: Context) {
                 }
                 override fun onError(error: Int) {
                     if (engine !== recognizer) return
-                    if (!retriedBusy && error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        finish(null, error)
+                        return
+                    }
+                    if (!retriedBusy &&
+                        (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT)) {
                         engine = null
                         pending = null
                         recognizer.destroy()
@@ -83,7 +88,7 @@ class AssistantRecognizer(private val context: Context) {
                             listen(locale, echo, onInterrupt, result, onDevice = onDevice, retriedBusy = true)
                         }
                         retryRunnable = retry
-                        mainHandler.postDelayed(retry, 220L)
+                        mainHandler.postDelayed(retry, 240L)
                         return
                     }
                     val networkFailed = error == SpeechRecognizer.ERROR_NETWORK ||

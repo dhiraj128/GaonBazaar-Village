@@ -27,7 +27,7 @@ const Map<String, String> stringsHi = {
   
   // Navigation Tabs
   'tab_home': 'होम',
-  'tab_ai': 'बोलकर मदद',
+  'tab_ai': 'बोलो',
   'tab_cart': 'कार्ट',
   'tab_orders': 'ऑर्डर',
   'tab_account': 'खाता',
@@ -68,8 +68,8 @@ const Map<String, String> stringsHi = {
   'cat_beauty': 'ब्यूटी व देखभाल',
   
   // Voice & AI Shopping Assistant
-  'ai_assistant_title': 'बोलकर खरीदारी मदद',
-  'ai_subtitle': 'हिंदी, अंग्रेज़ी या बोलचाल की भाषा में बोलकर ऑर्डर करें',
+  'ai_assistant_title': 'बोलो',
+  'ai_subtitle': 'बोलकर सामान ढूँढें।',
   'ai_welcome_msg': 'नमस्ते! मैं आपका गाँव बाज़ार वॉयस असिस्टेंट हूँ। आप हिंदी, हिंग्लिश या अंग्रेज़ी में बोलकर सामान कार्ट में जोड़ सकते हैं, दाम पूछ सकते हैं या कार्ट देख सकते हैं।',
   'ai_listening': 'सुन रहे हैं... कृपया बोलिए',
   'ai_suggestion_atta': '2 किलो चक्की आटा जोड़ो',
@@ -342,7 +342,7 @@ const Map<String, String> stringsHi = {
   'edit_address_manually': 'पता खुद लिखकर बदलें',
   'confirm_save_address': 'पता पक्का करें और सेव करें',
   'tap_to_speak': 'बोलने के लिए टैप करें',
-  'smart_shopping_assistant': 'बोलकर खरीदारी मदद',
+  'smart_shopping_assistant': 'बोलो',
   'product_unavailable_exact': 'माफ़ कीजिए, यह सामान अभी उपलब्ध नहीं है।',
   'speech_unrecognized_retry': 'मैं आपकी बात ठीक से सुन नहीं पाया। कृपया दोबारा बोलें।',
   'delivery_verification_pin': 'डिलीवरी पिन',

@@ -250,6 +250,7 @@ class RazorpayCheckoutHelper {
     String? preferredMethod,
     String? preferredBankCode,
     String? targetUpiPackageName,
+    Map<String, String>? ephemeralCard,
     bool forceStandardFallback = false,
   }) async {
     dispose();
@@ -306,6 +307,57 @@ class RazorpayCheckoutHelper {
         (preferredMethod == null || preferredMethod.startsWith('UPI_')) &&
         resolvedPackage != null &&
         resolvedPackage.isNotEmpty;
+
+    final isDirectCustomCard = !forceStandardFallback &&
+        (preferredMethod == 'CARD' || preferredMethod == 'DEBIT_CARD' || preferredMethod == 'CREDIT_CARD') &&
+        ephemeralCard != null &&
+        (ephemeralCard['number'] ?? '').isNotEmpty;
+
+    if (isDirectCustomCard) {
+      _usedCustomUi = true;
+      final customUi = rzp_custom.Razorpay();
+      _customUiRazorpay = customUi;
+      customUi.on(rzp_custom.Razorpay.EVENT_PAYMENT_SUCCESS, _onCustomSuccess, unwrapData: true);
+      customUi.on(rzp_custom.Razorpay.EVENT_PAYMENT_ERROR, _onCustomError, unwrapData: true);
+
+      try {
+        customUi.initilizeSDK(keyId);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        final resolvedEmail = (customerEmail != null && customerEmail.contains('@'))
+            ? customerEmail.trim()
+            : 'customer@apnagaonbazaar.in';
+        final cardName = (ephemeralCard['name'] ?? customerName).trim();
+        final customCardOptions = <String, dynamic>{
+          'key': keyId,
+          'order_id': rzpOrderId,
+          'amount': amountPaise,
+          'currency': currency,
+          'name': 'Apna GaonBazaar',
+          'description': description,
+          'contact': cleanPhone,
+          'email': resolvedEmail,
+          if (rzpCustomerId.isNotEmpty) 'customer_id': rzpCustomerId,
+          'method': 'card',
+          'card[number]': ephemeralCard['number'],
+          'card[name]': cardName.isEmpty ? 'Cardholder' : cardName,
+          'card[expiry_month]': ephemeralCard['expiry_month'],
+          'card[expiry_year]': ephemeralCard['expiry_year'],
+          'card[cvv]': ephemeralCard['cvv'],
+        };
+        ephemeralCard.clear();
+        customUi.submit(customCardOptions);
+      } catch (_) {
+        ephemeralCard.clear();
+        dispose();
+        return const RazorpayFlowOutcome(
+          paid: false,
+          cancelledOrFailed: true,
+          customUiUnsupported: true,
+          message: 'Direct card submit unavailable; opening Razorpay Checkout.',
+        );
+      }
+      return completer.future;
+    }
 
     if (isDirectUpiIntent) {
       _usedCustomUi = true;
@@ -711,9 +763,11 @@ class RazorpayCheckoutHelper {
       }
     });
 
+    final enrollOrderId = (data['order_id'] ?? '').toString().trim();
     try {
       rzp.open({
         'key': keyId,
+        if (enrollOrderId.isNotEmpty) 'order_id': enrollOrderId,
         'amount': data['amount'] ?? 100,
         'currency': data['currency'] ?? 'INR',
         'customer_id': customerId,

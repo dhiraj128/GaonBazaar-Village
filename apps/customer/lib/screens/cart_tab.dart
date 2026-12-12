@@ -62,19 +62,20 @@ class _CartTabState extends State<CartTab> {
     }
 
     final bool hasConfirmedAddr = state.hasConfirmedAddress;
-    final bool hasFee = hasConfirmedAddr && state.hasValidCartDistance;
+    final bool isPricingLoading = hasConfirmedAddr && state.isResolvingStoreLocation;
+    final bool hasFee = hasConfirmedAddr && state.hasValidCartDistance && !state.isResolvingStoreLocation;
     final double storeMaxRadiusKm = state.activeCartDeliveryRadiusKm;
     final String radiusLabel = storeMaxRadiusKm == storeMaxRadiusKm.roundToDouble()
         ? storeMaxRadiusKm.toStringAsFixed(0)
         : storeMaxRadiusKm.toStringAsFixed(1);
     final bool isOutOfRange = hasFee && (state.cartDistanceKm ?? 0.0) > storeMaxRadiusKm;
-    final bool canProceed = state.canCheckoutWithCalculatedFee;
-    final String deliveryFeeText = hasFee
-        ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}'
-        : (hasConfirmedAddr && state.isResolvingStoreLocation ? '...' : '--');
-    final String totalBillText = hasFee
-        ? '₹${state.cartTotal.toStringAsFixed(0)}'
-        : '--';
+    final bool canProceed = state.canCheckoutWithCalculatedFee && !isPricingLoading;
+    final String deliveryFeeText = isPricingLoading
+        ? '...'
+        : (hasFee ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}' : '--');
+    final String totalBillText = isPricingLoading
+        ? '...'
+        : (hasFee ? '₹${state.cartTotal.toStringAsFixed(0)}' : '--');
 
     return Scaffold(
       appBar: AppBar(
@@ -400,9 +401,9 @@ class _CartTabState extends State<CartTab> {
               ),
             ),
 
-            // Checkout Button Bottom Bar
+            // Checkout Button Bottom Bar: Total on left, Checkout on right (~45% width)
             Container(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               decoration: BoxDecoration(
                 color: isDark ? GBColors.surfaceDark : Colors.white,
                 border: Border(
@@ -411,60 +412,84 @@ class _CartTabState extends State<CartTab> {
                   ),
                 ),
               ),
-              child: Row(
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+              child: Builder(
+                builder: (context) {
+                  final screenWidth = MediaQuery.sizeOf(context).width;
+                  final checkoutBtnWidth = (screenWidth * 0.45).clamp(142.0, 210.0);
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        totalBillText,
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              totalBillText,
+                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                            ),
+                            Text(
+                              isPricingLoading
+                                  ? (loc.isHindi ? 'गणना हो रही है…' : 'Calculating total...')
+                                  : (loc.isHindi ? 'कुल बिल' : 'Total Bill'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      Text(
-                        loc.isHindi ? 'कुल बिल' : 'Total Bill',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                      const SizedBox(width: 12),
+                      SizedBox(
+                        width: checkoutBtnWidth,
+                        child: Theme(
+                          data: Theme.of(context).copyWith(
+                            elevatedButtonTheme: ElevatedButtonThemeData(
+                              style: ElevatedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                              ),
+                            ),
+                          ),
+                          child: GBPrimaryButton(
+                            key: const Key('btn_cart_proceed_checkout'),
+                            backgroundColor: const Color(0xFF126B40),
+                            label: !hasConfirmedAddr
+                                ? (loc.isHindi ? 'डिलीवरी पता जोड़ें' : 'Add Delivery Address')
+                                : (isOutOfRange
+                                    ? (loc.isHindi ? '$radiusLabel किमी से बाहर' : 'Out of $radiusLabel km Area')
+                                    : (isPricingLoading
+                                        ? (loc.isHindi ? 'गणना जारी...' : 'Calculating Fee...')
+                                        : (!hasFee
+                                            ? (loc.isHindi ? 'शुल्क अप्राप्त' : 'Fee Unavailable')
+                                            : loc.tr('proceed_to_checkout')))),
+                            onPressed: !hasConfirmedAddr
+                                ? () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(builder: (_) => const MapPickerScreen()),
+                                    );
+                                    if (!context.mounted || !state.hasConfirmedAddress) return;
+                                    await state.resolveCartStoreCoordinates(forceRefresh: true);
+                                    if (!context.mounted || !state.canCheckoutWithCalculatedFee) return;
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(builder: (_) => const CheckoutScreen()),
+                                    );
+                                  }
+                                : (canProceed
+                                    ? () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(builder: (_) => const CheckoutScreen()),
+                                        );
+                                      }
+                                    : null),
+                          ),
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(width: 20),
-                  Expanded(
-                    child: GBPrimaryButton(
-                      key: const Key('btn_cart_proceed_checkout'),
-                      label: !hasConfirmedAddr
-                          ? (loc.isHindi ? 'डिलीवरी पता जोड़ें' : 'Add Delivery Address')
-                          : (isOutOfRange
-                              ? (loc.isHindi ? '$radiusLabel किमी डिलीवरी सीमा से बाहर' : 'Out of $radiusLabel km Area')
-                              : (!hasFee
-                                  ? (state.isResolvingStoreLocation
-                                      ? (loc.isHindi ? 'शुल्क गणना जारी...' : 'Calculating Fee...')
-                                      : (loc.isHindi ? 'डिलीवरी शुल्क अप्राप्त' : 'Fee Unavailable'))
-                                  : loc.tr('proceed_to_checkout'))),
-                      onPressed: !hasConfirmedAddr
-                          ? () async {
-                              await Navigator.of(context).push(
-                                MaterialPageRoute(builder: (_) => const MapPickerScreen()),
-                              );
-                              if (!context.mounted || !state.hasConfirmedAddress) return;
-                              await state.resolveCartStoreCoordinates();
-                              if (!context.mounted || !state.canCheckoutWithCalculatedFee) return;
-                              Navigator.of(context).push(
-                                MaterialPageRoute(builder: (_) => const CheckoutScreen()),
-                              );
-                            }
-                          : (canProceed
-                              ? () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(builder: (_) => const CheckoutScreen()),
-                                  );
-                                }
-                              : null),
-                    ),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
           ],

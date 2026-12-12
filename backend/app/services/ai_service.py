@@ -6,12 +6,12 @@ from typing import Optional, Dict, Any, List
 ITEM_DICTIONARY = [
     {
         "id": "cat_atta",
-        "name_en": "Chakki Fresh Atta",
-        "name_hi": "चक्की फ्रेश आटा",
+        "name_en": "Chakki Atta",
+        "name_hi": "चक्की आटा",
         "unit": "1 kg",
         "price": 38.0,
         "image_url": "/product-images/cat_atta.jpg",
-        "keywords": ["atta", "aata", "aashirvaad", "gehu", "wheat", "flour", "आटा", "गेहूं", "चक्की आटा"]
+        "keywords": ["atta", "aata", "chakki atta", "whole wheat flour", "aashirvaad", "gehu", "wheat", "flour", "आटा", "गेहूं", "चक्की आटा"]
     },
     {
         "id": "cat_mustard_oil",
@@ -24,7 +24,7 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_milk",
-        "name_en": "Fresh Pure Cow Milk",
+        "name_en": "Cow Milk",
         "name_hi": "ताज़ा गाय का दूध",
         "unit": "1 L",
         "price": 56.0,
@@ -33,8 +33,8 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_sugar",
-        "name_en": "Pure Refined Sugar (Cheeni)",
-        "name_hi": "शुद्ध सफेद चीनी",
+        "name_en": "Cheeni (Sugar)",
+        "name_hi": "सफ़ेद चीनी",
         "unit": "1 kg",
         "price": 45.0,
         "image_url": "/product-images/cat_sugar.jpg",
@@ -60,8 +60,8 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_salt",
-        "name_en": "Tata Iodized Salt (Namak)",
-        "name_hi": "टाटा आयोडाइज्ड नमक",
+        "name_en": "Tata Salt",
+        "name_hi": "टाटा नमक",
         "unit": "1 kg",
         "price": 28.0,
         "image_url": "/product-images/cat_salt.jpg",
@@ -69,8 +69,8 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_tea",
-        "name_en": "Tata Tea Premium",
-        "name_hi": "टाटा टी प्रीमियम चायपत्ती",
+        "name_en": "Tata Tea Gold",
+        "name_hi": "टाटा टी गोल्ड चायपत्ती",
         "unit": "250 g",
         "price": 110.0,
         "image_url": "/product-images/cat_tea.jpg",
@@ -96,8 +96,8 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_potato",
-        "name_en": "Fresh Local Potato (Aloo)",
-        "name_hi": "ताज़ा आलू",
+        "name_en": "Aloo",
+        "name_hi": "आलू",
         "unit": "1 kg",
         "price": 24.0,
         "image_url": "/product-images/cat_potato.jpg",
@@ -105,8 +105,8 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_onion",
-        "name_en": "Red Onion (Pyaz)",
-        "name_hi": "लाल प्याज़",
+        "name_en": "Pyaaz",
+        "name_hi": "प्याज़",
         "unit": "1 kg",
         "price": 32.0,
         "image_url": "/product-images/cat_onion.jpg",
@@ -114,8 +114,8 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_tomato",
-        "name_en": "Desi Tomato (Tamatar)",
-        "name_hi": "देसी टमाटर",
+        "name_en": "Tamatar",
+        "name_hi": "टमाटर",
         "unit": "1 kg",
         "price": 28.0,
         "image_url": "/product-images/cat_tomato.jpg",
@@ -123,8 +123,8 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_toor_dal",
-        "name_en": "Desi Toor / Arhar Dal",
-        "name_hi": "देसी अरहर / तूर दाल",
+        "name_en": "Arhar Dal",
+        "name_hi": "अरहर दाल",
         "unit": "1 kg",
         "price": 135.0,
         "image_url": "/product-images/cat_toor_dal.jpg",
@@ -141,7 +141,7 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_led_bulb",
-        "name_en": "9W LED Energy Saver Bulb",
+        "name_en": "9W LED Bulb",
         "name_hi": "9 वाट एलईडी बल्ब",
         "unit": "1 piece",
         "price": 85.0,
@@ -150,7 +150,7 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_pooja_agarbatti",
-        "name_en": "Chandan Agarbatti Incense",
+        "name_en": "Chandan Agarbatti",
         "name_hi": "चंदन अगरबत्ती",
         "unit": "1 pack",
         "price": 20.0,
@@ -195,8 +195,14 @@ GREETING_ONLY_PHRASES = {
     "hi", "hii", "hello", "hey", "helo", "namaste", "namaskar", "pranam",
     "good morning", "good afternoon", "good evening", "how are you", "kaise ho",
     "kaise hain", "kya haal hai", "thanks", "thank you", "ok", "okay", "theek hai",
-    "shukriya", "dhanyawad", "नमस्ते", "नमस्कार", "हेलो", "प्रणाम", "कैसे हो",
+    "shukriya", "dhanyawad", "suno", "suniye", "sunno", "sunna", "bolo", "suno na",
+    "hey bolo", "hello bolo", "hi bolo", "सुनो", "सुनिए", "सुनो ना", "बोलो",
+    "नमस्ते", "नमस्कार", "हेलो", "हैलो", "हाय", "प्रणाम", "कैसे हो",
     "कैसे हैं", "ठीक है", "धन्यवाद", "शुक्रिया",
+}
+
+GREETING_FILLER_WORDS = {
+    "ji", "bhai", "bhaiya", "didi", "na", "sir", "madam", "haan", "हां", "हाँ", "जी",
 }
 
 
@@ -208,7 +214,11 @@ def is_greeting_or_chat_only(lowered: str) -> bool:
     if clean in GREETING_ONLY_PHRASES:
         return True
     words = clean.split()
-    return len(words) <= 3 and all(w in GREETING_ONLY_PHRASES for w in words)
+    return (
+        len(words) <= 3
+        and any(w in GREETING_ONLY_PHRASES for w in words)
+        and all(w in GREETING_ONLY_PHRASES or w in GREETING_FILLER_WORDS for w in words)
+    )
 
 
 def is_voice_checkout_or_payment_attempt(lowered: str) -> bool:
@@ -328,12 +338,30 @@ _NOISE_WORDS = {
     "mujhe", "mere", "liye", "ek", "tak", "andar", "ke", "mein", "me",
     "दिखाओ", "चाहिए", "हटाओ", "हटा", "करो", "कर", "दो", "डाल", "डालो", "जोड़", "जोड़ो",
     "इसे", "इसको", "उसे", "उसको", "एक", "तक", "अंदर", "के", "में", "से", "को",
+    "first", "1st", "second", "2nd", "third", "3rd", "fourth", "4th", "last",
+    "pehla", "pehli", "doosra", "dusra", "doosri", "dusri", "teesra", "tisra",
+    "chautha", "aakhri", "पहला", "पहली", "दूसरा", "दूसरी", "तीसरा", "तीसरी", "चौथा", "आखिरी",
 }
 _UNIT_NOISE_WORDS = {
     "kg", "kgs", "kilo", "kilos", "g", "gm", "gms", "gram", "grams",
     "l", "lt", "ltr", "ltrs", "litre", "litres", "liter", "liters",
     "ml", "pc", "pcs", "piece", "pieces", "unit", "units", "dozen",
 }
+
+
+def _extract_ordinal_index(text: str) -> Optional[int]:
+    low = (text or "").lower()
+    if re.search(r"\b(first|1st|pehla|pehli)\b|पहला|पहली", low):
+        return 0
+    if re.search(r"\b(second|2nd|doosra|dusra|doosri|dusri)\b|दूसरा|दूसरी", low):
+        return 1
+    if re.search(r"\b(third|3rd|teesra|tisra|teesri)\b|तीसरा|तीसरी", low):
+        return 2
+    if re.search(r"\b(fourth|4th|chautha|chauthi)\b|चौथा|चौथी", low):
+        return 3
+    if re.search(r"\b(last|aakhri|akhri)\b|आखिरी", low):
+        return -1
+    return None
 
 
 def _strip_search_noise(text: str) -> str:
@@ -491,15 +519,15 @@ def parse_ai_shopping_query(
     # and redirect support queries to Help & Support.
     if is_voice_checkout_or_payment_attempt(lowered):
         return {
-            "intent": "REDIRECT_SUPPORT",
+            "intent": "CANNOT_PLACE_ORDER",
             "query": raw_text,
             "quantity": 0,
             "matched_product": None,
             "items": [],
             "candidate_products": [],
             "unavailable_items": [],
-            "reply_hi": "मैं वॉइस या चैट कमांड से ऑर्डर प्लेस या पेमेंट शुरू नहीं कर सकता। कृपया कार्ट टैब में जाकर अपना सामान जाँचें और वहाँ से चेकआउट पूरा करें, या मदद के लिए अकाउंट → मदद और सहायता → सपोर्ट चैट खोलें।",
-            "reply_en": "I cannot place an order or start a payment from a voice or assistant command. Please review your cart in the Cart tab to checkout, or open Account → Help & Support → Support Chat for assistance.",
+            "reply_hi": "मैं ऑर्डर नहीं दे सकता।",
+            "reply_en": "I can’t place an order.",
             "confidence": 0.99,
         }
 
@@ -520,6 +548,7 @@ def parse_ai_shopping_query(
 
     # 0b. Pure greetings must get a warm conversational reply without product search
     if is_greeting_or_chat_only(lowered):
+        is_attention_call = any(w in lowered for w in ("suno", "suniye", "sunno", "bolo", "सुनो", "सुनिए", "बोलो"))
         return {
             "intent": "GENERAL_HELP",
             "query": raw_text,
@@ -528,8 +557,8 @@ def parse_ai_shopping_query(
             "items": [],
             "candidate_products": [],
             "unavailable_items": [],
-            "reply_hi": "नमस्ते! मैं अपना गाँवबाज़ार शॉपिंग सहायक हूँ। बताइए, आज आपको कौन-सा सामान देखना या कार्ट में जोड़ना है?",
-            "reply_en": "Hello! How can I help you shop today? Ask me to find items, check prices, or update your cart.",
+            "reply_hi": "हाँ, बोलिए! बताइए आज आपको कौन-सा सामान चाहिए?" if is_attention_call else "नमस्ते! मैं अपना गाँवबाज़ार शॉपिंग सहायक हूँ। बताइए, आज आपको कौन-सा सामान देखना या कार्ट में जोड़ना है?",
+            "reply_en": "Yes, I'm listening! What can I help you find today?" if is_attention_call else "Hello! How can I help you shop today? Ask me to find items, check prices, or update your cart.",
             "confidence": 0.98,
         }
 
@@ -682,8 +711,12 @@ def parse_ai_shopping_query(
             "confidence": 0.90,
         }
 
-    # Resolve pronouns ("Add that", "Remove it") or standalone budget follow-up ("Under ₹100") from context
-    has_pronoun_ref = bool(re.search(r"\b(that|it|this|these|those|isko|isse|usko|usse)\b|इसे|इसको|उसे|उसको", lowered))
+    # Resolve pronouns ("Add that", "Remove it"), ordinals ("Add the first one"), or standalone budget follow-up ("Under ₹100") from context
+    ordinal_idx = _extract_ordinal_index(lowered)
+    ordinal_selected_item: Optional[Dict[str, Any]] = None
+    has_pronoun_ref = bool(
+        re.search(r"\b(that|it|this|these|those|isko|isse|usko|usse)\b|इसे|इसको|उसे|उसको", lowered)
+    ) or (ordinal_idx is not None)
     if not budget and has_pronoun_ref and is_add_cmd:
         for prev in reversed(hist_list):
             b = _extract_budget_limit(str(prev.get("text") or ""))
@@ -700,19 +733,25 @@ def parse_ai_shopping_query(
             if cname:
                 effective_query = cname
         elif is_remove and len(cart_list) > 1:
-            names = ", ".join(str(c.get("name") or c.get("name_en") or "") for c in cart_list[:3])
-            return {
-                "intent": "NEEDS_CLARIFICATION",
-                "query": raw_text,
-                "quantity": 0,
-                "matched_product": None,
-                "items": [],
-                "candidate_products": [],
-                "unavailable_items": [],
-                "reply_hi": f"आपके कार्ट में कई सामान हैं ({names})। किसे हटाना है?",
-                "reply_en": f"You have multiple items in your cart ({names}). Which one should I remove?",
-                "confidence": 0.90,
-            }
+            if ordinal_idx is not None:
+                c_idx = (len(cart_list) - 1) if ordinal_idx < 0 else min(ordinal_idx, len(cart_list) - 1)
+                cname = str(cart_list[c_idx].get("name_en") or cart_list[c_idx].get("name") or "")
+                if cname:
+                    effective_query = cname
+            else:
+                names = ", ".join(str(c.get("name") or c.get("name_en") or "") for c in cart_list[:3])
+                return {
+                    "intent": "NEEDS_CLARIFICATION",
+                    "query": raw_text,
+                    "quantity": 0,
+                    "matched_product": None,
+                    "items": [],
+                    "candidate_products": [],
+                    "unavailable_items": [],
+                    "reply_hi": f"आपके कार्ट में कई सामान हैं ({names})। किसे हटाना है?",
+                    "reply_en": f"You have multiple items in your cart ({names}). Which one should I remove?",
+                    "confidence": 0.90,
+                }
         else:
             ordered_hist = sorted(
                 reversed(hist_list),
@@ -742,7 +781,11 @@ def parse_ai_shopping_query(
                 if prev_ranked:
                     if pu:
                         inherited_qty_unit = f"{int(pq) if pq == int(pq) else pq} {pu}"
-                    effective_query = f"{prev_ranked[0][1].get('name_en', ptxt)}"
+                    pick_idx = 0
+                    if ordinal_idx is not None:
+                        pick_idx = (len(prev_ranked) - 1) if ordinal_idx < 0 else min(ordinal_idx, len(prev_ranked) - 1)
+                        ordinal_selected_item = prev_ranked[pick_idx][1]
+                    effective_query = f"{prev_ranked[pick_idx][1].get('name_en', ptxt)}"
                     if inherited_qty_unit and not _extract_qty_and_unit(lowered)[1]:
                         effective_query = f"{inherited_qty_unit} {effective_query}"
                     break
@@ -798,7 +841,10 @@ def parse_ai_shopping_query(
     for clause in clauses:
         clause_low = clause.lower()
         req_qty, req_unit = _extract_qty_and_unit(clause_low)
-        ranked = _rank_products_for_clause(clause_low, req_qty, req_unit, remove_pool if is_remove else items_to_search)
+        if ordinal_selected_item is not None and not is_remove and len(clauses) == 1:
+            ranked = [(100, ordinal_selected_item)]
+        else:
+            ranked = _rank_products_for_clause(clause_low, req_qty, req_unit, remove_pool if is_remove else items_to_search)
         if not ranked:
             cleaned_missing = re.sub(
                 r"\b(add|karo|chahiye|please|mujhe|mere|liye|cart|me|mein|daal|dal|do|remove|search|find|the|a|an|of)\b",
@@ -888,7 +934,7 @@ def parse_ai_shopping_query(
             names = ", ".join(f"{c['name_en']} ({c['unit']}, ₹{c['price']:.0f})" for c in candidate_pool[:3])
             reply_hi = f"एक से ज़्यादा विकल्प मिले हैं: {names}। कृपया बताएं कि कौन-सा सामान कार्ट में जोड़ना है?"
             reply_en = f"I found multiple matching items: {names}. Which one should I add to your cart?"
-        elif is_add_cmd or not is_search_intent:
+        elif is_add_cmd or any(k in lowered for k in ["chahiye", "चाहिए"]):
             intent = "ADD_TO_CART"
             if len(resolved_items) == 1 and not unavailable_clauses:
                 total_cost = float(first_prod["price"]) * first_qty
@@ -977,4 +1023,219 @@ def parse_ai_shopping_query(
         "reply_hi": f"'{raw_text}' के लिए उत्पाद खोजे जा रहे हैं...",
         "reply_en": f"Searching products for '{raw_text}'...",
         "confidence": 0.60,
+    }
+
+
+def detect_turn_language(text: str, preferred_language: str = "en") -> str:
+    raw = (text or "").strip()
+    if not raw:
+        return preferred_language if preferred_language in ("en", "hi", "hinglish") else "en"
+    has_devanagari = bool(re.search(r"[\u0900-\u097f]", raw))
+    low = raw.lower()
+    has_hinglish_words = bool(
+        re.search(
+            r"\b(mujhe|dikhao|chahiye|wala|wali|wale|rupaye|doodh|chawal|aata|atta|aloo|pyaaz|"
+            r"karo|hata|hatao|jodo|daalo|nikalo|isko|isse|usko|batao|kitna|namaste|namaskar|"
+            r"theek|haan|nahi|pehle|suno|suniye|bolo|mera|meri|kahan|dukaan|sarson|tel|"
+            r"cheeni|namak|sabzi|fal|kapde|saman|saaman)\b",
+            low,
+        )
+    )
+    has_english_words = bool(
+        re.search(
+            r"\b(the|and|show|find|add|please|price|rice|milk|oil|order|track|store|nearby|"
+            r"cart|remove|update|change|pack|kilo|litre|yes|ok|checkout|recommend|monthly|ration)\b",
+            low,
+        )
+    )
+    if has_hinglish_words or (has_devanagari and has_english_words):
+        return "hinglish"
+    if has_devanagari:
+        return "hi"
+    return "en"
+
+
+def build_deterministic_conversation_response(
+    *,
+    query: str,
+    turn_type: str,
+    preferred_language: str = "en",
+    history: Optional[List[Dict[str, Any]]] = None,
+    cart_items: Optional[List[Dict[str, Any]]] = None,
+    active_search: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Context-aware multilingual fallback for Bolo when live Gemini is unreachable or quota-exhausted.
+    Automatically detects English / Hindi / Hinglish per turn and preserves active_search + history context.
+    """
+    raw = (query or "").strip()
+    low = raw.lower()
+    lang = preferred_language if turn_type == "greeting" else detect_turn_language(raw, preferred_language)
+
+    def _msg(en: str, hi: str, hinglish: str) -> str:
+        if lang == "hi":
+            return hi
+        if lang == "hinglish":
+            return hinglish
+        return en
+
+    if turn_type == "greeting" or is_greeting_or_chat_only(low):
+        return {
+            "action": "conversation",
+            "reply": _msg(
+                "Hello! How can I help you shop today?",
+                "नमस्ते! बताइए आज आपको क्या सामान चाहिए?",
+                "Namaste! Bataiye aaj aapko kya saaman chahiye?",
+            ),
+            "catalog_query": "",
+            "detected_language": lang,
+        }
+
+    # Explicit order placement / checkout navigation (never auto-submits order or payment)
+    if is_voice_checkout_or_payment_attempt(low):
+        return {
+            "action": "navigate_checkout",
+            "reply": _msg(
+                "Opening Checkout so you can review and confirm your order.",
+                "मैं चेकआउट खोल रहा हूँ ताकि आप जाँच कर ऑर्डर कन्फर्म कर सकें।",
+                "Main Checkout khol raha hoon taaki aap check karke order confirm kar sakein.",
+            ),
+            "catalog_query": "",
+            "detected_language": lang,
+        }
+
+    # Order tracking
+    if re.search(
+        r"\b(track|order status|where is my order|my order|kahan hai|delivery status)\b|ऑर्डर कहाँ|ऑर्डर ट्रैक|मेरा ऑर्डर",
+        low,
+    ):
+        return {
+            "action": "track_order",
+            "reply": _msg(
+                "Checking your orders now.",
+                "मैं आपके ऑर्डर की जानकारी देख रहा हूँ।",
+                "Main aapke order ki jankari dekh raha hoon.",
+            ),
+            "catalog_query": "",
+            "detected_language": lang,
+        }
+
+    # Nearby stores
+    if re.search(
+        r"\b(nearby store|nearby shop|stores near|shops near|find store|paas ki dukaan|dukaan)\b|नज़दीकी दुकान|पास की दुकान",
+        low,
+    ):
+        return {
+            "action": "find_stores",
+            "reply": _msg(
+                "Showing nearby stores open for delivery.",
+                "आपके पास खुली दुकानें दिखा रहा हूँ।",
+                "Aapke paas khuli dukanein dikha raha hoon.",
+            ),
+            "catalog_query": "",
+            "detected_language": lang,
+        }
+
+    # Monthly ration / grocery list
+    if re.search(
+        r"\b(monthly grocery|monthly ration|ration list|rashan)\b|मासिक राशन|महीने का राशन",
+        low,
+    ):
+        return {
+            "action": "monthly_ration",
+            "reply": _msg(
+                "Opening your Monthly Grocery List.",
+                "आपकी मासिक राशन सूची खोल रहा हूँ।",
+                "Aapki monthly ration list khol raha hoon.",
+            ),
+            "catalog_query": "",
+            "detected_language": lang,
+        }
+
+    # Recommendations
+    if re.search(
+        r"\b(recommend|suggestion|suggestions|suggest|popular|sujhao)\b|सुझाव|अच्छा सामान",
+        low,
+    ) and not re.search(r"\b(add|remove|update)\b", low):
+        return {
+            "action": "recommend_products",
+            "reply": _msg(
+                "Here are popular fresh picks from nearby stores.",
+                "यहाँ नज़दीकी दुकानों के लोकप्रिय सामान हैं।",
+                "Yahan paas ki dukaanon ke popular items hain.",
+            ),
+            "catalog_query": raw,
+            "detected_language": lang,
+        }
+
+    # Cart show / clear
+    if re.search(r"\b(show cart|my cart|view cart|cart total|cart dikhao|kitna hua)\b|मेरा कार्ट|कार्ट दिखाओ", low):
+        return {"action": "cart_show", "reply": "", "catalog_query": "", "detected_language": lang}
+    if re.search(r"\b(clear cart|empty cart|khali karo)\b|कार्ट खाली", low):
+        return {"action": "cart_clear", "reply": "", "catalog_query": "", "detected_language": lang}
+
+    # Affirmative add ("Yes", "Yes add them", "Haan jod do") using active_search
+    shown = (active_search or {}).get("shown_items") if isinstance(active_search, dict) else None
+    is_affirmative_add = bool(
+        re.match(r"^(yes|yeah|yep|ok|okay|sure|haan|ha|hanji|ji)\b", low)
+        or re.search(r"\b(add them|add it|add both|add all|jod do|daal do)\b", low)
+    )
+    if is_affirmative_add and isinstance(shown, list) and len(shown) > 0:
+        first_name = str(shown[0].get("name_en") or shown[0].get("name") or "").strip()
+        target = first_name
+        ord_idx = _extract_ordinal_index(low)
+        if ord_idx is not None and 0 <= ord_idx < len(shown):
+            target = str(shown[ord_idx].get("name_en") or shown[ord_idx].get("name") or first_name).strip()
+        return {
+            "action": "cart_add",
+            "reply": "",
+            "catalog_query": "",
+            "target_query": target or None,
+            "pack_size": (active_search or {}).get("pack_size"),
+            "detected_language": lang,
+        }
+
+    # Delegate shopping intents + multi-turn history resolution cleanly to parse_ai_shopping_query
+    parsed = parse_ai_shopping_query(raw, None, history=history, cart_items=cart_items)
+    p_intent = parsed.get("intent")
+    if p_intent == "ADD_TO_CART":
+        return {
+            "action": "cart_add",
+            "reply": "",
+            "catalog_query": "",
+            "target_query": raw,
+            "quantity": parsed.get("quantity") if isinstance(parsed.get("quantity"), int) and parsed["quantity"] > 0 else None,
+            "detected_language": lang,
+        }
+    if p_intent == "UPDATE_QUANTITY":
+        return {
+            "action": "cart_update",
+            "reply": "",
+            "catalog_query": "",
+            "target_query": raw,
+            "quantity": parsed.get("quantity") if isinstance(parsed.get("quantity"), int) and parsed["quantity"] > 0 else None,
+            "detected_language": lang,
+        }
+    if p_intent == "REMOVE_FROM_CART":
+        return {
+            "action": "cart_remove",
+            "reply": "",
+            "catalog_query": "",
+            "target_query": raw,
+            "detected_language": lang,
+        }
+
+    # Budget / follow-up refinement on active_search
+    active_term = str((active_search or {}).get("query") or "").strip() if isinstance(active_search, dict) else ""
+    if active_term and _extract_budget_limit(low) is not None and active_term.lower() not in low:
+        combined_q = f"{active_term} {raw}".strip()[:300]
+    else:
+        combined_q = raw[:300]
+
+    return {
+        "action": "catalog_search",
+        "reply": "",
+        "catalog_query": combined_q,
+        "pack_size": (active_search or {}).get("pack_size") if isinstance(active_search, dict) else None,
+        "detected_language": lang,
     }

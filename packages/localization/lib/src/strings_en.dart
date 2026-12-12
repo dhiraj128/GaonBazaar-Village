@@ -27,7 +27,7 @@ const Map<String, String> stringsEn = {
   
   // Navigation Tabs
   'tab_home': 'Home',
-  'tab_ai': 'AI Assistant',
+  'tab_ai': 'Bolo',
   'tab_cart': 'Cart',
   'tab_orders': 'Orders',
   'tab_account': 'Account',
@@ -68,8 +68,8 @@ const Map<String, String> stringsEn = {
   'cat_beauty': 'Beauty & Personal Care',
   
   // Voice & AI Shopping Assistant
-  'ai_assistant_title': 'Smart Shopping Assistant',
-  'ai_subtitle': 'Order by voice in Hindi, English, or Hinglish',
+  'ai_assistant_title': 'Bolo',
+  'ai_subtitle': 'Speak to find products',
   'ai_welcome_msg': 'Hello! I am your GaonBazaar Voice Assistant. You can speak in Hindi, English, or Hinglish to add grocery items to your cart, check prices, or view your cart.',
   'ai_listening': 'Listening... Speak now',
   'ai_suggestion_atta': 'Add 2 kg chakki atta',
@@ -342,7 +342,7 @@ const Map<String, String> stringsEn = {
   'edit_address_manually': 'Edit Address Manually',
   'confirm_save_address': 'Confirm & Save Address',
   'tap_to_speak': 'Tap to Speak',
-  'smart_shopping_assistant': 'Smart Shopping Assistant',
+  'smart_shopping_assistant': 'Bolo',
   'product_unavailable_exact': 'Sorry, this product is currently unavailable.',
   'speech_unrecognized_retry': 'I couldn\'t hear that clearly. Please try again.',
   'delivery_verification_pin': 'Delivery Verification PIN',

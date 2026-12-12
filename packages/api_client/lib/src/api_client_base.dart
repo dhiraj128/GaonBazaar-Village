@@ -293,14 +293,16 @@ class GBApiClient {
   }
 
   Future<void> _performProbeAndSelectHost() async {
-    if (baseUrl.startsWith('https://')) {
+    // Keep explicitly overridden localhost/LAN or HTTPS builds pinned to their configured host
+    // so a temporary offline/ADB restart never silently switches the app to staging/production.
+    if (baseUrl.startsWith('https://') || baseUrl != Endpoints.localBaseUrl) {
       final lastOk = _lastHealthProbeOk;
       if (lastOk != null && DateTime.now().difference(lastOk) < const Duration(seconds: 60)) {
         return;
       }
       try {
         final healthUri = Uri.parse(baseUrl.replaceAll('/api/v1', '/health'));
-        final response = await _httpClient.get(healthUri).timeout(const Duration(seconds: 25));
+        final response = await _httpClient.get(healthUri).timeout(const Duration(seconds: 15));
         if (response.statusCode == 200) {
           _lastHealthProbeOk = DateTime.now();
         }

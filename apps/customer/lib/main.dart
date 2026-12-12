@@ -5,6 +5,7 @@ import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'state/app_state.dart';
 import 'screens/splash_screen.dart';
+import 'widgets/customer_catalog_helpers.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -50,10 +51,33 @@ class _GaonBazaarCustomerAppState extends State<GaonBazaarCustomerApp> with Widg
       child: AnimatedBuilder(
         animation: _appState,
         builder: (context, _) {
+          final customerLightTheme = GBTheme.lightTheme.copyWith(
+            primaryColor: CustomerPalette.primaryGreen,
+            scaffoldBackgroundColor: CustomerPalette.warmPageBg,
+            colorScheme: GBTheme.lightTheme.colorScheme.copyWith(
+              primary: CustomerPalette.primaryGreen,
+              surface: CustomerPalette.cardWhite,
+            ),
+            elevatedButtonTheme: ElevatedButtonThemeData(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: CustomerPalette.primaryGreen,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(64, 48),
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+            bottomNavigationBarTheme: GBTheme.lightTheme.bottomNavigationBarTheme.copyWith(
+              selectedItemColor: CustomerPalette.primaryGreen,
+            ),
+          );
           return MaterialApp(
             title: 'GaonBazaar Customer',
             debugShowCheckedModeBanner: false,
-            theme: GBTheme.lightTheme,
+            theme: customerLightTheme,
             darkTheme: GBTheme.darkTheme,
             themeMode: _appState.themeMode,
             locale: Locale(_appState.currentLocale),

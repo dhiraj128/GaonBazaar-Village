@@ -5,8 +5,8 @@
     {
       "pilot_key": "PILOT_PRD_001",
       "store_role": "fresh_basket",
-      "name_en": "Fresh Farm Potato (Jyoti Aloo)",
-      "name_hi": "ताज़ा ज्योति आलू",
+      "name_en": "Aloo",
+      "name_hi": "आलू",
       "category": "Vegetables",
       "subcategory": "Root Vegetables",
       "brand": "Local Farm",
@@ -49,8 +49,8 @@
     {
       "pilot_key": "PILOT_PRD_002",
       "store_role": "kirana_hub",
-      "name_en": "Red Nashik Onion (Pyaaz)",
-      "name_hi": "नासिक लाल प्याज",
+      "name_en": "Pyaaz",
+      "name_hi": "प्याज़",
       "category": "Vegetables",
       "subcategory": "Root Vegetables",
       "brand": "Farm Direct",
@@ -93,8 +93,8 @@
     {
       "pilot_key": "PILOT_PRD_003",
       "store_role": "fresh_basket",
-      "name_en": "Sweet Red Carrot (Gajar)",
-      "name_hi": "मीठी लाल गाजर",
+      "name_en": "Gajar",
+      "name_hi": "गाजर",
       "category": "Vegetables",
       "subcategory": "Root Vegetables",
       "brand": "Kisan Mandi",
@@ -122,8 +122,8 @@
     {
       "pilot_key": "PILOT_PRD_004",
       "store_role": "fresh_basket",
-      "name_en": "Desi Vine Tomato (Tamatar)",
-      "name_hi": "ताज़ा देसी टमाटर",
+      "name_en": "Tamatar",
+      "name_hi": "टमाटर",
       "category": "Vegetables",
       "subcategory": "Daily Cooking",
       "brand": "Farm Direct",
@@ -166,8 +166,8 @@
     {
       "pilot_key": "PILOT_PRD_005",
       "store_role": "fresh_basket",
-      "name_en": "Fresh Cauliflower (Phool Gobhi)",
-      "name_hi": "ताज़ा फूल गोभी",
+      "name_en": "Phool Gobhi",
+      "name_hi": "फूल गोभी",
       "category": "Vegetables",
       "subcategory": "Daily Cooking",
       "brand": "Village Mandi",
@@ -195,8 +195,8 @@
     {
       "pilot_key": "PILOT_PRD_006",
       "store_role": "kirana_hub",
-      "name_en": "Farm Okra / Lady Finger (Bhindi)",
-      "name_hi": "हरी ताज़ी भिंडी",
+      "name_en": "Bhindi",
+      "name_hi": "भिंडी",
       "category": "Vegetables",
       "subcategory": "Daily Cooking",
       "brand": "Farm Direct",
@@ -224,8 +224,8 @@
     {
       "pilot_key": "PILOT_PRD_007",
       "store_role": "fresh_basket",
-      "name_en": "Spicy Green Chili (Hari Mirch)",
-      "name_hi": "तीखी हरी मिर्च",
+      "name_en": "Hari Mirch",
+      "name_hi": "हरी मिर्च",
       "category": "Vegetables",
       "subcategory": "Herbs & Chilies",
       "brand": "Local Farm",
@@ -253,8 +253,8 @@
     {
       "pilot_key": "PILOT_PRD_008",
       "store_role": "fresh_basket",
-      "name_en": "Fresh Hill Ginger (Adrak)",
-      "name_hi": "ताज़ा पहाड़ी अदरक",
+      "name_en": "Adrak",
+      "name_hi": "अदरक",
       "category": "Vegetables",
       "subcategory": "Herbs & Chilies",
       "brand": "Mandi Fresh",
@@ -282,8 +282,8 @@
     {
       "pilot_key": "PILOT_PRD_009",
       "store_role": "kirana_hub",
-      "name_en": "Fresh Coriander Bunch (Hara Dhaniya)",
-      "name_hi": "ताज़ा हरा धनिया",
+      "name_en": "Hara Dhania",
+      "name_hi": "हरा धनिया",
       "category": "Vegetables",
       "subcategory": "Herbs & Chilies",
       "brand": "Local Farm",
@@ -301,7 +301,8 @@
           "Fragrant leafy green coriander bunch washed and tied fresh."
         ],
         "category": "Vegetables",
-        "subcategory": "Herbs & Chilies"
+        "subcategory": "Herbs & Chilies",
+        "Full Model": "Hara Dhaniya"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -311,8 +312,8 @@
     {
       "pilot_key": "PILOT_PRD_010",
       "store_role": "fresh_basket",
-      "name_en": "Kinnaur Crunchy Red Apple (Seb)",
-      "name_hi": "ताज़ा लाल सेब",
+      "name_en": "Seb",
+      "name_hi": "सेब",
       "category": "Fruits",
       "subcategory": "Seasonal Fruits",
       "brand": "Orchard Select",
@@ -355,8 +356,8 @@
     {
       "pilot_key": "PILOT_PRD_011",
       "store_role": "kirana_hub",
-      "name_en": "Sweet Anaar / Pomegranate",
-      "name_hi": "मीठा दानेदार अनार",
+      "name_en": "Anaar",
+      "name_hi": "अनार",
       "category": "Fruits",
       "subcategory": "Seasonal Fruits",
       "brand": "Farm Orchard",
@@ -384,8 +385,8 @@
     {
       "pilot_key": "PILOT_PRD_012",
       "store_role": "fresh_basket",
-      "name_en": "Sweet Ripe Papaya (Papita)",
-      "name_hi": "पका मीठा पपीता",
+      "name_en": "Papita",
+      "name_hi": "पपीता",
       "category": "Fruits",
       "subcategory": "Seasonal Fruits",
       "brand": "Kisan Orchard",
@@ -413,8 +414,8 @@
     {
       "pilot_key": "PILOT_PRD_013",
       "store_role": "fresh_basket",
-      "name_en": "Hajipur Ripe Banana (Kela)",
-      "name_hi": "पका ताज़ा केला (1 दर्जन)",
+      "name_en": "Kela",
+      "name_hi": "केला",
       "category": "Fruits",
       "subcategory": "Everyday Fruits",
       "brand": "Local Orchard",
@@ -457,8 +458,8 @@
     {
       "pilot_key": "PILOT_PRD_014",
       "store_role": "fresh_basket",
-      "name_en": "Nagpur Sweet Orange (Santra)",
-      "name_hi": "रसीला संतरा",
+      "name_en": "Santra",
+      "name_hi": "संतरा",
       "category": "Fruits",
       "subcategory": "Everyday Fruits",
       "brand": "Orchard Select",
@@ -486,8 +487,8 @@
     {
       "pilot_key": "PILOT_PRD_015",
       "store_role": "kirana_hub",
-      "name_en": "Guava (Desi Amrood)",
-      "name_hi": "ताज़ा देसी अमरूद",
+      "name_en": "Amrood",
+      "name_hi": "अमरूद",
       "category": "Fruits",
       "subcategory": "Everyday Fruits",
       "brand": "Local Farm",
@@ -515,7 +516,7 @@
     {
       "pilot_key": "PILOT_PRD_016",
       "store_role": "kirana_hub",
-      "name_en": "Aashirvaad Shudh Chakki Atta",
+      "name_en": "Aashirvaad Chakki Atta",
       "name_hi": "आशीर्वाद शुद्ध चक्की आटा",
       "category": "Grocery",
       "subcategory": "Atta & Flours",
@@ -549,7 +550,8 @@
           "100% MP wheat whole-grain atta ground in traditional chakki style."
         ],
         "category": "Grocery",
-        "subcategory": "Atta & Flours"
+        "subcategory": "Atta & Flours",
+        "Full Model": "Aashirvaad Shudh Chakki Atta"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -588,8 +590,8 @@
     {
       "pilot_key": "PILOT_PRD_018",
       "store_role": "kirana_hub",
-      "name_en": "Rajdhani Fine Sooji / Rava",
-      "name_hi": "राजधानी बारीक सूजी",
+      "name_en": "Rajdhani Sooji",
+      "name_hi": "राजधानी सूजी",
       "category": "Grocery",
       "subcategory": "Atta & Flours",
       "brand": "Rajdhani",
@@ -661,8 +663,8 @@
     {
       "pilot_key": "PILOT_PRD_020",
       "store_role": "kirana_hub",
-      "name_en": "Unpolished Arhar / Toor Dal",
-      "name_hi": "बिना पॉलिश अरहर (तुअर) दाल",
+      "name_en": "Arhar Dal",
+      "name_hi": "अरहर दाल",
       "category": "Grocery",
       "subcategory": "Rice & Pulses",
       "brand": "Desi Farm",
@@ -690,7 +692,7 @@
     {
       "pilot_key": "PILOT_PRD_021",
       "store_role": "kirana_hub",
-      "name_en": "Split Yellow Moong Dal",
+      "name_en": "Yellow Moong Dal",
       "name_hi": "पीली मूंग दाल",
       "category": "Grocery",
       "subcategory": "Rice & Pulses",
@@ -709,7 +711,8 @@
           "Light easy-to-digest yellow moong dal ideal for khichdi and daily meals."
         ],
         "category": "Grocery",
-        "subcategory": "Rice & Pulses"
+        "subcategory": "Rice & Pulses",
+        "Full Model": "Split Yellow Moong Dal"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -763,7 +766,7 @@
     {
       "pilot_key": "PILOT_PRD_023",
       "store_role": "kirana_hub",
-      "name_en": "Dhara Refined Soyabean Oil",
+      "name_en": "Dhara Soyabean Oil",
       "name_hi": "धारा रिफाइंड सोयाबीन ऑयल",
       "category": "Grocery",
       "subcategory": "Edible Oils",
@@ -782,7 +785,8 @@
           "Light everyday cooking oil enriched with Vitamin A & D."
         ],
         "category": "Grocery",
-        "subcategory": "Edible Oils"
+        "subcategory": "Edible Oils",
+        "Full Model": "Dhara Refined Soyabean Oil"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -792,7 +796,7 @@
     {
       "pilot_key": "PILOT_PRD_024",
       "store_role": "boundary_mart",
-      "name_en": "Emami Healthy & Tasty Mustard Oil",
+      "name_en": "Emami Mustard Oil",
       "name_hi": "इमामी सरसों तेल",
       "category": "Grocery",
       "subcategory": "Edible Oils",
@@ -811,7 +815,8 @@
           "Triple-filtered kachi ghani mustard oil for authentic flavour."
         ],
         "category": "Grocery",
-        "subcategory": "Edible Oils"
+        "subcategory": "Edible Oils",
+        "Full Model": "Emami Healthy & Tasty Mustard Oil"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -821,8 +826,8 @@
     {
       "pilot_key": "PILOT_PRD_025",
       "store_role": "kirana_hub",
-      "name_en": "Tata Iodized Vacuum Salt",
-      "name_hi": "टाटा आयोडीन नमक",
+      "name_en": "Tata Namak",
+      "name_hi": "टाटा नमक",
       "category": "Grocery",
       "subcategory": "Salt, Sugar & Tea",
       "brand": "Tata Salt",
@@ -850,7 +855,7 @@
     {
       "pilot_key": "PILOT_PRD_026",
       "store_role": "kirana_hub",
-      "name_en": "Uttam Fine Sulphurless Sugar",
+      "name_en": "Uttam Sugar",
       "name_hi": "उत्तम सफ़ेद चीनी",
       "category": "Grocery",
       "subcategory": "Salt, Sugar & Tea",
@@ -869,7 +874,8 @@
           "Pure hygienic white crystal sugar for chai and mithai."
         ],
         "category": "Grocery",
-        "subcategory": "Salt, Sugar & Tea"
+        "subcategory": "Salt, Sugar & Tea",
+        "Full Model": "Uttam Fine Sulphurless Sugar"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -879,7 +885,7 @@
     {
       "pilot_key": "PILOT_PRD_027",
       "store_role": "kirana_hub",
-      "name_en": "Tata Tea Gold Assam Blend",
+      "name_en": "Tata Tea Gold",
       "name_hi": "टाटा टी गोल्ड चायपत्ती",
       "category": "Grocery",
       "subcategory": "Salt, Sugar & Tea",
@@ -898,7 +904,8 @@
           "Rich Assam tea with 15% gently rolled long leaves for strong aroma."
         ],
         "category": "Grocery",
-        "subcategory": "Salt, Sugar & Tea"
+        "subcategory": "Salt, Sugar & Tea",
+        "Full Model": "Tata Tea Gold Assam Blend"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -908,7 +915,7 @@
     {
       "pilot_key": "PILOT_PRD_028",
       "store_role": "kirana_hub",
-      "name_en": "MDH Haldi / Turmeric Powder",
+      "name_en": "MDH Haldi Powder",
       "name_hi": "एमडीएच हल्दी पाउडर",
       "category": "Grocery",
       "subcategory": "Spices & Masala",
@@ -966,7 +973,7 @@
     {
       "pilot_key": "PILOT_PRD_030",
       "store_role": "kirana_hub",
-      "name_en": "Catch Sabut Jeera & Garam Masala",
+      "name_en": "Catch Sabut Jeera & Masala",
       "name_hi": "कैच साबुत जीरा व गरम मसाला कॉम्बो",
       "category": "Grocery",
       "subcategory": "Spices & Masala",
@@ -985,7 +992,8 @@
           "Aromatic roasted whole cumin paired with authentic 12-spice garam masala."
         ],
         "category": "Grocery",
-        "subcategory": "Spices & Masala"
+        "subcategory": "Spices & Masala",
+        "Full Model": "Catch Sabut Jeera & Garam Masala"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -995,7 +1003,7 @@
     {
       "pilot_key": "PILOT_PRD_031",
       "store_role": "kirana_hub",
-      "name_en": "MDH Coriander (Dhaniya) Powder",
+      "name_en": "MDH Dhania Powder",
       "name_hi": "एमडीएच धनिया पाउडर",
       "category": "Grocery",
       "subcategory": "Spices & Masala",
@@ -1014,7 +1022,8 @@
           "Freshly ground roasted coriander seeds for everyday curry thickening."
         ],
         "category": "Grocery",
-        "subcategory": "Spices & Masala"
+        "subcategory": "Spices & Masala",
+        "Full Model": "MDH Dhaniya Powder"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -1024,8 +1033,8 @@
     {
       "pilot_key": "PILOT_PRD_032",
       "store_role": "kirana_hub",
-      "name_en": "Whole Roasted Cumin Seeds (Jeera)",
-      "name_hi": "साबुत जीरा",
+      "name_en": "Jeera",
+      "name_hi": "जीरा",
       "category": "Grocery",
       "subcategory": "Spices & Masala",
       "brand": "Catch",
@@ -1126,8 +1135,8 @@
     {
       "pilot_key": "PILOT_PRD_035",
       "store_role": "fresh_basket",
-      "name_en": "Fresh Morning Buffalo Milk",
-      "name_hi": "ताज़ा भैंस का दूध",
+      "name_en": "Bhains Ka Doodh",
+      "name_hi": "भैंस का दूध",
       "category": "Dairy",
       "subcategory": "Fresh Milk",
       "brand": "Gaon Dairy",
@@ -1155,8 +1164,8 @@
     {
       "pilot_key": "PILOT_PRD_036",
       "store_role": "fresh_basket",
-      "name_en": "Amul Malai Fresh Paneer",
-      "name_hi": "अमूल मलाई ताज़ा पनीर",
+      "name_en": "Amul Malai Paneer",
+      "name_hi": "अमूल मलाई पनीर",
       "category": "Dairy",
       "subcategory": "Curd & Paneer",
       "brand": "Amul",
@@ -1184,8 +1193,8 @@
     {
       "pilot_key": "PILOT_PRD_037",
       "store_role": "kirana_hub",
-      "name_en": "Amul Masti Spiced / Plain Dahi",
-      "name_hi": "अमूल मस्ती ताज़ा दही",
+      "name_en": "Amul Masti Dahi",
+      "name_hi": "अमूल मस्ती दही",
       "category": "Dairy",
       "subcategory": "Curd & Paneer",
       "brand": "Amul",
@@ -1213,8 +1222,8 @@
     {
       "pilot_key": "PILOT_PRD_038",
       "store_role": "fresh_basket",
-      "name_en": "Desi Cow Bilona Pure Ghee",
-      "name_hi": "शुद्ध देसी गाय का घी",
+      "name_en": "Desi Cow Ghee",
+      "name_hi": "देसी गाय का घी",
       "category": "Dairy",
       "subcategory": "Curd & Paneer",
       "brand": "Amul",
@@ -1287,7 +1296,7 @@
     {
       "pilot_key": "PILOT_PRD_040",
       "store_role": "rasoi_kitchen",
-      "name_en": "Homestyle Dal-Chawal Aloo Bhujia Bowl",
+      "name_en": "Dal-Chawal & Bhujia Bowl",
       "name_hi": "घर जैसा दाल-चावल आलू भुजिया बाउल",
       "category": "Food",
       "subcategory": "Thali & Meals",
@@ -1318,7 +1327,8 @@
             "name": "Extra Papad",
             "price": 10
           }
-        ]
+        ],
+        "Full Model": "Homestyle Dal-Chawal Aloo Bhujia Bowl"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -1328,7 +1338,7 @@
     {
       "pilot_key": "PILOT_PRD_041",
       "store_role": "rasoi_kitchen",
-      "name_en": "Hyderabadi Veg Paneer Dum Biryani",
+      "name_en": "Paneer Dum Biryani",
       "name_hi": "पनीर दम बिरयानी (रायता सहित)",
       "category": "Food",
       "subcategory": "Biryani & Rice",
@@ -1372,7 +1382,8 @@
             "name": "Burani Garlic Raita",
             "price": 25
           }
-        ]
+        ],
+        "Full Model": "Hyderabadi Veg Paneer Dum Biryani"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -1620,8 +1631,8 @@
     {
       "pilot_key": "PILOT_PRD_048",
       "store_role": "rasoi_kitchen",
-      "name_en": "Fresh Pineapple Birthday Cream Cake",
-      "name_hi": "पाइनएप्पल फ्रेश क्रीम केक",
+      "name_en": "Pineapple Cream Cake",
+      "name_hi": "पाइनएप्पल क्रीम केक",
       "category": "Food",
       "subcategory": "Sweets & Bakery",
       "brand": "Village Rasoi",
@@ -1831,8 +1842,8 @@
     {
       "pilot_key": "PILOT_PRD_055",
       "store_role": "kirana_hub",
-      "name_en": "Indori Poha Roasted Flakes",
-      "name_hi": "इंदौरी मोटा पोहा",
+      "name_en": "Indori Poha",
+      "name_hi": "इंदौरी पोहा",
       "category": "Snacks",
       "subcategory": "Namkeen & Chips",
       "brand": "Fortune",
@@ -1860,7 +1871,7 @@
     {
       "pilot_key": "PILOT_PRD_056",
       "store_role": "vastralay_fashion",
-      "name_en": "Pure Cotton Formal White Check Shirt",
+      "name_en": "Men's White Check Shirt",
       "name_hi": "पुरुष शुद्ध सूती चेक शर्ट",
       "category": "Fashion",
       "subcategory": "Men's Shirts & T-Shirts",
@@ -1904,7 +1915,8 @@
           "Breathable 100% cotton weave button-down shirt tailored for comfort."
         ],
         "category": "Fashion",
-        "subcategory": "Men's Shirts & T-Shirts"
+        "subcategory": "Men's Shirts & T-Shirts",
+        "Full Model": "Pure Cotton Formal White Check Shirt"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -1914,7 +1926,7 @@
     {
       "pilot_key": "PILOT_PRD_057",
       "store_role": "vastralay_fashion",
-      "name_en": "Cotton Collar Polo T-Shirt (Navy Blue)",
+      "name_en": "Men's Navy Polo T-Shirt",
       "name_hi": "नेवी ब्लू कॉलर टी-शर्ट",
       "category": "Fashion",
       "subcategory": "Men's Shirts & T-Shirts",
@@ -1950,7 +1962,8 @@
           "Soft combed cotton pique polo t-shirt for casual and travel wear."
         ],
         "category": "Fashion",
-        "subcategory": "Men's Shirts & T-Shirts"
+        "subcategory": "Men's Shirts & T-Shirts",
+        "Full Model": "Cotton Collar Polo T-Shirt (Navy Blue)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -1960,7 +1973,7 @@
     {
       "pilot_key": "PILOT_PRD_058",
       "store_role": "vastralay_fashion",
-      "name_en": "Khadi Cotton Festive Straight Kurta",
+      "name_en": "Men's Khadi Cotton Kurta",
       "name_hi": "खादी कॉटन फेस्टिव कुर्ता (नीला व सफ़ेद)",
       "category": "Fashion",
       "subcategory": "Men's Jeans & Kurtas",
@@ -1996,7 +2009,8 @@
           "Breathable handloom-finish cotton kurta ideal for festivals, puja & weddings."
         ],
         "category": "Fashion",
-        "subcategory": "Men's Jeans & Kurtas"
+        "subcategory": "Men's Jeans & Kurtas",
+        "Full Model": "Khadi Cotton Festive Straight Kurta"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2006,7 +2020,7 @@
     {
       "pilot_key": "PILOT_PRD_059",
       "store_role": "vastralay_fashion",
-      "name_en": "Classic Stretch Dark Denim Jeans",
+      "name_en": "Men's Denim Jeans",
       "name_hi": "क्लासिक स्ट्रेच डेनिम जींस",
       "category": "Fashion",
       "subcategory": "Men's Jeans & Kurtas",
@@ -2050,7 +2064,8 @@
           "Comfortable mid-rise slim-straight cotton stretch denim jeans."
         ],
         "category": "Fashion",
-        "subcategory": "Men's Jeans & Kurtas"
+        "subcategory": "Men's Jeans & Kurtas",
+        "Full Model": "Classic Stretch Dark Denim Jeans"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2060,7 +2075,7 @@
     {
       "pilot_key": "PILOT_PRD_060",
       "store_role": "vastralay_fashion",
-      "name_en": "Banarasi Silk Blend Festive Red Saree",
+      "name_en": "Festive Red Banarasi Saree",
       "name_hi": "बनारसी लाल जरी बॉर्डर साड़ी",
       "category": "Fashion",
       "subcategory": "Women's Sarees & Kurtis",
@@ -2096,7 +2111,8 @@
           "Rich crimson art-silk saree with gold zari pallu and matching unstitched blouse piece."
         ],
         "category": "Fashion",
-        "subcategory": "Women's Sarees & Kurtis"
+        "subcategory": "Women's Sarees & Kurtis",
+        "Full Model": "Banarasi Silk Blend Festive Red Saree"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2106,7 +2122,7 @@
     {
       "pilot_key": "PILOT_PRD_061",
       "store_role": "vastralay_fashion",
-      "name_en": "Floral Printed Cotton Straight Kurti",
+      "name_en": "Women's Cotton Kurti",
       "name_hi": "महिला सूती प्रिंटेड कुर्ती",
       "category": "Fashion",
       "subcategory": "Women's Sarees & Kurtis",
@@ -2142,7 +2158,8 @@
           "Soft summer cotton daily-wear kurti with 3/4th sleeves and breathable fit."
         ],
         "category": "Fashion",
-        "subcategory": "Women's Sarees & Kurtis"
+        "subcategory": "Women's Sarees & Kurtis",
+        "Full Model": "Floral Printed Cotton Straight Kurti"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2152,7 +2169,7 @@
     {
       "pilot_key": "PILOT_PRD_062",
       "store_role": "vastralay_fashion",
-      "name_en": "Kids Cotton Festive Kurta Pajama Set",
+      "name_en": "Kids Kurta Pajama Set",
       "name_hi": "बच्चों का कॉटन कुर्ता-पायजामा सेट",
       "category": "Fashion",
       "subcategory": "Kids Wear",
@@ -2188,7 +2205,8 @@
           "Skin-friendly breathable cotton festive set for boys."
         ],
         "category": "Fashion",
-        "subcategory": "Kids Wear"
+        "subcategory": "Kids Wear",
+        "Full Model": "Kids Cotton Festive Kurta Pajama Set"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2198,7 +2216,7 @@
     {
       "pilot_key": "PILOT_PRD_063",
       "store_role": "vastralay_fashion",
-      "name_en": "Kids Everyday Cotton T-Shirt & Shorts",
+      "name_en": "Kids T-Shirt & Shorts",
       "name_hi": "बच्चों का कॉटन टी-शर्ट निक्कर सेट",
       "category": "Fashion",
       "subcategory": "Kids Wear",
@@ -2217,7 +2235,8 @@
           "Play-ready pure cotton printed summer outfit."
         ],
         "category": "Fashion",
-        "subcategory": "Kids Wear"
+        "subcategory": "Kids Wear",
+        "Full Model": "Kids Everyday Cotton T-Shirt & Shorts"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2227,7 +2246,7 @@
     {
       "pilot_key": "PILOT_PRD_064",
       "store_role": "vastralay_fashion",
-      "name_en": "Men's Formal Leather Belt & Wallet Combo",
+      "name_en": "Men's Belt & Wallet Combo",
       "name_hi": "लेदर बेल्ट और वॉलेट कॉम्बो पैक",
       "category": "Fashion",
       "subcategory": "Fashion Accessories",
@@ -2246,7 +2265,8 @@
           "Reversible black/brown belt with multi-card wallet."
         ],
         "category": "Fashion",
-        "subcategory": "Fashion Accessories"
+        "subcategory": "Fashion Accessories",
+        "Full Model": "Men's Formal Leather Belt & Wallet Combo"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2256,7 +2276,7 @@
     {
       "pilot_key": "PILOT_PRD_065",
       "store_role": "vastralay_fashion",
-      "name_en": "Pure Cotton Soft Gamcha / Scarf",
+      "name_en": "Cotton Gamcha / Scarf",
       "name_hi": "शुद्ध सूती हल्का गमछा / दुपट्टा",
       "category": "Fashion",
       "subcategory": "Fashion Accessories",
@@ -2275,7 +2295,8 @@
           "Absorbent lightweight cotton gamcha for summer comfort."
         ],
         "category": "Fashion",
-        "subcategory": "Fashion Accessories"
+        "subcategory": "Fashion Accessories",
+        "Full Model": "Pure Cotton Soft Gamcha / Scarf"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2285,7 +2306,7 @@
     {
       "pilot_key": "PILOT_PRD_066",
       "store_role": "vastralay_fashion",
-      "name_en": "Padded Brown Leather Casual Sandals",
+      "name_en": "Men's Brown Sandals",
       "name_hi": "पुरुष भूरा लेदर सैंडल",
       "category": "Footwear",
       "subcategory": "Men's Shoes & Sandals",
@@ -2329,7 +2350,8 @@
           "Anti-slip cushioned TPR sole sandals with Velcro grip straps."
         ],
         "category": "Footwear",
-        "subcategory": "Men's Shoes & Sandals"
+        "subcategory": "Men's Shoes & Sandals",
+        "Full Model": "Padded Brown Leather Casual Sandals"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2339,7 +2361,7 @@
     {
       "pilot_key": "PILOT_PRD_067",
       "store_role": "vastralay_fashion",
-      "name_en": "Formal Black Derby Lace-Up Shoes",
+      "name_en": "Men's Black Formal Shoes",
       "name_hi": "फॉर्मल ब्लैक लेदर जूते",
       "category": "Footwear",
       "subcategory": "Men's Shoes & Sandals",
@@ -2358,7 +2380,8 @@
           "Cushioned insole formal shoes for office, exams, and weddings."
         ],
         "category": "Footwear",
-        "subcategory": "Men's Shoes & Sandals"
+        "subcategory": "Men's Shoes & Sandals",
+        "Full Model": "Formal Black Derby Lace-Up Shoes"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2368,7 +2391,7 @@
     {
       "pilot_key": "PILOT_PRD_068",
       "store_role": "vastralay_fashion",
-      "name_en": "Women's Cushioned Block Heel Sandal",
+      "name_en": "Women's Heel Sandal",
       "name_hi": "महिला आरामदायक कुशन सैंडल",
       "category": "Footwear",
       "subcategory": "Women's Footwear",
@@ -2404,7 +2427,8 @@
           "Soft footbed festive & daily wear slip-on sandals."
         ],
         "category": "Footwear",
-        "subcategory": "Women's Footwear"
+        "subcategory": "Women's Footwear",
+        "Full Model": "Women's Cushioned Block Heel Sandal"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2414,7 +2438,7 @@
     {
       "pilot_key": "PILOT_PRD_069",
       "store_role": "vastralay_fashion",
-      "name_en": "Women's Washable Daily Flat Chappal",
+      "name_en": "Women's Daily Chappal",
       "name_hi": "महिला डेली वियर हल्की चप्पल",
       "category": "Footwear",
       "subcategory": "Women's Footwear",
@@ -2433,7 +2457,8 @@
           "Lightweight textured sole waterproof slippers."
         ],
         "category": "Footwear",
-        "subcategory": "Women's Footwear"
+        "subcategory": "Women's Footwear",
+        "Full Model": "Women's Washable Daily Flat Chappal"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2443,7 +2468,7 @@
     {
       "pilot_key": "PILOT_PRD_070",
       "store_role": "vastralay_fashion",
-      "name_en": "Kids School Velcro Black Shoes",
+      "name_en": "Kids Black School Shoes",
       "name_hi": "बच्चों के स्कूल ब्लैक शूज़",
       "category": "Footwear",
       "subcategory": "Kids' Footwear",
@@ -2462,7 +2487,8 @@
           "Easy Velcro fastening durable school shoes."
         ],
         "category": "Footwear",
-        "subcategory": "Kids' Footwear"
+        "subcategory": "Kids' Footwear",
+        "Full Model": "Kids School Velcro Black Shoes"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2472,7 +2498,7 @@
     {
       "pilot_key": "PILOT_PRD_071",
       "store_role": "vastralay_fashion",
-      "name_en": "Kids Soft EVA Cartoon Clogs",
+      "name_en": "Kids Soft Clogs",
       "name_hi": "बच्चों की हल्की सैंडल / क्लॉग्स",
       "category": "Footwear",
       "subcategory": "Kids' Footwear",
@@ -2491,7 +2517,8 @@
           "Breathable washable strap clogs for kids."
         ],
         "category": "Footwear",
-        "subcategory": "Kids' Footwear"
+        "subcategory": "Kids' Footwear",
+        "Full Model": "Kids Soft EVA Cartoon Clogs"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2501,7 +2528,7 @@
     {
       "pilot_key": "PILOT_PRD_072",
       "store_role": "vastralay_fashion",
-      "name_en": "Lightweight Black Running & Walking Shoes",
+      "name_en": "Black Running Shoes",
       "name_hi": "हल्के काले रनिंग और स्पोर्ट्स शूज़",
       "category": "Footwear",
       "subcategory": "Sports & Slippers",
@@ -2545,7 +2572,8 @@
           "Breathable mesh upper with high-grip Phylon sole for running & daily walks."
         ],
         "category": "Footwear",
-        "subcategory": "Sports & Slippers"
+        "subcategory": "Sports & Slippers",
+        "Full Model": "Lightweight Black Running & Walking Shoes"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2555,7 +2583,7 @@
     {
       "pilot_key": "PILOT_PRD_073",
       "store_role": "vastralay_fashion",
-      "name_en": "Orthopedic Soft Eva Bathroom Hawai Slippers",
+      "name_en": "Soft Bathroom Chappal",
       "name_hi": "ऑर्थोपेडिक मुलायम चप्पल",
       "category": "Footwear",
       "subcategory": "Sports & Slippers",
@@ -2574,7 +2602,8 @@
           "Washable anti-skid daily indoor & outdoor hawai chappal."
         ],
         "category": "Footwear",
-        "subcategory": "Sports & Slippers"
+        "subcategory": "Sports & Slippers",
+        "Full Model": "Orthopedic Soft Eva Bathroom Hawai Slippers"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2613,7 +2642,7 @@
     {
       "pilot_key": "PILOT_PRD_075",
       "store_role": "kirana_hub",
-      "name_en": "Pure Cow Dung Loban & Gugal Dhoop Cups",
+      "name_en": "Loban & Gugal Dhoop Cups",
       "name_hi": "गाय गोबर लोबान धूप कप (12 पीस)",
       "category": "Pooja",
       "subcategory": "Incense & Dhoop",
@@ -2632,7 +2661,8 @@
           "Charcoal-free natural resin sambrani cups for calming temple aroma."
         ],
         "category": "Pooja",
-        "subcategory": "Incense & Dhoop"
+        "subcategory": "Incense & Dhoop",
+        "Full Model": "Pure Cow Dung Loban & Gugal Dhoop Cups"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2642,7 +2672,7 @@
     {
       "pilot_key": "PILOT_PRD_076",
       "store_role": "kirana_hub",
-      "name_en": "Terracotta Handcrafted Clay Diya Pack",
+      "name_en": "Clay Diya Pack (12 pcs)",
       "name_hi": "मिट्टी के सुंदर दीपक (12 पीस)",
       "category": "Pooja",
       "subcategory": "Diya & Lamps",
@@ -2661,7 +2691,8 @@
           "Traditional baked earthenware diyas crafted for puja and festivals."
         ],
         "category": "Pooja",
-        "subcategory": "Diya & Lamps"
+        "subcategory": "Diya & Lamps",
+        "Full Model": "Terracotta Handcrafted Clay Diya Pack"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2671,7 +2702,7 @@
     {
       "pilot_key": "PILOT_PRD_077",
       "store_role": "kirana_hub",
-      "name_en": "Pure Bhimseni Kapur (Camphor) Jar",
+      "name_en": "Pure Kapur (Camphor)",
       "name_hi": "भीमसेनी शुद्ध पूजा कपूर",
       "category": "Pooja",
       "subcategory": "Diya & Lamps",
@@ -2690,7 +2721,8 @@
           "Clean-burning smokeless pure pine-derived camphor crystals."
         ],
         "category": "Pooja",
-        "subcategory": "Diya & Lamps"
+        "subcategory": "Diya & Lamps",
+        "Full Model": "Pure Bhimseni Kapur (Camphor) Jar"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -2700,7 +2732,7 @@
     {
       "pilot_key": "PILOT_PRD_078",
       "store_role": "digi_bazaar",
-      "name_en": "Philips 9W B22 Cool Daylight LED Bulb",
+      "name_en": "Philips 9W LED Bulb",
       "name_hi": "फिलिप्स 9W एलईडी बल्ब (सफ़ेद रोशनी)",
       "category": "Electrical",
       "subcategory": "LED Bulbs & Lighting",
@@ -2719,7 +2751,8 @@
           "High-lumen 900 lm surge-protected B22 LED bulb with 1-year warranty."
         ],
         "category": "Electrical",
-        "subcategory": "LED Bulbs & Lighting"
+        "subcategory": "LED Bulbs & Lighting",
+        "Full Model": "Philips 9W B22 Cool Daylight LED Bulb"
       },
       "warranty_info": "1 Year Manufacturer Warranty",
       "requires_serial_tracking": true,
@@ -2729,7 +2762,7 @@
     {
       "pilot_key": "PILOT_PRD_079",
       "store_role": "kirana_hub",
-      "name_en": "Syska 12W Inverter Rechargeable LED Bulb",
+      "name_en": "Syska 12W Inverter Bulb",
       "name_hi": "सिस्का 12W इन्वर्टर चार्जिंग बल्ब",
       "category": "Electrical",
       "subcategory": "LED Bulbs & Lighting",
@@ -2748,7 +2781,8 @@
           "Automatic 4-hour battery backup LED bulb during rural power cuts."
         ],
         "category": "Electrical",
-        "subcategory": "LED Bulbs & Lighting"
+        "subcategory": "LED Bulbs & Lighting",
+        "Full Model": "Syska 12W Inverter Rechargeable LED Bulb"
       },
       "warranty_info": "1 Year Warranty",
       "requires_serial_tracking": true,
@@ -2758,7 +2792,7 @@
     {
       "pilot_key": "PILOT_PRD_080",
       "store_role": "digi_bazaar",
-      "name_en": "4-Socket Surge Protector Extension Board (2m)",
+      "name_en": "4-Socket Extension Board (2m)",
       "name_hi": "4-सॉकेट एक्सटेंशन बोर्ड (2 मीटर तार)",
       "category": "Electrical",
       "subcategory": "Extension Boards",
@@ -2777,7 +2811,8 @@
           "Heavy-duty 2-meter cord with master switch, fuse & child shutters."
         ],
         "category": "Electrical",
-        "subcategory": "Extension Boards"
+        "subcategory": "Extension Boards",
+        "Full Model": "4-Socket Surge Protector Extension Board (2m)"
       },
       "warranty_info": "6 Months Replacement Warranty",
       "requires_serial_tracking": true,
@@ -2787,7 +2822,7 @@
     {
       "pilot_key": "PILOT_PRD_081",
       "store_role": "digi_bazaar",
-      "name_en": "Havells Heavy 16A Fridge/Motor Power Strip",
+      "name_en": "Havells 16A Heavy Power Board",
       "name_hi": "हैवेल्स 16A हैवी पावर स्ट्रिप",
       "category": "Electrical",
       "subcategory": "Extension Boards",
@@ -2806,7 +2841,8 @@
           "Fire-retardant polycarbonate socket strip for appliances."
         ],
         "category": "Electrical",
-        "subcategory": "Extension Boards"
+        "subcategory": "Extension Boards",
+        "Full Model": "Havells Heavy 16A Fridge/Motor Power Strip"
       },
       "warranty_info": "1 Year Brand Warranty",
       "requires_serial_tracking": true,
@@ -2816,7 +2852,7 @@
     {
       "pilot_key": "PILOT_PRD_082",
       "store_role": "digi_bazaar",
-      "name_en": "Redmi 13C 5G Dual-SIM Smartphone",
+      "name_en": "Redmi 13C 5G Phone",
       "name_hi": "रेडमी 13C 5G स्मार्टफोन (4GB/128GB)",
       "category": "Mobiles",
       "subcategory": "5G Smartphones",
@@ -2854,7 +2890,8 @@
           "6.74\" 90Hz Display, Dimensity 6100+ 5G processor, 50MP AI camera & 5000mAh battery."
         ],
         "category": "Mobiles",
-        "subcategory": "5G Smartphones"
+        "subcategory": "5G Smartphones",
+        "Full Model": "Redmi 13C 5G Dual-SIM Smartphone"
       },
       "warranty_info": "1 Year Brand Warranty + 6 Months Box Accessories",
       "requires_serial_tracking": true,
@@ -2893,7 +2930,7 @@
     {
       "pilot_key": "PILOT_PRD_084",
       "store_role": "digi_bazaar",
-      "name_en": "Nokia 105 Dual SIM Classic Keypad Phone",
+      "name_en": "Nokia 105 Keypad Phone",
       "name_hi": "नोकिया 105 कीपैड फ़ोन (FM व टॉर्च)",
       "category": "Mobiles",
       "subcategory": "Feature Phones",
@@ -2912,7 +2949,8 @@
           "Wireless FM radio, long standby battery, Hindi menu & bright LED torch."
         ],
         "category": "Mobiles",
-        "subcategory": "Feature Phones"
+        "subcategory": "Feature Phones",
+        "Full Model": "Nokia 105 Dual SIM Classic Keypad Phone"
       },
       "warranty_info": "1 Year Nokia Replacement Warranty",
       "requires_serial_tracking": true,
@@ -2922,7 +2960,7 @@
     {
       "pilot_key": "PILOT_PRD_085",
       "store_role": "digi_bazaar",
-      "name_en": "JioBharat V2 4G UPI & Live TV Phone",
+      "name_en": "JioBharat V2 4G Phone",
       "name_hi": "जियोभारत 4G UPI कीपैड फ़ोन",
       "category": "Mobiles",
       "subcategory": "Feature Phones",
@@ -2941,7 +2979,8 @@
           "4G Voice calling with JioPay UPI Scan-and-Pay built in."
         ],
         "category": "Mobiles",
-        "subcategory": "Feature Phones"
+        "subcategory": "Feature Phones",
+        "Full Model": "JioBharat V2 4G UPI & Live TV Phone"
       },
       "warranty_info": "1 Year Manufacturer Warranty",
       "requires_serial_tracking": true,
@@ -3009,7 +3048,7 @@
     {
       "pilot_key": "PILOT_PRD_088",
       "store_role": "digi_bazaar",
-      "name_en": "HP 15s Intel Core i3 12th Gen Laptop",
+      "name_en": "HP 15s i3 Laptop",
       "name_hi": "एचपी 15s स्टूडेंट लैपटॉप (i3/8GB/512GB SSD)",
       "category": "Laptops",
       "subcategory": "Student Laptops",
@@ -3028,7 +3067,8 @@
           "15.6\" Anti-glare FHD screen, Windows 11 + MS Office Home & Student included."
         ],
         "category": "Laptops",
-        "subcategory": "Student Laptops"
+        "subcategory": "Student Laptops",
+        "Full Model": "HP 15s Intel Core i3 12th Gen Laptop"
       },
       "warranty_info": "1 Year HP Onsite Warranty",
       "requires_serial_tracking": true,
@@ -3038,7 +3078,7 @@
     {
       "pilot_key": "PILOT_PRD_089",
       "store_role": "digi_bazaar",
-      "name_en": "ASUS Vivobook Go 14 Ryzen 3 Thin & Light",
+      "name_en": "ASUS Vivobook 14 Laptop",
       "name_hi": "एसस वीवोबुक 14 हल्का लैपटॉप",
       "category": "Laptops",
       "subcategory": "Student Laptops",
@@ -3057,7 +3097,8 @@
           "180-degree lay-flat hinge, fast SSD boot & compact carry size."
         ],
         "category": "Laptops",
-        "subcategory": "Student Laptops"
+        "subcategory": "Student Laptops",
+        "Full Model": "ASUS Vivobook Go 14 Ryzen 3 Thin & Light"
       },
       "warranty_info": "1 Year ASUS Warranty",
       "requires_serial_tracking": true,
@@ -3067,7 +3108,7 @@
     {
       "pilot_key": "PILOT_PRD_090",
       "store_role": "digi_bazaar",
-      "name_en": "Lenovo IdeaPad Slim 3 Core i5 12th Gen",
+      "name_en": "Lenovo IdeaPad 3 i5 Laptop",
       "name_hi": "लेनोवो आइडियापैड स्लिम 3 ऑफिस लैपटॉप",
       "category": "Laptops",
       "subcategory": "Office & Business Laptops",
@@ -3086,7 +3127,8 @@
           "Multi-tasking 16GB RAM powerhouse with webcam privacy shutter."
         ],
         "category": "Laptops",
-        "subcategory": "Office & Business Laptops"
+        "subcategory": "Office & Business Laptops",
+        "Full Model": "Lenovo IdeaPad Slim 3 Core i5 12th Gen"
       },
       "warranty_info": "1 Year Onsite Warranty",
       "requires_serial_tracking": true,
@@ -3096,7 +3138,7 @@
     {
       "pilot_key": "PILOT_PRD_091",
       "store_role": "digi_bazaar",
-      "name_en": "Dell Vostro 3520 Business Laptop",
+      "name_en": "Dell Vostro 3520 Laptop",
       "name_hi": "डेल वोस्ट्रो बिज़नेस लैपटॉप",
       "category": "Laptops",
       "subcategory": "Office & Business Laptops",
@@ -3115,7 +3157,8 @@
           "Full numeric keyboard & spill-resistant keys for shop & CSC billing."
         ],
         "category": "Laptops",
-        "subcategory": "Office & Business Laptops"
+        "subcategory": "Office & Business Laptops",
+        "Full Model": "Dell Vostro 3520 Business Laptop"
       },
       "warranty_info": "1 Year Dell Basic Onsite",
       "requires_serial_tracking": true,
@@ -3125,7 +3168,7 @@
     {
       "pilot_key": "PILOT_PRD_092",
       "store_role": "digi_bazaar",
-      "name_en": "Logitech MK215 Wireless Keyboard & Mouse",
+      "name_en": "Logitech Wireless Keyboard & Mouse",
       "name_hi": "लॉजिटेक वायरलेस कीबोर्ड और माउस कॉम्बो",
       "category": "Laptops",
       "subcategory": "Computing",
@@ -3144,7 +3187,8 @@
           "Space-saving wireless keyboard & optical mouse with USB nano receiver."
         ],
         "category": "Laptops",
-        "subcategory": "Computing"
+        "subcategory": "Computing",
+        "Full Model": "Logitech MK215 Wireless Keyboard & Mouse"
       },
       "warranty_info": "2 Years Brand Warranty",
       "requires_serial_tracking": true,
@@ -3183,7 +3227,7 @@
     {
       "pilot_key": "PILOT_PRD_094",
       "store_role": "digi_bazaar",
-      "name_en": "Mi A Series 32-inch HD Ready Smart Google TV",
+      "name_en": "Mi 32-inch Smart TV",
       "name_hi": "एमआई 32-इंच स्मार्ट गूगल टीवी",
       "category": "Electronics",
       "subcategory": "Smart TVs & Audio",
@@ -3202,7 +3246,8 @@
           "Frameless Smart TV with built-in Wi-Fi, YouTube, Chromecast & 20W Dolby speakers."
         ],
         "category": "Electronics",
-        "subcategory": "Smart TVs & Audio"
+        "subcategory": "Smart TVs & Audio",
+        "Full Model": "Mi A Series 32-inch HD Ready Smart Google TV"
       },
       "warranty_info": "1 Year Product + 1 Year Panel Warranty",
       "requires_serial_tracking": true,
@@ -3212,7 +3257,7 @@
     {
       "pilot_key": "PILOT_PRD_095",
       "store_role": "digi_bazaar",
-      "name_en": "LG 43-inch 4K UHD WebOS Smart LED TV",
+      "name_en": "LG 43-inch 4K Smart TV",
       "name_hi": "एलजी 43-इंच 4K स्मार्ट एलईडी टीवी",
       "category": "Electronics",
       "subcategory": "Smart TVs & Audio",
@@ -3231,7 +3276,8 @@
           "α5 AI Processor 4K HDR10 Pro vibrant home cinema."
         ],
         "category": "Electronics",
-        "subcategory": "Smart TVs & Audio"
+        "subcategory": "Smart TVs & Audio",
+        "Full Model": "LG 43-inch 4K UHD WebOS Smart LED TV"
       },
       "warranty_info": "1 Year LG India Warranty",
       "requires_serial_tracking": true,
@@ -3241,7 +3287,7 @@
     {
       "pilot_key": "PILOT_PRD_096",
       "store_role": "digi_bazaar",
-      "name_en": "boAt Stone 352 10W Bluetooth Portable Speaker",
+      "name_en": "boAt Stone 10W Speaker",
       "name_hi": "बोट स्टोन 10W ब्लूटूथ स्पीकर",
       "category": "Electronics",
       "subcategory": "Speakers & Gadgets",
@@ -3260,7 +3306,8 @@
           "IPX7 splashproof rugged wireless speaker with up to 12 hours playtime."
         ],
         "category": "Electronics",
-        "subcategory": "Speakers & Gadgets"
+        "subcategory": "Speakers & Gadgets",
+        "Full Model": "boAt Stone 352 10W Bluetooth Portable Speaker"
       },
       "warranty_info": "1 Year boAt Warranty",
       "requires_serial_tracking": true,
@@ -3270,7 +3317,7 @@
     {
       "pilot_key": "PILOT_PRD_097",
       "store_role": "digi_bazaar",
-      "name_en": "JBL Go 3 Compact Bass Bluetooth Speaker",
+      "name_en": "JBL Go 3 Bluetooth Speaker",
       "name_hi": "जेबीएल गो 3 ब्लूटूथ स्पीकर",
       "category": "Electronics",
       "subcategory": "Speakers & Gadgets",
@@ -3289,7 +3336,8 @@
           "Pocket-sized punchy audio with dust & waterproof fabric loop."
         ],
         "category": "Electronics",
-        "subcategory": "Speakers & Gadgets"
+        "subcategory": "Speakers & Gadgets",
+        "Full Model": "JBL Go 3 Compact Bass Bluetooth Speaker"
       },
       "warranty_info": "1 Year Warranty",
       "requires_serial_tracking": true,
@@ -3299,7 +3347,7 @@
     {
       "pilot_key": "PILOT_PRD_098",
       "store_role": "digi_bazaar",
-      "name_en": "Luminous Eco Volt Neo 1050VA Sine Wave Inverter",
+      "name_en": "Luminous 1050VA Inverter",
       "name_hi": "ल्यूमिनस 1050VA साइन-वेव इन्वर्टर",
       "category": "Electronics",
       "subcategory": "Power Backup & Cameras",
@@ -3318,7 +3366,8 @@
           "Low-voltage charging support specifically engineered for rural grids."
         ],
         "category": "Electronics",
-        "subcategory": "Power Backup & Cameras"
+        "subcategory": "Power Backup & Cameras",
+        "Full Model": "Luminous Eco Volt Neo 1050VA Sine Wave Inverter"
       },
       "warranty_info": "24 Months Warranty",
       "requires_serial_tracking": true,
@@ -3328,7 +3377,7 @@
     {
       "pilot_key": "PILOT_PRD_099",
       "store_role": "digi_bazaar",
-      "name_en": "CP Plus 3MP Wi-Fi Smart Home CCTV Camera",
+      "name_en": "CP Plus Wi-Fi CCTV Camera",
       "name_hi": "सीपी प्लस वाई-फाई स्मार्ट सीसीटीवी कैमरा",
       "category": "Electronics",
       "subcategory": "Power Backup & Cameras",
@@ -3347,7 +3396,8 @@
           "360-degree pan/tilt night vision camera with 2-way talk & mobile alert."
         ],
         "category": "Electronics",
-        "subcategory": "Power Backup & Cameras"
+        "subcategory": "Power Backup & Cameras",
+        "Full Model": "CP Plus 3MP Wi-Fi Smart Home CCTV Camera"
       },
       "warranty_info": "1 Year Brand Warranty",
       "requires_serial_tracking": true,
@@ -3357,7 +3407,7 @@
     {
       "pilot_key": "PILOT_PRD_100",
       "store_role": "digi_bazaar",
-      "name_en": "boAt Braided 1.5m Type-C Fast Data Cable",
+      "name_en": "boAt Type-C Cable (1.5m)",
       "name_hi": "बोट टाइप-C फास्ट चार्जिंग केबल",
       "category": "MobileAccessories",
       "subcategory": "Charging Cables",
@@ -3376,7 +3426,8 @@
           "Tangle-free rugged nylon-braided 3A fast charging & sync cable."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Charging Cables"
+        "subcategory": "Charging Cables",
+        "Full Model": "boAt Braided 1.5m Type-C Fast Data Cable"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3386,7 +3437,7 @@
     {
       "pilot_key": "PILOT_PRD_101",
       "store_role": "kirana_hub",
-      "name_en": "Portronics Konnect Micro-USB Fast Cable",
+      "name_en": "Portronics Micro-USB Cable",
       "name_hi": "पोर्ट्रोनिक्स माइक्रो-USB केबल",
       "category": "MobileAccessories",
       "subcategory": "Charging Cables",
@@ -3405,7 +3456,8 @@
           "Sturdy everyday Micro-USB charging wire."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Charging Cables"
+        "subcategory": "Charging Cables",
+        "Full Model": "Portronics Konnect Micro-USB Fast Cable"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3415,7 +3467,7 @@
     {
       "pilot_key": "PILOT_PRD_102",
       "store_role": "digi_bazaar",
-      "name_en": "20W Original Fast USB-C PD Wall Adapter",
+      "name_en": "20W Fast USB-C Charger",
       "name_hi": "20W फास्ट चार्जिंग एडाप्टर (BIS प्रमाणित)",
       "category": "MobileAccessories",
       "subcategory": "Adapters & Chargers",
@@ -3434,7 +3486,8 @@
           "Surge & over-heat protected BIS-certified fast wall charger."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Adapters & Chargers"
+        "subcategory": "Adapters & Chargers",
+        "Full Model": "20W Original Fast USB-C PD Wall Adapter"
       },
       "warranty_info": "6 Months Replacement Warranty",
       "requires_serial_tracking": false,
@@ -3444,7 +3497,7 @@
     {
       "pilot_key": "PILOT_PRD_103",
       "store_role": "digi_bazaar",
-      "name_en": "Dual USB 18W Quick Charge Car & Home Kit",
+      "name_en": "18W Dual USB Charger",
       "name_hi": "18W डुअल पोर्ट फास्ट चार्जर",
       "category": "MobileAccessories",
       "subcategory": "Adapters & Chargers",
@@ -3463,7 +3516,8 @@
           "Charge two phones simultaneously safely."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Adapters & Chargers"
+        "subcategory": "Adapters & Chargers",
+        "Full Model": "Dual USB 18W Quick Charge Car & Home Kit"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3473,7 +3527,7 @@
     {
       "pilot_key": "PILOT_PRD_104",
       "store_role": "digi_bazaar",
-      "name_en": "9H Edge-to-Edge Anti-Scratch Tempered Glass",
+      "name_en": "9H Mobile Tempered Glass",
       "name_hi": "9H फुल प्रोटेक्शन टेम्पर्ड ग्लास",
       "category": "MobileAccessories",
       "subcategory": "Cases & Tempered Glass",
@@ -3492,7 +3546,8 @@
           "Bubble-free HD tempered screen protector with wipe kit."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Cases & Tempered Glass"
+        "subcategory": "Cases & Tempered Glass",
+        "Full Model": "9H Edge-to-Edge Anti-Scratch Tempered Glass"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3502,7 +3557,7 @@
     {
       "pilot_key": "PILOT_PRD_105",
       "store_role": "digi_bazaar",
-      "name_en": "Shockproof Matte Bumper Mobile Back Cover",
+      "name_en": "Mobile Back Cover",
       "name_hi": "शॉकप्रूफ मोबाइल बैक कवर",
       "category": "MobileAccessories",
       "subcategory": "Cases & Tempered Glass",
@@ -3521,7 +3576,8 @@
           "Raised camera lip protective silicone case."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Cases & Tempered Glass"
+        "subcategory": "Cases & Tempered Glass",
+        "Full Model": "Shockproof Matte Bumper Mobile Back Cover"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3531,7 +3587,7 @@
     {
       "pilot_key": "PILOT_PRD_106",
       "store_role": "digi_bazaar",
-      "name_en": "boAt Rockerz 255 Pro+ Bluetooth Neckband",
+      "name_en": "boAt Rockerz Neckband",
       "name_hi": "बोट रॉकर्ज़ ब्लूटूथ नेकबैंड (40 घंटे बैटरी)",
       "category": "MobileAccessories",
       "subcategory": "Earphones & Power Banks",
@@ -3550,7 +3606,8 @@
           "ASAP fast charge 10 min = 10h playback, magnetic earbuds & clear mic."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Earphones & Power Banks"
+        "subcategory": "Earphones & Power Banks",
+        "Full Model": "boAt Rockerz 255 Pro+ Bluetooth Neckband"
       },
       "warranty_info": "1 Year Brand Warranty",
       "requires_serial_tracking": true,
@@ -3560,7 +3617,7 @@
     {
       "pilot_key": "PILOT_PRD_107",
       "store_role": "digi_bazaar",
-      "name_en": "Mi Power Bank 3i 10000mAh 18W Fast Charge",
+      "name_en": "Mi 10000mAh Power Bank",
       "name_hi": "एमआई 10000mAh फास्ट पावर बैंक",
       "category": "MobileAccessories",
       "subcategory": "Earphones & Power Banks",
@@ -3579,7 +3636,8 @@
           "Dual output 12-layer circuit protection power bank."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Earphones & Power Banks"
+        "subcategory": "Earphones & Power Banks",
+        "Full Model": "Mi Power Bank 3i 10000mAh 18W Fast Charge"
       },
       "warranty_info": "6 Months Brand Warranty",
       "requires_serial_tracking": true,
@@ -3589,7 +3647,7 @@
     {
       "pilot_key": "PILOT_PRD_108",
       "store_role": "digi_bazaar",
-      "name_en": "Bajaj Rex 500W 3-Jar Mixer Grinder",
+      "name_en": "Bajaj 500W Mixer Grinder",
       "name_hi": "बजाज रेक्स 500W मिक्सर ग्राइंडर (3 जार)",
       "category": "HomeAppliances",
       "subcategory": "Mixers & Kitchen Appliances",
@@ -3608,7 +3666,8 @@
           "Copper motor mixer with liquidizing, dry masala & chutney stainless jars."
         ],
         "category": "HomeAppliances",
-        "subcategory": "Mixers & Kitchen Appliances"
+        "subcategory": "Mixers & Kitchen Appliances",
+        "Full Model": "Bajaj Rex 500W 3-Jar Mixer Grinder"
       },
       "warranty_info": "1 Year Product + 2 Years Motor Warranty",
       "requires_serial_tracking": true,
@@ -3618,7 +3677,7 @@
     {
       "pilot_key": "PILOT_PRD_109",
       "store_role": "digi_bazaar",
-      "name_en": "Prestige 1900W PIC 20 Induction Cooktop",
+      "name_en": "Prestige 1900W Induction Cooktop",
       "name_hi": "प्रेस्टीज इंडक्शन चूल्हा (1900W)",
       "category": "HomeAppliances",
       "subcategory": "Mixers & Kitchen Appliances",
@@ -3637,7 +3696,8 @@
           "Push-button preset cooking modes for Indian roti, curry, milk & dosa."
         ],
         "category": "HomeAppliances",
-        "subcategory": "Mixers & Kitchen Appliances"
+        "subcategory": "Mixers & Kitchen Appliances",
+        "Full Model": "Prestige 1900W PIC 20 Induction Cooktop"
       },
       "warranty_info": "1 Year Brand Warranty",
       "requires_serial_tracking": true,
@@ -3647,7 +3707,7 @@
     {
       "pilot_key": "PILOT_PRD_110",
       "store_role": "digi_bazaar",
-      "name_en": "Crompton High-Speed Ceiling Fan 1200mm",
+      "name_en": "Crompton Ceiling Fan",
       "name_hi": "क्रॉम्प्टन हाई-स्पीड सीलिंग पंखा",
       "category": "HomeAppliances",
       "subcategory": "Fans & Coolers",
@@ -3666,7 +3726,8 @@
           "Double ball-bearing copper motor fan delivering 230 CMM powerful airflow."
         ],
         "category": "HomeAppliances",
-        "subcategory": "Fans & Coolers"
+        "subcategory": "Fans & Coolers",
+        "Full Model": "Crompton High-Speed Ceiling Fan 1200mm"
       },
       "warranty_info": "2 Years Onsite Warranty",
       "requires_serial_tracking": true,
@@ -3676,7 +3737,7 @@
     {
       "pilot_key": "PILOT_PRD_111",
       "store_role": "digi_bazaar",
-      "name_en": "Usha Mist Air Icy Table Fan 400mm",
+      "name_en": "Usha Table Fan",
       "name_hi": "उषा हाई-स्पीड टेबल फैन",
       "category": "HomeAppliances",
       "subcategory": "Fans & Coolers",
@@ -3695,7 +3756,8 @@
           "Thermal overload protected quiet high-speed table fan."
         ],
         "category": "HomeAppliances",
-        "subcategory": "Fans & Coolers"
+        "subcategory": "Fans & Coolers",
+        "Full Model": "Usha Mist Air Icy Table Fan 400mm"
       },
       "warranty_info": "2 Years Brand Warranty",
       "requires_serial_tracking": true,
@@ -3705,7 +3767,7 @@
     {
       "pilot_key": "PILOT_PRD_112",
       "store_role": "digi_bazaar",
-      "name_en": "Bajaj Majesty DX 6 1000W Dry Electric Iron",
+      "name_en": "Bajaj 1000W Electric Iron",
       "name_hi": "बजाज 1000W नॉन-स्टिक प्रेस (इस्त्री)",
       "category": "HomeAppliances",
       "subcategory": "Irons & Kettles",
@@ -3724,7 +3786,8 @@
           "American Heritage non-stick soleplate with 360-degree swivel cord."
         ],
         "category": "HomeAppliances",
-        "subcategory": "Irons & Kettles"
+        "subcategory": "Irons & Kettles",
+        "Full Model": "Bajaj Majesty DX 6 1000W Dry Electric Iron"
       },
       "warranty_info": "2 Years Warranty",
       "requires_serial_tracking": true,
@@ -3734,7 +3797,7 @@
     {
       "pilot_key": "PILOT_PRD_113",
       "store_role": "digi_bazaar",
-      "name_en": "Prestige PKOSS 1.5L Electric Stainless Kettle",
+      "name_en": "Prestige 1.5L Electric Kettle",
       "name_hi": "प्रेस्टीज 1.5L इलेक्ट्रिक केतली",
       "category": "HomeAppliances",
       "subcategory": "Irons & Kettles",
@@ -3753,7 +3816,8 @@
           "Auto cut-off fast boiling kettle for tea, hot water & noodles."
         ],
         "category": "HomeAppliances",
-        "subcategory": "Irons & Kettles"
+        "subcategory": "Irons & Kettles",
+        "Full Model": "Prestige PKOSS 1.5L Electric Stainless Kettle"
       },
       "warranty_info": "1 Year Warranty",
       "requires_serial_tracking": true,
@@ -3763,7 +3827,7 @@
     {
       "pilot_key": "PILOT_PRD_114",
       "store_role": "digi_bazaar",
-      "name_en": "LG 7kg Semi-Automatic Top Load Washing Machine",
+      "name_en": "LG 7kg Washing Machine",
       "name_hi": "एलजी 7 किग्रा सेमी-ऑटोमैटिक वाशिंग मशीन",
       "category": "HomeAppliances",
       "subcategory": "Washing & Cooling",
@@ -3782,7 +3846,8 @@
           "Roller jet pulsator with rat-away technology and 5-star energy rating."
         ],
         "category": "HomeAppliances",
-        "subcategory": "Washing & Cooling"
+        "subcategory": "Washing & Cooling",
+        "Full Model": "LG 7kg Semi-Automatic Top Load Washing Machine"
       },
       "warranty_info": "2 Years Comprehensive + 5 Years Motor Warranty",
       "requires_serial_tracking": true,
@@ -3792,7 +3857,7 @@
     {
       "pilot_key": "PILOT_PRD_115",
       "store_role": "digi_bazaar",
-      "name_en": "Bajaj 24L Personal Air Cooler with Honeycomb Pads",
+      "name_en": "Bajaj 24L Air Cooler",
       "name_hi": "बजाज 24L एयर कूलर",
       "category": "HomeAppliances",
       "subcategory": "Washing & Cooling",
@@ -3811,7 +3876,8 @@
           "Hexacool anti-bacterial pads & inverter-compatible turbo airflow."
         ],
         "category": "HomeAppliances",
-        "subcategory": "Washing & Cooling"
+        "subcategory": "Washing & Cooling",
+        "Full Model": "Bajaj 24L Personal Air Cooler with Honeycomb Pads"
       },
       "warranty_info": "1 Year Warranty",
       "requires_serial_tracking": true,
@@ -3821,7 +3887,7 @@
     {
       "pilot_key": "PILOT_PRD_116",
       "store_role": "vastralay_fashion",
-      "name_en": "Nivea Soft Light Moisturising Cream",
+      "name_en": "Nivea Soft Cream",
       "name_hi": "निविया सॉफ्ट मॉइस्चराइजिंग क्रीम",
       "category": "Beauty",
       "subcategory": "Skin Care",
@@ -3840,7 +3906,8 @@
           "Non-greasy vitamin E & jojoba oil daily face & hand cream."
         ],
         "category": "Beauty",
-        "subcategory": "Skin Care"
+        "subcategory": "Skin Care",
+        "Full Model": "Nivea Soft Light Moisturising Cream"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3879,7 +3946,7 @@
     {
       "pilot_key": "PILOT_PRD_118",
       "store_role": "vastralay_fashion",
-      "name_en": "Parachute Advansed Gold Coconut Hair Oil",
+      "name_en": "Parachute Gold Coconut Oil",
       "name_hi": "पैराशूट एडवांस्ड गोल्ड नारियल तेल",
       "category": "Beauty",
       "subcategory": "Hair & Serum",
@@ -3898,7 +3965,8 @@
           "Pure vitamin E enriched virgin coconut hair nourishment."
         ],
         "category": "Beauty",
-        "subcategory": "Hair & Serum"
+        "subcategory": "Hair & Serum",
+        "Full Model": "Parachute Advansed Gold Coconut Hair Oil"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3908,7 +3976,7 @@
     {
       "pilot_key": "PILOT_PRD_119",
       "store_role": "vastralay_fashion",
-      "name_en": "Streax Walnut Glossy Hair Serum",
+      "name_en": "Streax Hair Serum",
       "name_hi": "स्ट्रीक्स वॉलनट हेयर सीरम",
       "category": "Beauty",
       "subcategory": "Hair & Serum",
@@ -3927,7 +3995,8 @@
           "Frizz-control shine serum for smooth manageable hair."
         ],
         "category": "Beauty",
-        "subcategory": "Hair & Serum"
+        "subcategory": "Hair & Serum",
+        "Full Model": "Streax Walnut Glossy Hair Serum"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3937,7 +4006,7 @@
     {
       "pilot_key": "PILOT_PRD_120",
       "store_role": "vastralay_fashion",
-      "name_en": "Lakme Eyeconic Waterproof Kajal Twin Pack",
+      "name_en": "Lakme Kajal (Twin Pack)",
       "name_hi": "लैक्मे आईकॉनिक काजल (डबल पैक)",
       "category": "Beauty",
       "subcategory": "Cosmetics & Grooming",
@@ -3956,7 +4025,8 @@
           "Smudge-proof 22-hour deep black eye kajal."
         ],
         "category": "Beauty",
-        "subcategory": "Cosmetics & Grooming"
+        "subcategory": "Cosmetics & Grooming",
+        "Full Model": "Lakme Eyeconic Waterproof Kajal Twin Pack"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -3995,7 +4065,7 @@
     {
       "pilot_key": "PILOT_PRD_122",
       "store_role": "kirana_hub",
-      "name_en": "Colgate Strong Teeth Anticavity Toothpaste",
+      "name_en": "Colgate Strong Teeth Paste",
       "name_hi": "कोलगेट स्ट्रॉन्ग टीथ टूथपेस्ट (200g)",
       "category": "PersonalCare",
       "subcategory": "Oral Care",
@@ -4014,7 +4084,8 @@
           "Calcium boost amino-shakti formula toothpaste for strong family teeth."
         ],
         "category": "PersonalCare",
-        "subcategory": "Oral Care"
+        "subcategory": "Oral Care",
+        "Full Model": "Colgate Strong Teeth Anticavity Toothpaste"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4024,7 +4095,7 @@
     {
       "pilot_key": "PILOT_PRD_123",
       "store_role": "kirana_hub",
-      "name_en": "Oral-B Sensitive UltraSoft Toothbrush (4 Pack)",
+      "name_en": "Oral-B Soft Toothbrush (4 Pack)",
       "name_hi": "ओरल-बी सॉफ्ट टूथब्रश (4 पीस पैक)",
       "category": "PersonalCare",
       "subcategory": "Oral Care",
@@ -4043,7 +4114,8 @@
           "Criss-cross gentle gum bristles for everyday dental hygiene."
         ],
         "category": "PersonalCare",
-        "subcategory": "Oral Care"
+        "subcategory": "Oral Care",
+        "Full Model": "Oral-B Sensitive UltraSoft Toothbrush (4 Pack)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4053,7 +4125,7 @@
     {
       "pilot_key": "PILOT_PRD_124",
       "store_role": "kirana_hub",
-      "name_en": "Dettol Original Germ Protection Bath Soap",
+      "name_en": "Dettol Original Bath Soap",
       "name_hi": "डेटॉल ओरिजिनल नहाने का साबुन (4x125g)",
       "category": "PersonalCare",
       "subcategory": "Bath & Soap",
@@ -4072,7 +4144,8 @@
           "Trusted antibacterial daily bath bar protecting against 100+ germs."
         ],
         "category": "PersonalCare",
-        "subcategory": "Bath & Soap"
+        "subcategory": "Bath & Soap",
+        "Full Model": "Dettol Original Germ Protection Bath Soap"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4082,7 +4155,7 @@
     {
       "pilot_key": "PILOT_PRD_125",
       "store_role": "kirana_hub",
-      "name_en": "Dove Cream Beauty Moisturising Bar (3 Pack)",
+      "name_en": "Dove Beauty Bar (3 Pack)",
       "name_hi": "डव क्रीम ब्यूटी साबुन (3 पैक)",
       "category": "PersonalCare",
       "subcategory": "Bath & Soap",
@@ -4101,7 +4174,8 @@
           "1/4 moisturising milk cream soap for soft skin."
         ],
         "category": "PersonalCare",
-        "subcategory": "Bath & Soap"
+        "subcategory": "Bath & Soap",
+        "Full Model": "Dove Cream Beauty Moisturising Bar (3 Pack)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4111,7 +4185,7 @@
     {
       "pilot_key": "PILOT_PRD_126",
       "store_role": "kirana_hub",
-      "name_en": "Clinic Plus Strong & Long Health Shampoo",
+      "name_en": "Clinic Plus Shampoo",
       "name_hi": "क्लिनिक प्लस शैम्पू बोतल",
       "category": "PersonalCare",
       "subcategory": "Hair Care",
@@ -4130,7 +4204,8 @@
           "Milk-protein shampoo leaving hair strong and shiny."
         ],
         "category": "PersonalCare",
-        "subcategory": "Hair Care"
+        "subcategory": "Hair Care",
+        "Full Model": "Clinic Plus Strong & Long Health Shampoo"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4140,7 +4215,7 @@
     {
       "pilot_key": "PILOT_PRD_127",
       "store_role": "kirana_hub",
-      "name_en": "Dabur Amla Hair Oil Value Bottle",
+      "name_en": "Dabur Amla Hair Oil",
       "name_hi": "डाबर आंवला केश तेल",
       "category": "PersonalCare",
       "subcategory": "Hair Care",
@@ -4159,7 +4234,8 @@
           "Traditional Indian gooseberry oil for thick strong roots."
         ],
         "category": "PersonalCare",
-        "subcategory": "Hair Care"
+        "subcategory": "Hair Care",
+        "Full Model": "Dabur Amla Hair Oil Value Bottle"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4169,7 +4245,7 @@
     {
       "pilot_key": "PILOT_PRD_128",
       "store_role": "kirana_hub",
-      "name_en": "Surf Excel Easy Wash Detergent Powder",
+      "name_en": "Surf Excel Easy Wash Powder",
       "name_hi": "सर्फ एक्सेल ईज़ी वॉश डिटर्जेंट पाउडर",
       "category": "Cleaning",
       "subcategory": "Laundry Detergents",
@@ -4203,7 +4279,8 @@
           "Tough stain removal detergent powder that dissolves instantly."
         ],
         "category": "Cleaning",
-        "subcategory": "Laundry Detergents"
+        "subcategory": "Laundry Detergents",
+        "Full Model": "Surf Excel Easy Wash Detergent Powder"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4213,7 +4290,7 @@
     {
       "pilot_key": "PILOT_PRD_129",
       "store_role": "kirana_hub",
-      "name_en": "Ghadi Detergent Value Bag",
+      "name_en": "Ghadi Detergent Powder",
       "name_hi": "घड़ी डिटर्जेंट पाउडर (3 किग्रा)",
       "category": "Cleaning",
       "subcategory": "Laundry Detergents",
@@ -4232,7 +4309,8 @@
           "Trusted daily laundry washing powder."
         ],
         "category": "Cleaning",
-        "subcategory": "Laundry Detergents"
+        "subcategory": "Laundry Detergents",
+        "Full Model": "Ghadi Detergent Value Bag"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4242,7 +4320,7 @@
     {
       "pilot_key": "PILOT_PRD_130",
       "store_role": "kirana_hub",
-      "name_en": "Gala No-Dust Soft Grass Phool Broom",
+      "name_en": "Gala Phool Jhadu",
       "name_hi": "गाला नो-डस्ट फूल झाड़ू",
       "category": "Cleaning",
       "subcategory": "Floor Brooms",
@@ -4261,7 +4339,8 @@
           "Zero-bhusa long-handle soft indoor broom with durable grip."
         ],
         "category": "Cleaning",
-        "subcategory": "Floor Brooms"
+        "subcategory": "Floor Brooms",
+        "Full Model": "Gala No-Dust Soft Grass Phool Broom"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4271,7 +4350,7 @@
     {
       "pilot_key": "PILOT_PRD_131",
       "store_role": "kirana_hub",
-      "name_en": "Lizol Disinfectant Surface Cleaner (Floral)",
+      "name_en": "Lizol Floor Cleaner",
       "name_hi": "लाइज़ोल फर्श क्लीनर (1 लीटर)",
       "category": "Cleaning",
       "subcategory": "Floor Brooms",
@@ -4290,7 +4369,8 @@
           "Kills 99.9% germs while leaving pleasant fresh fragrance on floors."
         ],
         "category": "Cleaning",
-        "subcategory": "Floor Brooms"
+        "subcategory": "Floor Brooms",
+        "Full Model": "Lizol Disinfectant Surface Cleaner (Floral)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4300,7 +4380,7 @@
     {
       "pilot_key": "PILOT_PRD_132",
       "store_role": "kirana_hub",
-      "name_en": "Duracell AA Alkaline Battery (4 Pack)",
+      "name_en": "Duracell AA Battery (4 Pack)",
       "name_hi": "ड्यूरासेल AA बैटरी (4 सेल)",
       "category": "Household",
       "subcategory": "Home Utility",
@@ -4319,7 +4399,8 @@
           "Long-lasting leak-proof cells for remotes, torches & wall clocks."
         ],
         "category": "Household",
-        "subcategory": "Home Utility"
+        "subcategory": "Home Utility",
+        "Full Model": "Duracell AA Alkaline Battery (4 Pack)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4329,7 +4410,7 @@
     {
       "pilot_key": "PILOT_PRD_133",
       "store_role": "kirana_hub",
-      "name_en": "Good Knight Gold Flash Liquid Refill + Machine",
+      "name_en": "Good Knight Machine + Refill",
       "name_hi": "गुड नाइट मच्छर भगाने वाला कॉम्बो",
       "category": "Household",
       "subcategory": "Home Utility",
@@ -4348,7 +4429,8 @@
           "Dual-mode mosquito protection for peaceful rural nights."
         ],
         "category": "Household",
-        "subcategory": "Home Utility"
+        "subcategory": "Home Utility",
+        "Full Model": "Good Knight Gold Flash Liquid Refill + Machine"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4358,7 +4440,7 @@
     {
       "pilot_key": "PILOT_PRD_134",
       "store_role": "boundary_mart",
-      "name_en": "Heavy Duty Tarpaulin / Rain Sheet (12x9 ft)",
+      "name_en": "Waterproof Tirpal Sheet (12x9 ft)",
       "name_hi": "वाटरप्रूफ तिरपाल शीट (12x9 फीट)",
       "category": "Household",
       "subcategory": "Home Utility",
@@ -4377,7 +4459,8 @@
           "UV-stabilized multi-purpose grain & roof protection tarpaulin."
         ],
         "category": "Household",
-        "subcategory": "Home Utility"
+        "subcategory": "Home Utility",
+        "Full Model": "Heavy Duty Tarpaulin / Rain Sheet (12x9 ft)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4387,7 +4470,7 @@
     {
       "pilot_key": "PILOT_PRD_135",
       "store_role": "kirana_hub",
-      "name_en": "Hard Coconut Khajoor Courtyard Broom (Seekh)",
+      "name_en": "Seekh Jhadu (Coconut Broom)",
       "name_hi": "नारियल सीख झाड़ू (आंगन के लिए)",
       "category": "Household",
       "subcategory": "Brooms & Care",
@@ -4406,7 +4489,8 @@
           "Strong rigid coconut leaf sticks for courtyard, terrace & wet sweeping."
         ],
         "category": "Household",
-        "subcategory": "Brooms & Care"
+        "subcategory": "Brooms & Care",
+        "Full Model": "Hard Coconut Khajoor Courtyard Broom (Seekh)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4416,7 +4500,7 @@
     {
       "pilot_key": "PILOT_PRD_136",
       "store_role": "kirana_hub",
-      "name_en": "Scotch-Brite 360 Spin Mop Bucket Refill Head",
+      "name_en": "Scotch-Brite Spin Mop Refill",
       "name_hi": "स्पिन मॉप पोंछा रिफिल हेड",
       "category": "Household",
       "subcategory": "Brooms & Care",
@@ -4435,7 +4519,8 @@
           "Super-absorbent microfiber wet floor mop head."
         ],
         "category": "Household",
-        "subcategory": "Brooms & Care"
+        "subcategory": "Brooms & Care",
+        "Full Model": "Scotch-Brite 360 Spin Mop Bucket Refill Head"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4445,7 +4530,7 @@
     {
       "pilot_key": "PILOT_PRD_137",
       "store_role": "kirana_hub",
-      "name_en": "Vim Lemon Dishwash Gel Bottle",
+      "name_en": "Vim Lemon Dishwash Gel",
       "name_hi": "विम नींबू बर्तन धोने का जेल (750ml)",
       "category": "Kitchen",
       "subcategory": "Dishwash & Kitchen Care",
@@ -4464,7 +4549,8 @@
           "Concentrated power of 100 lemons cuts grease effortlessly without residue."
         ],
         "category": "Kitchen",
-        "subcategory": "Dishwash & Kitchen Care"
+        "subcategory": "Dishwash & Kitchen Care",
+        "Full Model": "Vim Lemon Dishwash Gel Bottle"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4474,7 +4560,7 @@
     {
       "pilot_key": "PILOT_PRD_138",
       "store_role": "kirana_hub",
-      "name_en": "Scotch-Brite Heavy Duty Scrub Pad (3 Pack)",
+      "name_en": "Scotch-Brite Scrub Pad (3 Pack)",
       "name_hi": "स्कॉच-ब्राइट बर्तन स्क्रबर (3 पैक)",
       "category": "Kitchen",
       "subcategory": "Dishwash & Kitchen Care",
@@ -4493,7 +4579,8 @@
           "Rust-free high-abrasive scrub pad for kadais and pressure cookers."
         ],
         "category": "Kitchen",
-        "subcategory": "Dishwash & Kitchen Care"
+        "subcategory": "Dishwash & Kitchen Care",
+        "Full Model": "Scotch-Brite Heavy Duty Scrub Pad (3 Pack)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4503,7 +4590,7 @@
     {
       "pilot_key": "PILOT_PRD_139",
       "store_role": "kirana_hub",
-      "name_en": "Freshwrap Aluminium Food Foil Roll",
+      "name_en": "Freshwrap Foil Roll",
       "name_hi": "फ्रेशरैप एल्युमिनियम फ़ॉइल रोल (9 मीटर)",
       "category": "Kitchen",
       "subcategory": "Dishwash & Kitchen Care",
@@ -4522,7 +4609,8 @@
           "Food-grade foil keeps rotis & tiffin meals warm and hygienic."
         ],
         "category": "Kitchen",
-        "subcategory": "Dishwash & Kitchen Care"
+        "subcategory": "Dishwash & Kitchen Care",
+        "Full Model": "Freshwrap Aluminium Food Foil Roll"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4532,7 +4620,7 @@
     {
       "pilot_key": "PILOT_PRD_140",
       "store_role": "kirana_hub",
-      "name_en": "Classmate Long Single-Line Exercise Notebooks (6 Pack)",
+      "name_en": "Classmate Notebooks (6 Pack)",
       "name_hi": "क्लासमेट लॉन्ग रूलर कॉपी (6 पैक)",
       "category": "Stationery",
       "subcategory": "Notebooks & Registers",
@@ -4566,7 +4654,8 @@
           "Eco-friendly ultra-smooth bright white paper notebooks for school & college."
         ],
         "category": "Stationery",
-        "subcategory": "Notebooks & Registers"
+        "subcategory": "Notebooks & Registers",
+        "Full Model": "Classmate Long Single-Line Exercise Notebooks (6 Pack)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4576,7 +4665,7 @@
     {
       "pilot_key": "PILOT_PRD_141",
       "store_role": "kirana_hub",
-      "name_en": "Cello Butterflow Blue Ball Pens (10 Pack)",
+      "name_en": "Cello Butterflow Pens (10 Pack)",
       "name_hi": "सेलो बटरफ्लो नीला बॉल पेन (10 पैक)",
       "category": "Stationery",
       "subcategory": "Notebooks & Registers",
@@ -4595,7 +4684,8 @@
           "Smooth low-viscosity ink pens for exam & office writing."
         ],
         "category": "Stationery",
-        "subcategory": "Notebooks & Registers"
+        "subcategory": "Notebooks & Registers",
+        "Full Model": "Cello Butterflow Blue Ball Pens (10 Pack)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4605,7 +4695,7 @@
     {
       "pilot_key": "PILOT_PRD_142",
       "store_role": "kirana_hub",
-      "name_en": "Apsara Extra Dark Pencils & Geometry Box",
+      "name_en": "Apsara Pencils & Geometry Box",
       "name_hi": "अप्सरा पेंसिल और ज्योमेट्री बॉक्स कॉम्बो",
       "category": "Stationery",
       "subcategory": "Notebooks & Registers",
@@ -4624,7 +4714,8 @@
           "Complete school stationery kit with sharpener and eraser."
         ],
         "category": "Stationery",
-        "subcategory": "Notebooks & Registers"
+        "subcategory": "Notebooks & Registers",
+        "Full Model": "Apsara Extra Dark Pencils & Geometry Box"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4634,8 +4725,8 @@
     {
       "pilot_key": "PILOT_PRD_143",
       "store_role": "kirana_hub",
-      "name_en": "Fresh White Garlic (Lahsun)",
-      "name_hi": "ताज़ा देसी लहसुन",
+      "name_en": "Lahsun",
+      "name_hi": "लहसुन",
       "category": "Vegetables",
       "subcategory": "Root Vegetables",
       "brand": "Mandi Fresh",
@@ -4663,8 +4754,8 @@
     {
       "pilot_key": "PILOT_PRD_144",
       "store_role": "fresh_basket",
-      "name_en": "Fresh Green Cabbage (Patta Gobhi)",
-      "name_hi": "हरी पत्ता गोभी",
+      "name_en": "Patta Gobhi",
+      "name_hi": "पत्ता गोभी",
       "category": "Vegetables",
       "subcategory": "Daily Cooking",
       "brand": "Village Mandi",
@@ -4692,8 +4783,8 @@
     {
       "pilot_key": "PILOT_PRD_145",
       "store_role": "fresh_basket",
-      "name_en": "Fresh Fragrant Mint Bunch (Pudina)",
-      "name_hi": "ताज़ा हरा पुदीना",
+      "name_en": "Pudina",
+      "name_hi": "पुदीना",
       "category": "Vegetables",
       "subcategory": "Herbs & Chilies",
       "brand": "Local Farm",
@@ -4721,8 +4812,8 @@
     {
       "pilot_key": "PILOT_PRD_146",
       "store_role": "fresh_basket",
-      "name_en": "Red Seedless Grapes (Angoor)",
-      "name_hi": "मीठे ताज़ा अंगूर",
+      "name_en": "Angoor",
+      "name_hi": "अंगूर",
       "category": "Fruits",
       "subcategory": "Seasonal Fruits",
       "brand": "Nashik Fresh",
@@ -4750,8 +4841,8 @@
     {
       "pilot_key": "PILOT_PRD_147",
       "store_role": "kirana_hub",
-      "name_en": "Fresh Coconut Water / Whole Nariyal",
-      "name_hi": "ताज़ा पानी वाला नारियल (डाभ)",
+      "name_en": "Nariyal",
+      "name_hi": "नारियल",
       "category": "Fruits",
       "subcategory": "Everyday Fruits",
       "brand": "Coastal Direct",
@@ -4779,8 +4870,8 @@
     {
       "pilot_key": "PILOT_PRD_148",
       "store_role": "kirana_hub",
-      "name_en": "Shakti Bhog Maize Makki Atta",
-      "name_hi": "शुद्ध मक्की का आटा",
+      "name_en": "Shakti Bhog Makki Atta",
+      "name_hi": "शक्ति भोग मक्की आटा",
       "category": "Grocery",
       "subcategory": "Atta & Flours",
       "brand": "Shakti Bhog",
@@ -4808,8 +4899,8 @@
     {
       "pilot_key": "PILOT_PRD_149",
       "store_role": "kirana_hub",
-      "name_en": "Desi Kala Chana (Black Chickpeas)",
-      "name_hi": "देसी काला चना",
+      "name_en": "Kala Chana",
+      "name_hi": "काला चना",
       "category": "Grocery",
       "subcategory": "Rice & Pulses",
       "brand": "Desi Farm",
@@ -4837,7 +4928,7 @@
     {
       "pilot_key": "PILOT_PRD_150",
       "store_role": "kirana_hub",
-      "name_en": "Sonam Everyday Steam Rice",
+      "name_en": "Sonam Steam Rice",
       "name_hi": "सोनम डेली चावल (5 किग्रा)",
       "category": "Grocery",
       "subcategory": "Rice & Pulses",
@@ -4856,7 +4947,8 @@
           "Soft fluffy Bihar everyday steam rice."
         ],
         "category": "Grocery",
-        "subcategory": "Rice & Pulses"
+        "subcategory": "Rice & Pulses",
+        "Full Model": "Sonam Everyday Steam Rice"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4866,7 +4958,7 @@
     {
       "pilot_key": "PILOT_PRD_151",
       "store_role": "kirana_hub",
-      "name_en": "Fortune Sunlite Refined Sunflower Oil",
+      "name_en": "Fortune Sunflower Oil",
       "name_hi": "फॉर्च्यून सूरजमुखी रिफाइंड तेल",
       "category": "Grocery",
       "subcategory": "Edible Oils",
@@ -4885,7 +4977,8 @@
           "Low-absorb healthy cooking oil for frying."
         ],
         "category": "Grocery",
-        "subcategory": "Edible Oils"
+        "subcategory": "Edible Oils",
+        "Full Model": "Fortune Sunlite Refined Sunflower Oil"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -4895,8 +4988,8 @@
     {
       "pilot_key": "PILOT_PRD_152",
       "store_role": "kirana_hub",
-      "name_en": "Tata Sampann Desi Gud / Jaggery Block",
-      "name_hi": "शुद्ध देसी गुड़",
+      "name_en": "Tata Sampann Gud",
+      "name_hi": "टाटा सम्पन्न गुड़",
       "category": "Grocery",
       "subcategory": "Salt, Sugar & Tea",
       "brand": "Desi Farm",
@@ -4924,7 +5017,7 @@
     {
       "pilot_key": "PILOT_PRD_153",
       "store_role": "kirana_hub",
-      "name_en": "Everest Chana / Chole Masala",
+      "name_en": "Everest Chole Masala",
       "name_hi": "एवरेस्ट छोले मसाला",
       "category": "Grocery",
       "subcategory": "Spices & Masala",
@@ -4953,7 +5046,7 @@
     {
       "pilot_key": "PILOT_PRD_154",
       "store_role": "kirana_hub",
-      "name_en": "Amul Salted Pasteurised Table Butter",
+      "name_en": "Amul Salted Butter",
       "name_hi": "अमूल मक्खन पैक",
       "category": "Dairy",
       "subcategory": "Curd & Paneer",
@@ -4972,7 +5065,8 @@
           "Classic golden salted butter for bread, pav bhaji & parathas."
         ],
         "category": "Dairy",
-        "subcategory": "Curd & Paneer"
+        "subcategory": "Curd & Paneer",
+        "Full Model": "Amul Salted Pasteurised Table Butter"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5093,8 +5187,8 @@
     {
       "pilot_key": "PILOT_PRD_158",
       "store_role": "rasoi_kitchen",
-      "name_en": "Fresh Jalebi & Dahi Morning Combo",
-      "name_hi": "ताज़ी गरमागरम जलेबी व दही",
+      "name_en": "Jalebi & Dahi Combo",
+      "name_hi": "जलेबी व दही कॉम्बो",
       "category": "Food",
       "subcategory": "Breakfast & Chai",
       "brand": "Village Rasoi",
@@ -5211,7 +5305,7 @@
     {
       "pilot_key": "PILOT_PRD_162",
       "store_role": "boundary_mart",
-      "name_en": "Cotton Linen Half-Sleeve Mandarian Shirt",
+      "name_en": "Men's Cotton Half-Sleeve Shirt",
       "name_hi": "कॉटन लिनन मैंडरिन कॉलर शर्ट",
       "category": "Fashion",
       "subcategory": "Men's Shirts & T-Shirts",
@@ -5230,7 +5324,8 @@
           "Breezy cotton-linen weave casual shirt."
         ],
         "category": "Fashion",
-        "subcategory": "Men's Shirts & T-Shirts"
+        "subcategory": "Men's Shirts & T-Shirts",
+        "Full Model": "Cotton Linen Half-Sleeve Mandarian Shirt"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5240,7 +5335,7 @@
     {
       "pilot_key": "PILOT_PRD_163",
       "store_role": "vastralay_fashion",
-      "name_en": "Printed Anarkali Cotton Gown Kurti",
+      "name_en": "Women's Anarkali Cotton Kurti",
       "name_hi": "अनारकली सूती कुर्ती गाउन",
       "category": "Fashion",
       "subcategory": "Women's Sarees & Kurtis",
@@ -5259,7 +5354,8 @@
           "Flared block-print pure cotton festive kurti."
         ],
         "category": "Fashion",
-        "subcategory": "Women's Sarees & Kurtis"
+        "subcategory": "Women's Sarees & Kurtis",
+        "Full Model": "Printed Anarkali Cotton Gown Kurti"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5298,7 +5394,7 @@
     {
       "pilot_key": "PILOT_PRD_165",
       "store_role": "kirana_hub",
-      "name_en": "Heavy Brass Aarti Diya with Cotton Wicks",
+      "name_en": "Brass Aarti Diya",
       "name_hi": "पीतल की आरती दिया व बत्ती सेट",
       "category": "Pooja",
       "subcategory": "Diya & Lamps",
@@ -5317,7 +5413,8 @@
           "Traditional Akhand Jyoti style thick brass diya."
         ],
         "category": "Pooja",
-        "subcategory": "Diya & Lamps"
+        "subcategory": "Diya & Lamps",
+        "Full Model": "Heavy Brass Aarti Diya with Cotton Wicks"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5327,7 +5424,7 @@
     {
       "pilot_key": "PILOT_PRD_166",
       "store_role": "digi_bazaar",
-      "name_en": "Wipro 20W 4ft LED Tubelight Batten",
+      "name_en": "Wipro 20W LED Tubelight",
       "name_hi": "विप्रो 20W एलईडी ट्यूबलाइट (4 फीट)",
       "category": "Electrical",
       "subcategory": "LED Bulbs & Lighting",
@@ -5346,7 +5443,8 @@
           "Glare-free wide beam diffuser LED batten."
         ],
         "category": "Electrical",
-        "subcategory": "LED Bulbs & Lighting"
+        "subcategory": "LED Bulbs & Lighting",
+        "Full Model": "Wipro 20W 4ft LED Tubelight Batten"
       },
       "warranty_info": "1 Year Warranty",
       "requires_serial_tracking": true,
@@ -5356,7 +5454,7 @@
     {
       "pilot_key": "PILOT_PRD_167",
       "store_role": "kirana_hub",
-      "name_en": "GM Modular 3-Pin Travel Universal Multi-Plug",
+      "name_en": "GM 3-Pin Travel Multi-Plug",
       "name_hi": "GM 3-पिन यूनिवर्सल मल्टी-प्लग",
       "category": "Electrical",
       "subcategory": "Extension Boards",
@@ -5375,7 +5473,8 @@
           "Compact spike-protected wall adapter plug."
         ],
         "category": "Electrical",
-        "subcategory": "Extension Boards"
+        "subcategory": "Extension Boards",
+        "Full Model": "GM Modular 3-Pin Travel Universal Multi-Plug"
       },
       "warranty_info": null,
       "requires_serial_tracking": true,
@@ -5385,7 +5484,7 @@
     {
       "pilot_key": "PILOT_PRD_168",
       "store_role": "digi_bazaar",
-      "name_en": "Apple MFi Certified USB-C to Lightning 1m Cable",
+      "name_en": "Apple Type-C to Lightning Cable",
       "name_hi": "फास्ट आईफ़ोन लाइटनिंग डेटा केबल",
       "category": "MobileAccessories",
       "subcategory": "Charging Cables",
@@ -5404,7 +5503,8 @@
           "High-speed nylon charging cable compatible with iPhone & iPad."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Charging Cables"
+        "subcategory": "Charging Cables",
+        "Full Model": "Apple MFi Certified USB-C to Lightning 1m Cable"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5414,7 +5514,7 @@
     {
       "pilot_key": "PILOT_PRD_169",
       "store_role": "kirana_hub",
-      "name_en": "Mi 33W SonicCharge 2.0 Type-C Kit",
+      "name_en": "Mi 33W Type-C Fast Charger",
       "name_hi": "एमआई 33W सुपर फास्ट चार्जर व केबल",
       "category": "MobileAccessories",
       "subcategory": "Adapters & Chargers",
@@ -5433,7 +5533,8 @@
           "Fast charger for Redmi, Poco, Samsung & Realme devices."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Adapters & Chargers"
+        "subcategory": "Adapters & Chargers",
+        "Full Model": "Mi 33W SonicCharge 2.0 Type-C Kit"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5443,7 +5544,7 @@
     {
       "pilot_key": "PILOT_PRD_170",
       "store_role": "digi_bazaar",
-      "name_en": "Redmi Wired Bass Earphones with Mic",
+      "name_en": "Redmi Wired Earphones",
       "name_hi": "रेडमी वायर्ड ईयरफोन (माइक सहित)",
       "category": "MobileAccessories",
       "subcategory": "Earphones & Power Banks",
@@ -5462,7 +5563,8 @@
           "Tangle-free aluminum sound chamber wired earphones."
         ],
         "category": "MobileAccessories",
-        "subcategory": "Earphones & Power Banks"
+        "subcategory": "Earphones & Power Banks",
+        "Full Model": "Redmi Wired Bass Earphones with Mic"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5472,7 +5574,7 @@
     {
       "pilot_key": "PILOT_PRD_171",
       "store_role": "vastralay_fashion",
-      "name_en": "Lakme Sun Expert SPF 50 Lotion",
+      "name_en": "Lakme Sunscreen SPF 50",
       "name_hi": "लैक्मे सनस्क्रीन लोशन SPF 50",
       "category": "Beauty",
       "subcategory": "Skin Care",
@@ -5491,7 +5593,8 @@
           "Broad spectrum UV protection without white cast."
         ],
         "category": "Beauty",
-        "subcategory": "Skin Care"
+        "subcategory": "Skin Care",
+        "Full Model": "Lakme Sun Expert SPF 50 Lotion"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5501,7 +5604,7 @@
     {
       "pilot_key": "PILOT_PRD_172",
       "store_role": "kirana_hub",
-      "name_en": "Dabur Red Ayurvedic Paste Twin Value",
+      "name_en": "Dabur Red Toothpaste (Twin)",
       "name_hi": "डाबर लाल आयुर्वेदिक टूथपेस्ट",
       "category": "PersonalCare",
       "subcategory": "Oral Care",
@@ -5520,7 +5623,8 @@
           "Clove, pudina & tomar herbal teeth protection."
         ],
         "category": "PersonalCare",
-        "subcategory": "Oral Care"
+        "subcategory": "Oral Care",
+        "Full Model": "Dabur Red Ayurvedic Paste Twin Value"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5530,7 +5634,7 @@
     {
       "pilot_key": "PILOT_PRD_173",
       "store_role": "kirana_hub",
-      "name_en": "Lifebuoy Total Germ Protection Liquid Handwash",
+      "name_en": "Lifebuoy Liquid Handwash",
       "name_hi": "लाइफ़बॉय हैंडवॉश पम्प बोतल",
       "category": "PersonalCare",
       "subcategory": "Bath & Soap",
@@ -5549,7 +5653,8 @@
           "10-second germ shield family liquid handwash."
         ],
         "category": "PersonalCare",
-        "subcategory": "Bath & Soap"
+        "subcategory": "Bath & Soap",
+        "Full Model": "Lifebuoy Total Germ Protection Liquid Handwash"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5559,8 +5664,8 @@
     {
       "pilot_key": "PILOT_PRD_174",
       "store_role": "kirana_hub",
-      "name_en": "Rin Refresh Detergent Bar (4x250g)",
-      "name_hi": "रिन कपड़ा धोने की साबुन टिकिया (4 पैक)",
+      "name_en": "Rin Detergent Bar (4x250g)",
+      "name_hi": "रिन डिटर्जेंट बार (4x250g)",
       "category": "Cleaning",
       "subcategory": "Laundry Detergents",
       "brand": "Rin",
@@ -5617,7 +5722,7 @@
     {
       "pilot_key": "PILOT_PRD_176",
       "store_role": "kirana_hub",
-      "name_en": "Stainless Steel Insulated Flask Water Bottle",
+      "name_en": "Steel Insulated Water Bottle",
       "name_hi": "स्टील थर्मस पानी बोतल (1 लीटर)",
       "category": "Household",
       "subcategory": "Home Utility",
@@ -5636,7 +5741,8 @@
           "24-hour hot & cold vacuum insulated 304 steel flask."
         ],
         "category": "Household",
-        "subcategory": "Home Utility"
+        "subcategory": "Home Utility",
+        "Full Model": "Stainless Steel Insulated Flask Water Bottle"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5646,7 +5752,7 @@
     {
       "pilot_key": "PILOT_PRD_177",
       "store_role": "kirana_hub",
-      "name_en": "Microfiber Lint-Free Kitchen & Bike Cleaning Cloth (4 Pack)",
+      "name_en": "Microfiber Cleaning Cloth (4 Pack)",
       "name_hi": "माइक्रोफ़ाइबर सफ़ाई कपड़ा (4 पैक)",
       "category": "Household",
       "subcategory": "Brooms & Care",
@@ -5665,7 +5771,8 @@
           "Scratch-free high-absorbency wiping cloths."
         ],
         "category": "Household",
-        "subcategory": "Brooms & Care"
+        "subcategory": "Brooms & Care",
+        "Full Model": "Microfiber Lint-Free Kitchen & Bike Cleaning Cloth (4 Pack)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5675,7 +5782,7 @@
     {
       "pilot_key": "PILOT_PRD_178",
       "store_role": "kirana_hub",
-      "name_en": "Vim Bar Tub Value Pack (800g) + Free Scrubber",
+      "name_en": "Vim Bar Tub + Scrubber (800g)",
       "name_hi": "विम बर्तन साबुन टब (800g) + स्क्रबर",
       "category": "Kitchen",
       "subcategory": "Dishwash & Kitchen Care",
@@ -5694,7 +5801,8 @@
           "Economical dishwash tub with built-in zero-wastage coating."
         ],
         "category": "Kitchen",
-        "subcategory": "Dishwash & Kitchen Care"
+        "subcategory": "Dishwash & Kitchen Care",
+        "Full Model": "Vim Bar Tub Value Pack (800g) + Free Scrubber"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5704,7 +5812,7 @@
     {
       "pilot_key": "PILOT_PRD_179",
       "store_role": "kirana_hub",
-      "name_en": "Hardbound A4 Account Ledger Register (300 Pages)",
+      "name_en": "Hardbound Hisab Register (300 Pages)",
       "name_hi": "मोटा हिसाब-किताब लेजर रजिस्टर (300 पेज)",
       "category": "Stationery",
       "subcategory": "Notebooks & Registers",
@@ -5723,7 +5831,8 @@
           "Numbered hardbound khata register ideal for shop & office accounting."
         ],
         "category": "Stationery",
-        "subcategory": "Notebooks & Registers"
+        "subcategory": "Notebooks & Registers",
+        "Full Model": "Hardbound A4 Account Ledger Register (300 Pages)"
       },
       "warranty_info": null,
       "requires_serial_tracking": false,
@@ -5733,8 +5842,8 @@
     {
       "pilot_key": "PILOT_PRD_180",
       "store_role": "kirana_hub",
-      "name_en": "Saffron / Kashmiri Kesar Gift Vial (Low Stock Test)",
-      "name_hi": "शुद्ध कश्मीरी केसर (सीमित स्टॉक)",
+      "name_en": "Kashmiri Kesar",
+      "name_hi": "कश्मीरी केसर",
       "category": "Grocery",
       "subcategory": "Spices & Masala",
       "brand": "Kashmir Heritage",
@@ -5762,8 +5871,8 @@
     {
       "pilot_key": "PILOT_PRD_181",
       "store_role": "digi_bazaar",
-      "name_en": "Out-Of-Stock Reference Silicon Case (OOS Test)",
-      "name_hi": "सिलिकॉन कवर (स्टॉक समाप्त टेस्ट आइटम)",
+      "name_en": "Silicon Cover",
+      "name_hi": "सिलिकॉन कवर",
       "category": "MobileAccessories",
       "subcategory": "Cases & Tempered Glass",
       "brand": "ArmorCase",

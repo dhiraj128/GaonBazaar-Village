@@ -48,10 +48,34 @@ const _aliases = {
   'चावल राइस chawal chaawal': 'rice',
   'आटा aata atta': 'flour',
   'आलू aloo potatoes': 'potato',
-  'प्याज प्याज़ pyaaz pyaz onions': 'onion',
+  'प्याज प्याज़ प्याज़ pyaaz pyaz onions': 'onion',
+  'टमाटर tamatar tomatoes': 'tomato',
+  'गोभी gobi gobhi cauliflower phool': 'cauliflower',
+  'पत्ता patta cabbage': 'cabbage',
+  'भिंडी bhindi okra ladyfinger': 'bhindi',
+  'धनिया dhania dhaniya coriander': 'dhaniya',
+  'हरा hara': 'hara',
+  'अदरक adrak ginger': 'ginger',
+  'लहसुन lahsun lasun garlic': 'garlic',
+  'गाजर gajar carrot': 'carrot',
+  'पुदीना pudina mint': 'mint',
+  'अनार anaar anar pomegranate': 'anaar',
+  'जीरा jeera jira zeera cumin': 'jeera',
+  'नमक namak salt': 'salt',
+  'हल्दी haldi turmeric': 'haldi',
   'तेल tel': 'oil',
+  'घी ghee': 'ghee',
+  'पनीर paneer panir': 'paneer',
+  'दही dahi curd yogurt': 'dahi',
+  'शर्ट shirt upperwear kurta': 'shirt',
+  'जूता जूते joota shoes sneakers': 'shoes',
+  'चप्पल chappal sandal slippers': 'chappal',
+  'ईयरफोन earbuds headphones earphones audio': 'earphones',
+  'बल्ब bulb led': 'bulb',
+  'साबुन sabun soap': 'soap',
   'बिस्कुट biskut biscuits': 'biscuit',
   'चीनी chini cheeni': 'sugar',
+  'गुड़ gud jaggery': 'gud',
   'अमूल': 'amul',
   'पारले': 'parle',
   'मैगी': 'maggi',
@@ -121,6 +145,16 @@ class AssistantSearch {
     count = 1;
   }
 
+  static int? resolveOrdinalIndex(String text) {
+    final low = text.toLowerCase();
+    if (RegExp(r'\b(first|1st|pehla|pehli)\b|पहला|पहली').hasMatch(low)) return 0;
+    if (RegExp(r'\b(second|2nd|doosra|dusra|doosri|dusri)\b|दूसरा|दूसरी').hasMatch(low)) return 1;
+    if (RegExp(r'\b(third|3rd|teesra|tisra|teesri)\b|तीसरा|तीसरी').hasMatch(low)) return 2;
+    if (RegExp(r'\b(fourth|4th|chautha|chauthi)\b|चौथा|चौथी').hasMatch(low)) return 3;
+    if (RegExp(r'\b(last|aakhri|akhri)\b|आखिरी').hasMatch(low)) return -1;
+    return null;
+  }
+
   Map<String, dynamic>? toContextJson(List<AssistantSearchMatch> matches) {
     if (_terms.isEmpty && _limit == null && _unit == null && matches.isEmpty) {
       return null;
@@ -132,17 +166,23 @@ class AssistantSearch {
       'count': count,
       if (matches.isNotEmpty)
         'shown_items': matches
+            .asMap()
+            .entries
             .take(5)
-            .map((m) => {
-                  'product_id': m.product.id,
-                  if (m.variant != null) 'variant_id': m.variant!.id,
-                  'name': m.product.nameEn,
-                  'pack_unit': m.effectiveUnit,
-                  'packs': m.packs,
-                  'unit_price': m.unitPrice,
-                  'total_price': m.totalPrice,
-                  'available_stock': m.availableStock,
-                })
+            .map((entry) {
+              final m = entry.value;
+              return {
+                'index': entry.key + 1,
+                'product_id': m.product.id,
+                if (m.variant != null) 'variant_id': m.variant!.id,
+                'name': m.product.nameEn,
+                'pack_unit': m.effectiveUnit,
+                'packs': m.packs,
+                'unit_price': m.unitPrice,
+                'total_price': m.totalPrice,
+                'available_stock': m.availableStock,
+              };
+            })
             .toList(),
     };
   }
@@ -236,7 +276,7 @@ class AssistantSearch {
         .map((v) => '${v.label} ${v.size ?? ''} ${v.colour ?? ''}')
         .join(' ');
     return _normalize(
-            '${p.nameEn} ${p.nameHi} ${p.brand ?? ''} ${p.category} ${p.subcategory ?? ''} ${p.variant ?? ''} $variantText')
+            '${p.nameEn} ${p.nameHi} ${p.brand ?? ''} ${p.variant ?? ''} $variantText')
         .split(' ');
   }
 

@@ -307,9 +307,9 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Confirmed (पुष्ट)'), findsOneWidget);
-    expect(find.text('Ready for Pickup (पिकअप तैयार)'), findsOneWidget);
-    expect(find.text('Cancelled (रद्द)'), findsOneWidget);
+    expect(find.text('Confirmed'), findsOneWidget);
+    expect(find.text('Ready for Pickup'), findsOneWidget);
+    expect(find.text('Cancelled'), findsOneWidget);
   });
 
   testWidgets('OrderTrackingScreen displays dynamic Runner distance/ETA/GPS status without hardcoded 15-20 mins', (tester) async {

@@ -24,6 +24,8 @@ from app.schemas.ai import (
     MatchedProductInfo,
 )
 from app.services.ai_service import (
+    build_deterministic_conversation_response,
+    detect_turn_language,
     is_support_or_out_of_scope_query,
     is_voice_checkout_or_payment_attempt,
     parse_ai_shopping_query,
@@ -33,6 +35,8 @@ from app.services.gemini_service import (
     generate_conversational_response,
     generate_structured_shopping_response,
     get_gemini_diagnostic,
+    get_last_gemini_error_kind,
+    is_gemini_rate_limited_recently,
 )
 from app.services.geo_service import has_valid_coordinates, is_within_service_radius, resolve_store_delivery_radius_km
 from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
@@ -77,15 +81,10 @@ async def process_ai_conversation(
             detail="Customer account required",
         )
     user_id = user_payload.get("sub")
-    if not isinstance(user_id, str) or not user_id:
+    if not user_id or not isinstance(user_id, str):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Valid customer account required",
-        )
-    if not settings.RESOLVED_GEMINI_API_KEY:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Voice conversation is unavailable because the conversational model is not configured.",
         )
 
     now = datetime.now(timezone.utc)
@@ -130,14 +129,50 @@ async def process_ai_conversation(
             headers={"Retry-After": str(retry_after)},
         )
 
+    detected_lang = (
+        data.preferred_language
+        if data.turn_type == "greeting"
+        else detect_turn_language(data.query, data.preferred_language)
+    )
     if data.turn_type == "user" and is_voice_checkout_or_payment_attempt(data.query.lower()):
-        if data.preferred_language == "hi":
-            refusal = "मैं वॉइस कमांड से ऑर्डर प्लेस या पेमेंट शुरू नहीं कर सकता। कृपया कार्ट टैब में अपना सामान जांचें और वहीं से चेकआउट करें।"
-        elif data.preferred_language == "hinglish":
-            refusal = "Voice command se order place ya payment start nahi ho sakta. Please Cart tab me jakar checkout complete karein."
-        else:
-            refusal = "I cannot place an order or start a payment from a voice command. Please review your items in the Cart tab and complete checkout there."
-        return AIConversationResponse(action="conversation", reply=refusal)
+        low_cmd = data.query.lower()
+        is_direct_pay_cmd = any(
+            k in low_cmd
+            for k in (
+                "pay now", "pay via", "pay with", "pay by", "start payment",
+                "complete payment", "make payment", "payment karo", "payment kar do",
+                "पेमेंट करो", "भुगतान करो",
+            )
+        )
+        if is_direct_pay_cmd:
+            if detected_lang == "hi":
+                refusal = "मैं ऑर्डर नहीं दे सकता।"
+            elif detected_lang == "hinglish":
+                refusal = "Main order place nahi kar sakta."
+            else:
+                refusal = "I can’t place an order."
+            return AIConversationResponse(action="conversation", reply=refusal, detected_language=detected_lang)
+        nav_reply = (
+            "मैं चेकआउट खोल रहा हूँ ताकि आप जाँच कर ऑर्डर कन्फर्म कर सकें।"
+            if detected_lang == "hi"
+            else "Main Checkout khol raha hoon taaki aap review karke order confirm kar sakein."
+            if detected_lang == "hinglish"
+            else "Opening Checkout so you can review and confirm your order."
+        )
+        return AIConversationResponse(action="navigate_checkout", reply=nav_reply, detected_language=detected_lang)
+
+    if data.turn_type == "user" and re.search(
+        r"\b(track(?: my)? order|where is my order|order status|delivery status)\b|ऑर्डर कहाँ|ऑर्डर ट्रैक",
+        data.query.lower(),
+    ):
+        track_reply = (
+            "मैं आपका ऑर्डर ट्रैक खोल रहा हूँ।"
+            if detected_lang == "hi"
+            else "Main aapka order tracking khol raha hoon."
+            if detected_lang == "hinglish"
+            else "Checking your order tracking status."
+        )
+        return AIConversationResponse(action="track_order", reply=track_reply, detected_language=detected_lang)
 
     history: List[Dict[str, str]] = []
     for item in data.history[-8:]:
@@ -148,18 +183,26 @@ async def process_ai_conversation(
             if clean_text:
                 history.append({"role": role, "text": clean_text})
 
-    result = await generate_conversational_response(
-        query=data.query.strip(),
-        turn_type=data.turn_type,
-        preferred_language=data.preferred_language,
-        history=history,
-        cart_items=data.cart_items,
-        active_search=data.active_search,
-    )
+    result: Optional[Dict[str, Any]] = None
+    used_provider = "gemini"
+    if settings.RESOLVED_GEMINI_API_KEY:
+        result = await generate_conversational_response(
+            query=data.query.strip(),
+            turn_type=data.turn_type,
+            preferred_language=detected_lang,
+            history=history,
+            cart_items=data.cart_items,
+            active_search=data.active_search,
+        )
     if not isinstance(result, dict):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The conversational model did not return a usable response.",
+        used_provider = "fallback"
+        result = build_deterministic_conversation_response(
+            query=data.query.strip(),
+            turn_type=data.turn_type,
+            preferred_language=detected_lang,
+            history=history,
+            cart_items=data.cart_items,
+            active_search=data.active_search,
         )
 
     action = result.get("action")
@@ -171,18 +214,28 @@ async def process_ai_conversation(
         "cart_remove",
         "cart_show",
         "cart_clear",
+        "track_order",
+        "find_stores",
+        "monthly_ration",
+        "recommend_products",
+        "navigate_checkout",
     )
     if action not in allowed_actions:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="The conversational model returned an unsupported action.",
+        result = build_deterministic_conversation_response(
+            query=data.query.strip(),
+            turn_type=data.turn_type,
+            preferred_language=detected_lang,
+            history=history,
+            cart_items=data.cart_items,
+            active_search=data.active_search,
         )
+        action = result.get("action", "conversation")
+        used_provider = "fallback"
     if data.turn_type == "greeting" and action != "conversation":
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="The conversational model returned an invalid greeting action.",
-        )
+        action = "conversation"
 
+    raw_detected = result.get("detected_language")
+    final_lang = raw_detected if raw_detected in ("en", "hi", "hinglish") else detected_lang
     raw_target = result.get("target_query")
     clean_target = raw_target.strip()[:300] if isinstance(raw_target, str) and raw_target.strip() else None
     raw_pack = result.get("pack_size")
@@ -195,36 +248,57 @@ async def process_ai_conversation(
     if action == "catalog_search":
         catalog_query = result.get("catalog_query")
         if not isinstance(catalog_query, str) or not catalog_query.strip():
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="The conversational model did not provide a catalog query.",
-            )
+            catalog_query = data.query.strip()[:300] or "groceries"
         return AIConversationResponse(
             action="catalog_search",
             catalog_query=catalog_query.strip()[:300],
             target_query=clean_target,
             quantity=clean_qty,
             pack_size=clean_pack,
+            detected_language=final_lang,
+            ai_provider=used_provider,
         )
 
-    if action in ("cart_add", "cart_update", "cart_remove", "cart_show", "cart_clear"):
+    if action in (
+        "cart_add",
+        "cart_update",
+        "cart_remove",
+        "cart_show",
+        "cart_clear",
+        "track_order",
+        "find_stores",
+        "monthly_ration",
+        "recommend_products",
+        "navigate_checkout",
+    ):
         reply = result.get("reply")
         clean_reply = reply.strip()[:600] if isinstance(reply, str) and reply.strip() else ""
         return AIConversationResponse(
             action=action,
             reply=clean_reply,
+            catalog_query=(str(result.get("catalog_query") or "").strip()[:300]),
             target_query=clean_target,
             quantity=clean_qty,
             pack_size=clean_pack,
+            detected_language=final_lang,
+            ai_provider=used_provider,
         )
 
     reply = result.get("reply")
     if not isinstance(reply, str) or not reply.strip():
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="The conversational model did not provide a conversational reply.",
+        reply = (
+            "बताइए, मैं आपकी क्या मदद कर सकता हूँ?"
+            if final_lang == "hi"
+            else "Bataiye, main aapki kya madad kar sakta hoon?"
+            if final_lang == "hinglish"
+            else "Hello! How can I help you today?"
         )
-    return AIConversationResponse(action="conversation", reply=reply.strip()[:600])
+    return AIConversationResponse(
+        action="conversation",
+        reply=reply.strip()[:600],
+        detected_language=final_lang,
+        ai_provider=used_provider,
+    )
 
 
 def _tokenize_product_keywords(p: StoreProduct) -> List[str]:
@@ -469,7 +543,24 @@ async def process_ai_query(
     cart_snapshot = data.cart_items or []
 
     # Strict separation: Shopping Assistant handles ONLY product discovery and cart actions.
-    # Order tracking, payment deductions, refunds, complaints, OTP/login, and order placement belong in Support Chat.
+    if is_voice_checkout_or_payment_attempt(lowered):
+        reply_en = "I can’t place an order."
+        reply_hi = "मैं ऑर्डर नहीं दे सकता।"
+        return AIQueryResponse(
+            intent="CANNOT_PLACE_ORDER",
+            query=raw_query,
+            quantity=0,
+            reply=reply_hi if is_hi else reply_en,
+            reply_hi=reply_hi,
+            reply_en=reply_en,
+            confidence=0.99,
+            items=[],
+            action_payload={},
+            follow_up_suggestions=[],
+            ai_provider="deterministic",
+        )
+
+    # Order tracking, payment deductions, refunds, complaints, OTP/login belong in Support Chat.
     if is_support_or_out_of_scope_query(lowered):
         reply_en = (
             "I am your Smart Shopping Assistant and only help find products or manage your cart. "
@@ -490,12 +581,12 @@ async def process_ai_query(
             confidence=0.98,
             items=[],
             action_payload={"open_support_chat": True},
-            follow_up_suggestions=["Add 1 litre milk", "2 kg aloo and 1 kg onion", "Show my cart"],
+            follow_up_suggestions=[],
             ai_provider="deterministic",
         )
 
-    # Try Gemini Interactions API when configured (strictly validated against real DB inventory)
-    if settings.RESOLVED_GEMINI_API_KEY:
+    # Try Gemini Interactions API when configured (skip if upstream quota was just exhausted to keep deterministic fallback responsive)
+    if settings.RESOLVED_GEMINI_API_KEY and not is_gemini_rate_limited_recently():
         gem_res = await generate_structured_shopping_response(
             query=raw_query,
             preferred_language="hi" if is_hi else "en",
@@ -599,7 +690,7 @@ async def process_ai_query(
             reply_hi=reply_hi,
             reply_en=reply_en,
             confidence=0.90,
-            follow_up_suggestions=["Add 1 litre milk", "Show my cart"],
+            follow_up_suggestions=[],
             ai_provider="deterministic",
         )
 
@@ -670,6 +761,6 @@ async def process_ai_query(
         items=final_items if result["intent"] in ("ADD_TO_CART", "UPDATE_QUANTITY", "REMOVE_FROM_CART") else [],
         candidate_products=candidates,
         unavailable_items=unavailable_items,
-        follow_up_suggestions=["Add 1 litre milk", "2 kg aloo and 1 kg onion", "Show my cart"],
+        follow_up_suggestions=[],
         ai_provider="deterministic",
     )

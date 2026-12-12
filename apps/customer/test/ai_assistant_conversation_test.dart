@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:api_client/api_client.dart';
 import 'package:customer/screens/ai_assistant_tab.dart';
+import 'package:customer/services/assistant_search.dart';
 import 'package:customer/state/app_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -299,9 +300,10 @@ void main() {
     expect(syncCalls.last['items'], isEmpty);
     await finishSpeechAndAwaitNextListen(6);
 
-    // 7. Voice order placement must never happen
-    await sendVoice('Place my order now', 8);
-    expect(spoken[7]['text'], contains('cannot place an order'));
+    // 7. Direct voice payment must never happen, and "Place my order" safely stops at empty-cart/checkout confirmation
+    await sendVoice('Pay via UPI', 8);
+    expect(spoken[7]['text'], 'I can’t place an order.');
+    expect(find.text('Open Support Chat'), findsNothing);
     expect(state.cartItems, isEmpty);
 
     await tester.tap(find.byKey(const Key('assistant_end')));
@@ -635,5 +637,58 @@ void main() {
     expect(state.cartItems, isEmpty);
     expect(state.cartTotal, 0.0);
     expect(find.textContaining('Removed Sonam Rice from your cart'), findsOneWidget);
+
+    await submitText('Pay via UPI');
+    expect(find.text('I can’t place an order.'), findsOneWidget);
+    expect(find.text('Open Support Chat'), findsNothing);
+    expect(find.byType(ActionChip), findsNothing);
+
+    await submitText('Place my order');
+    expect(find.text('Your cart is currently empty. Add products first before checking out.'), findsOneWidget);
+  });
+
+  test('AssistantSearch ordinal helper and local catalog alias matching', () {
+    expect(AssistantSearch.resolveOrdinalIndex('Add the first one'), 0);
+    expect(AssistantSearch.resolveOrdinalIndex('Second option please'), 1);
+    expect(AssistantSearch.resolveOrdinalIndex('Pehla wala add karo'), 0);
+
+    final search = AssistantSearch();
+    final aloo = GBProduct(
+      id: 'prd_aloo',
+      storeId: 'str_1',
+      nameEn: 'Aloo',
+      nameHi: 'आलू',
+      category: 'Vegetables',
+      unit: '1 kg',
+      price: 30.0,
+      mrp: 35.0,
+      imageUrl: '',
+      inStock: true,
+      stockQuantity: 10,
+    );
+    final dhaniya = GBProduct(
+      id: 'prd_dhaniya',
+      storeId: 'str_1',
+      nameEn: 'Hara Dhaniya',
+      nameHi: 'हरा धनिया',
+      category: 'Vegetables',
+      unit: '100 g',
+      price: 15.0,
+      mrp: 20.0,
+      imageUrl: '',
+      inStock: true,
+      stockQuantity: 10,
+    );
+    expect(search.findMatches('potato', [aloo, dhaniya])?.first.product.id, 'prd_aloo');
+    expect(search.findMatches('coriander', [aloo, dhaniya])?.first.product.id, 'prd_dhaniya');
+  });
+
+  test('GBApiClient preserves custom localhost test URL on transient failure', () async {
+    final client = GBApiClient(
+      customBaseUrl: 'http://127.0.0.1:8765/api/v1',
+      httpClient: MockClient((_) async => throw Exception('Connection refused')),
+    );
+    await client.probeAndSelectHost();
+    expect(client.baseUrl, 'http://127.0.0.1:8765/api/v1');
   });
 }

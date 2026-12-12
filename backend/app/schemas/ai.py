@@ -61,9 +61,16 @@ class AIConversationResponse(BaseModel):
         "cart_remove",
         "cart_show",
         "cart_clear",
+        "track_order",
+        "find_stores",
+        "monthly_ration",
+        "recommend_products",
+        "navigate_checkout",
     ]
     reply: str = Field(default="", max_length=600)
     catalog_query: str = Field(default="", max_length=300)
     target_query: Optional[str] = Field(default=None, max_length=300)
     quantity: Optional[int] = Field(default=None, ge=1, le=99)
     pack_size: Optional[str] = Field(default=None, max_length=40)
+    detected_language: Optional[Literal["en", "hi", "hinglish"]] = None
+    ai_provider: Optional[str] = None

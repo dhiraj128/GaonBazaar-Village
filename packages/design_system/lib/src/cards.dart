@@ -313,6 +313,7 @@ class GBOrderStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isHi = Localizations.maybeLocaleOf(context)?.languageCode == 'hi';
     Color bg;
     Color fg;
     String label;
@@ -322,12 +323,14 @@ class GBOrderStatusBadge extends StatelessWidget {
       case 'REQUESTED':
         bg = GBColors.placed;
         fg = GBColors.placedText;
-        label = status.toUpperCase() == 'REQUESTED' ? 'Requested (अनुरोध)' : 'Placed (पुष्टि हुई)';
+        label = status.toUpperCase() == 'REQUESTED'
+            ? (isHi ? 'अनुरोध' : 'Requested')
+            : (isHi ? 'ऑर्डर दिया' : 'Order Placed');
         break;
       case 'CONFIRMED':
         bg = GBColors.placed;
         fg = GBColors.placedText;
-        label = 'Confirmed (पुष्ट)';
+        label = isHi ? 'पुष्ट' : 'Confirmed';
         break;
       case 'ACCEPTED':
       case 'PACKED':
@@ -336,13 +339,13 @@ class GBOrderStatusBadge extends StatelessWidget {
         bg = GBColors.packing;
         fg = GBColors.packingText;
         label = status.toUpperCase() == 'APPROVED_FOR_REFUND'
-            ? 'Refund Approved (मंज़ूर)'
-            : 'Packing (तैयार हो रहा)';
+            ? (isHi ? 'रिफंड मंज़ूर' : 'Refund Approved')
+            : (isHi ? 'तैयार हो रहा है' : 'Preparing');
         break;
       case 'READY_FOR_PICKUP':
         bg = GBColors.packing;
         fg = GBColors.packingText;
-        label = 'Ready for Pickup (पिकअप तैयार)';
+        label = isHi ? 'पिकअप के लिए तैयार' : 'Ready for Pickup';
         break;
       case 'RUNNER_ASSIGNED':
       case 'PICKUP_ASSIGNED':
@@ -353,7 +356,7 @@ class GBOrderStatusBadge extends StatelessWidget {
         fg = GBColors.outForDeliveryText;
         label = status.toUpperCase().contains('EXCHANGE') || status.toUpperCase().contains('PICKUP_ASSIGNED')
             ? status.replaceAll('_', ' ')
-            : 'Out for Delivery (रास्ते में)';
+            : (isHi ? 'रास्ते में' : 'Out for Delivery');
         break;
       case 'VENDOR_FLAGGED':
       case 'PARTIALLY_PAID':
@@ -370,7 +373,9 @@ class GBOrderStatusBadge extends StatelessWidget {
       case 'REFUNDED':
         bg = GBColors.delivered;
         fg = GBColors.deliveredText;
-        label = status.toUpperCase() == 'DELIVERED' ? 'Delivered (पहुँचा दिया)' : status.replaceAll('_', ' ');
+        label = status.toUpperCase() == 'DELIVERED'
+            ? (isHi ? 'डिलीवर हुआ' : 'Delivered')
+            : status.replaceAll('_', ' ');
         break;
       case 'CANCELLED':
       case 'REJECTED':
@@ -378,8 +383,10 @@ class GBOrderStatusBadge extends StatelessWidget {
         bg = GBColors.cancelled;
         fg = GBColors.cancelledText;
         label = status.toUpperCase() == 'CANCELLED'
-            ? 'Cancelled (रद्द)'
-            : (status.toUpperCase() == 'REJECTED' ? 'Rejected (अस्वीकृत)' : status.replaceAll('_', ' '));
+            ? (isHi ? 'रद्द' : 'Cancelled')
+            : (status.toUpperCase() == 'REJECTED'
+                ? (isHi ? 'अस्वीकृत' : 'Rejected')
+                : status.replaceAll('_', ' '));
         break;
       default:
         bg = GBColors.placed;

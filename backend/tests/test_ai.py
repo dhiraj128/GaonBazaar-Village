@@ -113,10 +113,15 @@ def test_ai_query_multi_item_and_support_separation():
     assert res_hinglish["items"][1]["quantity"] == 1
     assert "oil" in res_hinglish["items"][1]["product"]["id"]
 
-    for support_q in ["Where is my order?", "My payment failed", "Place my order now", "OTP not coming"]:
+    for support_q in ["Where is my order?", "My payment failed", "OTP not coming"]:
         sup_res = parse_ai_shopping_query(support_q)
         assert sup_res["intent"] == "REDIRECT_SUPPORT"
         assert "Help & Support" in sup_res["reply_en"]
+
+    order_res = parse_ai_shopping_query("Place my order")
+    assert order_res["intent"] == "CANNOT_PLACE_ORDER"
+    assert order_res["reply_en"] == "I can’t place an order."
+    assert order_res["reply_hi"] == "मैं ऑर्डर नहीं दे सकता।"
 
 
 @pytest.mark.asyncio
@@ -273,11 +278,11 @@ async def test_conversation_uses_gemini_interactions_http_format(monkeypatch):
         )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {
-        "action": "conversation",
-        "reply": "Hello! What would you like to talk about?",
-        "catalog_query": "",
-    }
+    res_json = response.json()
+    assert res_json["action"] == "conversation"
+    assert res_json["reply"] == "Hello! What would you like to talk about?"
+    assert res_json["catalog_query"] == ""
+    assert res_json["ai_provider"] == "gemini"
     assert len(captured_requests) == 1
     request_body = json.loads(captured_requests[0].content)
     assert request_body["model"] == settings.GEMINI_MODEL
@@ -398,8 +403,8 @@ async def test_voice_conversation_six_turn_cart_and_checkout_refusal(monkeypatch
             history.append({"role": "user", "text": q})
             history.append({"role": "assistant", "text": data.get("reply") or data.get("catalog_query") or data["action"]})
 
-        # Voice checkout / payment must always be blocked safely without touching orders/payments
-        for pay_cmd in ["Place my order now", "Pay via UPI", "Checkout karo"]:
+        # Direct payment commands must always be blocked safely; order placement navigates to Checkout confirmation only
+        for pay_cmd in ["Pay via UPI", "Complete payment"]:
             pay_resp = await client.post(
                 "/api/v1/ai/conversation",
                 json={"turn_type": "user", "query": pay_cmd, "preferred_language": "en", "history": history},
@@ -407,7 +412,23 @@ async def test_voice_conversation_six_turn_cart_and_checkout_refusal(monkeypatch
             )
             assert pay_resp.status_code == 200, pay_resp.text
             assert pay_resp.json()["action"] == "conversation"
-            assert "cannot place an order or start a payment" in pay_resp.json()["reply"].lower()
+            assert pay_resp.json()["reply"] == "I can’t place an order."
+
+        checkout_resp = await client.post(
+            "/api/v1/ai/conversation",
+            json={"turn_type": "user", "query": "Place my order now", "preferred_language": "en", "history": history},
+            headers=headers,
+        )
+        assert checkout_resp.status_code == 200, checkout_resp.text
+        assert checkout_resp.json()["action"] == "navigate_checkout"
+
+        track_resp = await client.post(
+            "/api/v1/ai/conversation",
+            json={"turn_type": "user", "query": "Track my order", "preferred_language": "en", "history": history},
+            headers=headers,
+        )
+        assert track_resp.status_code == 200, track_resp.text
+        assert track_resp.json()["action"] == "track_order"
 
     assert actions == [
         ("conversation", None, None),
@@ -600,5 +621,95 @@ def test_ai_query_realistic_catalog_ranking_and_empty_cart_remove():
     r_empty = parse_ai_shopping_query("Remove it.", realistic_catalog, history=history, cart_items=[])
     assert r_empty["intent"] == "NEEDS_CLARIFICATION"
     assert "empty" in r_empty["reply_en"].lower()
+
+    # Ordinal selection ("Add the first one") picks the first displayed match cleanly
+    ord_add = parse_ai_shopping_query("Add the first one", realistic_catalog, history=history)
+    assert ord_add["intent"] == "ADD_TO_CART"
+    assert ord_add["matched_product"]["id"] == "prd_sonam_rice"
+    assert ord_add["quantity"] == 2
+
+    # Greetings ("Suno", "सुनो") never trigger search or unavailable messages
+    for greet in ["Suno", "सुनो", "Hello"]:
+        g_res = parse_ai_shopping_query(greet, realistic_catalog)
+        assert g_res["intent"] == "GENERAL_HELP"
+        assert "unavailable" not in g_res["reply_en"].lower()
+
+    # Bare product request without explicit add verb stays SEARCH/NEEDS_CLARIFICATION, never ADD_TO_CART
+    bare = parse_ai_shopping_query("2 kg rice", realistic_catalog)
+    assert bare["intent"] in ("SEARCH", "NEEDS_CLARIFICATION")
+    assert parse_ai_shopping_query("2 kg basmati rice", realistic_catalog)["intent"] == "SEARCH"
+
+
+@pytest.mark.asyncio
+async def test_bolo_multilingual_switching_and_deterministic_fallback(monkeypatch):
+    from app.services.ai_service import detect_turn_language
+
+    assert detect_turn_language("Hello there", "en") == "en"
+    assert detect_turn_language("मुझे 2 किलो आटा चाहिए", "en") == "hi"
+    assert detect_turn_language("bhaiya 1 kg pyaz dikhao", "en") == "hinglish"
+
+    # Simulate Gemini unavailable / rate-limited -> must degrade gracefully with 200 deterministic reply (no 503)
+    async def fail_gemini(**kwargs):
+        return None
+
+    monkeypatch.setattr("app.api.v1.ai.generate_conversational_response", fail_gemini)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-fallback-key")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, "9912345699", "customer")
+        history = []
+
+        # English -> Hindi -> Hinglish mid-session switching
+        r_en = await client.post(
+            "/api/v1/ai/conversation",
+            json={"turn_type": "user", "query": "Show 2 kg sugar", "preferred_language": "en", "history": history},
+            headers=headers,
+        )
+        assert r_en.status_code == 200
+        d_en = r_en.json()
+        assert d_en["action"] == "catalog_search"
+        assert d_en["detected_language"] == "en"
+        history.append({"role": "user", "text": "Show 2 kg sugar"})
+        history.append({"role": "assistant", "text": d_en.get("reply") or "catalog_search"})
+
+        r_hi = await client.post(
+            "/api/v1/ai/conversation",
+            json={"turn_type": "user", "query": "मेरा ऑर्डर कहाँ है", "preferred_language": "en", "history": history},
+            headers=headers,
+        )
+        assert r_hi.status_code == 200
+        assert r_hi.json()["action"] == "track_order"
+        assert r_hi.json()["detected_language"] == "hi"
+
+        r_hg = await client.post(
+            "/api/v1/ai/conversation",
+            json={"turn_type": "user", "query": "paas ki dukaan dikhao", "preferred_language": "en", "history": history},
+            headers=headers,
+        )
+        assert r_hg.status_code == 200
+        assert r_hg.json()["action"] == "find_stores"
+        assert r_hg.json()["detected_language"] == "hinglish"
+
+
+def test_simplified_rural_catalog_names_and_hinglish_search():
+    from app.services.catalog_service import MASTER_CATALOG_SEED, matches_store_product_query
+
+    names = {item["id"]: item["name_en"] for item in MASTER_CATALOG_SEED}
+    assert "Chakki Atta" in names.get("cat_atta", "")
+    assert "Dhania" in names.get("cat_coriander_powder", "") or "Dhania" in names.get("cat_green_chili", "")
+
+    sample_item = {
+        "name_en": "Hara Dhania",
+        "name_hi": "हरा धनिया",
+        "category": "Vegetables",
+        "subcategory": "Fresh Vegetables",
+        "aliases": ["coriander", "dhaniya"],
+        "tags": ["sabzi"],
+    }
+    assert matches_store_product_query(sample_item, "coriander")
+    assert matches_store_product_query(sample_item, "dhaniya")
+    assert matches_store_product_query(sample_item, "हरा धनिया")
+
+
 
 

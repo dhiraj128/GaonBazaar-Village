@@ -11,6 +11,7 @@ import 'support_hub_screen.dart';
 import 'policies_screen.dart';
 import 'privacy_security_screen.dart';
 import 'language_selection_screen.dart';
+import 'orders_tab.dart';
 
 class AccountTab extends StatelessWidget {
   final Function(int)? onTabChange;
@@ -238,7 +239,85 @@ class AccountTab extends StatelessWidget {
               ),
             ],
 
-            // EXACTLY 7 PRIMARY ENTRIES LINKED TO DEDICATED FULL SCREENS
+            // Orders quick-access card right at the top of Account
+            Material(
+              key: const ValueKey('account_orders_card'),
+              color: isDark ? GBColors.cardDark : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: GBColors.primary.withValues(alpha: 0.35),
+                  width: 1.2,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (routeCtx) => OrdersTab(
+                        onTabChange: (idx) {
+                          Navigator.of(routeCtx).pop();
+                          if (idx != 0 && onTabChange != null) {
+                            onTabChange!(idx == 2 ? 3 : idx);
+                          }
+                        },
+                      ),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: GBColors.primary.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.receipt_long_rounded,
+                          color: GBColors.primary,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              loc.isHindi ? 'मेरे ऑर्डर' : 'My Orders',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                                color: isDark ? Colors.white : const Color(0xFF111827),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              loc.isHindi
+                                  ? 'सक्रिय व पुराने ऑर्डर और लाइव ट्रैकिंग'
+                                  : 'Track active deliveries & past orders',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark ? Colors.grey.shade400 : const Color(0xFF6B7280),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded, color: GBColors.primary),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // REMAINING PRIMARY ENTRIES LINKED TO DEDICATED FULL SCREENS
             Material(
               color: isDark ? GBColors.cardDark : Colors.white,
               shape: RoundedRectangleBorder(
@@ -297,21 +376,7 @@ class AccountTab extends StatelessWidget {
                     const Divider(height: 1, indent: 56),
                   ],
 
-                  // 4. My Orders
-                  _buildMenuItem(
-                    context: context,
-                    icon: Icons.receipt_long_outlined,
-                    title: loc.isHindi ? 'मेरे ऑर्डर' : 'My Orders',
-                    subtitle: loc.isHindi ? 'सक्रिय व पुराने ऑर्डर और ट्रैकिंग' : 'Track current & past orders',
-                    onTap: () {
-                      if (onTabChange != null) {
-                        onTabChange!(3);
-                      }
-                    },
-                  ),
-                  const Divider(height: 1, indent: 56),
-
-                  // 5. Help & Support
+                  // Help & Support
                   _buildMenuItem(
                     context: context,
                     icon: Icons.headset_mic_outlined,
