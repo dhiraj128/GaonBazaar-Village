@@ -128,6 +128,13 @@
 ---
 
 ## 6. AI Voice Assistant
+### `POST /ai/conversation`
+- **Authentication:** Customer bearer token required.
+- **Usage limit:** 30 requests per customer per UTC day by default; configure with `AI_CONVERSATION_DAILY_LIMIT`. Exceeding the limit returns `429` and a `Retry-After` header.
+- **Request Body:** `{ "turn_type": "greeting|user", "query": "Hello", "preferred_language": "en|hi|hinglish", "history": [], "cart_items": [], "active_search": {} }` (`cart_items` and `active_search` optional).
+- **Response 200:** `{ "action": "conversation|catalog_search|cart_add|cart_update|cart_remove|cart_show|cart_clear", "reply": "Hello!", "catalog_query": "", "target_query": "...", "quantity": 1, "pack_size": "2 kg" }` (nullable helper fields omitted when unset).
+- Gemini credentials remain backend-only; interaction requests opt out of provider-side storage. Order placement and payment initiation via voice are blocked.
+
 ### `POST /ai/query`
 - **Request Body:** `{ "text": "do kilo aata add karo", "store_id": "str_01" }`
 - **Response 200:**

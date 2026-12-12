@@ -293,14 +293,16 @@ class GBApiClient {
   }
 
   Future<void> _performProbeAndSelectHost() async {
-    if (baseUrl.startsWith('https://')) {
+    // Keep explicitly overridden localhost/LAN or HTTPS builds pinned to their configured host
+    // so a temporary offline/ADB restart never silently switches the app to staging/production.
+    if (baseUrl.startsWith('https://') || baseUrl != Endpoints.localBaseUrl) {
       final lastOk = _lastHealthProbeOk;
       if (lastOk != null && DateTime.now().difference(lastOk) < const Duration(seconds: 60)) {
         return;
       }
       try {
         final healthUri = Uri.parse(baseUrl.replaceAll('/api/v1', '/health'));
-        final response = await _httpClient.get(healthUri).timeout(const Duration(seconds: 25));
+        final response = await _httpClient.get(healthUri).timeout(const Duration(seconds: 15));
         if (response.statusCode == 200) {
           _lastHealthProbeOk = DateTime.now();
         }
@@ -2410,6 +2412,47 @@ class GBApiClient {
   }
 
   // --- Smart Shopping Assistant (Gemini / Grounded Backend) ---
+  Future<ApiResponse<Map<String, dynamic>>> queryAssistantConversation({
+    required String query,
+    required String turnType,
+    required String preferredLanguage,
+    List<Map<String, dynamic>>? history,
+    List<Map<String, dynamic>>? cartItems,
+    Map<String, dynamic>? activeSearch,
+  }) async {
+    try {
+      final response = await _authedHttp
+          .post(
+            Uri.parse('$baseUrl${Endpoints.aiConversation}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'query': query,
+              'turn_type': turnType,
+              'preferred_language': preferredLanguage,
+              if (history != null) 'history': history,
+              if (cartItems != null) 'cart_items': cartItems,
+              if (activeSearch != null) 'active_search': activeSearch,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          isSuccess: true,
+          data: jsonDecode(response.body) as Map<String, dynamic>,
+          statusCode: 200,
+        );
+      }
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: _extractErrorMessage(response),
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   Future<ApiResponse<Map<String, dynamic>>> querySmartAssistant({
     required String query,
     String? storeId,

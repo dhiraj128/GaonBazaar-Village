@@ -194,7 +194,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-      'HomeTab renders Available Stores strip, category filter, and store-wise 2-column product grids',
+      'HomeTab renders Nearby Stores strip with View Store, Daily Essentials, category filter, and 2-column category grids',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -234,10 +234,10 @@ void main() {
             'icon_key': 'shopping_basket',
           },
           {
-            'id': 'Dairy & Milk',
+            'id': 'Dairy',
             'name_en': 'Dairy & Milk',
             'name_hi': 'डेयरी और दूध',
-            'icon_key': 'local_drink',
+            'icon_key': 'water_drop',
           },
         ]);
       }
@@ -260,7 +260,7 @@ void main() {
             'owner_id': 'ven_02',
             'shop_name': 'Gaon Dairy Hub',
             'owner_name': 'Suresh',
-            'category': 'Dairy & Milk',
+            'category': 'Dairy',
             'latitude': 26.2240,
             'longitude': 85.3530,
             'village': 'Chaturshi',
@@ -302,7 +302,7 @@ void main() {
             'store_id': 'str_02',
             'name_en': 'Fresh Cow Milk',
             'name_hi': 'ताज़ा गाय का दूध',
-            'category': 'Dairy & Milk',
+            'category': 'Dairy',
             'unit': '500 ml',
             'price': 30.0,
             'image_url': '',
@@ -317,32 +317,66 @@ void main() {
       await tester.pumpWidget(_wrapScreen(state, HomeTab(onTabChange: (_) {})));
       await tester.pumpAndSettle();
 
-      expect(find.text('Available Stores (2)'), findsOneWidget);
+      expect(find.text('Apna GaonBazaar'), findsOneWidget);
+      expect(find.text('Daily Essentials'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Nearby Stores (2)'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Nearby Stores (2)'), findsOneWidget);
       expect(find.text('Kisan Kirana Store'), findsOneWidget);
       expect(find.text('Gaon Dairy Hub'), findsOneWidget);
-      expect(find.text('Products from Kisan Kirana Store'), findsOneWidget);
-      expect(find.text('Products from Gaon Dairy Hub'), findsOneWidget);
-      expect(find.text('Chakki Fresh Atta'), findsOneWidget);
-      expect(find.text('Fresh Cow Milk'), findsOneWidget);
+      expect(find.text('View Store'), findsWidgets);
+      await tester.scrollUntilVisible(
+        find.descendant(
+          of: find.byKey(const ValueKey('home_section_grid_grocery')),
+          matching: find.text('Chakki Fresh Atta'),
+        ),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Chakki Fresh Atta'), findsWidgets);
+
+      await tester.scrollUntilVisible(
+        find.descendant(
+          of: find.byKey(const ValueKey('home_section_grid_dairy')),
+          matching: find.text('Fresh Cow Milk'),
+        ),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Fresh Cow Milk'), findsWidgets);
       expect(tester.takeException(), isNull);
 
-      // Filter by Dairy & Milk category
+      // Scroll back up to quick category strip and filter by Dairy & Milk
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home_category_strip')),
+        -260,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('home_category_strip')));
+      await tester.pumpAndSettle();
       final categoryScrollable = find.descendant(
         of: find.byKey(const ValueKey('home_category_strip')),
         matching: find.byType(Scrollable),
       );
+      final dairyChip = find.descendant(
+        of: find.byKey(const ValueKey('home_category_strip')),
+        matching: find.text('Dairy & Milk'),
+      );
       await tester.scrollUntilVisible(
-        find.text('Dairy & Milk'),
+        dairyChip,
         150,
         scrollable: categoryScrollable,
       );
-      await tester.ensureVisible(find.text('Dairy & Milk').first);
+      await tester.ensureVisible(dairyChip);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Dairy & Milk').first);
+      await tester.tap(dairyChip);
       await tester.pumpAndSettle();
 
-      expect(find.text('Products from Gaon Dairy Hub'), findsOneWidget);
-      expect(find.text('Products from Kisan Kirana Store'), findsNothing);
+      expect(find.text('Gaon Dairy Hub'), findsOneWidget);
+      expect(find.text('Kisan Kirana Store'), findsNothing);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });

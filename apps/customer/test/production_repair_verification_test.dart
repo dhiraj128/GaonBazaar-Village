@@ -403,7 +403,21 @@ void main() {
       expect(find.text('Chat & Share GPS Pin'), findsNothing);
       expect(find.text('Share Map Link'), findsNothing);
 
+      // 1. Strict vertical layout ordering: Delivery PIN -> Contact Runner (Share Live Location is exclusively inside Chat)
+      final pinSec = find.byKey(const Key('section_delivery_verification_pin'));
+      final contactSec = find.byKey(const Key('section_contact_runner'));
+      expect(pinSec, findsOneWidget);
+      expect(contactSec, findsOneWidget);
+      expect(tester.getRect(pinSec).bottom, lessThan(tester.getRect(contactSec).top));
+      expect(find.byKey(const Key('section_share_live_location')), findsNothing);
+
       // 2. Strict 7 Timeline stages present in English
+      await tester.dragUntilVisible(
+        find.text('Live Order Timeline'),
+        find.byType(ListView).first,
+        const Offset(0, -250),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Live Order Timeline'), findsOneWidget);
       expect(find.text('Order Placed'), findsOneWidget);
       expect(find.text('Store Accepted'), findsOneWidget);
@@ -413,18 +427,13 @@ void main() {
       expect(find.text('Out for Delivery'), findsOneWidget);
       expect(find.text('Delivered'), findsOneWidget);
 
-      // 3. Strict vertical layout ordering: Delivery PIN -> Contact Runner -> Share Live Location
-      final pinSec = find.byKey(const Key('section_delivery_verification_pin'));
-      final contactSec = find.byKey(const Key('section_contact_runner'));
-      final liveLocSec = find.byKey(const Key('section_share_live_location'));
-      expect(pinSec, findsOneWidget);
-      expect(contactSec, findsOneWidget);
-      expect(liveLocSec, findsOneWidget);
-
-      expect(tester.getRect(pinSec).bottom, lessThan(tester.getRect(contactSec).top));
-      expect(tester.getRect(contactSec).bottom, lessThan(tester.getRect(liveLocSec).top));
-
-      // Inside Contact Runner ONLY: two horizontally divided Chat | Call tabs
+      // Inside Contact Runner ONLY: scroll back up briefly to verify divided Chat | Call tabs
+      await tester.dragUntilVisible(
+        find.byKey(const Key('section_contact_runner')),
+        find.byType(ListView).first,
+        const Offset(0, 250),
+      );
+      await tester.pumpAndSettle();
       final chatTab = find.byKey(const Key('tab_contact_runner_chat'));
       final callTab = find.byKey(const Key('tab_contact_runner_call'));
       expect(chatTab, findsOneWidget);
@@ -496,7 +505,7 @@ void main() {
       expect(find.byIcon(Icons.phone), findsNothing);
       expect(find.text('Attach GPS Pin'), findsNothing);
       expect(find.text('GPS Speed'), findsNothing);
-      expect(find.text('Share Live Location'), findsOneWidget);
+      expect(find.byKey(const Key('btn_chat_location_pin')), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });

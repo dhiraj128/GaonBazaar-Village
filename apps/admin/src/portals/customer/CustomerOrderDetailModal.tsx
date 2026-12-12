@@ -259,12 +259,23 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
   if (sLat != null && sLng != null) {
     mapPoints.push({ lat: sLat, lng: sLng, label: order.store_name, kind: 'store' });
   }
-  if (rLat != null && rLng != null) {
-    mapPoints.push({ lat: rLat, lng: rLng, label: tracking?.runner_name || 'Runner', kind: 'runner' });
+  if (rLat != null && rLng != null && rLat >= -90 && rLat <= 90 && rLng >= -180 && rLng <= 180) {
+    mapPoints.push({ lat: rLat, lng: rLng, label: tracking?.runner_name || 'Delivery Partner (Bike)', kind: 'runner' });
   }
   if (dLat != null && dLng != null) {
     mapPoints.push({ lat: dLat, lng: dLng, label: isHi ? 'आपका घर' : 'You', kind: 'customer' });
   }
+  const rawRemainingKm = tracking?.remaining_distance_km;
+  const validRemainingKm =
+    rawRemainingKm != null && Number.isFinite(rawRemainingKm) && rawRemainingKm >= 0 && rawRemainingKm <= 50
+      ? rawRemainingKm
+      : null;
+  const gpsAgeSec = tracking?.gps_age_seconds ?? null;
+  const isGpsStale =
+    tracking?.gps_status === 'STALE' || (gpsAgeSec != null && gpsAgeSec > 120);
+  const runnerPhone = tracking?.runner_phone || order.runner_phone;
+  const formatTimelineTitle = (rawTitle: string) =>
+    isHi ? rawTitle : rawTitle.replace(/\s*\([^)]*[\u0900-\u097F]+[^)]*\)/g, '').trim();
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -342,13 +353,33 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
                   ? 'ऑर्डर रूट मानचित्र'
                   : 'Order Route Map'}
               </span>
-              {tracking?.estimated_arrival_minutes != null && !isClosed && (
+              {tracking?.estimated_arrival_minutes != null && !isClosed && !isGpsStale && (
                 <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
                   ETA ~{tracking.estimated_arrival_minutes} min
-                  {tracking.remaining_distance_km != null ? ` (${tracking.remaining_distance_km.toFixed(1)} km)` : ''}
+                  {validRemainingKm != null ? ` (${validRemainingKm.toFixed(1)} km)` : ''}
+                </span>
+              )}
+              {isGpsStale && !isClosed && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  {isHi ? 'GPS सिग्नल पुराना — लाइव लोकेशन की प्रतीक्षा' : 'GPS update delayed — awaiting live signal'}
                 </span>
               )}
             </div>
+            {(tracking?.runner_name || order.runner_name || runnerPhone) && !isClosed && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                <span className="font-bold text-slate-800 truncate">
+                  {isHi ? 'डिलीवरी पार्टनर:' : 'Delivery Partner:'} {tracking?.runner_name || order.runner_name || 'Assigned'}
+                </span>
+                {runnerPhone && (
+                  <a
+                    href={`tel:${runnerPhone}`}
+                    className="px-2.5 py-1 rounded-lg bg-[#0C8346] text-white font-bold text-[11px] shrink-0"
+                  >
+                    {isHi ? 'कॉल करें' : 'Call Rider'}
+                  </a>
+                )}
+              </div>
+            )}
             <LeafletMap
               center={[mapPoints[0].lat, mapPoints[0].lng]}
               points={mapPoints}
@@ -705,7 +736,7 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
               {(order.timeline || []).map((ev, i) => (
                 <div key={i} className="flex items-start justify-between gap-2 text-[11px] text-slate-700 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
                   <div>
-                    <div className="font-bold text-slate-900">{ev.title}</div>
+                    <div className="font-bold text-slate-900">{formatTimelineTitle(ev.title)}</div>
                     {ev.description && <div className="text-slate-500">{ev.description}</div>}
                   </div>
                   {ev.timestamp && (
@@ -747,7 +778,24 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
                 ))
               )}
             </div>
-            <form onSubmit={handleSendMessage} className="flex gap-2">
+            <form onSubmit={handleSendMessage} className="flex gap-2 items-center">
+              <button
+                type="button"
+                title={isHi ? 'चैट में अपना स्थान साझा करें' : 'Share location in chat'}
+                onClick={() => {
+                  const area = order.delivery_village || order.delivery_address || 'Delivery Location';
+                  const confirmShare = window.confirm(
+                    isHi
+                      ? `क्या आप चैट में "${area}" साझा करना चाहते हैं?`
+                      : `Share your readable area "${area}" with your delivery partner in chat?`
+                  );
+                  if (!confirmShare) return;
+                  setMsgText((prev) => prev || (isHi ? `मेरा स्थान: ${area}` : `My landmark / area: ${area}`));
+                }}
+                className="p-2 rounded-xl border border-[#0C8346]/30 bg-[#0C8346]/10 text-[#0C8346] hover:bg-[#0C8346]/20 shrink-0 text-xs font-bold"
+              >
+                📍
+              </button>
               <input
                 type="text"
                 value={msgText}

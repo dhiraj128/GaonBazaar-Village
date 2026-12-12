@@ -559,7 +559,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Top heading & centered mic & Tap to Speak label
-      expect(find.text('Smart Shopping Assistant'), findsOneWidget);
+      expect(find.text('Bolo'), findsOneWidget);
+      expect(find.text('Speak to find products'), findsOneWidget);
       final micFinder = find.byKey(const Key('btn_assistant_mic'));
       final tapSpeakFinder = find.text('Tap to Speak');
       final bottomInputFinder = find.byKey(const Key('assistant_bottom_input_bar'));
@@ -594,7 +595,7 @@ void main() {
 
       expect(state.cartCount, 1);
       expect(state.selectedAddress.village, 'Minapur');
-      expect(find.text('बोलकर खरीदारी मदद'), findsOneWidget);
+      expect(find.text('बोलो'), findsOneWidget);
       expect(find.text('बोलने के लिए टैप करें'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));

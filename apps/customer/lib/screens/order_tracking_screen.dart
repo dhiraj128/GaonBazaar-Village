@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -40,6 +40,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   late GBOrder _order;
   GBOrderTracking? _tracking;
   gmaps.GoogleMapController? _trackingMapController;
+  gmaps.BitmapDescriptor? _motorcycleMarkerIcon;
   bool _hasManifestMapsKey = false;
   int _secondsRemaining = 0;
   Timer? _timer;
@@ -50,7 +51,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   bool _isProcessingPayment = false;
   bool _isBuyingAgain = false;
   bool _isSharingLiveLocation = false;
-  bool _isStartingLiveLocation = false;
   List<GBReturnRequest> _orderReturns = [];
   List<Map<String, dynamic>> _orderRefunds = [];
   final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
@@ -85,6 +85,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       });
     }
     _initManifestMapsKey();
+    _initMotorcycleMarker();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _refreshOrderDetails();
@@ -94,6 +95,46 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         });
       }
     });
+  }
+
+  Future<void> _initMotorcycleMarker() async {
+    try {
+      const double sz = 88.0;
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final bgPaint = Paint()..color = const Color(0xFF126B40);
+      final borderPaint = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5;
+      const center = Offset(sz / 2, sz / 2);
+      canvas.drawCircle(center, sz * 0.44, bgPaint);
+      canvas.drawCircle(center, sz * 0.44, borderPaint);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: String.fromCharCode(Icons.two_wheeler.codePoint),
+          style: TextStyle(
+            fontSize: 44,
+            fontFamily: Icons.two_wheeler.fontFamily,
+            package: Icons.two_wheeler.fontPackage,
+            color: Colors.white,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
+      final img = await recorder.endRecording().toImage(sz.toInt(), sz.toInt());
+      final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData != null && mounted) {
+        setState(() {
+          _motorcycleMarkerIcon = gmaps.BitmapDescriptor.bytes(
+            byteData.buffer.asUint8List(),
+            width: 38,
+            height: 38,
+          );
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _initManifestMapsKey() async {
@@ -212,15 +253,17 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       ctrl.animateCamera(gmaps.CameraUpdate.newLatLngZoom(points.first, 15.5));
       return;
     }
-    ctrl.animateCamera(
-      gmaps.CameraUpdate.newLatLngBounds(
-        gmaps.LatLngBounds(
-          southwest: gmaps.LatLng(minLat, minLng),
-          northeast: gmaps.LatLng(maxLat, maxLng),
+    try {
+      ctrl.animateCamera(
+        gmaps.CameraUpdate.newLatLngBounds(
+          gmaps.LatLngBounds(
+            southwest: gmaps.LatLng(minLat, minLng),
+            northeast: gmaps.LatLng(maxLat, maxLng),
+          ),
+          48,
         ),
-        48,
-      ),
-    );
+      );
+    } catch (_) {}
   }
 
   Future<void> _retryOnlinePayment() async {
@@ -426,138 +469,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         messageType: 'LIVE_LOCATION_STOP',
         content: isHi ? 'लाइव लोकेशन साझा करना बंद किया गया' : 'Live location sharing stopped',
       );
-    }
-  }
-
-  Future<void> _sendLiveLocationPulse() async {
-    if (!mounted || _isOrderClosed || !_hasAssignedRunner) {
-      await _stopLiveLocationInternal(notifyBackend: true);
-      return;
-    }
-    try {
-      final pos = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 6),
-      );
-      if (!mounted) return;
-      final state = AppStateProvider.of(context);
-      final res = await state.apiClient.sendOrderMessage(
-        _order.id,
-        messageType: 'LIVE_LOCATION',
-        content: 'Customer live location update',
-        latitude: pos.latitude,
-        longitude: pos.longitude,
-        locationTitle: 'Live Customer Location',
-      );
-      if (!res.isSuccess && (res.statusCode == 400 || res.statusCode == 403)) {
-        await _stopLiveLocationInternal(notifyBackend: false);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _toggleLiveLocationSharing() async {
-    final loc = GBLocalizations.of(context);
-    final isHi = loc.isHindi;
-
-    if (_isSharingLiveLocation) {
-      await _stopLiveLocationInternal(notifyBackend: true);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(isHi ? 'लाइव लोकेशन बंद कर दी गई' : 'Live location sharing stopped')),
-      );
-      return;
-    }
-
-    if (_isOrderClosed || !_hasAssignedRunner) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _isOrderClosed
-                ? (isHi ? 'ऑर्डर पूर्ण होने के बाद लाइव लोकेशन शेयर नहीं की जा सकती।' : 'Live location sharing ends once the order completes.')
-                : (isHi ? 'डिलीवरी पार्टनर असाइन होने के बाद ही लाइव लोकेशन शेयर कर सकते हैं।' : 'Live location sharing becomes active once a delivery partner is assigned.'),
-          ),
-        ),
-      );
-      return;
-    }
-
-    setState(() => _isStartingLiveLocation = true);
-    try {
-      LocationPermission perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-        if (!mounted) return;
-        setState(() => _isStartingLiveLocation = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isHi ? 'लाइव लोकेशन के लिए लोकेशन अनुमति आवश्यक है।' : 'Location permission is required to share live location.'),
-            backgroundColor: GBColors.warning,
-          ),
-        );
-        return;
-      }
-
-      if (!mounted) return;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(loc.tr('share_live_location'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-          content: Text(
-            isHi
-                ? 'क्या आप इस सक्रिय ऑर्डर के असाइन किए गए डिलीवरी पार्टनर (${_order.runnerName ?? "रनर"}) के साथ अपनी लाइव लोकेशन साझा करना चाहते हैं? डिलीवरी पूरी होते ही यह अपने आप बंद हो जाएगी।'
-                : 'Share your live location strictly with the assigned runner (${_order.runnerName ?? "Partner"}) for this active order? It stops automatically on delivery or when you tap Stop.',
-            style: const TextStyle(fontSize: 13),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(isHi ? 'रद्द करें' : 'Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(loc.tr('share_live_location')),
-            ),
-          ],
-        ),
-      );
-
-      if (confirmed != true || !mounted) {
-        if (mounted) setState(() => _isStartingLiveLocation = false);
-        return;
-      }
-
-      setState(() {
-        _isStartingLiveLocation = false;
-        _isSharingLiveLocation = true;
-      });
-      await _sendLiveLocationPulse();
-      _liveLocationTimer?.cancel();
-      _liveLocationTimer = Timer.periodic(const Duration(seconds: 15), (_) => _sendLiveLocationPulse());
-      _liveExpiryTimer?.cancel();
-      _liveExpiryTimer = Timer(const Duration(minutes: 30), () {
-        _stopLiveLocationInternal(notifyBackend: true);
-      });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(loc.tr('live_location_active')),
-          backgroundColor: GBColors.success,
-        ),
-      );
-    } catch (_) {
-      if (mounted) {
-        setState(() => _isStartingLiveLocation = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isHi ? 'GPS लोकेशन प्राप्त करने में असमर्थ।' : 'Unable to obtain GPS location.'),
-            backgroundColor: GBColors.error,
-          ),
-        );
-      }
     }
   }
 
@@ -1085,13 +996,19 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     final hasDestCoords = hasValidCoordinates(dLat, dLng);
     final hasRunnerCoords = hasValidCoordinates(rLat, rLng);
 
-    final double? remainingKm = isPickedUpOrTransit
+    final rawRemainingKm = isPickedUpOrTransit
         ? (_tracking?.remainingDistanceKm ??
             (hasRunnerCoords && hasDestCoords ? tryCalculateHaversineKm(rLat, rLng, dLat, dLng) : null))
         : null;
-    final double? orderKm = _tracking?.orderDistanceKm ??
+    final double? remainingKm = (rawRemainingKm != null && rawRemainingKm >= 0 && rawRemainingKm <= 50.0)
+        ? rawRemainingKm
+        : null;
+    final rawOrderKm = _tracking?.orderDistanceKm ??
         _order.distanceKm ??
         (hasStoreCoords && hasDestCoords ? tryCalculateHaversineKm(sLat, sLng, dLat, dLng) : null);
+    final double? orderKm = (rawOrderKm != null && rawOrderKm >= 0 && rawOrderKm <= 50.0)
+        ? rawOrderKm
+        : null;
 
     final int? etaMinutes = _tracking?.estimatedArrivalMinutes ??
         (isPickedUpOrTransit
@@ -1161,7 +1078,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         gmaps.Marker(
           markerId: const gmaps.MarkerId('runner'),
           position: gmaps.LatLng(rLat!, rLng!),
-          icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueOrange),
+          icon: _motorcycleMarkerIcon ?? gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueOrange),
+          anchor: const Offset(0.5, 0.5),
           infoWindow: gmaps.InfoWindow(
             title: runnerName?.isNotEmpty == true ? runnerName! : (isHi ? 'डिलीवरी साथी' : 'Delivery Partner'),
             snippet: remainingKm != null ? '${remainingKm.toStringAsFixed(1)} km away' : null,
@@ -1255,15 +1173,21 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                           gmaps.GoogleMap(
                             key: const Key('live_tracking_google_map'),
                             initialCameraPosition: gmaps.CameraPosition(target: initialCenter, zoom: 14.5),
+                            mapType: gmaps.MapType.normal,
+                            liteModeEnabled: false,
                             markers: markers,
                             polylines: polylines,
                             myLocationEnabled: false,
                             myLocationButtonEnabled: false,
-                            zoomControlsEnabled: false,
+                            zoomControlsEnabled: true,
+                            zoomGesturesEnabled: true,
+                            scrollGesturesEnabled: true,
                             mapToolbarEnabled: false,
                             onMapCreated: (ctrl) {
                               _trackingMapController = ctrl;
-                              _fitTrackingMapBounds();
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) _fitTrackingMapBounds();
+                              });
                             },
                           ),
                           Positioned(
@@ -1349,12 +1273,16 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                               children: [
                                 if (hasDestCoords)
                                   Text(
-                                    '${isHi ? "डिलीवरी पिन" : "Delivery"}: ${dLat!.toStringAsFixed(4)}, ${dLng!.toStringAsFixed(4)}',
+                                    _tracking?.destinationAddress ??
+                                        (_tracking?.destinationVillage ??
+                                            (isHi ? 'डिलीवरी स्थान सेट है' : 'Delivery location set')),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(fontSize: 10.5, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700),
                                   ),
                                 if (hasRunnerCoords)
                                   Text(
-                                    '${isHi ? "रनर GPS" : "Runner"}: ${rLat!.toStringAsFixed(4)}, ${rLng!.toStringAsFixed(4)}',
+                                    isHi ? 'राइडर लाइव GPS सक्रिय' : 'Rider live GPS active',
                                     style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: GBColors.primary),
                                   ),
                               ],
@@ -1440,24 +1368,63 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                 : (isHi ? 'लाइव GPS अपडेट के बाद उपलब्ध' : 'Available once Runner GPS updates'),
             isDark: isDark,
           ),
-          if (isPickedUpOrTransit) ...[
-            const SizedBox(height: 8),
-            _buildTrackingMetricRow(
-              key: const Key('metric_last_gps_update'),
-              icon: Icons.gps_fixed,
-              label: loc.tr('last_gps_update_label'),
-              value: _formatGpsAgeLabel(_tracking?.gpsAgeSeconds, _tracking?.lastLocationUpdatedAt, isHi),
-              isDark: isDark,
-            ),
-          ],
           const SizedBox(height: 8),
-          Text(
-            '${isHi ? "पिकअप स्टोर" : "Store"}: ${_tracking?.storeName ?? _order.storeName}  →  ${isHi ? "डिलीवरी" : "Delivery"}: ${_tracking?.destinationAddress ?? _order.deliveryAddress}',
-            style: TextStyle(fontSize: 11.5, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700),
+          _buildTrackingMetricRow(
+            key: const Key('metric_last_gps_update'),
+            icon: Icons.gps_fixed,
+            label: isPickedUpOrTransit
+                ? loc.tr('last_gps_update_label')
+                : (isHi ? 'अंतिम अपडेट समय' : 'Last update time'),
+            value: _tracking?.lastLocationUpdatedAt != null || _tracking?.gpsAgeSeconds != null
+                ? _formatGpsAgeLabel(_tracking?.gpsAgeSeconds, _tracking?.lastLocationUpdatedAt, isHi)
+                : _formatLocalDateTime(
+                    _order.timeline.isNotEmpty ? _order.timeline.last.timestamp : _order.placedAt,
+                    isHi,
+                    includeYear: false,
+                  ),
+            isDark: isDark,
+          ),
+          const SizedBox(height: 8),
+          _buildTrackingMetricRow(
+            key: const Key('metric_pickup_delivery_updates'),
+            icon: Icons.local_shipping_outlined,
+            label: isHi ? 'पिकअप व डिलीवरी अपडेट' : 'Pickup & Delivery Updates',
+            value: '${_pickupStageSummary(normStatus, isHi)} • ${_deliveryStageSummary(normStatus, isHi)}',
+            subtitle: '${isHi ? "पिकअप" : "Pickup"}: ${_tracking?.storeName ?? _order.storeName} → ${isHi ? "डिलीवरी" : "Delivery"}: ${_tracking?.destinationAddress ?? _order.deliveryAddress}',
+            isDark: isDark,
           ),
         ],
       ),
     );
+  }
+
+  String _pickupStageSummary(String normStatus, bool isHi) {
+    switch (normStatus) {
+      case 'PICKED_UP':
+      case 'OUT_FOR_DELIVERY':
+      case 'DELIVERED':
+        return isHi ? 'स्टोर से पिकअप हो गया' : 'Picked up from store';
+      case 'RUNNER_ASSIGNED':
+      case 'ASSIGNED':
+        return isHi ? 'राइडर पिकअप के लिए आ रहे हैं' : 'Rider heading for pickup';
+      case 'PACKED':
+      case 'READY_FOR_PICKUP':
+        return isHi ? 'पार्सल पिकअप के लिए तैयार' : 'Ready for pickup';
+      default:
+        return isHi ? 'स्टोर ऑर्डर तैयार कर रहा है' : 'Preparing for pickup';
+    }
+  }
+
+  String _deliveryStageSummary(String normStatus, bool isHi) {
+    switch (normStatus) {
+      case 'DELIVERED':
+        return isHi ? 'डिलीवर हो गया' : 'Delivered';
+      case 'OUT_FOR_DELIVERY':
+      case 'PICKED_UP':
+        return isHi ? 'डिलीवरी के लिए रास्ते में' : 'Out for delivery';
+      default:
+        return isHi ? 'पिकअप के बाद डिलीवरी शुरू' : 'Delivery starts after pickup';
+    }
   }
 
   Widget _buildTrackingMetricRow({
@@ -2111,96 +2078,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   ],
                 ),
               ),
-
-            if (!_isOrderClosed) ...[
-              const SizedBox(height: 16),
-              // Section 3: Share Live Location (Standalone section underneath Contact Runner)
-              Container(
-                key: const Key('section_share_live_location'),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: _isSharingLiveLocation
-                      ? GBColors.success.withValues(alpha: 0.08)
-                      : (isDark ? GBColors.cardDark : Colors.white),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: _isSharingLiveLocation
-                        ? GBColors.success
-                        : (isDark ? GBColors.borderDark : GBColors.borderLight),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.share_location,
-                          size: 20,
-                          color: _isSharingLiveLocation ? GBColors.success : GBColors.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _isSharingLiveLocation ? loc.tr('live_location_active') : loc.tr('share_live_location'),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14,
-                              color: _isSharingLiveLocation ? GBColors.success : null,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _isSharingLiveLocation
-                          ? (loc.isHindi
-                              ? 'केवल इस सक्रिय ऑर्डर के डिलीवरी पार्टनर के साथ साझा किया जा रहा है। डिलीवरी पूर्ण होने पर यह स्वतः बंद हो जाएगा।'
-                              : 'Shared strictly with the assigned runner for this order. Automatically ends on delivery.')
-                          : (_hasAssignedRunner
-                              ? (loc.isHindi
-                                  ? 'सटीक ग्रामीण डिलीवरी के लिए असाइन किए गए डिलीवरी पार्टनर को लाइव लोकेशन साझा करें।'
-                                  : 'Share your live location only with your assigned runner for accurate doorstep delivery.')
-                              : (loc.isHindi
-                                  ? 'डिलीवरी पार्टनर असाइन होने के बाद लाइव लोकेशन शेयर विकल्प सक्रिय होगा।'
-                                  : 'Becomes available once a delivery partner is assigned to this order.')),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        key: const Key('btn_share_live_location_toggle'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: _isSharingLiveLocation ? GBColors.error : GBColors.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        onPressed: _isStartingLiveLocation
-                            ? null
-                            : (_isSharingLiveLocation || _hasAssignedRunner ? _toggleLiveLocationSharing : null),
-                        icon: _isStartingLiveLocation
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : Icon(_isSharingLiveLocation ? Icons.stop_circle_outlined : Icons.share_location, size: 18),
-                        label: Text(
-                          _isSharingLiveLocation ? loc.tr('stop_live_location') : loc.tr('share_live_location'),
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
 
             if (!_isOrderClosed && (_isConfirmedPayment || isOutForDelivery)) ...[
               const SizedBox(height: 16),

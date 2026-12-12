@@ -386,6 +386,8 @@ void main() {
         ).first,
       );
       expect(upiHeaderLogo.optionKey, 'UPI');
+      await tester.drag(find.byKey(const Key('accordion_upi')), const Offset(0, -500));
+      await tester.pumpAndSettle();
       expect(find.text('120s Cancel Policy'), findsOneWidget);
       expect(find.text('Return Rules'), findsOneWidget);
       expect(find.text('Payment Terms'), findsOneWidget);

@@ -60,6 +60,7 @@ import {
   haversineDistanceKm,
   MAX_DELIVERY_RADIUS_KM,
   PLATFORM_FEE_INR,
+  postAiConversation,
   resolveMainCategoryIdForRaw,
   resolveMediaUrl,
   safeReadJson,
@@ -97,7 +98,7 @@ import CustomerOrderDetailModal from './CustomerOrderDetailModal';
 import CustomerAccountTab from './CustomerAccountTab';
 
 type CustomerTab = 'home' | 'ai' | 'cart' | 'orders' | 'account';
-type OrdersSubTab = 'current' | 'past' | 'ration';
+type OrdersSubTab = 'all' | 'active' | 'delivered' | 'cancelled' | 'ration';
 
 interface SpeechRecognitionAlternative {
   transcript?: string;
@@ -136,7 +137,9 @@ const HINGLISH_SYNONYMS: string[][] = [
   ['onion', 'onions', 'pyaz', 'pyaaz', 'kanda', 'प्याज', 'प्याज़'],
   ['tomato', 'tomatoes', 'tamatar', 'टमाटर'],
   ['chili', 'chilli', 'hari mirch', 'mirch', 'mirchi', 'लाल मिर्च', 'हरी मिर्च', 'मिर्च'],
-  ['coriander', 'dhaniya', 'dhania', 'धनिया'],
+  ['coriander', 'dhaniya', 'dhania', 'hara dhania', 'धनिया', 'हरा धनिया'],
+  ['cauliflower', 'phool gobhi', 'gobhi', 'फूल गोभी', 'गोभी'],
+  ['cabbage', 'patta gobhi', 'band gobhi', 'पत्ता गोभी'],
   ['ginger', 'adrak', 'अदरक'],
   ['banana', 'kela', 'keela', 'केला'],
   ['apple', 'apples', 'seb', 'sev', 'सेब'],
@@ -144,7 +147,7 @@ const HINGLISH_SYNONYMS: string[][] = [
   ['paneer', 'panir', 'पनीर'],
   ['curd', 'dahi', 'yogurt', 'दही'],
   ['ghee', 'desighee', 'घी', 'देसी घी'],
-  ['atta', 'aata', 'wheat', 'flour', 'gehu', 'aashirvaad', 'आटा', 'गेहूं'],
+  ['atta', 'aata', 'chakki atta', 'wheat', 'flour', 'gehu', 'aashirvaad', 'आटा', 'गेहूं'],
   ['rice', 'chawal', 'sonam', 'basmati', 'चावल', 'सोनम'],
   ['sugar', 'cheeni', 'chini', 'shakkar', 'चीनी', 'शक्कर'],
   ['mustard', 'oil', 'tel', 'sarson', 'सरसों', 'तेल'],
@@ -161,7 +164,7 @@ const HINGLISH_SYNONYMS: string[][] = [
   ['namkeen', 'bhujia', 'haldiram', 'नमकीन'],
   ['colgate', 'toothpaste', 'paste', 'brush', 'manjan', 'कोलगेट', 'टूथपेस्ट'],
   ['bulb', 'led', 'philips', '9w', '12w', 'बल्ब'],
-  ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'earbuds', 'powerbank', 'power bank', 'neckband', 'mobile cover', 'tempered glass', 'चार्जर', 'केबल', 'ईयरफोन', 'कवर'],
+  ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'earbuds', 'wireless earbuds', 'neckband', 'powerbank', 'power bank', 'mobile cover', 'tempered glass', 'चार्जर', 'केबल', 'ईयरफोन', 'कवर'],
   ['agarbatti', 'diya', 'deepak', 'pooja', 'puja', 'अगरबत्ती', 'दीपक', 'पूजा'],
   ['notebook', 'copy', 'kopi', 'classmate', 'कॉपी'],
   ['shirt', 'tshirt', 't-shirt', 'kurta', 'kurti', 'saree', 'sari', 'jeans', 'dress', 'suit', 'lehenga', 'kapda', 'kapde', 'fashion', 'कपड़े', 'शर्ट', 'साड़ी', 'कुर्ता', 'जींस'],
@@ -222,7 +225,8 @@ function matchesSearchWithHinglish(p: ProductItem, rawQuery: string): boolean {
   const variantText = (p.variants || [])
     .map((v) => `${v.label || ''} ${v.size || ''} ${v.colour || ''} ${v.ram || ''} ${v.storage || ''}`)
     .join(' ');
-  const hay = `${p.name_en} ${p.name_hi} ${p.category} ${p.subcategory || ''} ${p.brand || ''} ${p.unit} ${variantText}`.toLowerCase();
+  const tagsText = Array.isArray(p.tags) ? p.tags.join(' ') : (p.tags || '');
+  const hay = `${p.name_en} ${p.name_hi} ${p.category} ${p.subcategory || ''} ${p.brand || ''} ${p.unit} ${(p.aliases || []).join(' ')} ${tagsText} ${variantText}`.toLowerCase();
   if (hay.includes(q)) return true;
 
   const noise = new Set(['add', 'search', 'buy', 'show', 'kg', 'kilo', 'g', 'gm', 'gram', 'l', 'litre', 'liter', 'pack', 'packet', 'pcs', 'piece', 'karo', 'chahiye', 'do', 'ek', '1', '2', '3', '4', '5']);
@@ -254,7 +258,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   });
 
   const [tab, setTab] = useState<CustomerTab>('home');
-  const [ordersSubTab, setOrdersSubTab] = useState<OrdersSubTab>('current');
+  const [ordersSubTab, setOrdersSubTab] = useState<OrdersSubTab>('all');
 
   const [activeLoc, setActiveLoc] = useState<ActiveLocation>(() => {
     const saved = safeReadJson<ActiveLocation>(LOC_STORAGE_KEY, EMPTY_ACTIVE_LOC);
@@ -315,10 +319,23 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     setDetailProduct({ product, storeName });
   };
 
-  // AI Assistant state (strictly AI Shopping Assistant — Monthly Ration moved to Orders)
+  // Bolo AI state (unified voice + typed assistant, no preset chips, spoken turns stay spotlighted instead of continuous transcript)
   const [aiMessages, setAiMessages] = useState<
-    Array<{ from: 'user' | 'bot'; text: string; items?: Array<{ product: AiMatchedProduct; quantity: number }>; candidates?: AiMatchedProduct[]; redirectSupport?: boolean }>
+    Array<{ from: 'user' | 'bot'; text: string; items?: Array<{ product: AiMatchedProduct; quantity: number }>; candidates?: AiMatchedProduct[]; stores?: StoreItem[]; redirectSupport?: boolean }>
   >([]);
+  const [boloSpotlight, setBoloSpotlight] = useState<{
+    statusText: string;
+    candidates: AiMatchedProduct[];
+    stores?: StoreItem[];
+    confirmedItems?: Array<{ product: AiMatchedProduct; quantity: number }>;
+    pendingOrderPick?: OrderRecord[];
+    redirectCheckout?: boolean;
+  } | null>(null);
+  const [boloHistory, setBoloHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const [activeAiSearch, setActiveAiSearch] = useState<{
+    query: string;
+    items: Array<{ id: string; name: string; unit: string; price: number; store_name: string }>;
+  } | undefined>(undefined);
   const [aiInput, setAiInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
@@ -848,8 +865,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       const transcript = ev.results?.[0]?.[0]?.transcript || '';
       if (transcript) {
         if (target === 'ai') {
-          setAiInput(transcript);
-          void sendAiPrompt(transcript);
+          void sendAiPrompt(transcript, 'voice');
         } else if (target === 'store') {
           setDetailStoreQuery(transcript);
         } else {
@@ -867,58 +883,259 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     rec.start();
   };
 
-  const sendAiPrompt = async (customText?: string) => {
+  const detectTurnSpeechLang = (text: string): 'hi-IN' | 'en-IN' => {
+    if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
+    const lower = text.toLowerCase();
+    if (/\b(mujhe|chahiye|dikhao|jodo|jod|kilo|bhaiya|kitna|kahan|mera|hamara|namaste|suno)\b/.test(lower)) {
+      return 'hi-IN';
+    }
+    return 'en-IN';
+  };
+
+  const speakBoloReply = (replyText: string, detectedLang?: string | null) => {
+    if (!voiceOutputEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(replyText);
+      utt.lang = detectedLang === 'hi' || /[\u0900-\u097F]/.test(replyText) ? 'hi-IN' : 'en-IN';
+      window.speechSynthesis.speak(utt);
+    } catch {
+      // ignore speech synthesis restrictions
+    }
+  };
+
+  const matchCatalogFromStores = (queryText: string, maxBudget?: number | null): AiMatchedProduct[] => {
+    const out: AiMatchedProduct[] = [];
+    for (const st of stores) {
+      for (const p of productsByStore[st.id] || []) {
+        if (!p.in_stock || p.stock_quantity <= 0) continue;
+        if (!matchesSearchWithHinglish(p, queryText)) continue;
+        const cp = Number(p.customer_price ?? p.price);
+        if (maxBudget != null && maxBudget > 0 && cp > maxBudget) continue;
+        out.push({
+          id: p.id,
+          name_en: p.name_en,
+          name_hi: p.name_hi,
+          unit: p.unit,
+          price: cp,
+          image_url: p.image_url || undefined,
+          store_id: p.store_id,
+          store_name: st.shop_name,
+          in_stock: p.in_stock,
+          stock_quantity: p.stock_quantity,
+        });
+      }
+    }
+    return out.slice(0, 8);
+  };
+
+  const handleBoloTrackOrder = (source: 'voice' | 'text', detectedLang?: string | null) => {
+    const confirmed = orders.filter((o) => {
+      const pm = (o.payment_method || '').toUpperCase();
+      if (pm === 'COD') return true;
+      const ps = (o.payment_status || '').toUpperCase();
+      return ['PAID', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(ps);
+    });
+    const active = confirmed.filter(
+      (o) => !['DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'].includes((o.status || '').toUpperCase())
+    );
+    const isTurnHi = detectedLang === 'hi' || isHi;
+    if (active.length === 1) {
+      const msg = isTurnHi
+        ? `आपका ऑर्डर #${active[0].id.slice(0, 8)} अभी ${active[0].status} चरण में है। ट्रैकिंग खोल रही हूँ।`
+        : `Opening live tracking for your order #${active[0].id.slice(0, 8)} (${active[0].status}).`;
+      setSelectedOrder(active[0]);
+      if (source === 'voice') setBoloSpotlight({ statusText: msg, candidates: [] });
+      else setAiMessages((prev) => [...prev, { from: 'bot', text: msg }]);
+      speakBoloReply(msg, detectedLang);
+      return;
+    }
+    if (active.length > 1) {
+      const msg = isTurnHi
+        ? `आपके ${active.length} सक्रिय ऑर्डर हैं। नीचे से चुनें:`
+        : `You have ${active.length} active orders. Pick one to track:`;
+      if (source === 'voice') setBoloSpotlight({ statusText: msg, candidates: [], pendingOrderPick: active });
+      else setAiMessages((prev) => [...prev, { from: 'bot', text: msg }]);
+      setTab('orders');
+      setOrdersSubTab('active');
+      speakBoloReply(msg, detectedLang);
+      return;
+    }
+    const delivered = confirmed.find((o) => (o.status || '').toUpperCase() === 'DELIVERED');
+    if (delivered) {
+      const msg = isTurnHi
+        ? `आपका पिछला ऑर्डर #${delivered.id.slice(0, 8)} डिलीवर हो चुका है। विवरण खोल रही हूँ।`
+        : `Your latest order #${delivered.id.slice(0, 8)} has been delivered. Opening order details.`;
+      setSelectedOrder(delivered);
+      if (source === 'voice') setBoloSpotlight({ statusText: msg, candidates: [] });
+      else setAiMessages((prev) => [...prev, { from: 'bot', text: msg }]);
+      speakBoloReply(msg, detectedLang);
+      return;
+    }
+    const emptyMsg = isTurnHi ? 'अभी आपका कोई ऑर्डर नहीं मिला।' : 'You do not have any orders yet.';
+    if (source === 'voice') setBoloSpotlight({ statusText: emptyMsg, candidates: [] });
+    else setAiMessages((prev) => [...prev, { from: 'bot', text: emptyMsg }]);
+    speakBoloReply(emptyMsg, detectedLang);
+  };
+
+  const sendAiPrompt = async (customText?: string, source: 'voice' | 'text' = 'text') => {
     const q = (customText ?? aiInput).trim();
     if (!q) return;
-    setAiMessages((prev) => [...prev, { from: 'user', text: q }]);
-    if (!customText) setAiInput('');
+    if (source === 'text') {
+      setAiMessages((prev) => [...prev, { from: 'user', text: q }]);
+      if (!customText) setAiInput('');
+    } else {
+      setBoloSpotlight((prev) => ({
+        statusText: prev?.statusText || (isHi ? 'समझ रही हूँ...' : 'Thinking...'),
+        candidates: prev?.candidates || [],
+      }));
+    }
     setAiBusy(true);
+    const turnVoiceLang = detectTurnSpeechLang(q);
     try {
+      if (user) {
+        const res = await postAiConversation({
+          turn_type: source,
+          query: q,
+          preferred_language: turnVoiceLang.startsWith('hi') ? 'hi' : lang,
+          history: boloHistory.slice(-8),
+          cart_items: cart.map((c) => ({
+            id: c.productId,
+            name: c.nameEn,
+            unit: c.unit,
+            price: c.price,
+            quantity: c.quantity,
+          })),
+          active_search: activeAiSearch,
+        });
+        const action = (res.action || 'reply').toLowerCase();
+        const detLang = res.detected_language || (turnVoiceLang.startsWith('hi') ? 'hi' : 'en');
+        setBoloHistory((prev) => [
+          ...prev.slice(-10),
+          { role: 'user', content: q },
+          { role: 'assistant', content: res.reply },
+        ]);
+
+        if (action === 'track_order') {
+          handleBoloTrackOrder(source, detLang);
+          return;
+        }
+        if (action === 'navigate_checkout') {
+          const navMsg = res.reply || (detLang === 'hi' ? 'चेकआउट पर ले जा रही हूँ। कृपया पुष्टि करें।' : 'Opening Cart & Checkout for your confirmation.');
+          if (source === 'voice') setBoloSpotlight({ statusText: navMsg, candidates: [], redirectCheckout: true });
+          else setAiMessages((prev) => [...prev, { from: 'bot', text: navMsg }]);
+          speakBoloReply(navMsg, detLang);
+          setTab('cart');
+          return;
+        }
+        if (action === 'find_stores') {
+          const openStores = stores.slice(0, 6);
+          if (source === 'voice') setBoloSpotlight({ statusText: res.reply, candidates: [], stores: openStores });
+          else setAiMessages((prev) => [...prev, { from: 'bot', text: res.reply, stores: openStores }]);
+          speakBoloReply(res.reply, detLang);
+          return;
+        }
+        if (action === 'search_catalog' || action === 'recommend_products') {
+          const searchTerm = (res.catalog_query || q).trim();
+          const matched = matchCatalogFromStores(searchTerm, res.max_budget);
+          setActiveAiSearch({
+            query: searchTerm,
+            items: matched.map((m) => ({
+              id: m.id,
+              name: m.name_en,
+              unit: m.unit,
+              price: m.price,
+              store_name: m.store_name || 'GaonBazaar Store',
+            })),
+          });
+          if (source === 'voice') {
+            setBoloSpotlight({ statusText: res.reply, candidates: matched });
+          } else {
+            setAiMessages((prev) => [...prev, { from: 'bot', text: res.reply, candidates: matched }]);
+          }
+          speakBoloReply(res.reply, detLang);
+          return;
+        }
+        if (action === 'add_to_cart') {
+          const targetTerm = (res.target_query || activeAiSearch?.query || q).trim();
+          const matched = matchCatalogFromStores(targetTerm, res.max_budget);
+          const qty = Math.max(1, res.quantity || 1);
+          if (matched.length > 0) {
+            const first = matched[0];
+            addProductToCart(first, first.store_name || storeNameMap[first.store_id || ''] || 'GaonBazaar Store', qty);
+            const confirmedText =
+              res.reply ||
+              (detLang === 'hi'
+                ? `${first.name_hi} (${qty} × ${first.unit}) कार्ट में जोड़ दिया गया है।`
+                : `Added ${first.name_en} (${qty} × ${first.unit}) to your cart.`);
+            if (source === 'voice') {
+              setBoloSpotlight({ statusText: confirmedText, candidates: [], confirmedItems: [{ product: first, quantity: qty }] });
+            } else {
+              setAiMessages((prev) => [
+                ...prev,
+                { from: 'bot', text: confirmedText, items: [{ product: first, quantity: qty }] },
+              ]);
+            }
+            speakBoloReply(confirmedText, detLang);
+            showToast(detLang === 'hi' ? 'सामान कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
+            return;
+          }
+        }
+        if (source === 'voice') {
+          setBoloSpotlight({ statusText: res.reply, candidates: [] });
+        } else {
+          setAiMessages((prev) => [...prev, { from: 'bot', text: res.reply }]);
+        }
+        speakBoloReply(res.reply, detLang);
+        return;
+      }
+
+      // Guest or /ai/query fallback
       const locCoords = hasConfirmedLocation ? activeLoc : DEFAULT_COORDS;
       const res = await apiFetch<AiQueryResponse>('customer', '/ai/query', {
         method: 'POST',
         auth: Boolean(user),
         body: JSON.stringify({
           query: q,
-          preferred_language: lang,
+          preferred_language: turnVoiceLang.startsWith('hi') ? 'hi' : lang,
           latitude: locCoords.lat,
           longitude: locCoords.lng,
           store_id: cart[0]?.storeId || stores[0]?.id || undefined,
           cart_items: cart.map((c) => ({ product_id: c.productId, quantity: c.quantity, price: c.price })),
         }),
       });
-      const text = isHi ? res.reply_hi || res.reply : res.reply_en || res.reply;
-      setAiMessages((prev) => [
-        ...prev,
-        {
-          from: 'bot',
-          text,
-          items: res.items,
-          candidates: res.candidate_products,
-          redirectSupport: res.intent === 'REDIRECT_SUPPORT',
-        },
-      ]);
-      if (voiceOutputEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-          const utt = new SpeechSynthesisUtterance(text);
-          utt.lang = voiceLocale;
-          window.speechSynthesis.speak(utt);
-        } catch {
-          // ignore speech synthesis restrictions
-        }
+      const text = turnVoiceLang.startsWith('hi') ? res.reply_hi || res.reply : res.reply_en || res.reply;
+      if (source === 'voice') {
+        setBoloSpotlight({
+          statusText: text,
+          candidates: res.candidate_products || [],
+          confirmedItems: res.items,
+        });
+      } else {
+        setAiMessages((prev) => [
+          ...prev,
+          {
+            from: 'bot',
+            text,
+            items: res.items,
+            candidates: res.candidate_products,
+            redirectSupport: res.intent === 'REDIRECT_SUPPORT',
+          },
+        ]);
       }
-      if (res.intent === 'ADD_TO_CART' && res.items && res.items.length > 0) {
-        for (const it of res.items) {
-          addProductToCart(it.product, it.product.store_name || storeNameMap[it.product.store_id || ''] || 'GaonBazaar Store', it.quantity || 1);
-        }
-        showToast(isHi ? 'सामान कार्ट में जोड़ा गया ✓' : 'Added AI items to cart ✓');
-      }
-    } catch (err) {
-      setAiMessages((prev) => [
-        ...prev,
-        { from: 'bot', text: err instanceof Error ? err.message : 'Unable to query AI assistant right now.' },
-      ]);
+      speakBoloReply(text, turnVoiceLang.startsWith('hi') ? 'hi' : 'en');
+    } catch {
+      const localMatches = matchCatalogFromStores(q);
+      const fallbackMsg = localMatches.length > 0
+        ? isHi
+          ? `${localMatches.length} मिलते-जुलते सामान मिले।`
+          : `Found ${localMatches.length} matching products in nearby stores.`
+        : isHi
+        ? 'मैं अभी आपकी मदद करने के लिए तैयार हूँ। कृपया सामान का नाम बताएं।'
+        : 'I could not match that yet. Try naming a product, category, or say Track my order.';
+      if (source === 'voice') setBoloSpotlight({ statusText: fallbackMsg, candidates: localMatches });
+      else setAiMessages((prev) => [...prev, { from: 'bot', text: fallbackMsg, candidates: localMatches }]);
+      speakBoloReply(fallbackMsg);
     } finally {
       setAiBusy(false);
     }
@@ -1039,9 +1256,73 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const activeOrders = confirmedOrders.filter(
     (o) => !['DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'].includes((o.status || '').toUpperCase())
   );
-  const pastOrders = confirmedOrders.filter((o) =>
-    ['DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'].includes((o.status || '').toUpperCase())
+  const deliveredOrders = confirmedOrders.filter(
+    (o) => (o.status || '').toUpperCase() === 'DELIVERED'
   );
+  const cancelledOrders = confirmedOrders.filter((o) =>
+    ['CANCELLED', 'REJECTED', 'RETURNED'].includes((o.status || '').toUpperCase())
+  );
+
+  const buyAgainFromOrder = async (order: OrderRecord) => {
+    const items = order.items || [];
+    if (items.length === 0) return;
+    try {
+      const storeProducts = await apiFetch<ProductItem[]>('customer', `/stores/${order.store_id}/products`);
+      const byId = new Map((Array.isArray(storeProducts) ? storeProducts : []).map((p) => [p.id, p]));
+      let added = 0;
+      let skipped = 0;
+      for (const it of items) {
+        const liveProd = byId.get(it.product_id);
+        if (!liveProd) {
+          skipped++;
+          continue;
+        }
+        const matchedVar = it.selected_variant_id
+          ? (liveProd.variants || []).find((v) => v.id === it.selected_variant_id)
+          : undefined;
+        const avail = matchedVar ? matchedVar.in_stock && matchedVar.stock_quantity > 0 : liveProd.in_stock && liveProd.stock_quantity > 0;
+        const maxQty = matchedVar ? matchedVar.stock_quantity : liveProd.stock_quantity;
+        if (!avail || maxQty <= 0) {
+          skipped++;
+          continue;
+        }
+        addProductToCart(liveProd, order.store_name, Math.min(it.quantity, maxQty), {
+          variant: matchedVar,
+        });
+        added++;
+      }
+      if (added === 0) {
+        showToast(isHi ? 'इस ऑर्डर का कोई भी सामान अभी स्टॉक में नहीं है।' : 'Items from this order are currently out of stock.');
+        return;
+      }
+      showToast(
+        skipped > 0
+          ? isHi
+            ? `${added} सामान कार्ट में जोड़े गए (${skipped} अनुपलब्ध)`
+            : `Added ${added} available items at live prices (${skipped} unavailable)`
+          : isHi
+          ? `${added} सामान वर्तमान मूल्य पर कार्ट में जोड़े गए ✓`
+          : `Added ${added} items at live store prices to Cart ✓`
+      );
+      setTab('cart');
+    } catch {
+      showToast(isHi ? 'स्टॉक जांचने में समस्या आई' : 'Unable to check live store stock right now');
+    }
+  };
+
+  const quickCancelOrder = async (order: OrderRecord) => {
+    if (!window.confirm(isHi ? 'क्या आप यह ऑर्डर रद्द करना चाहते हैं?' : 'Cancel this order within the 120s window?')) return;
+    try {
+      await apiFetch('customer', `/orders/${order.id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Customer cancelled within 120s window' }),
+      });
+      await loadAuthenticatedUserData();
+      showToast(isHi ? 'ऑर्डर रद्द हो गया ✓' : 'Order cancelled ✓');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to cancel order');
+    }
+  };
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   const renderProductCard = (p: ProductItem, stName: string) => {
@@ -1233,7 +1514,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           <nav className="flex items-center gap-1 lg:gap-1.5 shrink-0">
             {[
               { id: 'home' as const, label: isHi ? 'होम' : 'Home', Icon: Home },
-              { id: 'ai' as const, label: isHi ? 'AI सहायक' : 'AI', Icon: Sparkles },
+              { id: 'ai' as const, label: isHi ? 'बोलो' : 'Bolo', Icon: Mic },
               { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList },
               { id: 'account' as const, label: isHi ? 'खाता' : 'Account', Icon: User },
             ].map((item) => {
@@ -1681,97 +1962,158 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         )}
 
         {/* TAB 1: SMART SHOPPING ASSISTANT */}
+        {/* TAB 1: BOLO AI ASSISTANT */}
         {tab === 'ai' && (
           <div className="flex flex-col min-h-[calc(100vh-4rem)] md:min-h-0">
             <div className="bg-white border-b border-[#E5E7EB] md:rounded-2xl md:border px-4 md:px-6 py-3 flex items-center justify-between sticky top-0 md:static z-20">
-              <h2 className="text-[17px] md:text-lg font-extrabold text-[#111827]">
-                {isHi ? 'स्मार्ट शॉपिंग सहायक' : 'Smart Shopping Assistant'}
-              </h2>
-              <div className="flex items-center gap-1.5">
-                {totalCartItems > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setTab('cart')}
-                    className="px-2.5 py-1 rounded-lg text-xs font-extrabold text-[#0C8346] flex items-center gap-1 hover:bg-[#0C8346]/5"
-                  >
-                    <ShoppingCart className="w-4 h-4" />
-                    {totalCartItems} • {formatInr(cartSubtotal)}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setVoiceOutputEnabled((v) => !v)}
-                  className="p-2 rounded-full hover:bg-slate-100 text-[#4B5563]"
-                  title="Toggle voice output"
-                >
-                  {voiceOutputEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVoiceLocale((v) => (v === 'hi-IN' ? 'en-IN' : 'hi-IN'))}
-                  className="px-2 py-1 rounded-lg border border-[#E5E7EB] text-[11px] font-bold text-[#111827]"
-                >
-                  {voiceLocale === 'hi-IN' ? 'hi-IN' : 'en-IN'}
-                </button>
+              <div>
+                <h2 className="text-[17px] md:text-lg font-extrabold text-[#111827]">
+                  {isHi ? 'बोलो' : 'Bolo'}
+                </h2>
+                <p className="text-[11px] text-[#4B5563]">
+                  {isHi ? 'बोलकर या लिखकर सामान ढूँढें' : 'Speak to find products'}
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setVoiceOutputEnabled((v) => !v)}
+                className="p-2 rounded-full hover:bg-slate-100 text-[#4B5563]"
+                title="Toggle voice output"
+              >
+                {voiceOutputEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+              </button>
             </div>
 
             <div className="flex-1 w-full max-w-6xl mx-auto px-4 md:px-0 py-4 md:py-5 md:grid md:grid-cols-12 md:gap-6 items-start space-y-4 md:space-y-0">
               {/* Centered Microphone Hero */}
-              <div className="md:col-span-5 bg-white rounded-2xl border border-[#E5E7EB] p-5 md:p-6 text-center space-y-3">
+              <div className="md:col-span-5 bg-white rounded-2xl border border-[#E5E7EB] p-6 text-center space-y-3">
                 <button
                   type="button"
                   onClick={() => startVoiceSearch('ai')}
-                  className={`mx-auto rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95 ${
-                    aiMessages.length === 0 ? 'w-20 h-20' : 'w-14 h-14'
-                  } ${listening ? 'bg-[#DC2626] animate-pulse' : 'bg-[#0C8346] hover:bg-[#065F36]'}`}
+                  className={`mx-auto w-24 h-24 rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95 ${
+                    listening
+                      ? 'bg-[#DC2626] animate-pulse ring-8 ring-red-100'
+                      : aiBusy
+                      ? 'bg-amber-600 animate-pulse ring-8 ring-amber-100'
+                      : 'bg-[#0C8346] hover:bg-[#065F36] ring-8 ring-[#0C8346]/10'
+                  }`}
                   aria-label="Tap to Speak"
                 >
-                  <Mic className={aiMessages.length === 0 ? 'w-9 h-9' : 'w-6 h-6'} />
+                  {aiBusy ? <Loader2 className="w-10 h-10 animate-spin" /> : <Mic className="w-10 h-10" />}
                 </button>
                 <div className={`font-extrabold ${listening ? 'text-[#DC2626]' : 'text-[#0C8346]'} text-sm`}>
                   {listening
                     ? isHi
                       ? 'सुन रहा हूँ... बोलें'
                       : 'Listening... Speak now'
+                    : aiBusy
+                    ? isHi
+                      ? 'दुकानों में खोज रही हूँ...'
+                      : 'Searching nearby stores...'
                     : isHi
                     ? 'बोलने के लिए माइक पर टैप करें'
                     : 'Tap Mic to Speak'}
                 </div>
-                {aiMessages.length === 0 && (
-                  <p className="text-xs text-[#4B5563]">
-                    {isHi
-                      ? 'उदाहरण: "1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो"'
-                      : 'Try saying: "Add 1 litre milk and 2 biscuits"'}
-                  </p>
-                )}
                 {voiceNotice && (
                   <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
                     {voiceNotice}
                   </div>
                 )}
-
-                <div className="flex flex-wrap justify-center gap-2 pt-1">
-                  {[
-                    isHi ? '1 लीटर दूध जोड़ें' : 'Add 1 litre milk',
-                    isHi ? '2 किलो आलू और 1 किलो प्याज' : '2 kg aloo and 1 kg onion',
-                    isHi ? '5 किलो आटा दिखाओ' : 'Find 5 kg atta',
-                    isHi ? 'मेरा कार्ट दिखाओ' : 'Show my cart',
-                  ].map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() => void sendAiPrompt(chip)}
-                      className="px-3 py-1.5 rounded-full bg-[#0C8346]/10 border border-[#0C8346]/25 text-[11.5px] font-bold text-[#0C8346] hover:bg-[#0C8346]/15"
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
               </div>
 
-              {/* Right Column: Conversation Area & Persistent Input */}
+              {/* Right Column: Voice Spotlight / Typed Chat & Persistent Input */}
               <div className="md:col-span-7 md:bg-white md:rounded-2xl md:border md:border-[#E5E7EB] md:p-5 flex flex-col justify-between gap-4 md:min-h-[420px]">
+                {boloSpotlight && (
+                  <div className="p-4 rounded-2xl bg-[#F7F5EF] border border-[#E5E7EB] space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#0C8346]">
+                      <Volume2 className="w-4 h-4 shrink-0" />
+                      <span>{boloSpotlight.statusText}</span>
+                    </div>
+                    {boloSpotlight.candidates && boloSpotlight.candidates.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {boloSpotlight.candidates.map((cand) => {
+                          const storeMatched = Object.values(productsByStore)
+                            .flat()
+                            .find((p) => p.id === cand.id);
+                          return (
+                            <div
+                              key={cand.id}
+                              onClick={() => storeMatched && openProductDetail(storeMatched, cand.store_name || 'GaonBazaar Store')}
+                              className="p-2.5 rounded-xl bg-white border border-[#E5E7EB] flex items-center gap-2.5 cursor-pointer hover:border-[#0C8346]"
+                            >
+                              <ProductThumbnail src={cand.image_url} alt={cand.name_en} className="w-12 h-12 shrink-0 rounded-lg bg-[#F7F5EF]" />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-extrabold text-[#111827] truncate">
+                                  {isHi ? cand.name_hi : cand.name_en}
+                                </div>
+                                <div className="text-[11px] text-[#4B5563]">
+                                  {cand.unit} • {formatInr(cand.price)}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  addProductToCart(cand, cand.store_name || 'GaonBazaar Store', 1);
+                                  showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#0C8346] text-white text-[11px] font-bold shrink-0"
+                              >
+                                {isHi ? 'जोड़ें' : 'Add'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {boloSpotlight.confirmedItems && boloSpotlight.confirmedItems.length > 0 && (
+                      <div className="p-2.5 rounded-xl bg-white border border-[#0C8346]/30 space-y-1.5">
+                        {boloSpotlight.confirmedItems.map((it) => (
+                          <div key={it.product.id} className="flex items-center gap-2 text-xs font-bold text-[#111827]">
+                            <CheckCircle2 className="w-4 h-4 text-[#0C8346] shrink-0" />
+                            <span>
+                              {isHi ? it.product.name_hi : it.product.name_en} ({it.quantity} × {it.product.unit}) • {formatInr(it.product.price)}
+                            </span>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setTab('cart')}
+                          className="w-full py-2 mt-1 rounded-lg bg-[#0C8346] text-white text-xs font-bold"
+                        >
+                          {isHi ? 'कार्ट देखें' : 'View Cart'}
+                        </button>
+                      </div>
+                    )}
+                    {boloSpotlight.stores && boloSpotlight.stores.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {boloSpotlight.stores.map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => openStoreDetail(st)}
+                            className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-bold text-[#111827] hover:border-[#0C8346]"
+                          >
+                            {st.shop_name} {st.distance_km != null ? `(${st.distance_km.toFixed(1)} km)` : ''}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {boloSpotlight.redirectCheckout && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTab('cart');
+                          if (cart.length > 0 && hasConfirmedLocation) setCheckoutOpen(true);
+                        }}
+                        className="px-4 py-2 rounded-xl bg-[#0C8346] text-white text-xs font-bold"
+                      >
+                        {isHi ? 'चेकआउट खोलें' : 'Go to Checkout'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {aiMessages.length > 0 ? (
                   <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
                     {aiMessages.map((m, idx) => (
@@ -1784,6 +2126,41 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                           }`}
                         >
                           <div className="font-semibold">{m.text}</div>
+                          {m.candidates && m.candidates.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                              {m.candidates.map((cand) => {
+                                const storeMatched = Object.values(productsByStore)
+                                  .flat()
+                                  .find((p) => p.id === cand.id);
+                                return (
+                                  <div
+                                    key={cand.id}
+                                    onClick={() => storeMatched && openProductDetail(storeMatched, cand.store_name || 'GaonBazaar Store')}
+                                    className="p-2 rounded-xl bg-[#F8F9FA] border border-[#E5E7EB] flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <ProductThumbnail src={cand.image_url} alt={cand.name_en} className="w-10 h-10 shrink-0 rounded-lg bg-white" />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-xs font-bold truncate">{isHi ? cand.name_hi : cand.name_en}</div>
+                                      <div className="text-[11px] text-[#4B5563]">
+                                        {cand.unit} • {formatInr(cand.price)}
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        addProductToCart(cand, cand.store_name || 'GaonBazaar Store', 1);
+                                        showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
+                                      }}
+                                      className="px-2 py-1 rounded bg-[#0C8346] text-white text-[10px] font-bold"
+                                    >
+                                      {isHi ? 'जोड़ें' : 'Add'}
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                           {m.items && m.items.length > 0 && (
                             <div className="p-2.5 rounded-xl bg-[#0C8346]/8 border border-[#0C8346]/25 space-y-1.5">
                               {m.items.map((it) => (
@@ -1804,6 +2181,20 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                               </button>
                             </div>
                           )}
+                          {m.stores && m.stores.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {m.stores.map((st) => (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  onClick={() => openStoreDetail(st)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-[#111827]"
+                                >
+                                  {st.shop_name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                           {m.redirectSupport && (
                             <button
                               type="button"
@@ -1819,29 +2210,29 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     {aiBusy && (
                       <div className="flex items-center gap-2 text-xs text-[#4B5563] bg-white border border-[#E5E7EB] rounded-xl p-3">
                         <Loader2 className="w-4 h-4 animate-spin text-[#0C8346]" />
-                        {isHi ? 'सामान खोजा जा रहा है...' : 'Searching stores & updating cart...'}
+                        {isHi ? 'सामान खोजा जा रहा है...' : 'Searching stores...'}
                       </div>
                     )}
                   </div>
-                ) : (
+                ) : !boloSpotlight ? (
                   <div className="hidden md:flex flex-1 flex-col items-center justify-center text-center p-6 rounded-xl bg-[#F8F9FA] border border-dashed border-[#E5E7EB]">
-                    <Sparkles className="w-8 h-8 text-[#0C8346] mb-2" />
+                    <Mic className="w-8 h-8 text-[#0C8346] mb-2" />
                     <div className="text-sm font-extrabold text-[#111827]">
-                      {isHi ? 'बोलकर या लिखकर सामान जोड़ें' : 'Ask AI to Find Groceries & Build Your Cart'}
+                      {isHi ? 'बोलो — बोलकर या लिखकर सामान ढूँढें' : 'Bolo — Speak or Type to Shop'}
                     </div>
                     <p className="text-xs text-[#4B5563] mt-1 max-w-sm">
                       {isHi
-                        ? 'अपनी ज़रूरत की चीज़ें लिखें या बाईं ओर किसी त्वरित सुझाव पर क्लिक करें।'
-                        : 'Type what you need below or tap any quick suggestion card to search nearby stores.'}
+                        ? 'हिंदी, अंग्रेजी या हिंग्लिश में पूछें — पास की दुकानों से ताज़ा सामान, कीमत और ऑर्डर ट्रैकिंग पाएं।'
+                        : 'Speak naturally in English, Hindi, or Hinglish to find nearby products, check prices, add to cart, or track orders.'}
                     </p>
                   </div>
-                )}
+                ) : null}
 
                 {/* Bottom Text Input */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void sendAiPrompt();
+                    void sendAiPrompt(undefined, 'text');
                   }}
                   className="flex gap-2 bg-white md:bg-[#F8F9FA] p-2.5 rounded-2xl border border-[#E5E7EB] sticky bottom-16 md:static"
                 >
@@ -1849,7 +2240,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     type="text"
                     value={aiInput}
                     onChange={(e) => setAiInput(e.target.value)}
-                    placeholder={isHi ? 'हिंदी या अंग्रेजी में बोलें/लिखें...' : 'Type or speak what groceries you need...'}
+                    placeholder={isHi ? 'हिंदी, अंग्रेजी या हिंग्लिश में लिखें...' : 'Type in English, Hindi, or Hinglish...'}
                     className="flex-1 px-3 py-2 bg-transparent text-sm outline-none"
                   />
                   <button
@@ -2134,14 +2525,27 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     {isHi ? 'मेरे ऑर्डर और मासिक राशन' : 'Orders & Monthly Ration'}
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void loadAuthenticatedUserData()}
-                  className="p-2 rounded-full text-[#0C8346] hover:bg-[#0C8346]/10"
-                  aria-label="Refresh orders"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOrdersSubTab((s) => (s === 'ration' ? 'all' : 'ration'))}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                      ordersSubTab === 'ration'
+                        ? 'bg-[#0C8346] text-white border-[#0C8346]'
+                        : 'bg-white text-[#0C8346] border-[#0C8346]/30 hover:bg-[#0C8346]/5'
+                    }`}
+                  >
+                    {isHi ? 'मासिक राशन' : 'Monthly Ration'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadAuthenticatedUserData()}
+                    className="p-2 rounded-full text-[#0C8346] hover:bg-[#0C8346]/10"
+                    aria-label="Refresh orders"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {(user?.ordering_restricted || user?.cod_disabled || (user?.consecutive_abusive_cancels ?? 0) > 0) && (
@@ -2175,12 +2579,13 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                 </div>
               )}
 
-              {/* 3 Sub-Tabs */}
-              <div className="grid grid-cols-3 border-t border-[#E5E7EB] max-w-3xl">
+              {/* 4 Required Filters: All / Active / Delivered / Cancelled */}
+              <div className="grid grid-cols-4 border-t border-[#E5E7EB] max-w-3xl">
                 {[
-                  { id: 'current' as const, label: `${isHi ? 'चालू ऑर्डर' : 'Current Orders'} (${activeOrders.length})` },
-                  { id: 'past' as const, label: `${isHi ? 'पुराने ऑर्डर' : 'Past Orders'} (${pastOrders.length})` },
-                  { id: 'ration' as const, label: isHi ? 'मासिक राशन' : 'Monthly Ration List' },
+                  { id: 'all' as const, label: `${isHi ? 'सभी' : 'All'} (${confirmedOrders.length})` },
+                  { id: 'active' as const, label: `${isHi ? 'चालू' : 'Active'} (${activeOrders.length})` },
+                  { id: 'delivered' as const, label: `${isHi ? 'डिलीवर' : 'Delivered'} (${deliveredOrders.length})` },
+                  { id: 'cancelled' as const, label: `${isHi ? 'रद्द' : 'Cancelled'} (${cancelledOrders.length})` },
                 ].map((sub) => {
                   const active = ordersSubTab === sub.id;
                   return (
@@ -2200,122 +2605,167 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
             </div>
 
             <div className="max-w-6xl w-full mx-auto p-4 md:px-0 md:py-5 space-y-3.5 flex-1">
-              {ordersSubTab === 'current' && (
-                <>
-                  {pendingVerifications.map((pending, idx) => {
-                    const oid = (pending.order_id || '').toString();
-                    return (
-                      <div key={oid || idx} className="p-4 rounded-[14px] bg-amber-50 border border-amber-300 space-y-2">
-                        <div className="text-sm font-extrabold text-amber-900">
-                          {isHi ? 'पेमेंट की जाँच बाकी है' : 'Payment Verification Pending'}
-                        </div>
-                        <p className="text-xs text-amber-800">
-                          {isHi
-                            ? `कोशिश #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — बैंक या UPI कन्फर्म होने का इंतज़ार है।`
-                            : `Attempt #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — awaiting Razorpay/UPI confirmation.`}
-                        </p>
-                        {oid && (
-                          <button
-                            type="button"
-                            onClick={() => void reconcilePendingOrder(oid)}
-                            className="px-4 py-2 rounded-lg border border-amber-700 text-amber-900 text-xs font-bold"
-                          >
-                            {isHi ? 'पेमेंट स्थिति देखें' : 'Check Payment Status'}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {activeOrders.length === 0 && pendingVerifications.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3 max-w-lg mx-auto">
-                      <ClipboardList className="w-10 h-10 text-[#0C8346] mx-auto" />
-                      <div className="text-sm font-extrabold text-[#111827]">
-                        {isHi ? 'अभी कोई चालू ऑर्डर नहीं है' : 'No Active Orders'}
-                      </div>
-                      <p className="text-xs text-[#4B5563]">
-                        {isHi ? 'आपके द्वारा दिए गए नए ऑर्डर यहाँ दिखाई देंगे।' : 'New orders will appear here while in progress.'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setTab('home')}
-                        className="px-5 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
-                      >
-                        {isHi ? 'खरीदारी शुरू करें' : 'Start Shopping'}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                      {activeOrders.map((o) => (
-                        <button
-                          key={o.id}
-                          type="button"
-                          onClick={() => setSelectedOrder(o)}
-                          className="w-full text-left p-4 rounded-[14px] bg-white border border-[#E5E7EB] hover:border-[#0C8346] space-y-1.5 shadow-2xs transition"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[15px] font-extrabold text-[#111827] truncate">{o.store_name}</span>
-                            <StatusBadge status={o.status} />
-                          </div>
-                          <div className="text-sm font-extrabold text-[#0C8346]">
-                            {formatInr(o.total_amount)} • {o.payment_method === 'COD' ? (isHi ? 'कैश ऑन डिलीवरी' : 'Cash on Delivery') : isHi ? 'ऑनलाइन UPI' : 'Online UPI'}
-                          </div>
-                          <div className="text-[11.5px] font-semibold text-[#9CA3AF]">
-                            {new Date(o.placed_at).toLocaleString()}
-                          </div>
-                          {o.delivery_otp && (
-                            <div className="inline-block mt-1 px-2.5 py-0.5 rounded bg-[#0C8346]/10 text-[#0C8346] text-xs font-extrabold">
-                              Delivery OTP: {o.delivery_otp}
+              {ordersSubTab !== 'ration' && (() => {
+                const displayOrders =
+                  ordersSubTab === 'active'
+                    ? activeOrders
+                    : ordersSubTab === 'delivered'
+                    ? deliveredOrders
+                    : ordersSubTab === 'cancelled'
+                    ? cancelledOrders
+                    : confirmedOrders;
+                const showPending = ordersSubTab === 'all' || ordersSubTab === 'active';
+                return (
+                  <>
+                    {showPending &&
+                      pendingVerifications.map((pending, idx) => {
+                        const oid = (pending.order_id || '').toString();
+                        return (
+                          <div key={oid || idx} className="p-4 rounded-[14px] bg-amber-50 border border-amber-300 space-y-2">
+                            <div className="text-sm font-extrabold text-amber-900">
+                              {isHi ? 'पेमेंट की जाँच बाकी है' : 'Payment Verification Pending'}
                             </div>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
+                            <p className="text-xs text-amber-800">
+                              {isHi
+                                ? `कोशिश #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — बैंक या UPI कन्फर्म होने का इंतज़ार है।`
+                                : `Attempt #${oid.slice(0, 8)} • ${formatInr(pending.amount)} — awaiting Razorpay/UPI confirmation.`}
+                            </p>
+                            {oid && (
+                              <button
+                                type="button"
+                                onClick={() => void reconcilePendingOrder(oid)}
+                                className="px-4 py-2 rounded-lg border border-amber-700 text-amber-900 text-xs font-bold"
+                              >
+                                {isHi ? 'पेमेंट स्थिति देखें' : 'Check Payment Status'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
 
-              {ordersSubTab === 'past' && (
-                <>
-                  {pastOrders.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3 max-w-lg mx-auto">
-                      <Package className="w-10 h-10 text-[#9CA3AF] mx-auto" />
-                      <div className="text-sm font-extrabold text-[#111827]">
-                        {isHi ? 'कोई पुराना ऑर्डर नहीं है' : 'No Past Orders'}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setTab('home')}
-                        className="px-5 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
-                      >
-                        {isHi ? 'खरीदारी शुरू करें' : 'Start Shopping'}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                      {pastOrders.map((o) => (
+                    {displayOrders.length === 0 && (!showPending || pendingVerifications.length === 0) ? (
+                      <div className="bg-white rounded-2xl border border-[#E5E7EB] p-8 text-center space-y-3 max-w-lg mx-auto">
+                        <ClipboardList className="w-10 h-10 text-[#0C8346] mx-auto" />
+                        <div className="text-sm font-extrabold text-[#111827]">
+                          {ordersSubTab === 'active'
+                            ? isHi ? 'अभी कोई चालू ऑर्डर नहीं है' : 'No Active Orders'
+                            : ordersSubTab === 'delivered'
+                            ? isHi ? 'कोई डिलीवर ऑर्डर नहीं है' : 'No Delivered Orders'
+                            : ordersSubTab === 'cancelled'
+                            ? isHi ? 'कोई रद्द ऑर्डर नहीं है' : 'No Cancelled Orders'
+                            : isHi ? 'अभी कोई ऑर्डर नहीं है' : 'No Orders Yet'}
+                        </div>
                         <button
-                          key={o.id}
                           type="button"
-                          onClick={() => setSelectedOrder(o)}
-                          className="w-full text-left p-4 rounded-[14px] bg-white border border-[#E5E7EB] hover:bg-slate-50 space-y-1.5 transition"
+                          onClick={() => setTab('home')}
+                          className="px-5 py-2.5 rounded-[10px] bg-[#0C8346] text-white text-xs font-bold"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[15px] font-extrabold text-[#111827] truncate">{o.store_name}</span>
-                            <StatusBadge status={o.status} />
-                          </div>
-                          <div className="text-sm font-extrabold text-[#0C8346]">
-                            {formatInr(o.total_amount)} • {o.payment_method}
-                          </div>
-                          <div className="text-[11.5px] font-semibold text-[#9CA3AF]">
-                            {new Date(o.placed_at).toLocaleDateString()}
-                          </div>
+                          {isHi ? 'खरीदारी शुरू करें' : 'Start Shopping'}
                         </button>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        {displayOrders.map((o) => {
+                          const oStatus = (o.status || '').toUpperCase();
+                          const oActive = !['DELIVERED', 'CANCELLED', 'REJECTED', 'RETURNED'].includes(oStatus);
+                          const oDelivered = oStatus === 'DELIVERED';
+                          const oCancelled = ['CANCELLED', 'REJECTED', 'RETURNED'].includes(oStatus);
+                          const totalUnits = (o.items || []).reduce((s, i) => s + i.quantity, 0) || (o.items || []).length;
+                          const canSelfCancel = oActive && o.can_cancel && (o.cancel_seconds_remaining ?? 0) > 0;
+                          return (
+                            <div
+                              key={o.id}
+                              onClick={() => setSelectedOrder(o)}
+                              className="w-full text-left p-4 rounded-[14px] bg-white border border-[#E5E7EB] hover:border-[#0C8346] space-y-2.5 shadow-2xs transition cursor-pointer"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[15px] font-extrabold text-[#111827] truncate">{o.store_name}</div>
+                                  <div className="text-[11px] font-semibold text-[#9CA3AF]">
+                                    #{o.order_id || o.id.slice(0, 8)} • {new Date(o.placed_at).toLocaleString()}
+                                  </div>
+                                </div>
+                                <div className="flex flex-col items-end gap-1 shrink-0">
+                                  <StatusBadge status={o.status} lang={lang} />
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                                    {o.payment_status}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {(o.items || []).length > 0 && (
+                                <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-1.5">
+                                    {(o.items || []).slice(0, 4).map((it) => (
+                                      <ProductThumbnail
+                                        key={it.id}
+                                        src={it.image_url}
+                                        alt={it.name_en}
+                                        className="w-10 h-10 rounded-lg bg-[#F7F5EF] border border-[#E5E7EB] shrink-0"
+                                      />
+                                    ))}
+                                  </div>
+                                  <div className="text-xs text-[#4B5563] min-w-0 flex-1">
+                                    <div className="font-bold text-[#111827]">
+                                      {totalUnits} {totalUnits === 1 ? 'item' : 'items'}
+                                    </div>
+                                    <div className="truncate">
+                                      {(o.items || []).map((i) => `${i.quantity}x ${isHi ? i.name_hi : i.name_en}`).join(', ')}
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="text-sm font-extrabold text-[#0C8346]">
+                                {formatInr(o.total_amount)} • {o.payment_method === 'COD' ? (isHi ? 'कैश ऑन डिलीवरी' : 'Cash on Delivery') : isHi ? 'ऑनलाइन पेमेंट' : 'Online Payment'}
+                              </div>
+
+                              <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOrder(o)}
+                                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${
+                                    oActive ? 'bg-[#0C8346] text-white' : 'border border-[#0C8346] text-[#0C8346]'
+                                  }`}
+                                >
+                                  {oActive ? (isHi ? 'ट्रैक ऑर्डर' : 'Track Order') : isHi ? 'विवरण / रसीद' : 'View Details / Receipt'}
+                                </button>
+                                {(oDelivered || oCancelled) && (o.items || []).length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void buyAgainFromOrder(o)}
+                                    className="px-3 py-1.5 rounded-lg bg-[#0C8346] text-white text-[11px] font-bold"
+                                  >
+                                    {isHi ? 'फिर से खरीदें' : 'Buy Again'}
+                                  </button>
+                                )}
+                                {canSelfCancel && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void quickCancelOrder(o)}
+                                    className="px-3 py-1.5 rounded-lg border border-red-600 text-red-600 text-[11px] font-bold"
+                                  >
+                                    {isHi ? 'रद्द करें' : 'Cancel Order'}
+                                  </button>
+                                )}
+                                {(o.refund_status || o.active_return_status || o.payment_status === 'REFUNDED') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedOrder(o)}
+                                    className="px-3 py-1.5 rounded-lg border border-teal-600 text-teal-800 text-[11px] font-bold"
+                                  >
+                                    {isHi ? 'रिफंड स्थिति' : 'Refund Status'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               {ordersSubTab === 'ration' && (
                 <div>
@@ -2413,7 +2863,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         <div className="max-w-5xl mx-auto h-full grid grid-cols-5">
           {[
             { id: 'home' as const, label: isHi ? 'होम' : 'Home', Icon: Home },
-            { id: 'ai' as const, label: 'AI', Icon: Sparkles },
+            { id: 'ai' as const, label: isHi ? 'बोलो' : 'Bolo', Icon: Mic },
             { id: 'cart' as const, label: isHi ? 'कार्ट' : 'Cart', Icon: ShoppingCart, badge: totalCartItems },
             { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList },
             { id: 'account' as const, label: isHi ? 'खाता' : 'Account', Icon: User },
@@ -2882,7 +3332,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                 )}
 
                 {/* Desktop inline CTA */}
-                <div className="hidden md:flex items-center gap-4 pt-2">
+                <div className="hidden md:flex items-center gap-3 pt-2">
                   <button
                     type="button"
                     disabled={!effInStock || needsVarPick}
@@ -2893,13 +3343,30 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       });
                       showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
                     }}
-                    className="px-8 py-3.5 rounded-[12px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-extrabold disabled:opacity-50 shadow-xs"
+                    className="px-6 py-3.5 rounded-[12px] border border-[#0C8346] text-[#0C8346] hover:bg-[#0C8346]/5 text-sm font-extrabold disabled:opacity-50"
                   >
                     {needsVarPick
-                      ? isHi ? 'पहले साइज या विकल्प चुनें' : 'Select Size / Variant Above'
+                      ? isHi ? 'विकल्प चुनें' : 'Select Variant'
                       : qtyForSelection > 0
-                      ? isHi ? `कार्ट में (${qtyForSelection}) • +1 जोड़ें` : `In Cart (${qtyForSelection}) • Add +1`
+                      ? isHi ? `कार्ट में (${qtyForSelection}) • +1` : `In Cart (${qtyForSelection}) • +1`
                       : isHi ? 'कार्ट में डालें' : 'Add to Cart'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!effInStock || needsVarPick}
+                    onClick={() => {
+                      addProductToCart(dp, detailProduct.storeName, 1, {
+                        variant: selVar || undefined,
+                        addons: selectedAddons,
+                      });
+                      setDetailProduct(null);
+                      if (!user) setStage('login');
+                      else if (!hasConfirmedLocation) setLocationModalOpen(true);
+                      else setCheckoutOpen(true);
+                    }}
+                    className="px-7 py-3.5 rounded-[12px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-extrabold disabled:opacity-50 shadow-xs"
+                  >
+                    {isHi ? 'अभी खरीदें' : 'Buy Now'}
                   </button>
                 </div>
 
@@ -2917,35 +3384,119 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     {isHi ? 'वापसी और पेमेंट नियम पढ़ें →' : 'View Return, Exchange & Payment Policies →'}
                   </a>
                 </div>
+
+                {(() => {
+                  const allPool = stores.flatMap((st) =>
+                    (productsByStore[st.id] || [])
+                      .filter((p) => p.id !== dp.id && p.in_stock && p.stock_quantity > 0)
+                      .map((p) => ({ prod: p, storeName: st.shop_name }))
+                  );
+                  const dpCat = (dp.category || '').toLowerCase();
+                  const dpSub = (dp.subcategory || '').toLowerCase();
+                  const similar = allPool
+                    .filter((x) => {
+                      const xc = (x.prod.category || '').toLowerCase();
+                      const xs = (x.prod.subcategory || '').toLowerCase();
+                      return (dpSub && xs === dpSub) || xc === dpCat;
+                    })
+                    .slice(0, 8);
+                  const simIds = new Set(similar.map((x) => x.prod.id));
+                  const compCategoryMap: Record<string, string[]> = {
+                    fashion: ['footwear', 'accessories'],
+                    footwear: ['fashion', 'cleaning'],
+                    electronics: ['electronics', 'home_appliances'],
+                    grocery: ['snacks', 'dairy', 'beverages'],
+                    vegetables: ['grocery', 'dairy'],
+                    fruits: ['dairy', 'snacks'],
+                    dairy: ['grocery', 'snacks'],
+                    snacks: ['beverages', 'dairy'],
+                  };
+                  const targetComps = compCategoryMap[dpCat] || ['grocery', 'snacks'];
+                  const youMayAlsoLike = allPool
+                    .filter((x) => !simIds.has(x.prod.id) && targetComps.includes((x.prod.category || '').toLowerCase()))
+                    .slice(0, 8);
+
+                  const renderHorizSection = (title: string, rows: Array<{ prod: ProductItem; storeName: string }>) =>
+                    rows.length === 0 ? null : (
+                      <div className="space-y-2.5 pt-2">
+                        <h3 className="text-sm font-extrabold text-[#111827]">{title}</h3>
+                        <div className="flex gap-2.5 overflow-x-auto pb-2 no-scrollbar">
+                          {rows.map(({ prod, storeName: stName }) => (
+                            <button
+                              key={prod.id}
+                              type="button"
+                              onClick={() => openProductDetail(prod, stName)}
+                              className="w-36 shrink-0 bg-white rounded-xl border border-[#E5E7EB] p-2.5 text-left space-y-1.5 hover:border-[#0C8346] transition"
+                            >
+                              <ProductThumbnail
+                                src={prod.image_url}
+                                alt={prod.name_en}
+                                className="w-full h-24 rounded-lg bg-[#F7F5EF]"
+                              />
+                              <div className="text-xs font-bold text-[#111827] truncate">
+                                {isHi ? prod.name_hi : prod.name_en}
+                              </div>
+                              <div className="text-[11px] text-[#4B5563]">{prod.unit}</div>
+                              <div className="text-xs font-extrabold text-[#0C8346]">
+                                {formatInr(prod.customer_price ?? prod.price)}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+
+                  return (
+                    <>
+                      {renderHorizSection(isHi ? 'मिलते-जुलते सामान' : 'Similar Products', similar)}
+                      {renderHorizSection(isHi ? 'आपको ये भी पसंद आ सकते हैं' : 'You May Also Like', youMayAlsoLike)}
+                    </>
+                  );
+                })()}
               </div>
             </div>
 
-            <div className="md:hidden bg-white border-t border-[#E5E7EB] p-4 sticky bottom-0">
-              <div className="max-w-xl mx-auto flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-xl font-black text-[#111827]">
+            <div className="md:hidden bg-white border-t border-[#E5E7EB] p-3.5 sticky bottom-0">
+              <div className="max-w-xl mx-auto flex items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="text-lg font-black text-[#111827]">
                     {formatInr(effPrice)}
                   </div>
-                  <div className="text-[11px] text-[#9CA3AF]">{selVar ? selVar.label : dp.unit}</div>
+                  <div className="text-[11px] text-[#9CA3AF] truncate">{selVar ? selVar.label : dp.unit}</div>
                 </div>
-                <button
-                  type="button"
-                  disabled={!effInStock || needsVarPick}
-                  onClick={() => {
-                    addProductToCart(dp, detailProduct.storeName, 1, {
-                      variant: selVar || undefined,
-                      addons: selectedAddons,
-                    });
-                    showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
-                  }}
-                  className="px-6 py-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-bold disabled:opacity-50"
-                >
-                  {needsVarPick
-                    ? isHi ? 'विकल्प चुनें' : 'Select Option'
-                    : qtyForSelection > 0
-                    ? isHi ? `कार्ट में (${qtyForSelection}) • +1 जोड़ें` : `In Cart (${qtyForSelection}) • Add +1`
-                    : isHi ? 'कार्ट में जोड़ें' : 'Add to Cart'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!effInStock || needsVarPick}
+                    onClick={() => {
+                      addProductToCart(dp, detailProduct.storeName, 1, {
+                        variant: selVar || undefined,
+                        addons: selectedAddons,
+                      });
+                      showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
+                    }}
+                    className="px-3.5 py-2.5 rounded-[10px] border border-[#0C8346] text-[#0C8346] text-xs font-extrabold disabled:opacity-50"
+                  >
+                    {isHi ? 'कार्ट में जोड़ें' : 'Add to Cart'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!effInStock || needsVarPick}
+                    onClick={() => {
+                      addProductToCart(dp, detailProduct.storeName, 1, {
+                        variant: selVar || undefined,
+                        addons: selectedAddons,
+                      });
+                      setDetailProduct(null);
+                      if (!user) setStage('login');
+                      else if (!hasConfirmedLocation) setLocationModalOpen(true);
+                      else setCheckoutOpen(true);
+                    }}
+                    className="px-4 py-2.5 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold disabled:opacity-50"
+                  >
+                    {isHi ? 'अभी खरीदें' : 'Buy Now'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -2996,7 +3547,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           setCheckoutOpen(false);
           setCart([]);
           setTab('orders');
-          setOrdersSubTab('current');
+          setOrdersSubTab('active');
           setSelectedOrder(created);
           void loadAuthenticatedUserData();
           showToast(isHi ? 'ऑर्डर सफलतापूर्वक दर्ज हुआ ✓' : 'Order placed successfully ✓');

@@ -688,6 +688,7 @@ class GBPaymentCapabilities {
   final bool debitCardEmiEnabled;
   final int emiMinAmountInr;
   final List<String> emiProviders;
+  final List<Map<String, dynamic>> emiPlans;
   final bool cardlessEmiEnabled;
   final List<String> cardlessEmiProviders;
   final bool savedCardsEnabled;
@@ -711,6 +712,7 @@ class GBPaymentCapabilities {
     this.debitCardEmiEnabled = false,
     this.emiMinAmountInr = 3000,
     this.emiProviders = const [],
+    this.emiPlans = const [],
     this.cardlessEmiEnabled = false,
     this.cardlessEmiProviders = const [],
     this.savedCardsEnabled = false,
@@ -732,6 +734,10 @@ class GBPaymentCapabilities {
               'name': (b['name'] ?? b['code'] ?? '').toString(),
             }).toList()
         : <Map<String, String>>[];
+    final rawEmiPlans = json['emi_plans'];
+    final emiPlans = rawEmiPlans is List
+        ? rawEmiPlans.whereType<Map>().map((p) => Map<String, dynamic>.from(p)).toList()
+        : <Map<String, dynamic>>[];
     final emiOn = json['emi_enabled'] == true;
     final creditOn = json['credit_card_enabled'] == true;
     final debitOn = json['debit_card_enabled'] == true;
@@ -754,6 +760,7 @@ class GBPaymentCapabilities {
           : (emiOn && debitOn),
       emiMinAmountInr: (json['emi_min_amount_inr'] as num?)?.toInt() ?? 3000,
       emiProviders: (json['emi_providers'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      emiPlans: emiPlans,
       cardlessEmiEnabled: json['cardless_emi_enabled'] == true,
       cardlessEmiProviders: (json['cardless_emi_providers'] as List?)?.map((e) => e.toString()).toList() ?? const [],
       savedCardsEnabled: json['saved_cards_enabled'] == true,

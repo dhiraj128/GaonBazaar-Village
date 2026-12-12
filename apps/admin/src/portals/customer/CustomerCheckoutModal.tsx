@@ -118,6 +118,10 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPayMethod>('COD');
   const [selectedBank, setSelectedBank] = useState<string>('');
   const [bankSearch, setBankSearch] = useState<string>('');
+  const [cardNumber, setCardNumber] = useState<string>('');
+  const [cardExpiry, setCardExpiry] = useState<string>('');
+  const [cardCvv, setCardCvv] = useState<string>('');
+  const [cardHolder, setCardHolder] = useState<string>('');
   const [savedCards, setSavedCards] = useState<
     Array<{ token_id: string; network: string; last4: string; issuer?: string | null }>
   >([]);
@@ -234,10 +238,14 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
   const showEmi =
     canUseOnline &&
     ((Boolean(caps?.emi_enabled ?? gatewayStatus?.emi_enabled) &&
-      (isReviewer || totalAmount >= emiMinAmt || Boolean(caps?.credit_card_emi_enabled))) ||
+      (isReviewer || totalAmount >= emiMinAmt)) ||
       (Boolean(caps?.cardless_emi_enabled ?? gatewayStatus?.cardless_emi_enabled) &&
         (caps?.cardless_emi_providers?.length ?? 0) > 0));
   const mergedBanks = mergeSupportedBanks(caps?.netbanking_banks ?? gatewayStatus?.netbanking_banks);
+  const popularBankCodes = ['SBIN', 'HDFC', 'ICIC', 'UTIB', 'PUNB_R', 'BARB_R', 'CNRB'];
+  const popularBanks = mergedBanks
+    .filter((b) => popularBankCodes.includes(b.code) || ['SBI', 'HDFC', 'ICICI', 'AXIS', 'PNB', 'BARODA', 'CANARA'].some((k) => b.name.toUpperCase().includes(k)))
+    .slice(0, 8);
   const nbQ = bankSearch.trim().toLowerCase();
   const filteredBanks = nbQ
     ? mergedBanks.filter(
@@ -287,6 +295,23 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
       );
       return;
     }
+    if (paymentMethod === 'CARD' && !(caps?.saved_cards_enabled && selectedCardTokenId)) {
+      const digits = cardNumber.replace(/\D/g, '');
+      const cvvDigits = cardCvv.replace(/\D/g, '');
+      if (digits.length < 13 || digits.length > 19 || !/^\d{2}\/\d{2,4}$/.test(cardExpiry.trim()) || cvvDigits.length < 3 || cardHolder.trim().length < 2) {
+        setError(
+          isHi
+            ? 'कृपया सही कार्ड नंबर, समाप्ति तिथि (MM/YY), CVV और कार्डधारक का नाम दर्ज करें।'
+            : 'Please enter valid Card Number, Expiry (MM/YY), CVV, and Cardholder Name.'
+        );
+        return;
+      }
+    }
+    // Clear ephemeral card inputs immediately so raw PAN/CVV never persists in memory longer than validation
+    setCardNumber('');
+    setCardExpiry('');
+    setCardCvv('');
+    setCardHolder('');
     if (!activeAddr) {
       setError(isHi ? 'कृपया पहले एक डिलीवरी पता जोड़ें।' : 'Please select or add a delivery address first.');
       return;
@@ -666,10 +691,66 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
                       ))}
                     </div>
                   )}
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={23}
+                      value={cardNumber}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/\D/g, '').slice(0, 19);
+                        setCardNumber(raw.replace(/(.{4})/g, '$1 ').trim());
+                      }}
+                      placeholder={isHi ? 'कार्ड नंबर (16 अंक)' : 'Card Number'}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold outline-none focus:border-[#0C8346]"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={5}
+                        value={cardExpiry}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                          setCardExpiry(digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits);
+                        }}
+                        placeholder={isHi ? 'समाप्ति (MM/YY)' : 'Expiry Date (MM/YY)'}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold outline-none focus:border-[#0C8346]"
+                      />
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={4}
+                        value={cardCvv}
+                        onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        placeholder="CVV"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold outline-none focus:border-[#0C8346]"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      value={cardHolder}
+                      onChange={(e) => setCardHolder(e.target.value)}
+                      placeholder={isHi ? 'कार्डधारक का नाम' : 'Cardholder Name'}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold outline-none focus:border-[#0C8346]"
+                    />
+                    <button
+                      type="button"
+                      disabled={placing || orderingRestricted || !breakdown?.is_serviceable}
+                      onClick={() => void handlePlaceOrder()}
+                      className="w-full py-2.5 rounded-xl bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold transition disabled:opacity-50"
+                    >
+                      {isHi ? 'सुरक्षित भुगतान करें' : 'Pay Securely'}
+                    </button>
+                  </div>
                   <p className="text-[11px] text-[#4B5563]">
                     {isHi
-                      ? 'कार्ड विवरण सीधे Razorpay सुरक्षित चेकआउट में दर्ज होंगे।'
-                      : 'Card details enter securely inside Razorpay Checkout (raw PAN/CVV never stored).'}
+                      ? 'Razorpay द्वारा सुरक्षित एन्क्रिप्टेड भुगतान — कच्चा कार्ड नंबर या CVV कभी सहेजा नहीं जाता।'
+                      : 'Secured via Razorpay encrypted checkout (raw card number & CVV are never stored).'}
                   </p>
                 </div>
               )}
@@ -720,40 +801,6 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
               </button>
               {paymentMethod === 'NETBANKING' && (
                 <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-2.5">
-                  <div className="flex flex-wrap gap-1.5">
-                    {mergedBanks.slice(0, 6).map((b) => (
-                      <button
-                        key={b.code}
-                        type="button"
-                        onClick={() => setSelectedBank(b.code)}
-                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 transition ${
-                          selectedBank === b.code
-                            ? 'bg-[#0C8346] text-white border-[#0C8346]'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        <BankLogo code={b.code} name={b.name} size={18} />
-                        <span>
-                          {b.code === 'SBIN'
-                            ? 'SBI'
-                            : b.code === 'HDFC'
-                            ? 'HDFC'
-                            : b.code === 'ICIC'
-                            ? 'ICICI'
-                            : b.code === 'UTIB'
-                            ? 'Axis'
-                            : b.code === 'KKBK'
-                            ? 'Kotak'
-                            : b.code === 'BARB_R' || b.code === 'BARB'
-                            ? 'BoB'
-                            : b.code === 'PUNB_R' || b.code === 'PUNB'
-                            ? 'PNB'
-                            : b.name}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
@@ -763,40 +810,95 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
                       onChange={(e) => setBankSearch(e.target.value)}
                       placeholder={
                         isHi
-                          ? 'बैंक का नाम या कोड खोजें (जैसे SBI, HDFC, PNB)...'
-                          : 'Search supported bank (e.g. SBI, HDFC, PNB)...'
+                          ? 'बैंक खोजें (जैसे SBI, HDFC, ICICI, Axis, PNB)...'
+                          : 'Search Bank (e.g. SBI, HDFC, ICICI, Axis, PNB)...'
                       }
                       className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold outline-none focus:border-[#0C8346]"
                     />
                   </div>
 
-                  <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                    {filteredBanks.length === 0 ? (
-                      <div className="p-3 text-center text-[11px] text-slate-500">
-                        {isHi ? 'कोई बैंक नहीं मिला' : 'No matching bank found'}
-                      </div>
-                    ) : (
-                      filteredBanks.map((b) => {
-                        const isSel = selectedBank.toUpperCase() === b.code.toUpperCase();
-                        return (
-                          <button
-                            key={b.code}
-                            type="button"
-                            onClick={() => setSelectedBank(b.code)}
-                            className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs transition ${
-                              isSel ? 'bg-[#0C8346]/8 font-extrabold text-[#0C8346]' : 'hover:bg-slate-50 text-slate-800 font-semibold'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2.5 min-w-0">
-                              <BankLogo code={b.code} name={b.name} size={24} />
-                              <span className="truncate">{b.name}</span>
-                            </span>
-                            {isSel && <CheckCircle2 className="w-4 h-4 text-[#0C8346] shrink-0" />}
-                          </button>
-                        );
-                      })
-                    )}
+                  <div>
+                    <div className="text-[11px] font-extrabold text-slate-700 mb-1.5">
+                      {isHi ? 'लोकप्रिय बैंक' : 'Popular Banks'}
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                      {popularBanks.map((b) => (
+                        <button
+                          key={b.code}
+                          type="button"
+                          onClick={() => setSelectedBank(b.code)}
+                          className={`p-2 rounded-xl border text-[11px] font-bold flex flex-col items-center gap-1 text-center transition ${
+                            selectedBank.toUpperCase() === b.code.toUpperCase()
+                              ? 'bg-[#0C8346]/10 text-[#0C8346] border-[#0C8346]'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <BankLogo code={b.code} name={b.name} size={22} />
+                          <span className="truncate w-full">
+                            {b.code === 'SBIN'
+                              ? 'SBI'
+                              : b.code === 'HDFC'
+                              ? 'HDFC'
+                              : b.code === 'ICIC'
+                              ? 'ICICI'
+                              : b.code === 'UTIB'
+                              ? 'Axis'
+                              : b.code === 'KKBK'
+                              ? 'Kotak'
+                              : b.code === 'BARB_R' || b.code === 'BARB'
+                              ? 'Bank of Baroda'
+                              : b.code === 'PUNB_R' || b.code === 'PUNB'
+                              ? 'PNB'
+                              : b.code === 'CNRB'
+                              ? 'Canara Bank'
+                              : b.name}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
+
+                  <div>
+                    <div className="text-[11px] font-extrabold text-slate-700 mb-1">
+                      {isHi ? `सभी बैंक (${filteredBanks.length})` : `All Banks (${filteredBanks.length})`}
+                    </div>
+                    <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                      {filteredBanks.length === 0 ? (
+                        <div className="p-3 text-center text-[11px] text-slate-500">
+                          {isHi ? 'कोई बैंक नहीं मिला' : 'No matching bank found'}
+                        </div>
+                      ) : (
+                        filteredBanks.map((b) => {
+                          const isSel = selectedBank.toUpperCase() === b.code.toUpperCase();
+                          return (
+                            <button
+                              key={b.code}
+                              type="button"
+                              onClick={() => setSelectedBank(b.code)}
+                              className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs transition ${
+                                isSel ? 'bg-[#0C8346]/8 font-extrabold text-[#0C8346]' : 'hover:bg-slate-50 text-slate-800 font-semibold'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5 min-w-0">
+                                <BankLogo code={b.code} name={b.name} size={24} />
+                                <span className="truncate">{b.name}</span>
+                              </span>
+                              {isSel && <CheckCircle2 className="w-4 h-4 text-[#0C8346] shrink-0" />}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={placing || orderingRestricted || !breakdown?.is_serviceable || !selectedBank.trim()}
+                    onClick={() => void handlePlaceOrder()}
+                    className="w-full py-2.5 rounded-xl bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold transition disabled:opacity-50"
+                  >
+                    {isHi ? 'जारी रखें (Continue)' : 'Continue'}
+                  </button>
                 </div>
               )}
             </div>
@@ -871,14 +973,44 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
                       </span>
                     )}
                   </div>
+                  {Array.isArray(caps?.emi_plans) && caps!.emi_plans!.length > 0 && (
+                    <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-2.5">
+                      <div className="text-[11px] font-extrabold text-slate-800">
+                        {isHi ? 'Razorpay उपलब्ध बैंक EMI प्लान' : 'Available Razorpay Bank EMI Plans'}
+                      </div>
+                      {caps!.emi_plans!.slice(0, 6).map((plan) => (
+                        <div key={plan.issuer} className="text-[11px] border-t border-slate-100 pt-1.5 first:border-t-0 first:pt-0">
+                          <div className="font-bold text-slate-800">{plan.issuer}</div>
+                          {Array.isArray(plan.tenures) && plan.tenures.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {plan.tenures.map((t) => {
+                                const rate = Number(t.interest_rate_pct ?? 0);
+                                const monthly = rate > 0
+                                  ? Math.round((totalAmount * (rate / 1200) * Math.pow(1 + rate / 1200, t.months)) / (Math.pow(1 + rate / 1200, t.months) - 1))
+                                  : Math.round(totalAmount / Math.max(1, t.months));
+                                return (
+                                  <span key={t.months} className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                    {t.months}m • {formatInr(monthly)}/mo{rate > 0 ? ` (${rate}% p.a.)` : ''}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="text-[11px] font-bold text-[#111827]">
+                    {isHi ? `कुल देय राशि: ${formatInr(totalAmount)}` : `Total Payable: ${formatInr(totalAmount)}`}
+                  </div>
                   <p className="text-[11px] text-[#4B5563]">
                     {totalAmount < (caps?.emi_min_amount_inr || 3000)
                       ? isHi
-                        ? `आमतौर पर अधिकांश बैंकों में EMI ₹${caps?.emi_min_amount_inr || 3000}+ की खरीदारी पर उपलब्ध होती है। योग्य प्लान Razorpay पर दिखेंगे।`
-                        : `Most banks enable EMI installments on purchases of ₹${caps?.emi_min_amount_inr || 3000}+. Eligible plans display inside Razorpay Checkout.`
+                        ? `अधिकांश बैंकों में EMI ₹${caps?.emi_min_amount_inr || 3000}+ पर उपलब्ध होती है। योग्य प्लान Razorpay पर दिखेंगे।`
+                        : `Bank EMI is enabled on eligible orders of ₹${caps?.emi_min_amount_inr || 3000}+ inside Razorpay Checkout.`
                       : isHi
-                      ? 'पात्र बैंक EMI किस्त और ब्याज दर Razorpay सुरक्षित चेकआउट में दिखेंगे।'
-                      : 'Approved bank EMI tenure options and schedules show inside Razorpay Checkout.'}
+                      ? 'बैंक के अनुसार मासिक किस्त और ब्याज दर Razorpay सुरक्षित चेकआउट में पुष्ट होंगे।'
+                      : 'Exact bank tenures, monthly installments & interest charges confirm inside Razorpay Checkout.'}
                   </p>
                 </div>
               )}

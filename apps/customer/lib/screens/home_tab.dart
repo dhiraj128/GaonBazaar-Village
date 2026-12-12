@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:localization/localization.dart';
@@ -6,21 +7,31 @@ import 'package:shared_models/shared_models.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../state/app_state.dart';
 import '../services/voice_service.dart';
+import '../services/verified_product_images.dart';
+import '../widgets/customer_catalog_helpers.dart';
+import 'categories_tab.dart';
 import 'store_details_screen.dart';
-import 'product_details_screen.dart';
 import 'map_picker_screen.dart';
 
 class HomeTab extends StatefulWidget {
   final Function(int) onTabChange;
+  final String? featuredCollectionId;
 
-  const HomeTab({super.key, required this.onTabChange});
+  const HomeTab({
+    super.key,
+    required this.onTabChange,
+    this.featuredCollectionId,
+  });
 
   @override
   State<HomeTab> createState() => _HomeTabState();
 }
 
 class _HomeTabState extends State<HomeTab> {
+  static const MethodChannel _homeVoiceChannel = MethodChannel('com.gaonbazaar.customer/tts');
   final TextEditingController _searchController = TextEditingController();
+  final PageController _bannerPageController = PageController();
+  int _featuredCollectionIndex = 0;
   List<GBStore> _stores = [];
   List<GBProduct> _products = [];
   bool _isLoading = true;
@@ -29,48 +40,7 @@ class _HomeTabState extends State<HomeTab> {
   String _selectedCategory = 'All';
   String _selectedSubcategory = 'All';
   bool _isSearchListening = false;
-
-  static const List<List<String>> _hinglishSynonyms = [
-    ['salt', 'namak', 'tata salt', 'नमक', 'टाटा नमक'],
-    ['potato', 'potatoes', 'aloo', 'alu', 'aalu', 'आलू'],
-    ['onion', 'onions', 'pyaz', 'pyaaz', 'kanda', 'प्याज', 'प्याज़'],
-    ['tomato', 'tomatoes', 'tamatar', 'टमाटर'],
-    ['chili', 'chilli', 'hari mirch', 'mirch', 'mirchi', 'हरी मिर्च', 'मिर्च'],
-    ['coriander', 'dhaniya', 'dhania', 'धनिया'],
-    ['ginger', 'adrak', 'अदरक'],
-    ['banana', 'kela', 'keela', 'केला'],
-    ['apple', 'apples', 'seb', 'sev', 'सेब'],
-    ['milk', 'doodh', 'dudh', 'amul', 'sudha', 'दूध'],
-    ['paneer', 'panir', 'पनीर'],
-    ['curd', 'dahi', 'yogurt', 'दही'],
-    ['atta', 'aata', 'wheat', 'flour', 'gehu', 'aashirvaad', 'आटा', 'गेहूं'],
-    ['rice', 'chawal', 'sonam', 'basmati', 'चावल', 'सोनम'],
-    ['sugar', 'cheeni', 'chini', 'shakkar', 'चीनी', 'शक्कर'],
-    ['mustard', 'oil', 'tel', 'sarson', 'सरसों', 'तेल'],
-    ['dal', 'arhar', 'toor', 'masoor', 'moong', 'दाल', 'अरहर'],
-    ['tea', 'chai', 'chaipatti', 'चाय', 'चायपत्ती'],
-    ['turmeric', 'haldi', 'हल्दी'],
-    ['cumin', 'jeera', 'jira', 'जीरा'],
-    ['soap', 'sabun', 'dettol', 'साबुन'],
-    ['detergent', 'surf', 'surf excel', 'ghadi', 'सर्फ', 'डिटर्जेंट'],
-    ['dishwash', 'vim', 'bartan', 'बर्तन'],
-    ['broom', 'jhadu', 'jhaadu', 'gala', 'झाड़ू'],
-    ['biscuit', 'biscuits', 'parle', 'बिस्कुट'],
-    ['noodles', 'maggi', 'maggie', 'मैगी'],
-    ['namkeen', 'bhujia', 'haldiram', 'नमकीन'],
-    ['colgate', 'toothpaste', 'paste', 'brush', 'manjan', 'कोलगेट', 'टूथपेस्ट'],
-    ['bulb', 'led', 'philips', '9w', '12w', 'बल्ब'],
-    ['cable', 'charger', 'usb', 'type-c', 'adapter', 'earphone', 'headphone', 'neckband', 'powerbank', 'चार्जर', 'केबल', 'ईयरफोन'],
-    ['agarbatti', 'diya', 'deepak', 'pooja', 'puja', 'अगरबत्ती', 'दीपक', 'पूजा'],
-    ['notebook', 'copy', 'kopi', 'classmate', 'कॉपी'],
-    ['shirt', 'tshirt', 't-shirt', 'kurta', 'kurti', 'saree', 'sari', 'jeans', 'dress', 'kapda', 'kapde', 'fashion', 'कपड़े', 'शर्ट', 'साड़ी', 'कुर्ता', 'जींस'],
-    ['shoe', 'shoes', 'sandal', 'slipper', 'chappal', 'joota', 'jooti', 'footwear', 'sneaker', 'जूता', 'चप्पल', 'सैंडल'],
-    ['mobile', 'smartphone', 'phone', 'tablet', 'tab', '5g', 'मोबाइल', 'फ़ोन', 'टैबलेट'],
-    ['laptop', 'computer', 'notebook', 'ssd', 'ram', 'लैपटॉप', 'कंप्यूटर'],
-    ['tv', 'television', 'smart tv', 'speaker', 'electronics', 'mixer', 'mixi', 'grinder', 'juicer', 'fan', 'pankha', 'cooler', 'iron', 'press', 'मिक्सर', 'टीवी', 'पंखा', 'कूलर'],
-    ['thali', 'biryani', 'samosa', 'kachori', 'momos', 'roti', 'paratha', 'food', 'khana', 'nashta', 'थाली', 'बिरयानी', "समोसा", 'खाना'],
-    ['cream', 'lotion', 'lipstick', 'facewash', 'serum', 'kajal', 'shampoo', 'beauty', 'क्रीम', 'लोशन', 'सौंदर्य'],
-  ];
+  int _homeListenSeq = 0;
 
   static final List<Map<String, dynamic>> _defaultCategories = [
     {'id': 'All', 'name_hi': 'सभी', 'name_en': 'All', 'icon': Icons.grid_view_rounded, 'image_url': ''},
@@ -298,8 +268,30 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   @override
+  void didUpdateWidget(covariant HomeTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.featuredCollectionId != oldWidget.featuredCollectionId &&
+        widget.featuredCollectionId != null) {
+      final cols = _activeFeaturedCollections();
+      final idx = cols.indexWhere((c) => c.id == widget.featuredCollectionId);
+      if (idx >= 0 && idx != _featuredCollectionIndex) {
+        setState(() => _featuredCollectionIndex = idx);
+        if (_bannerPageController.hasClients) {
+          _bannerPageController.jumpToPage(idx);
+        }
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    _homeListenSeq++;
+    if (_isSearchListening) {
+      _homeVoiceChannel.invokeMethod<void>('assistantCancel').catchError((_) {});
+      VoiceService.instance.cancelListening();
+    }
     _searchController.dispose();
+    _bannerPageController.dispose();
     super.dispose();
   }
 
@@ -356,17 +348,21 @@ class _HomeTabState extends State<HomeTab> {
       final onlineStores = storesRes.data!.where((s) => s.isApproved && s.isOnline).toList();
       state.cacheStores(onlineStores);
       final List<GBProduct> merged = [];
+      final Map<String, List<GBProduct>> groupedByStore = {};
       for (var i = 0; i < onlineStores.length; i += 10) {
         final chunk = onlineStores.skip(i).take(10).toList();
         final productResults = await Future.wait(
           chunk.map((st) => state.apiClient.getStoreProducts(st.id)),
         );
-        for (final prodsRes in productResults) {
+        for (var idx = 0; idx < chunk.length; idx++) {
+          final prodsRes = productResults[idx];
           if (prodsRes.isSuccess && prodsRes.data != null && prodsRes.data!.isNotEmpty) {
+            groupedByStore[chunk[idx].id] = prodsRes.data!;
             merged.addAll(prodsRes.data!);
           }
         }
       }
+      state.cacheBrowseCatalog(onlineStores, groupedByStore);
       if (!mounted) return;
       setState(() {
         _stores = onlineStores;
@@ -375,6 +371,7 @@ class _HomeTabState extends State<HomeTab> {
         _isLoading = false;
       });
     } else if (storesRes.isSuccess) {
+      state.cacheBrowseCatalog(const [], const {});
       setState(() {
         _stores = [];
         _products = [];
@@ -390,24 +387,116 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
+  Future<void> _stopHomeVoiceSearch() async {
+    _homeListenSeq++;
+    if (mounted) {
+      setState(() => _isSearchListening = false);
+    }
+    try {
+      await _homeVoiceChannel.invokeMethod<void>('assistantCancel');
+    } catch (_) {}
+    await VoiceService.instance.cancelListening();
+  }
+
   Future<void> _openHomeSearchMicDialog() async {
     if (!mounted) return;
-    setState(() => _isSearchListening = true);
-    final loc = GBLocalizations.of(context);
-    final recognized = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _HomeVoiceSearchSheet(
-        initialLocaleId: loc.isHindi ? 'hi_IN' : 'en_IN',
-        isHindiUi: loc.isHindi,
-      ),
-    );
-    if (!mounted) return;
-    setState(() => _isSearchListening = false);
-    if (recognized != null && recognized.trim().isNotEmpty) {
-      _applySearchText(recognized.trim());
+    if (_isSearchListening) {
+      await _stopHomeVoiceSearch();
+      return;
     }
+    final loc = GBLocalizations.of(context);
+    final seq = ++_homeListenSeq;
+    setState(() => _isSearchListening = true);
+
+    await VoiceService.instance.stopSpeaking();
+    final hasMicPermission = await VoiceService.instance.initialize();
+    if (!mounted || seq != _homeListenSeq) return;
+    if (!hasMicPermission) {
+      setState(() => _isSearchListening = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            VoiceService.formatFriendlySpeechError('permission', isHi: loc.isHindi),
+          ),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+
+    try {
+      final result = await _homeVoiceChannel.invokeMapMethod<String, dynamic>(
+        'assistantListen',
+        {
+          'locale': loc.isHindi ? 'hi-IN' : 'en-IN',
+        },
+      ).timeout(const Duration(seconds: 25));
+      if (!mounted || seq != _homeListenSeq) return;
+      setState(() => _isSearchListening = false);
+      final recognized = (result?['text']?.toString() ?? '').trim();
+      if (recognized.isNotEmpty) {
+        _applySearchText(recognized);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              loc.isHindi ? 'कुछ सुनाई नहीं दिया, फिर से बोलें।' : "Didn't catch that. Tap mic to try again.",
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    } on MissingPluginException {
+      // Headless widget tests without native Android MethodChannel fall back to VoiceService.
+    } on PlatformException catch (e) {
+      if (!mounted || seq != _homeListenSeq) return;
+      if (e.code == 'speech_9' || e.code == 'speech_3') {
+        setState(() => _isSearchListening = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              VoiceService.formatFriendlySpeechError(
+                e.code == 'speech_9' ? 'permission' : 'audio',
+                isHi: loc.isHindi,
+              ),
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        return;
+      }
+      // Fall back to VoiceService speech_to_text if native recognizer channel hit transient availability issues.
+    } catch (_) {
+      // Fall back to VoiceService cleanly.
+    }
+
+    await VoiceService.instance.startListening(
+      localeId: loc.isHindi ? 'hi_IN' : 'en_IN',
+      listenMode: stt.ListenMode.search,
+      listenFor: const Duration(seconds: 15),
+      pauseFor: const Duration(seconds: 3),
+      onResult: (text, isFinal) {
+        if (!mounted || seq != _homeListenSeq) return;
+        final clean = text.trim();
+        if (clean.isNotEmpty) {
+          _applySearchText(clean);
+        }
+        if (isFinal) {
+          setState(() => _isSearchListening = false);
+        }
+      },
+      onStatus: (status) {
+        if (!mounted || seq != _homeListenSeq) return;
+        if (status == 'done' || status == 'notListening') {
+          setState(() => _isSearchListening = false);
+        }
+      },
+      onError: (_) {
+        if (!mounted || seq != _homeListenSeq) return;
+        setState(() => _isSearchListening = false);
+      },
+    );
   }
 
   void _applySearchText(String text) {
@@ -418,27 +507,766 @@ class _HomeTabState extends State<HomeTab> {
     });
   }
 
-  bool _matchesSearchQuery(GBProduct p, String rawQuery) {
-    final q = rawQuery.trim().toLowerCase();
-    if (q.isEmpty) return true;
+  bool _matchesSearchQuery(GBProduct p, String rawQuery) =>
+      CustomerCatalogHelpers.matchesSearchQuery(p, rawQuery);
 
-    final hay = '${p.nameEn} ${p.nameHi} ${p.category} ${p.subcategory ?? ''} ${p.brand ?? ''} ${p.variant ?? ''} ${p.unit}'.toLowerCase();
-    if (hay.contains(q)) return true;
+  String _formattedSelectedAddress(CustomerAppState state, bool isHindi) {
+    if (!state.hasConfirmedAddress) {
+      return isHindi ? 'डिलीवरी पता चुनें' : 'Select delivery location';
+    }
+    final addr = state.selectedAddress;
+    final parts = <String>[
+      addr.village.trim(),
+      if ((addr.block).trim().isNotEmpty &&
+          addr.block.trim().toLowerCase() != addr.village.trim().toLowerCase())
+        addr.block.trim(),
+      if ((addr.pinCode ?? '').trim().isNotEmpty) addr.pinCode!.trim(),
+    ].where((e) => e.isNotEmpty).toList();
+    if (parts.isEmpty) {
+      return isHindi ? 'डिलीवरी पता चुनें' : 'Select delivery location';
+    }
+    return parts.join(', ');
+  }
 
-    final noise = {'add', 'search', 'buy', 'show', 'kg', 'kilo', 'g', 'gm', 'gram', 'l', 'litre', 'liter', 'pack', 'packet', 'pcs', 'piece', 'karo', 'chahiye', 'do', 'ek', '1', '2', '3', '4', '5'};
-    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty && !noise.contains(t)).toList();
-    if (tokens.isEmpty) return hay.contains(q);
+  double? _distanceForStore(CustomerAppState state, GBStore store) {
+    if (store.distanceKm != null && store.distanceKm! > 0) {
+      return store.distanceKm;
+    }
+    if (!state.hasConfirmedAddress || store.latitude == 0 || store.longitude == 0) {
+      return null;
+    }
+    return Geolocator.distanceBetween(
+          state.selectedAddress.latitude,
+          state.selectedAddress.longitude,
+          store.latitude,
+          store.longitude,
+        ) /
+        1000.0;
+  }
 
-    for (final tok in tokens) {
-      if (hay.contains(tok)) return true;
-      for (final group in _hinglishSynonyms) {
-        final inGroup = group.any((alias) => alias == tok || tok.contains(alias) || alias.contains(tok));
-        if (inGroup && group.any((alias) => hay.contains(alias))) {
-          return true;
-        }
+  Map<String, List<GBProduct>> _groupedProductsByStore() {
+    final Map<String, List<GBProduct>> out = {};
+    for (final p in _products) {
+      out.putIfAbsent(p.storeId, () => []).add(p);
+    }
+    return out;
+  }
+
+  List<GBProduct> _prioritizeForDisplay(List<GBProduct> items) {
+    if (items.length <= 1) return items;
+    final inStockVerified = <GBProduct>[];
+    final inStockPlaceholder = <GBProduct>[];
+    final outOfStock = <GBProduct>[];
+    for (final p in items) {
+      if (!p.inStock || p.stockQuantity <= 0) {
+        outOfStock.add(p);
+      } else if (VerifiedProductImages.resolveImageUrl(p).isNotEmpty) {
+        inStockVerified.add(p);
+      } else {
+        inStockPlaceholder.add(p);
       }
     }
-    return false;
+    return [...inStockVerified, ...inStockPlaceholder, ...outOfStock];
+  }
+
+  void _openMapPickerAndReload() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const MapPickerScreen()))
+        .then((_) {
+      if (mounted) _loadHomeData();
+    });
+  }
+
+  void _openCategoryBrowse({
+    String? groupId,
+    String? subcategoryId,
+    required List<GBStore> availableStores,
+  }) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CategoriesTab(
+          onTabChange: widget.onTabChange,
+          initialGroupId: groupId,
+          initialSubcategoryId: subcategoryId,
+          initialStores: availableStores,
+          initialProductsByStore: _groupedProductsByStore(),
+          showBackButton: true,
+        ),
+      ),
+    );
+  }
+
+  List<CustomerSeasonalCollectionSpec> _activeFeaturedCollections() {
+    final all = CustomerCatalogHelpers.seasonalCollections;
+    if (_products.isEmpty) return all;
+    final available = all.where((col) {
+      return _products.any(
+        (p) => CustomerCatalogHelpers.productMatchesFilter(
+          p,
+          groupOrRawId: col.groupId,
+          subcategoryFilter: col.subcategoryRawId,
+        ),
+      );
+    }).toList();
+    return available.isNotEmpty ? available : all;
+  }
+
+  void _selectFeaturedCollectionIndex(int index, int count) {
+    if (count <= 0) return;
+    final wrapped = ((index % count) + count) % count;
+    setState(() => _featuredCollectionIndex = wrapped);
+    if (_bannerPageController.hasClients) {
+      _bannerPageController.animateToPage(
+        wrapped,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  Widget _buildBrandLogoEmblem() {
+    return Container(
+      key: const ValueKey('home_brand_logo'),
+      width: 42,
+      height: 42,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white.withValues(alpha: 0.92), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.16),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: ClipOval(
+        child: Padding(
+          padding: const EdgeInsets.all(1.5),
+          child: Image.asset(
+            'assets/images/apna_gaonbazaar_logo.jpg',
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.high,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPinnedBrandHeader(
+    CustomerAppState state,
+    bool isHindi,
+    bool isDark,
+  ) {
+    final headerBg = isDark ? GBColors.surfaceDark : CustomerPalette.homeHeaderTop;
+    return Container(
+      key: const ValueKey('home_pinned_brand_header'),
+      color: headerBg,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+          child: Row(
+            children: [
+              _buildBrandLogoEmblem(),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      isHindi ? 'अपना गाँवबाज़ार' : 'Apna GaonBazaar',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                        color: Colors.white,
+                        height: 1.15,
+                      ),
+                    ),
+                    Text(
+                      isHindi ? 'गाँव की अपनी दुकान' : 'Local Village Marketplace',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? const Color(0xFF9AE6B4)
+                            : const Color(0xFFD1EFE0),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              InkWell(
+                onTap: () {
+                  state.setLocale(state.isHindi ? 'en' : 'hi');
+                },
+                borderRadius: BorderRadius.circular(18),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.42)),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Text(
+                    state.isHindi ? 'EN' : 'हिंदी',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              GBNotificationBell(
+                unreadCount: state.unreadNotificationCount,
+                iconColor: Colors.white,
+                onTap: () {
+                  showGBNotificationSheet(
+                    context,
+                    notifications: state.notifications.map((n) {
+                      final diff = DateTime.now().difference(n.timestamp);
+                      final timeStr = diff.inMinutes < 60
+                          ? (state.isHindi ? '${diff.inMinutes} मिनट पहले' : '${diff.inMinutes}m ago')
+                          : (state.isHindi ? '${diff.inHours} घंटे पहले' : '${diff.inHours}h ago');
+                      return GBNotificationItemData(
+                        id: n.id,
+                        title: n.title,
+                        titleHi: n.titleHi,
+                        body: n.body,
+                        bodyHi: n.bodyHi,
+                        time: timeStr,
+                        isRead: n.isRead,
+                        type: n.type,
+                        referenceType: n.referenceType,
+                        referenceId: n.referenceId,
+                      );
+                    }).toList(),
+                    onMarkAllRead: state.markAllNotificationsRead,
+                    onTapNotification: (item) => state.markNotificationRead(item.id),
+                    isHindi: state.isHindi,
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTintedSectionContainer({
+    required Color tint,
+    required Widget child,
+    EdgeInsetsGeometry margin = const EdgeInsets.fromLTRB(12, 6, 12, 6),
+    EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(12, 12, 12, 12),
+  }) {
+    return Container(
+      margin: margin,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: tint,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _buildSectionTitleRow({
+    required String title,
+    required bool isHindi,
+    required bool isDark,
+    VoidCallback? onSeeAll,
+    Key? seeAllKey,
+  }) {
+    final green = isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+              color: isDark ? Colors.white : CustomerPalette.sectionHeadingText,
+            ),
+          ),
+        ),
+        if (onSeeAll != null)
+          InkWell(
+            key: seeAllKey,
+            onTap: onSeeAll,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    isHindi ? 'सभी देखें' : 'See All',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: green,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 11.5,
+                    color: green,
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildProductTwoByTwoGrid({
+    Key? gridKey,
+    required List<GBProduct> items,
+    required Map<String, GBStore> storesById,
+    required CustomerAppState state,
+    required bool isHindi,
+  }) {
+    final rows = <Widget>[];
+    for (var i = 0; i < items.length; i += 2) {
+      final first = items[i];
+      final second = (i + 1 < items.length) ? items[i + 1] : null;
+      if (rows.isNotEmpty) {
+        rows.add(const SizedBox(height: 10));
+      }
+      rows.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: AspectRatio(
+                aspectRatio: 0.59,
+                child: CustomerCatalogHelpers.buildProductCard(
+                  context,
+                  rawProduct: first,
+                  store: storesById[first.storeId],
+                  state: state,
+                  isHindi: isHindi,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (second != null)
+              Expanded(
+                child: AspectRatio(
+                  aspectRatio: 0.59,
+                  child: CustomerCatalogHelpers.buildProductCard(
+                    context,
+                    rawProduct: second,
+                    store: storesById[second.storeId],
+                    state: state,
+                    isHindi: isHindi,
+                  ),
+                ),
+              )
+            else
+              const Expanded(child: SizedBox()),
+          ],
+        ),
+      );
+    }
+    return KeyedSubtree(
+      key: gridKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: rows,
+      ),
+    );
+  }
+
+  Widget _buildCompactSeasonalBanner(
+    bool isHindi,
+    bool isDark,
+    List<GBStore> availableStores,
+  ) {
+    final collections = _activeFeaturedCollections();
+    final safeIdx = _featuredCollectionIndex.clamp(0, collections.length - 1);
+    final green = isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Container(
+        key: const ValueKey('home_seasonal_banner'),
+        height: 126,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.08),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: PageView.builder(
+          key: const ValueKey('home_banner_pageview'),
+          controller: _bannerPageController,
+          itemCount: collections.length,
+          onPageChanged: (idx) => setState(() => _featuredCollectionIndex = idx),
+          itemBuilder: (context, idx) {
+            final col = collections[idx];
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.asset(
+                  col.bannerAssetPath,
+                  key: ValueKey('home_banner_photo_${col.id}'),
+                  fit: BoxFit.cover,
+                  alignment: Alignment.centerRight,
+                ),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        stops: const [0.0, 0.56, 0.94],
+                        colors: [
+                          const Color(0xFF0A2417).withValues(alpha: 0.90),
+                          const Color(0xFF0A2417).withValues(alpha: 0.68),
+                          const Color(0xFF0A2417).withValues(alpha: 0.14),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () => _openCategoryBrowse(
+                      groupId: col.groupId,
+                      subcategoryId: col.subcategoryRawId,
+                      availableStores: availableStores,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 11, 12, 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: CustomerPalette.primaryGreen,
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    isHindi ? col.tagHi : col.tagEn,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.4,
+                                    ),
+                                  ),
+                                ),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      isHindi ? col.titleHi : col.titleEn,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w900,
+                                        color: Colors.white,
+                                        height: 1.15,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      isHindi ? col.subtitleHi : col.subtitleEn,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.white.withValues(alpha: 0.90),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (collections.length > 1)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      InkWell(
+                                        key: const ValueKey('home_banner_prev'),
+                                        onTap: () => _selectFeaturedCollectionIndex(
+                                          safeIdx - 1,
+                                          collections.length,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                                          child: Icon(
+                                            Icons.chevron_left_rounded,
+                                            size: 16,
+                                            color: Colors.white.withValues(alpha: 0.90),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      for (var i = 0; i < collections.length; i++)
+                                        GestureDetector(
+                                          key: ValueKey('home_banner_dot_$i'),
+                                          onTap: () => _selectFeaturedCollectionIndex(i, collections.length),
+                                          child: Container(
+                                            width: safeIdx == i ? 14 : 6,
+                                            height: 5,
+                                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                                            decoration: BoxDecoration(
+                                              color: safeIdx == i
+                                                  ? Colors.white
+                                                  : Colors.white.withValues(alpha: 0.45),
+                                              borderRadius: BorderRadius.circular(3),
+                                            ),
+                                          ),
+                                        ),
+                                      const SizedBox(width: 2),
+                                      InkWell(
+                                        key: const ValueKey('home_banner_next'),
+                                        onTap: () => _selectFeaturedCollectionIndex(
+                                          safeIdx + 1,
+                                          collections.length,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                                          child: Icon(
+                                            Icons.chevron_right_rounded,
+                                            size: 16,
+                                            color: Colors.white.withValues(alpha: 0.90),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          ElevatedButton(
+                            key: const ValueKey('home_banner_shop_btn'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: green,
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(74, 34),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(9),
+                                side: BorderSide(color: Colors.white.withValues(alpha: 0.72)),
+                              ),
+                              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                            ),
+                            onPressed: () => _openCategoryBrowse(
+                              groupId: col.groupId,
+                              subcategoryId: col.subcategoryRawId,
+                              availableStores: availableStores,
+                            ),
+                            child: Text(isHindi ? 'देखें' : 'Shop'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNearbyStoreCard(
+    GBStore store,
+    CustomerAppState state,
+    bool isHindi,
+    bool isDark,
+  ) {
+    final dist = _distanceForStore(state, store);
+    final isOpen = store.isOnline && !store.temporaryClosed;
+
+    return Container(
+      width: 268,
+      decoration: BoxDecoration(
+        color: isDark ? GBColors.cardDark : CustomerPalette.cardWhite,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? GBColors.borderDark : Colors.white.withValues(alpha: 0.9),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.06),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => StoreDetailsScreen(store: store)),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: (isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.storefront_rounded,
+                        color: isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            store.shopName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? Colors.white : const Color(0xFF111827),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            store.category,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark ? Colors.grey.shade400 : const Color(0xFF6B7280),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          if (dist != null) ...[
+                            const Icon(Icons.location_on_outlined, size: 13, color: Color(0xFF6B7280)),
+                            const SizedBox(width: 2),
+                            Text(
+                              '${dist.toStringAsFixed(1)} km',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDark ? Colors.grey.shade300 : const Color(0xFF374151),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: (isOpen ? (isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen) : Colors.grey).withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                isOpen
+                                    ? (isHindi ? 'खुली है' : 'Open')
+                                    : (isHindi ? 'बंद' : 'Closed'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: isOpen ? (isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen) : const Color(0xFF6B7280),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        isHindi ? 'दुकान देखें' : 'View Store',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -446,6 +1274,7 @@ class _HomeTabState extends State<HomeTab> {
     final state = AppStateProvider.of(context);
     final loc = GBLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isHindi = loc.isHindi;
 
     final query = _searchController.text.trim();
     final categoriesList = _resolvedCategories(state);
@@ -471,16 +1300,16 @@ class _HomeTabState extends State<HomeTab> {
       return _matchesSearchQuery(p, query);
     }).toList();
 
-    final isFilteredByCategory = _selectedCategory != 'All';
+    final isFilteredMode = _selectedCategory != 'All' || query.isNotEmpty;
     final Map<String, List<GBProduct>> productsByStore = {};
     for (final p in filteredProducts) {
       productsByStore.putIfAbsent(p.storeId, () => []).add(p);
     }
 
     final List<GBStore> availableStores = _stores.where((store) {
-      if (!isFilteredByCategory && query.isEmpty) return true;
+      if (!isFilteredMode) return true;
       if ((productsByStore[store.id]?.isNotEmpty ?? false)) return true;
-      if (isFilteredByCategory &&
+      if (_selectedCategory != 'All' &&
           _selectedSubcategory == 'All' &&
           query.isEmpty &&
           selectedMembers.contains(store.category.toLowerCase())) {
@@ -489,631 +1318,585 @@ class _HomeTabState extends State<HomeTab> {
       return false;
     }).toList();
 
-    final List<MapEntry<GBStore?, List<GBProduct>>> storeProductSections = [];
-    for (final s in _stores) {
-      final list = productsByStore[s.id];
-      if (list != null && list.isNotEmpty) {
-        storeProductSections.add(MapEntry(s, list));
-      }
-    }
-    for (final entry in productsByStore.entries) {
-      if (!_stores.any((s) => s.id == entry.key)) {
-        storeProductSections.add(MapEntry(null, entry.value));
+    final Map<String, GBStore> storesById = {
+      for (final s in _stores) s.id: s,
+    };
+
+    final dailyEssentials = !isFilteredMode
+        ? CustomerCatalogHelpers.pickDailyEssentials(_products, maxCount: 4)
+        : const <GBProduct>[];
+
+    final Map<String, List<GBProduct>> sectionBuckets = {};
+    if (!isFilteredMode && _products.isNotEmpty) {
+      for (final p in _products) {
+        final key = CustomerCatalogHelpers.homeSectionKeyForProduct(p);
+        sectionBuckets.putIfAbsent(key, () => []).add(p);
       }
     }
 
-    return Scaffold(
-      body: SafeArea(
-        child: RefreshIndicator(
-          color: GBColors.primary,
-          onRefresh: _loadHomeData,
-          child: CustomScrollView(
-            slivers: [
-              // Top Location Bar
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
+    final green = isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen;
+    final pageBg = isDark ? GBColors.backgroundDark : CustomerPalette.homePageBg;
+    final headerGradTop = isDark ? GBColors.surfaceDark : CustomerPalette.homeHeaderTop;
+    final headerGradBottom = isDark ? GBColors.surfaceDark : CustomerPalette.homeHeaderBottom;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: pageBg,
+        body: Column(
+          children: [
+            // 1. Pinned Deep-Green Top Brand Header (Official Logo + Brand + Language + Bell)
+            _buildPinnedBrandHeader(state, isHindi, isDark),
+            Expanded(
+              child: RefreshIndicator(
+                color: green,
+                onRefresh: _loadHomeData,
+                child: CustomScrollView(
+                  slivers: [
+                    // 2 & 3. Delivery Location Row + Search Bar inside Deep-Green Hero Band
+                    SliverToBoxAdapter(
+                      child: Container(
                         decoration: BoxDecoration(
-                          color: GBColors.primary.withAlpha(25),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(
-                          Icons.location_on,
-                          color: GBColors.primary,
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: InkWell(
-                          onTap: () {
-                            Navigator.of(context)
-                                .push(MaterialPageRoute(builder: (_) => const MapPickerScreen()))
-                                .then((_) {
-                              if (mounted) _loadHomeData();
-                            });
-                          },
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                loc.tr('deliver_to'),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-                                ),
-                              ),
-                              Text(
-                                state.hasConfirmedAddress
-                                    ? '${state.selectedAddress.village}${(state.selectedAddress.pinCode ?? "").trim().isNotEmpty ? " - ${state.selectedAddress.pinCode!.trim()}" : ""}'
-                                    : (loc.isHindi ? 'डिलीवरी पता चुनें' : 'Select delivery address'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [headerGradTop, headerGradBottom],
                           ),
                         ),
-                      ),
-                      // Language Toggle Quick Action
-                      InkWell(
-                        onTap: () {
-                          state.setLocale(state.isHindi ? 'en' : 'hi');
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            border: Border.all(color: GBColors.primary.withAlpha(80)),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            state.isHindi ? 'EN' : 'हिंदी',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: GBColors.primary),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      GBNotificationBell(
-                        unreadCount: state.unreadNotificationCount,
-                        onTap: () {
-                          showGBNotificationSheet(
-                            context,
-                            notifications: state.notifications.map((n) {
-                              final diff = DateTime.now().difference(n.timestamp);
-                              final timeStr = diff.inMinutes < 60
-                                  ? (state.isHindi ? '${diff.inMinutes} मिनट पहले' : '${diff.inMinutes}m ago')
-                                  : (state.isHindi ? '${diff.inHours} घंटे पहले' : '${diff.inHours}h ago');
-                              return GBNotificationItemData(
-                                id: n.id,
-                                title: n.title,
-                                titleHi: n.titleHi,
-                                body: n.body,
-                                bodyHi: n.bodyHi,
-                                time: timeStr,
-                                isRead: n.isRead,
-                                type: n.type,
-                                referenceType: n.referenceType,
-                                referenceId: n.referenceId,
-                              );
-                            }).toList(),
-                            onMarkAllRead: state.markAllNotificationsRead,
-                            onTapNotification: (item) => state.markNotificationRead(item.id),
-                            isHindi: state.isHindi,
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Search Bar with Fixed In-Place Voice Search
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: isDark ? GBColors.surfaceDark : Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: isDark ? GBColors.borderDark : GBColors.borderLight,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withAlpha(isDark ? 50 : 10),
-                          blurRadius: 4,
-                          offset: const Offset(0, 1),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.search, color: GBColors.primary, size: 22),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: _searchController,
-                            onChanged: (_) => setState(() {}),
-                            decoration: InputDecoration(
-                              hintText: loc.tr('search_placeholder'),
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Column(
+                          children: [
+                            Container(
+                              height: 1,
+                              color: Colors.white.withValues(alpha: 0.14),
                             ),
-                          ),
-                        ),
-                        if (_searchController.text.isNotEmpty)
-                          IconButton(
-                            icon: const Icon(Icons.close, size: 18, color: Colors.grey),
-                            onPressed: () {
-                              setState(() {
-                                _searchController.clear();
-                              });
-                            },
-                          ),
-                        Padding(
-                          padding: const EdgeInsets.only(right: 4),
-                          child: GBVoiceMicButton(
-                            isListening: _isSearchListening,
-                            onTap: _openHomeSearchMicDialog,
-                            size: 18,
-                            padding: const EdgeInsets.all(6),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-              // Categories (Data-driven scrollable single-line shopping strip)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 12, bottom: 6),
-                  child: SizedBox(
-                    height: 98,
-                    child: ListView.separated(
-                      key: const ValueKey('home_category_strip'),
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      itemCount: categoriesList.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final cat = categoriesList[index];
-                        final isSelected = _selectedCategory == cat['id'];
-                        final name = loc.isHindi ? cat['name_hi'] as String : cat['name_en'] as String;
-                        final catImg = (cat['image_url'] ?? '').toString();
-
-                        return InkWell(
-                          onTap: () {
-                            setState(() {
-                              _selectedCategory = cat['id'] as String;
-                              _selectedSubcategory = 'All';
-                            });
-                          },
-                          borderRadius: BorderRadius.circular(14),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minWidth: 88),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: isSelected ? GBColors.primary.withValues(alpha: 0.12) : Colors.transparent,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: isSelected ? GBColors.primary : Colors.transparent,
-                                  width: 1.5,
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                              child: InkWell(
+                                key: const ValueKey('home_location_selector'),
+                                onTap: _openMapPickerAndReload,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 2),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.location_on_rounded,
+                                        color: Colors.white,
+                                        size: 17,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '${loc.tr('deliver_to')} • ',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w500,
+                                          color: Colors.white.withValues(alpha: 0.92),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          _formattedSelectedAddress(state, isHindi),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 19,
+                                        color: Colors.white.withValues(alpha: 0.92),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: isSelected
-                                          ? GBColors.primary
-                                          : (isDark ? GBColors.surfaceDark : Colors.white),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: isSelected
-                                            ? GBColors.primary
-                                            : (isDark ? GBColors.borderDark : GBColors.borderLight),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                decoration: BoxDecoration(
+                                  color: isDark ? GBColors.backgroundDark : Colors.white,
+                                  borderRadius: BorderRadius.circular(12),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.10),
+                                      blurRadius: 6,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.search_rounded,
+                                      color: isDark ? Colors.grey.shade300 : const Color(0xFF4B5563),
+                                      size: 21,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _searchController,
+                                        onChanged: (_) => setState(() {}),
+                                        decoration: InputDecoration(
+                                          hintText: _isSearchListening
+                                              ? (loc.isHindi ? 'सुन रहे हैं…' : 'Listening…')
+                                              : loc.tr('search_placeholder'),
+                                          hintStyle: _isSearchListening
+                                              ? const TextStyle(
+                                                  color: GBColors.error,
+                                                  fontWeight: FontWeight.w700,
+                                                )
+                                              : null,
+                                          border: InputBorder.none,
+                                          enabledBorder: InputBorder.none,
+                                          focusedBorder: InputBorder.none,
+                                          contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                                        ),
                                       ),
                                     ),
-                                    child: catImg.isNotEmpty && !isSelected
-                                        ? ClipOval(
-                                            child: GBProductImage(
-                                              imageUrl: catImg,
-                                              width: 44,
-                                              height: 44,
-                                              borderRadius: 22,
-                                              fit: BoxFit.cover,
-                                              fallbackIcon: cat['icon'] as IconData,
-                                            ),
-                                          )
-                                        : Icon(
-                                            cat['icon'] as IconData,
-                                            size: 21,
-                                            color: isSelected ? Colors.white : GBColors.primary,
+                                    if (_isSearchListening)
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 4),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: GBColors.error.withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(10),
                                           ),
+                                          child: Text(
+                                            loc.isHindi ? 'सुन रहे हैं' : 'Listening',
+                                            style: const TextStyle(
+                                              color: GBColors.error,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    if (_searchController.text.isNotEmpty)
+                                      IconButton(
+                                        icon: const Icon(Icons.close, size: 18, color: Colors.grey),
+                                        onPressed: () {
+                                          setState(() {
+                                            _searchController.clear();
+                                          });
+                                        },
+                                      ),
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 2),
+                                      child: GBVoiceMicButton(
+                                        isListening: _isSearchListening,
+                                        onTap: _openHomeSearchMicDialog,
+                                        size: 18,
+                                        padding: const EdgeInsets.all(6),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // 4. Compact Horizontal Quick-Filter Capsule Category Strip (Starts with All)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 10, bottom: 6),
+                        child: SizedBox(
+                          height: 42,
+                          child: ListView.separated(
+                            key: const ValueKey('home_category_strip'),
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            itemCount: categoriesList.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 8),
+                            itemBuilder: (context, index) {
+                              final cat = categoriesList[index];
+                              final isSelected = _selectedCategory == cat['id'];
+                              final name = loc.isHindi ? cat['name_hi'] as String : cat['name_en'] as String;
+                              final IconData iconData = cat['icon'] is IconData
+                                  ? cat['icon'] as IconData
+                                  : CustomerCatalogHelpers.iconForKey(cat['icon']?.toString());
+
+                              return InkWell(
+                                onTap: () {
+                                  setState(() {
+                                    _selectedCategory = cat['id'] as String;
+                                    _selectedSubcategory = 'All';
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(22),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? green
+                                        : (isDark ? GBColors.cardDark : CustomerPalette.homeChipSurface),
+                                    borderRadius: BorderRadius.circular(22),
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? green
+                                          : (isDark ? GBColors.borderDark : CustomerPalette.homeChipBorder),
+                                    ),
                                   ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    name,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    overflow: TextOverflow.visible,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      height: 1.15,
-                                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                                      color: isSelected ? GBColors.primary : null,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (cat['id'] != 'All') ...[
+                                        Icon(
+                                          iconData,
+                                          size: 16,
+                                          color: isSelected ? Colors.white : green,
+                                        ),
+                                        const SizedBox(width: 6),
+                                      ],
+                                      Text(
+                                        name,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        overflow: TextOverflow.visible,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          height: 1.15,
+                                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                          color: isSelected
+                                              ? Colors.white
+                                              : (isDark ? Colors.white : CustomerPalette.sectionHeadingText),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    if (_resolvedSubcategoryChips(state).isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: 44,
+                          child: Builder(
+                            builder: (context) {
+                              final subChips = _resolvedSubcategoryChips(state);
+                              return ListView.separated(
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                                scrollDirection: Axis.horizontal,
+                                itemCount: subChips.length,
+                                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                                itemBuilder: (ctx, idx) {
+                                  final sub = subChips[idx];
+                                  final sid = sub['id']!;
+                                  final selected = _selectedSubcategory == sid;
+                                  final label = loc.isHindi ? sub['name_hi']! : sub['name_en']!;
+                                  return ChoiceChip(
+                                    label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                    selected: selected,
+                                    selectedColor: green.withValues(alpha: 0.16),
+                                    onSelected: (_) => setState(() => _selectedSubcategory = sid),
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+
+                    // 5. One Compact Seasonal Photo Banner
+                    if (!isFilteredMode && !_locationRequired && !_networkError)
+                      SliverToBoxAdapter(
+                        child: _buildCompactSeasonalBanner(isHindi, isDark, availableStores),
+                      ),
+
+                    // Offline / Location Required / No Stores States
+                    if (_locationRequired && _stores.isEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: GBEmptyState(
+                            title: loc.isHindi ? 'अपना डिलीवरी स्थान चुनें' : 'Set Your Delivery Location',
+                            message: loc.isHindi
+                                ? 'आपके पते पर डिलीवरी करने वाली दुकानें और ताज़ा उत्पाद देखने के लिए पता चुनें या GPS चालू करें।'
+                                : 'Choose a delivery address or allow GPS to view stores currently delivering to your area.',
+                            actionLabel: loc.isHindi ? 'पता चुनें' : 'Select Address',
+                            onAction: _openMapPickerAndReload,
+                          ),
+                        ),
+                      )
+                    else if (!_isLoading && _networkError && _stores.isEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: GBEmptyState(
+                            title: loc.isHindi
+                                ? 'इंटरनेट या सर्वर से संपर्क नहीं हो सका'
+                                : 'Unable to connect right now',
+                            message: loc.isHindi
+                                ? 'आपका सत्र सुरक्षित है। नेटवर्क ठीक होने पर पुनः प्रयास करें।'
+                                : 'Your session is saved safely. Please check your connection and retry.',
+                            actionLabel: loc.isHindi ? 'पुनः प्रयास करें' : 'Retry',
+                            onAction: () {
+                              state.refreshSessionIfNeeded();
+                              _loadHomeData();
+                            },
+                          ),
+                        ),
+                      )
+                    else if (!_isLoading && _stores.isEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: GBEmptyState(
+                            title: loc.isHindi
+                                ? 'इस स्थान पर अभी कोई दुकान डिलीवरी नहीं कर रही है'
+                                : 'No stores currently delivering to this location',
+                            message: loc.isHindi
+                                ? 'आपके चुने गए पते पर अभी कोई ऑनलाइन स्वीकृत दुकान उपलब्ध नहीं मिली। आप दूसरा पता चुन सकते हैं।'
+                                : 'No approved online stores are currently delivering to your selected address. Try choosing another address or pull to refresh.',
+                            actionLabel: loc.isHindi ? 'पता बदलें' : 'Change Location',
+                            onAction: _openMapPickerAndReload,
+                          ),
+                        ),
+                      )
+                    else ...[
+                      if (_isLoading)
+                        const SliverToBoxAdapter(
+                          child: Padding(
+                            padding: EdgeInsets.all(36),
+                            child: GBLoadingState(),
+                          ),
+                        )
+                      else if (isFilteredMode) ...[
+                        // Quick-filter / Search Results Mode
+                        if (availableStores.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: _buildTintedSectionContainer(
+                              tint: isDark ? const Color(0xFF17261D) : CustomerPalette.nearbyStoresTint,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildSectionTitleRow(
+                                    title: isHindi
+                                        ? 'नज़दीकी दुकानें (${availableStores.length})'
+                                        : 'Nearby Stores (${availableStores.length})',
+                                    isHindi: isHindi,
+                                    isDark: isDark,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  SizedBox(
+                                    height: 112,
+                                    child: ListView.separated(
+                                      scrollDirection: Axis.horizontal,
+                                      itemCount: availableStores.length,
+                                      separatorBuilder: (_, __) => const SizedBox(width: 10),
+                                      itemBuilder: (context, idx) =>
+                                          _buildNearbyStoreCard(availableStores[idx], state, isHindi, isDark),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
                           ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-
-              if (_resolvedSubcategoryChips(state).isNotEmpty)
-                SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: 44,
-                    child: Builder(
-                      builder: (context) {
-                        final subChips = _resolvedSubcategoryChips(state);
-                        return ListView.separated(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                          scrollDirection: Axis.horizontal,
-                          itemCount: subChips.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 8),
-                          itemBuilder: (ctx, idx) {
-                            final sub = subChips[idx];
-                            final sid = sub['id']!;
-                            final selected = _selectedSubcategory == sid;
-                            final label = loc.isHindi ? sub['name_hi']! : sub['name_en']!;
-                            return ChoiceChip(
-                              label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                              selected: selected,
-                              selectedColor: GBColors.primary.withValues(alpha: 0.16),
-                              onSelected: (_) => setState(() => _selectedSubcategory = sid),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ),
-
-              // Available Stores Section (Backend-driven delivery availability for chosen location)
-              if (_locationRequired && _stores.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: GBEmptyState(
-                      title: loc.isHindi ? 'अपना डिलीवरी स्थान चुनें' : 'Set Your Delivery Location',
-                      message: loc.isHindi
-                          ? 'आपके पते पर डिलीवरी करने वाली दुकानें और ताज़ा उत्पाद देखने के लिए पता चुनें या GPS चालू करें।'
-                          : 'Choose a delivery address or allow GPS to view stores currently delivering to your area.',
-                      actionLabel: loc.isHindi ? 'पता चुनें' : 'Select Address',
-                      onAction: () {
-                        Navigator.of(context)
-                            .push(MaterialPageRoute(builder: (_) => const MapPickerScreen()))
-                            .then((_) {
-                          if (mounted) _loadHomeData();
-                        });
-                      },
-                    ),
-                  ),
-                )
-              else if (!_isLoading && _networkError && _stores.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: GBEmptyState(
-                      title: loc.isHindi
-                          ? 'इंटरनेट या सर्वर से संपर्क नहीं हो सका'
-                          : 'Unable to connect right now',
-                      message: loc.isHindi
-                          ? 'आपका सत्र सुरक्षित है। नेटवर्क ठीक होने पर पुनः प्रयास करें।'
-                          : 'Your session is saved safely. Please check your connection and retry.',
-                      actionLabel: loc.isHindi ? 'पुनः प्रयास करें' : 'Retry',
-                      onAction: () {
-                        state.refreshSessionIfNeeded();
-                        _loadHomeData();
-                      },
-                    ),
-                  ),
-                )
-              else if (!_isLoading && _stores.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: GBEmptyState(
-                      title: loc.isHindi
-                          ? 'इस स्थान पर अभी कोई दुकान डिलीवरी नहीं कर रही है'
-                          : 'No stores currently delivering to this location',
-                      message: loc.isHindi
-                          ? 'आपके चुने गए पते पर अभी कोई ऑनलाइन स्वीकृत दुकान उपलब्ध नहीं मिली। आप दूसरा पता चुन सकते हैं।'
-                          : 'No approved online stores are currently delivering to your selected address. Try choosing another address or pull to refresh.',
-                      actionLabel: loc.isHindi ? 'पता बदलें' : 'Change Location',
-                      onAction: () {
-                        Navigator.of(context)
-                            .push(MaterialPageRoute(builder: (_) => const MapPickerScreen()))
-                            .then((_) {
-                          if (mounted) _loadHomeData();
-                        });
-                      },
-                    ),
-                  ),
-                )
-              else if (availableStores.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  loc.isHindi ? 'उपलब्ध दुकानें (${availableStores.length})' : 'Available Stores (${availableStores.length})',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: GBTypography.titleMedium(context),
-                                ),
-                              ),
-                              if (isFilteredByCategory)
-                                TextButton(
-                                  onPressed: () => setState(() {
+                        if (filteredProducts.isEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.all(28),
+                              child: GBEmptyState(
+                                title: loc.tr('no_products_found'),
+                                message: loc.isHindi
+                                    ? 'इस श्रेणी या खोज में कोई उत्पाद उपलब्ध नहीं है। कृपया अन्य श्रेणी या खोज शब्द आज़माएँ।'
+                                    : 'No products available in this category or search query. Try another category or search keyword.',
+                                actionLabel: loc.isHindi ? 'सभी उत्पाद देखें' : 'View All Products',
+                                onAction: () {
+                                  setState(() {
                                     _selectedCategory = 'All';
                                     _selectedSubcategory = 'All';
-                                  }),
-                                  child: Text(
-                                    loc.isHindi ? 'सभी दिखाएं' : 'View All',
-                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          height: 186,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            itemCount: availableStores.length,
-                            separatorBuilder: (_, __) => const SizedBox(width: 12),
-                            itemBuilder: (context, idx) {
-                              final store = availableStores[idx];
-                              return SizedBox(
-                                width: 176,
-                                child: GBStoreCard(
-                                  name: store.shopName,
-                                  category: store.category,
-                                  village: store.village,
-                                  rating: store.rating,
-                                  distanceKm: store.distanceKm,
-                                  bannerUrl: store.bannerUrl,
-                                  isOnline: store.isOnline,
-                                  isHindi: loc.isHindi,
-                                  onTap: () {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => StoreDetailsScreen(store: store),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-              // Selected Category Header when products exist or loading
-              if (_products.isNotEmpty || _isLoading)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _selectedCategory == 'All'
-                                ? loc.tr('popular_products')
-                                : '${categoriesList.firstWhere((c) => c['id'] == _selectedCategory, orElse: () => {'name_en': _selectedCategory, 'name_hi': _selectedCategory})[loc.isHindi ? 'name_hi' : 'name_en']} (${filteredProducts.length})',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GBTypography.titleMedium(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-              if (_isLoading)
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.all(40),
-                    child: GBLoadingState(),
-                  ),
-                )
-              else if (_stores.isNotEmpty && filteredProducts.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: GBEmptyState(
-                      title: loc.tr('no_products_found'),
-                      message: loc.isHindi
-                          ? 'इस श्रेणी या खोज में कोई उत्पाद उपलब्ध नहीं है। कृपया अन्य श्रेणी या खोज शब्द आज़माएँ।'
-                          : 'No products available in this category or search query. Try another category or search keyword.',
-                      actionLabel: loc.isHindi ? 'सभी उत्पाद देखें' : 'View All Products',
-                      onAction: () {
-                        setState(() {
-                          _selectedCategory = 'All';
-                          _selectedSubcategory = 'All';
-                          _searchController.clear();
-                        });
-                      },
-                    ),
-                  ),
-                )
-              else
-                for (final section in storeProductSections) ...[
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: GBColors.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Icon(Icons.storefront_rounded, size: 16, color: GBColors.primary),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              loc.isHindi
-                                  ? '${section.key?.shopName ?? "दुकान"} के उत्पाद'
-                                  : 'Products from ${section.key?.shopName ?? "Store"}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                          if (section.key != null)
-                            TextButton(
-                              onPressed: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => StoreDetailsScreen(store: section.key!),
-                                  ),
-                                );
-                              },
-                              child: Text(
-                                loc.isHindi ? 'दुकान खोलें' : 'View Store',
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                    _searchController.clear();
+                                  });
+                                },
                               ),
                             ),
+                          )
+                        else ...[
+                          SliverToBoxAdapter(
+                            child: _buildTintedSectionContainer(
+                              tint: isDark ? const Color(0xFF17291E) : CustomerPalette.dailyEssentialsTint,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildSectionTitleRow(
+                                    title: query.isNotEmpty
+                                        ? (isHindi
+                                            ? '"$query" के परिणाम (${filteredProducts.length})'
+                                            : 'Results for "$query" (${filteredProducts.length})')
+                                        : '${categoriesList.firstWhere((c) => c['id'] == _selectedCategory, orElse: () => {'name_en': _selectedCategory, 'name_hi': _selectedCategory})[isHindi ? 'name_hi' : 'name_en']} (${filteredProducts.length})',
+                                    isHindi: isHindi,
+                                    isDark: isDark,
+                                    onSeeAll: _selectedCategory == 'All'
+                                        ? null
+                                        : () => _openCategoryBrowse(
+                                              groupId: _selectedCategory,
+                                              availableStores: availableStores,
+                                            ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Builder(
+                                    builder: (context) {
+                                      final items = _prioritizeForDisplay(filteredProducts);
+                                      return GridView.builder(
+                                        shrinkWrap: true,
+                                        physics: const NeverScrollableScrollPhysics(),
+                                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: 2,
+                                          crossAxisSpacing: 10,
+                                          mainAxisSpacing: 10,
+                                          childAspectRatio: 0.59,
+                                        ),
+                                        itemCount: items.length,
+                                        itemBuilder: (context, index) {
+                                          final p = items[index];
+                                          return CustomerCatalogHelpers.buildProductCard(
+                                            context,
+                                            rawProduct: p,
+                                            store: storesById[p.storeId],
+                                            state: state,
+                                            isHindi: isHindi,
+                                          );
+                                        },
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ],
-                      ),
-                    ),
-                  ),
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    sliver: SliverGrid(
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        mainAxisSpacing: 12,
-                        crossAxisSpacing: 12,
-                        childAspectRatio: 0.68,
-                      ),
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) {
-                          final product = section.value[index];
-                          final qty = state.getItemQuantity(product.id);
-                          final store = section.key;
-                          final storeName = store?.shopName ?? (loc.isHindi ? 'नज़दीकी दुकान' : 'Nearby Store');
+                      ] else ...[
+                        // 6. Daily Essentials Tinted Section Container (up to 4 white cards in 2x2 grid)
+                        if (dailyEssentials.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: _buildTintedSectionContainer(
+                              tint: isDark ? const Color(0xFF17291E) : CustomerPalette.dailyEssentialsTint,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildSectionTitleRow(
+                                    title: isHindi ? 'दैनिक ज़रूरतें' : 'Daily Essentials',
+                                    isHindi: isHindi,
+                                    isDark: isDark,
+                                    seeAllKey: const ValueKey('see_all_daily_essentials'),
+                                    onSeeAll: () => _openCategoryBrowse(
+                                      groupId: 'grocery_essentials',
+                                      availableStores: availableStores,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  _buildProductTwoByTwoGrid(
+                                    gridKey: const ValueKey('home_section_grid_daily_essentials'),
+                                    items: dailyEssentials,
+                                    storesById: storesById,
+                                    state: state,
+                                    isHindi: isHindi,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
 
-                          return GBProductCard(
-                            name: product.getLocalizedName(loc.isHindi),
-                            unit: product.unit,
-                            price: product.price,
-                            mrp: product.mrp,
-                            imageUrl: product.thumbnailUrl ?? product.imageUrl,
-                            quantityInCart: qty,
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => ProductDetailsScreen(
-                                    product: product,
-                                    storeName: storeName,
-                                    storeLatitude: store?.latitude,
-                                    storeLongitude: store?.longitude,
+                        // 7. Nearby Stores Tinted Section Container
+                        if (availableStores.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: _buildTintedSectionContainer(
+                              tint: isDark ? const Color(0xFF16271F) : CustomerPalette.nearbyStoresTint,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildSectionTitleRow(
+                                    title: isHindi
+                                        ? 'नज़दीकी दुकानें (${availableStores.length})'
+                                        : 'Nearby Stores (${availableStores.length})',
+                                    isHindi: isHindi,
+                                    isDark: isDark,
                                   ),
+                                  const SizedBox(height: 10),
+                                  SizedBox(
+                                    height: 112,
+                                    child: ListView.separated(
+                                      key: const ValueKey('nearby_stores_list'),
+                                      scrollDirection: Axis.horizontal,
+                                      itemCount: availableStores.length,
+                                      separatorBuilder: (_, __) => const SizedBox(width: 10),
+                                      itemBuilder: (context, idx) => _buildNearbyStoreCard(
+                                        availableStores[idx],
+                                        state,
+                                        isHindi,
+                                        isDark,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+
+                        // 8. Category 2x2 Tinted Sections (up to 4 white product cards per category)
+                        for (final spec in CustomerCatalogHelpers.homeCategorySections)
+                          if ((sectionBuckets[spec.key]?.isNotEmpty ?? false))
+                            SliverToBoxAdapter(
+                              child: _buildTintedSectionContainer(
+                                tint: isDark ? spec.tintDark : spec.tintLight,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _buildSectionTitleRow(
+                                      title: isHindi ? spec.titleHi : spec.titleEn,
+                                      isHindi: isHindi,
+                                      isDark: isDark,
+                                      seeAllKey: ValueKey('see_all_${spec.key}'),
+                                      onSeeAll: () => _openCategoryBrowse(
+                                        groupId: spec.groupId,
+                                        subcategoryId: spec.subcategoryRawId,
+                                        availableStores: availableStores,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    () {
+                                      final sectionItems = _prioritizeForDisplay(sectionBuckets[spec.key]!);
+                                      return _buildProductTwoByTwoGrid(
+                                        gridKey: ValueKey('home_section_grid_${spec.key}'),
+                                        items: sectionItems.take(4).toList(),
+                                        storesById: storesById,
+                                        state: state,
+                                        isHindi: isHindi,
+                                      );
+                                    }(),
+                                  ],
                                 ),
-                              );
-                            },
-                            onAdd: () {
-                              if (product.hasSelectableVariants) {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => ProductDetailsScreen(
-                                      product: product,
-                                      storeName: storeName,
-                                      storeLatitude: store?.latitude,
-                                      storeLongitude: store?.longitude,
-                                    ),
-                                  ),
-                                );
-                                return;
-                              }
-                              state.addToCartWithValidation(
-                                context,
-                                product,
-                                storeName,
-                                storeLatitude: store?.latitude,
-                                storeLongitude: store?.longitude,
-                              );
-                            },
-                            onIncrement: () {
-                              if (qty >= product.stockQuantity) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      loc.isHindi
-                                          ? 'अधिकतम उपलब्ध स्टॉक (${product.stockQuantity}) कार्ट में है।'
-                                          : 'Maximum available stock (${product.stockQuantity}) reached.',
-                                    ),
-                                  ),
-                                );
-                                return;
-                              }
-                              state.incrementItem(product.id);
-                            },
-                            onDecrement: () => state.decrementItem(product.id),
-                          );
-                        },
-                        childCount: section.value.length,
-                      ),
-                    ),
-                  ),
-                ],
-              const SliverToBoxAdapter(child: SizedBox(height: 80)),
-            ],
-          ),
+                              ),
+                            ),
+                      ],
+                    ],
+
+                    const SliverToBoxAdapter(child: SizedBox(height: 80)),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1123,268 +1906,19 @@ class _HomeTabState extends State<HomeTab> {
 Future<String?> showCustomerVoiceSearchSheet(
   BuildContext context, {
   required bool isHindiUi,
-}) {
-  return showModalBottomSheet<String>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (_) => _HomeVoiceSearchSheet(
-      initialLocaleId: isHindiUi ? 'hi_IN' : 'en_IN',
-      isHindiUi: isHindiUi,
-    ),
-  );
-}
-
-class _HomeVoiceSearchSheet extends StatefulWidget {
-  final String initialLocaleId;
-  final bool isHindiUi;
-
-  const _HomeVoiceSearchSheet({
-    required this.initialLocaleId,
-    required this.isHindiUi,
-  });
-
-  @override
-  State<_HomeVoiceSearchSheet> createState() => _HomeVoiceSearchSheetState();
-}
-
-class _HomeVoiceSearchSheetState extends State<_HomeVoiceSearchSheet> with WidgetsBindingObserver {
-  String _localeId = 'hi_IN';
-  String _liveTranscript = '';
-  String? _errorMsg;
-  bool _listening = false;
-  bool _closed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _localeId = widget.initialLocaleId;
-    WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _beginListeningOnce();
-    });
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
-      VoiceService.instance.stopListening();
-      if (mounted) setState(() => _listening = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _closed = true;
-    WidgetsBinding.instance.removeObserver(this);
-    VoiceService.instance.cancelListening();
-    super.dispose();
-  }
-
-  Future<void> _beginListeningOnce() async {
-    if (!mounted || _closed) return;
-    setState(() {
-      _listening = true;
-      _errorMsg = null;
-    });
-
-    final ok = await VoiceService.instance.startListening(
-      localeId: _localeId,
-      listenMode: stt.ListenMode.search,
-      listenFor: const Duration(seconds: 20),
-      pauseFor: const Duration(seconds: 3),
-      onResult: (text, isFinal) {
-        if (!mounted || _closed) return;
-        final clean = text.trim();
-        setState(() {
-          if (clean.isNotEmpty) _liveTranscript = clean;
-          if (isFinal) _listening = false;
-        });
-        if (isFinal && clean.isNotEmpty && !_closed) {
-          _closed = true;
-          Navigator.of(context).pop(clean);
-        }
-      },
-      onStatus: (status) {
-        if (!mounted || _closed) return;
-        if (status == 'done' || status == 'notListening') {
-          setState(() => _listening = false);
-        }
-      },
-      onError: (err) {
-        if (!mounted || _closed) return;
-        setState(() {
-          _listening = false;
-          _errorMsg = err;
-        });
-      },
-    );
-
-    if (!ok && mounted && !_closed) {
-      setState(() {
-        _listening = false;
-        _errorMsg ??= 'speech_unavailable';
-      });
-    }
-  }
-
-  Future<void> _stopAndApply() async {
-    final captured = await VoiceService.instance.stopListening();
-    if (!mounted || _closed) return;
-    final finalText = _liveTranscript.trim().isNotEmpty ? _liveTranscript.trim() : captured;
-    _closed = true;
-    Navigator.of(context).pop(finalText);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isHi = widget.isHindiUi;
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-      decoration: BoxDecoration(
-        color: isDark ? GBColors.surfaceDark : Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(color: Colors.grey.withAlpha(80), borderRadius: BorderRadius.circular(2)),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ChoiceChip(
-                  label: const Text('हिंदी', style: TextStyle(fontSize: 12)),
-                  selected: _localeId == 'hi_IN',
-                  onSelected: (_) {
-                    if (_localeId == 'hi_IN') return;
-                    setState(() => _localeId = 'hi_IN');
-                    _beginListeningOnce();
-                  },
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  label: const Text('English', style: TextStyle(fontSize: 12)),
-                  selected: _localeId == 'en_IN',
-                  onSelected: (_) {
-                    if (_localeId == 'en_IN') return;
-                    setState(() => _localeId = 'en_IN');
-                    _beginListeningOnce();
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Text(
-              _listening
-                  ? (isHi ? 'सुन रहे हैं... उत्पाद का नाम बोलें' : 'Listening... Speak product name')
-                  : (_errorMsg != null
-                      ? (isHi ? 'माइक या स्पीच पहचान उपलब्ध नहीं हुई' : 'Could not capture audio')
-                      : (isHi ? 'बोलने के लिए माइक दबाएं' : 'Tap microphone to speak')),
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            InkWell(
-              borderRadius: BorderRadius.circular(40),
-              onTap: _listening ? _stopAndApply : _beginListeningOnce,
-              child: Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: (_listening ? GBColors.primary : Colors.grey).withAlpha(30),
-                  border: Border.all(color: _listening ? GBColors.primary : Colors.grey, width: 2),
-                ),
-                child: Icon(
-                  _listening ? Icons.mic : Icons.mic_none,
-                  color: _listening ? GBColors.primary : Colors.grey,
-                  size: 34,
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            if (_liveTranscript.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: GBColors.primary.withAlpha(20),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '"$_liveTranscript"',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            if (_errorMsg != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                isHi
-                    ? 'माइक्रोफ़ोन अनुमति जांचें या नीचे शब्दों में से चुनें।'
-                    : 'Check microphone permission, tap Retry, or pick a quick suggestion.',
-                style: const TextStyle(fontSize: 12, color: GBColors.warning),
-                textAlign: TextAlign.center,
-              ),
-            ],
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                'Tata Salt',
-                isHi ? 'आलू' : 'Potato',
-                isHi ? 'सरसों तेल' : 'Mustard Oil',
-                isHi ? 'चक्की आटा' : 'Chakki Atta',
-              ].map((phrase) {
-                return ActionChip(
-                  label: Text(phrase, style: const TextStyle(fontSize: 12)),
-                  onPressed: () {
-                    if (_closed) return;
-                    _closed = true;
-                    Navigator.of(context).pop(phrase);
-                  },
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                TextButton(
-                  onPressed: () {
-                    _closed = true;
-                    Navigator.of(context).pop(null);
-                  },
-                  child: Text(isHi ? 'रद्द करें' : 'Cancel'),
-                ),
-                const SizedBox(width: 12),
-                if (_liveTranscript.isNotEmpty)
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
-                    onPressed: _stopAndApply,
-                    child: Text(isHi ? 'खोजें' : 'Search'),
-                  )
-                else if (!_listening)
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
-                    onPressed: _beginListeningOnce,
-                    child: Text(isHi ? 'फिर से सुनें' : 'Retry'),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
+}) async {
+  const ch = MethodChannel('com.gaonbazaar.customer/tts');
+  await VoiceService.instance.stopSpeaking();
+  final ok = await VoiceService.instance.initialize();
+  if (!ok || !context.mounted) return null;
+  try {
+    final res = await ch.invokeMapMethod<String, dynamic>(
+      'assistantListen',
+      {'locale': isHindiUi ? 'hi-IN' : 'en-IN'},
+    ).timeout(const Duration(seconds: 25));
+    final text = (res?['text']?.toString() ?? '').trim();
+    return text.isNotEmpty ? text : null;
+  } catch (_) {
+    return null;
   }
 }

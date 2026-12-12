@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
+import '../services/verified_product_images.dart';
 import '../state/app_state.dart';
+import '../widgets/customer_catalog_helpers.dart';
+import 'checkout_screen.dart';
 import 'policies_screen.dart';
 
 class ProductDetailsScreen extends StatefulWidget {
@@ -28,6 +31,8 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
   int _activeImgIndex = 0;
   GBProductVariant? _selectedVariant;
   final List<Map<String, dynamic>> _selectedAddons = [];
+  List<GBProduct> _storeCatalogProducts = const [];
+  bool _loadedSimilarCatalog = false;
 
   @override
   void initState() {
@@ -37,6 +42,197 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
         widget.product.variants.first.stockQuantity > 0) {
       _selectedVariant = widget.product.variants.first;
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loadedSimilarCatalog) {
+      _loadedSimilarCatalog = true;
+      final state = AppStateProvider.of(context);
+      final cached = state.browseProductsByStore[widget.product.storeId];
+      if (cached != null && cached.isNotEmpty) {
+        _storeCatalogProducts = cached;
+      } else {
+        _fetchStoreCatalog(state);
+      }
+      if (state.browseProductsByStore.length <= 1) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            state.refreshBrowseCatalogIfNeeded();
+          }
+        });
+      }
+    }
+  }
+
+  Future<void> _fetchStoreCatalog(CustomerAppState state) async {
+    try {
+      final res = await state.apiClient.getStoreProducts(widget.product.storeId);
+      if (!mounted) return;
+      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+        setState(() {
+          _storeCatalogProducts = res.data!;
+        });
+      }
+    } catch (_) {}
+  }
+
+  List<GBProduct> _similarProductsFor(CustomerAppState state, GBProduct current) {
+    final primaryPool = _storeCatalogProducts.isNotEmpty
+        ? _storeCatalogProducts
+        : (state.browseProductsByStore[current.storeId] ?? const <GBProduct>[]);
+    final allCached = state.browseProductsByStore.values.expand((e) => e).toList();
+    final combined = <String, GBProduct>{};
+    for (final p in primaryPool) {
+      if (p.id != current.id) combined[p.id] = p;
+    }
+    if (combined.length < 4) {
+      for (final p in allCached) {
+        if (p.id != current.id) combined.putIfAbsent(p.id, () => p);
+      }
+    }
+    if (combined.isEmpty) return const [];
+
+    final currentGroup = CustomerCatalogHelpers.canonicalGroupIdForProduct(current);
+    final currentRawCat = current.category.trim().toLowerCase();
+    final currentSub = (current.subcategory ?? '').trim().toLowerCase();
+    final nameTokens = current.nameEn
+        .toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((t) => t.length >= 3)
+        .toSet();
+
+    final scored = <(int score, GBProduct prod)>[];
+    for (final candidate in combined.values) {
+      if (!candidate.inStock || candidate.stockQuantity <= 0) continue;
+      final candGroup = CustomerCatalogHelpers.canonicalGroupIdForProduct(candidate);
+      final candCat = candidate.category.trim().toLowerCase();
+      final candSub = (candidate.subcategory ?? '').trim().toLowerCase();
+      final sameGroup = candGroup == currentGroup;
+      final sameCat = candCat == currentRawCat;
+      final candTokens = candidate.nameEn
+          .toLowerCase()
+          .split(RegExp(r'[^a-z0-9]+'))
+          .where((t) => t.length >= 3)
+          .toSet();
+      final sharesNameToken = nameTokens.intersection(candTokens).isNotEmpty;
+      final sameSub = currentSub.isNotEmpty && candSub == currentSub;
+      // Keep cross-department companions (e.g. Biscuits for Tea, Shoes for Shirts) in "You May Also Like"
+      final closelyRelated = sameCat || sameSub || (sameGroup && ((currentSub.isEmpty && candSub.isEmpty) || sharesNameToken));
+      if (!closelyRelated) continue;
+
+      int score = 0;
+      if (candidate.storeId == current.storeId) score += 25;
+      if (sameCat) score += 15;
+      if (sameSub) score += 12;
+      if (sharesNameToken) score += 10;
+      if (VerifiedProductImages.resolveImageUrl(candidate).isNotEmpty) score += 5;
+      scored.add((score, candidate));
+    }
+    scored.sort((a, b) => b.$1.compareTo(a.$1));
+    return scored.take(8).map((e) => e.$2).toList();
+  }
+
+  List<GBProduct> _youMayAlsoLikeFor(
+    CustomerAppState state,
+    GBProduct current,
+    List<GBProduct> similarProducts,
+  ) {
+    final excludeIds = <String>{current.id, ...similarProducts.map((p) => p.id)};
+    final combined = <String, GBProduct>{};
+    for (final p in _storeCatalogProducts) {
+      if (!excludeIds.contains(p.id)) combined[p.id] = p;
+    }
+    for (final list in state.browseProductsByStore.values) {
+      for (final p in list) {
+        if (!excludeIds.contains(p.id)) combined.putIfAbsent(p.id, () => p);
+      }
+    }
+    if (combined.isEmpty) return const [];
+
+    final curName = '${current.nameEn} ${current.subcategory ?? ''}'.toLowerCase();
+    final curGroup = CustomerCatalogHelpers.canonicalGroupIdForProduct(current);
+
+    final List<String> compTokens;
+    final List<String> compGroups;
+    if (RegExp(r'\b(shirt|kurta|kurti|t-shirt|saree)\b').hasMatch(curName)) {
+      compTokens = ['jeans', 'belt', 'wallet', 'shoes', 'sandal', 'chappal'];
+      compGroups = ['fashion_footwear'];
+    } else if (RegExp(r'\b(shoe|shoes|sandal|chappal|clog)\b').hasMatch(curName)) {
+      compTokens = ['belt', 'jeans', 'shirt', 'kurta'];
+      compGroups = ['fashion_footwear'];
+    } else if (RegExp(r'\b(tea|chai|coffee)\b').hasMatch(curName)) {
+      compTokens = ['biscuit', 'cookies', 'sugar', 'cheeni', 'milk', 'doodh', 'namkeen'];
+      compGroups = ['grocery_essentials', 'dairy_milk'];
+    } else if (RegExp(r'\b(phone|mobile|tablet|tab|laptop)\b').hasMatch(curName)) {
+      compTokens = ['cover', 'tempered', 'charger', 'cable', 'earphone', 'neckband', 'power bank', 'mouse'];
+      compGroups = ['electronics_electricals'];
+    } else if (RegExp(r'\b(soap|paste|toothpaste|brush|face wash|cream)\b').hasMatch(curName)) {
+      compTokens = ['shampoo', 'hair oil', 'toothbrush', 'kajal', 'handwash'];
+      compGroups = ['beauty_personal_care'];
+    } else if (RegExp(r'\b(diya|agarbatti|dhoop|kapur)\b').hasMatch(curName)) {
+      compTokens = ['agarbatti', 'dhoop', 'diya', 'kapur'];
+      compGroups = ['puja_religious'];
+    } else if (curGroup == 'grocery_essentials' || curGroup == 'fruits_vegetables' || curGroup == 'dairy_milk') {
+      compTokens = ['oil', 'mustard', 'dal', 'haldi', 'jeera', 'dhania', 'namak', 'salt', 'ghee', 'atta', 'sugar', 'paneer', 'dahi'];
+      compGroups = ['grocery_essentials', 'dairy_milk', 'fruits_vegetables'];
+    } else {
+      compTokens = [];
+      compGroups = ['grocery_essentials', 'home_kitchen', 'cleaning_laundry'];
+    }
+
+    final scored = <(int score, GBProduct prod)>[];
+    for (final cand in combined.values) {
+      if (!cand.inStock || cand.stockQuantity <= 0) continue;
+      final cGroup = CustomerCatalogHelpers.canonicalGroupIdForProduct(cand);
+      final cText = '${cand.nameEn} ${cand.subcategory ?? ''} ${cand.category}'.toLowerCase();
+      int score = 0;
+      if (cand.storeId == current.storeId) score += 20;
+      if (compTokens.any(cText.contains)) score += 35;
+      if (compGroups.contains(cGroup)) score += 12;
+      if (cGroup != curGroup) score += 8;
+      if (VerifiedProductImages.resolveImageUrl(cand).isNotEmpty) score += 4;
+      if (score <= 12 && compTokens.isNotEmpty) continue;
+      scored.add((score, cand));
+    }
+    if (scored.isEmpty) {
+      for (final cand in combined.values) {
+        if (cand.inStock && cand.stockQuantity > 0) {
+          scored.add((cand.storeId == current.storeId ? 10 : 1, cand));
+        }
+      }
+    }
+    scored.sort((a, b) => b.$1.compareTo(a.$1));
+    final out = <GBProduct>[];
+    final seenNames = <String>{};
+    for (final item in scored) {
+      final key = item.$2.nameEn.trim().toLowerCase();
+      if (seenNames.add(key)) {
+        out.add(item.$2);
+        if (out.length >= 8) break;
+      }
+    }
+    return out;
+  }
+
+  GBStore _storeStubForProduct(CustomerAppState state, GBProduct prod) {
+    for (final s in state.browseStores) {
+      if (s.id == prod.storeId) return s;
+    }
+    return GBStore(
+      id: prod.storeId,
+      ownerId: '',
+      shopName: widget.storeName,
+      ownerName: '',
+      category: prod.category,
+      latitude: widget.storeLatitude ?? state.selectedAddress.latitude,
+      longitude: widget.storeLongitude ?? state.selectedAddress.longitude,
+      village: '',
+      block: '',
+      district: '',
+      isOnline: true,
+    );
   }
 
   @override
@@ -67,6 +263,45 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
   bool get _isApparelOrFootwear {
     final c = widget.product.category.trim().toLowerCase();
     return c == 'fashion' || c == 'footwear';
+  }
+
+  bool get _isGroceryOrFreshConsumable {
+    final c = widget.product.category.trim().toLowerCase();
+    return const {
+      'vegetables',
+      'fruits',
+      'grocery',
+      'dairy',
+      'snacks',
+      'food',
+      'beverages',
+      'bakery',
+    }.contains(c);
+  }
+
+  String get _effectiveVariantBadge {
+    if (_selectedVariant != null && _selectedVariant!.label.trim().isNotEmpty) {
+      return _selectedVariant!.label.trim();
+    }
+    return (widget.product.variant ?? '').trim();
+  }
+
+  String get _effectiveUnitText {
+    final picked = _selectedVariant;
+    if (picked == null) return widget.product.unit;
+    final label = picked.label.trim();
+    if (label.isNotEmpty &&
+        (_isGroceryOrFreshConsumable ||
+            RegExp(r'\b(kg|g|gm|ml|l|ltr|pack|pc|pcs|piece|dozen|bunch|jar|box)\b',
+                    caseSensitive: false)
+                .hasMatch(label))) {
+      return label;
+    }
+    final portion = (picked.portion ?? '').trim();
+    if (portion.isNotEmpty) return portion;
+    final size = (picked.size ?? '').trim();
+    if (size.isNotEmpty && _isGroceryOrFreshConsumable) return size;
+    return widget.product.unit;
   }
 
   List<Map<String, dynamic>> get _availableAddons {
@@ -166,11 +401,13 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final product = widget.product;
+    final product = VerifiedProductImages.sanitizeProduct(widget.product);
     final state = AppStateProvider.of(context);
     final loc = GBLocalizations.of(context);
     final isHi = loc.isHindi;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pageBg = isDark ? GBColors.backgroundDark : CustomerPalette.warmPageBg;
+    final green = isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen;
 
     final images = <String>[
       if (_selectedVariant != null && _selectedVariant!.imageUrl.trim().isNotEmpty)
@@ -191,14 +428,209 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
     final prepMins = product.specifications['prep_minutes']?.toString();
     final allergens = product.specifications['allergens']?.toString();
     final boxContents = product.specifications['box_contents']?.toString();
+    final desc = (product.specifications['description'] ?? '').toString().trim();
+    final rawHighlights = product.specifications['highlights'];
+    final List<String> highlights = rawHighlights is List
+        ? rawHighlights
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty && s.toLowerCase() != desc.toLowerCase())
+            .toList()
+        : const [];
 
     final specEntries = product.specifications.entries
-        .where((e) => !{'addons', 'dietary', 'prep_minutes', 'allergens', 'box_contents'}.contains(e.key))
+        .where((e) => !{
+              'addons',
+              'dietary',
+              'prep_minutes',
+              'allergens',
+              'box_contents',
+              'description',
+              'highlights',
+              'category',
+              'subcategory',
+            }.contains(e.key))
         .where((e) => e.value != null && e.value.toString().trim().isNotEmpty)
         .toList();
 
+    final hasWarrantyData = (product.warrantyInfo ?? '').trim().isNotEmpty ||
+        (boxContents ?? '').trim().isNotEmpty ||
+        product.requiresSerialTracking;
+    final showWarrantySection = !_isGroceryOrFreshConsumable && hasWarrantyData;
+
+    final similarProducts = _similarProductsFor(state, product);
+    final youMayAlsoLike = _youMayAlsoLikeFor(state, product, similarProducts);
+
+    void handleBuyNow() async {
+      if (needsVariantPick) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isHi ? 'कृपया पहले ऊपर से साइज / विकल्प चुनें।' : 'Please select a Size / Variant above first.'),
+          ),
+        );
+        return;
+      }
+      final currentCartQty = _selectedVariant != null
+          ? state.getVariantQuantity(product.id, _selectedVariant!.id)
+          : state.getItemQuantity(product.id);
+      if (currentCartQty <= 0) {
+        final added = await state.addToCartWithValidation(
+          context,
+          product,
+          widget.storeName,
+          storeLatitude: widget.storeLatitude,
+          storeLongitude: widget.storeLongitude,
+          isHindiOverride: isHi,
+          variant: _selectedVariant,
+          addons: List<Map<String, dynamic>>.from(_selectedAddons),
+        );
+        if (!mounted || !added) return;
+      }
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const CheckoutScreen()),
+      );
+    }
+
+    final Widget mainAddToCartBar = Container(
+      key: const ValueKey('pdp_main_add_to_cart_card'),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: isDark ? GBColors.cardDark : Colors.white,
+        border: Border(
+          top: BorderSide(
+            color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder,
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '₹${_effectivePrice.toStringAsFixed(0)}',
+                  key: const ValueKey('pdp_bottom_price'),
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                ),
+                Text(
+                  _effectiveUnitText,
+                  key: const ValueKey('pdp_bottom_unit'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ],
+            ),
+            const SizedBox(width: 10),
+            if (needsVariantPick)
+              Expanded(
+                child: ElevatedButton(
+                  key: const Key('btn_select_variant_required'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.orange.shade800,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: () {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(isHi ? 'कृपया पहले ऊपर से साइज / विकल्प चुनें।' : 'Please select a Size / Variant above first.'),
+                      ),
+                    );
+                  },
+                  child: Text(
+                    loc.tr('select_variant'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+            else ...[
+              Expanded(
+                child: GBAddToCartButton(
+                  quantity: qty,
+                  onAdd: () => state.addToCartWithValidation(
+                    context,
+                    product,
+                    widget.storeName,
+                    storeLatitude: widget.storeLatitude,
+                    storeLongitude: widget.storeLongitude,
+                    isHindiOverride: isHi,
+                    variant: _selectedVariant,
+                    addons: List<Map<String, dynamic>>.from(_selectedAddons),
+                  ),
+                  onIncrement: () {
+                    if (qty >= _effectiveStock) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            isHi
+                                ? 'अधिकतम उपलब्ध स्टॉक ($_effectiveStock) कार्ट में है।'
+                                : 'Maximum available stock ($_effectiveStock) reached.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    final key = GBCartItem(
+                      product: product,
+                      selectedVariant: _selectedVariant,
+                      selectedAddons: _selectedAddons,
+                    ).uniqueKey;
+                    state.incrementItem(key);
+                  },
+                  onDecrement: () {
+                    final key = GBCartItem(
+                      product: product,
+                      selectedVariant: _selectedVariant,
+                      selectedAddons: _selectedAddons,
+                    ).uniqueKey;
+                    state.decrementItem(key);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton(
+                  key: const Key('btn_pdp_buy_now'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: CustomerPalette.primaryGreen,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: _effectiveInStock && _effectiveStock > 0 ? handleBuyNow : null,
+                  child: Text(
+                    isHi ? 'अभी खरीदें' : 'Buy Now',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
     return Scaffold(
+      backgroundColor: pageBg,
+      bottomNavigationBar: mainAddToCartBar,
       appBar: AppBar(
+        backgroundColor: isDark ? GBColors.surfaceDark : pageBg,
+        surfaceTintColor: Colors.transparent,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           tooltip: isHi ? 'पीछे जाएं' : 'Back',
@@ -230,7 +662,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                         decoration: BoxDecoration(
                           color: isDark ? GBColors.cardDark : Colors.white,
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                          border: Border.all(color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder),
                         ),
                         child: images.isEmpty
                             ? Center(
@@ -239,6 +671,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                                   height: boxHeight - 24,
                                   width: boxHeight - 24,
                                   fit: BoxFit.contain,
+                                  showMissingLabel: true,
                                 ),
                               )
                             : Stack(
@@ -254,6 +687,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                                         width: double.infinity,
                                         height: double.infinity,
                                         fit: BoxFit.contain,
+                                        showMissingLabel: true,
                                       ),
                                     ),
                                   ),
@@ -311,12 +745,12 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
-                          color: GBColors.primary.withValues(alpha: 0.12),
+                          color: green.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
                           product.category,
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: GBColors.primary),
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: green),
                         ),
                       ),
                       Container(
@@ -345,7 +779,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                     product.getLocalizedName(isHi),
                     style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
                   ),
-                  if ((product.brand ?? '').isNotEmpty || (product.variant ?? '').isNotEmpty) ...[
+                  if ((product.brand ?? '').isNotEmpty || _effectiveVariantBadge.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 8,
@@ -355,24 +789,26 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: GBColors.primary.withValues(alpha: 0.08),
+                              color: green.withValues(alpha: 0.10),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
                               product.brand!,
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: GBColors.primary),
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: green),
                             ),
                           ),
-                        if ((product.variant ?? '').isNotEmpty)
+                        if (_effectiveVariantBadge.isNotEmpty)
                           Container(
+                            key: const ValueKey('pdp_variant_badge'),
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: Colors.grey.withValues(alpha: 0.14),
+                              color: isDark ? Colors.white10 : Colors.white,
+                              border: Border.all(color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
-                              product.variant!,
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                              _effectiveVariantBadge,
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                             ),
                           ),
                       ],
@@ -381,9 +817,10 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                   const SizedBox(height: 6),
                   Text(
                     isHi
-                        ? 'इकाई: ${product.unit} • विक्रेता: ${widget.storeName}'
-                        : 'Unit: ${product.unit} • Seller: ${widget.storeName}',
-                    style: TextStyle(fontSize: 12.5, color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight),
+                        ? 'इकाई: $_effectiveUnitText • विक्रेता: ${widget.storeName}'
+                        : 'Unit: $_effectiveUnitText • Seller: ${widget.storeName}',
+                    key: const ValueKey('pdp_unit_seller_line'),
+                    style: TextStyle(fontSize: 12.5, color: isDark ? GBColors.textMutedDark : const Color(0xFF4B5563)),
                   ),
                   const SizedBox(height: 14),
 
@@ -393,7 +830,8 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                     children: [
                       Text(
                         '₹${_effectivePrice.toStringAsFixed(0)}',
-                        style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: GBColors.primary),
+                        key: const ValueKey('pdp_main_price'),
+                        style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: green),
                       ),
                       if (_effectiveMrp != null && _effectiveMrp! > _effectivePrice) ...[
                         const SizedBox(width: 10),
@@ -491,7 +929,14 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                                   }
                                 }
                               : null,
-                          selectedColor: GBColors.primary.withValues(alpha: 0.16),
+                          selectedColor: green.withValues(alpha: 0.16),
+                          backgroundColor: isDark ? GBColors.cardDark : Colors.white,
+                          side: BorderSide(
+                            color: picked
+                                ? green
+                                : (isDark ? GBColors.borderDark : CustomerPalette.warmBorder),
+                            width: picked ? 1.5 : 1,
+                          ),
                           label: Text(
                             available
                                 ? '${v.label} • ₹${v.customerPrice.toStringAsFixed(0)}'
@@ -563,47 +1008,92 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                     ),
                   ],
 
-                  // Specifications & Warranty Info
-                  if (specEntries.isNotEmpty ||
-                      (product.warrantyInfo ?? '').isNotEmpty ||
-                      (boxContents ?? '').isNotEmpty ||
-                      product.requiresSerialTracking) ...[
+                  // Product Details (clean description, highlights & specifications)
+                  if (desc.isNotEmpty || highlights.isNotEmpty || specEntries.isNotEmpty) ...[
                     const Divider(height: 28),
                     Container(
+                      key: const ValueKey('pdp_product_details_card'),
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: isDark ? GBColors.cardDark : Colors.white,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                        border: Border.all(color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isHi ? 'उत्पाद विवरण' : 'Product Details',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                          ),
+                          if (desc.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              desc,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                height: 1.45,
+                                color: isDark ? GBColors.textSecondaryDark : CustomerPalette.darkText,
+                              ),
+                            ),
+                          ],
+                          for (final h in highlights) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '• $h',
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.4,
+                                color: isDark ? GBColors.textSecondaryDark : const Color(0xFF374151),
+                              ),
+                            ),
+                          ],
+                          if (specEntries.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            for (final e in specEntries)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(e.key, style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600)),
+                                    ),
+                                    Expanded(
+                                      flex: 3,
+                                      child: Text(e.value.toString(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // Warranty & Box Info (only when applicable to non-grocery items)
+                  if (showWarrantySection) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      key: const ValueKey('pdp_warranty_box_card'),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: isDark ? GBColors.cardDark : Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(loc.tr('warranty_info'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                          const SizedBox(height: 8),
-                          for (final e in specEntries)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    flex: 2,
-                                    child: Text(e.key, style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600)),
-                                  ),
-                                  Expanded(
-                                    flex: 3,
-                                    child: Text(e.value.toString(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          if ((boxContents ?? '').isNotEmpty) ...[
-                            const SizedBox(height: 4),
+                          if ((boxContents ?? '').trim().isNotEmpty) ...[
+                            const SizedBox(height: 6),
                             Text('${isHi ? "बॉक्स में" : "In the Box"}: $boxContents', style: const TextStyle(fontSize: 12)),
                           ],
-                          if ((product.warrantyInfo ?? '').isNotEmpty) ...[
+                          if ((product.warrantyInfo ?? '').trim().isNotEmpty) ...[
                             const SizedBox(height: 6),
-                            Text('Warranty: ${product.warrantyInfo!}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.primary)),
+                            Text('Warranty: ${product.warrantyInfo!}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: green)),
                           ],
                           if (product.requiresSerialTracking) ...[
                             const SizedBox(height: 6),
@@ -619,6 +1109,106 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                     ),
                   ],
 
+                  if (similarProducts.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    Container(
+                      key: const Key('section_similar_products'),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: BoxDecoration(
+                        color: isDark ? GBColors.cardDark : Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: Text(
+                              isHi ? 'मिलते-जुलते सामान' : 'Similar Products',
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 264,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              itemCount: similarProducts.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 10),
+                              itemBuilder: (_, idx) {
+                                final simProd = similarProducts[idx];
+                                return SizedBox(
+                                  width: 156,
+                                  child: CustomerCatalogHelpers.buildProductCard(
+                                    context,
+                                    rawProduct: simProd,
+                                    store: _storeStubForProduct(state, simProd),
+                                    state: state,
+                                    isHindi: isHi,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  if (youMayAlsoLike.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      key: const Key('section_you_may_also_like'),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: BoxDecoration(
+                        color: isDark ? GBColors.cardDark : Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: Text(
+                              isHi ? 'आपको ये भी पसंद आ सकते हैं' : 'You May Also Like',
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 264,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              itemCount: youMayAlsoLike.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 10),
+                              itemBuilder: (_, idx) {
+                                final altProd = youMayAlsoLike[idx];
+                                return SizedBox(
+                                  width: 156,
+                                  child: CustomerCatalogHelpers.buildProductCard(
+                                    context,
+                                    rawProduct: altProd,
+                                    store: _storeStubForProduct(state, altProd),
+                                    state: state,
+                                    isHindi: isHi,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
                   const SizedBox(height: 16),
 
                   // Marketplace Guarantee & Return Disclosure
@@ -627,7 +1217,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                     decoration: BoxDecoration(
                       color: isDark ? GBColors.cardDark : Colors.white,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                      border: Border.all(color: isDark ? GBColors.borderDark : CustomerPalette.warmBorder),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -672,99 +1262,12 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                           ),
                           child: Text(
                             isHi ? 'रिटर्न, एक्सचेंज व शर्तें पढ़ें →' : 'View Return, Exchange & Legal Policies →',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: GBColors.primary, decoration: TextDecoration.underline),
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: green, decoration: TextDecoration.underline),
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-
-            // Bottom Add to Cart CTA
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: isDark ? GBColors.surfaceDark : Colors.white,
-                border: Border(top: BorderSide(color: isDark ? GBColors.borderDark : GBColors.borderLight)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('₹${_effectivePrice.toStringAsFixed(0)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-                        Text(
-                          _selectedVariant != null ? _selectedVariant!.label : product.unit,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  if (needsVariantPick)
-                    ElevatedButton(
-                      key: const Key('btn_select_variant_required'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.orange.shade800,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(isHi ? 'कृपया पहले ऊपर से साइज / विकल्प चुनें।' : 'Please select a Size / Variant above first.'),
-                          ),
-                        );
-                      },
-                      child: Text(loc.tr('select_variant')),
-                    )
-                  else
-                    GBAddToCartButton(
-                      quantity: qty,
-                      onAdd: () => state.addToCartWithValidation(
-                        context,
-                        product,
-                        widget.storeName,
-                        storeLatitude: widget.storeLatitude,
-                        storeLongitude: widget.storeLongitude,
-                        isHindiOverride: isHi,
-                        variant: _selectedVariant,
-                        addons: List<Map<String, dynamic>>.from(_selectedAddons),
-                      ),
-                      onIncrement: () {
-                        if (qty >= _effectiveStock) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                isHi
-                                    ? 'अधिकतम उपलब्ध स्टॉक ($_effectiveStock) कार्ट में है।'
-                                    : 'Maximum available stock ($_effectiveStock) reached.',
-                              ),
-                            ),
-                          );
-                          return;
-                        }
-                        final key = GBCartItem(
-                          product: product,
-                          selectedVariant: _selectedVariant,
-                          selectedAddons: _selectedAddons,
-                        ).uniqueKey;
-                        state.incrementItem(key);
-                      },
-                      onDecrement: () {
-                        final key = GBCartItem(
-                          product: product,
-                          selectedVariant: _selectedVariant,
-                          selectedAddons: _selectedAddons,
-                        ).uniqueKey;
-                        state.decrementItem(key);
-                      },
-                    ),
                 ],
               ),
             ),

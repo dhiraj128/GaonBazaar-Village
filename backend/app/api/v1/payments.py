@@ -429,6 +429,35 @@ async def resolve_razorpay_capabilities(force_refresh: bool = False) -> Dict[str
                 emi_on = bool(settings.RAZORPAY_EMI_ENABLED and bool(emi_raw))
                 if isinstance(emi_raw, dict):
                     emi_providers = [str(k) for k, enabled in emi_raw.items() if enabled]
+                emi_plans: List[Dict[str, Any]] = []
+                raw_emi_plans = mdata.get("emi_plans")
+                if emi_on and isinstance(raw_emi_plans, dict):
+                    for issuer_code, plan_info in raw_emi_plans.items():
+                        if not isinstance(plan_info, dict):
+                            continue
+                        plans_dict = plan_info.get("plans") if isinstance(plan_info.get("plans"), dict) else {}
+                        tenures: List[Dict[str, Any]] = []
+                        for months_key, t_data in plans_dict.items():
+                            if not isinstance(t_data, dict):
+                                continue
+                            try:
+                                m_val = int(months_key)
+                            except (TypeError, ValueError):
+                                continue
+                            rate_val = t_data.get("rate")
+                            min_amt_val = t_data.get("min_amount")
+                            tenures.append({
+                                "months": m_val,
+                                "interest_rate_pct": float(rate_val) if rate_val is not None else None,
+                                "min_amount_inr": round(float(min_amt_val) / 100.0, 2) if min_amt_val is not None else None,
+                            })
+                        tenures.sort(key=lambda t: t["months"])
+                        if tenures:
+                            emi_plans.append({
+                                "issuer": str(issuer_code),
+                                "min_amount_inr": round(float(plan_info["min_amount"]) / 100.0, 2) if plan_info.get("min_amount") is not None else 3000.0,
+                                "tenures": tenures,
+                            })
                 cl_raw = mdata.get("cardless_emi")
                 if isinstance(cl_raw, dict):
                     cardless_providers = [str(k) for k, enabled in cl_raw.items() if enabled]
@@ -468,6 +497,7 @@ async def resolve_razorpay_capabilities(force_refresh: bool = False) -> Dict[str
         "debit_card_emi_enabled": bool(emi_on and debit_on),
         "emi_min_amount_inr": 3000,
         "emi_providers": emi_providers,
+        "emi_plans": locals().get("emi_plans", []),
         "cardless_emi_enabled": cardless_on and len(cardless_providers) > 0,
         "cardless_emi_providers": cardless_providers,
         "saved_cards_enabled": bool(configured and settings.RAZORPAY_SAVED_CARDS_ENABLED),
@@ -3657,8 +3687,27 @@ async def create_card_enrollment_order(
     cust_id, err = await _ensure_razorpay_customer_id(user, db)
     if not cust_id:
         raise HTTPException(status_code=502, detail=f"Unable to prepare Razorpay Vault customer: {err}")
+    enroll_order_id = None
+    if not settings.TESTING:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                o_resp = await client.post(
+                    "https://api.razorpay.com/v1/orders",
+                    auth=(settings.RESOLVED_RAZORPAY_KEY_ID, settings.RESOLVED_RAZORPAY_KEY_SECRET),
+                    json={
+                        "amount": 100,
+                        "currency": "INR",
+                        "receipt": f"card_enroll_{user.id[:12]}_{int(datetime.now(timezone.utc).timestamp())}",
+                        "notes": {"purpose": "rbi_coft_card_tokenization", "user_id": user.id},
+                    },
+                )
+            if o_resp.status_code in (200, 201):
+                enroll_order_id = o_resp.json().get("id")
+        except Exception as exc:
+            logger.warning("Card enrollment order creation notice: %s", type(exc).__name__)
     return {
         "key_id": settings.RESOLVED_RAZORPAY_KEY_ID,
+        "order_id": enroll_order_id,
         "customer_id": cust_id,
         "amount": 100,
         "currency": "INR",

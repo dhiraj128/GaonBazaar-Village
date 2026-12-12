@@ -49,9 +49,8 @@ class _SplashScreenState extends State<SplashScreen> {
     if (!mounted || _hasNavigated) return;
     _hasNavigated = true;
 
-    final hasSession = state.currentUser != null &&
-        ((state.authToken ?? '').trim().isNotEmpty ||
-            (state.refreshToken ?? '').trim().isNotEmpty);
+    final hasSession = (state.authToken ?? '').trim().isNotEmpty ||
+        (state.refreshToken ?? '').trim().isNotEmpty;
     if (hasSession) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const MainNavScreen()),

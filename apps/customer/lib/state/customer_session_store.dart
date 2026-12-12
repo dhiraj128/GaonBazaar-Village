@@ -21,10 +21,7 @@ class CustomerSessionStore {
   final Map<String, String> _testMemoryFallback = <String, String>{};
 
   CustomerSessionStore({FlutterSecureStorage? secureStorage})
-      : _secureStorage = secureStorage ??
-            const FlutterSecureStorage(
-              aOptions: AndroidOptions(resetOnError: true),
-            );
+      : _secureStorage = secureStorage ?? const FlutterSecureStorage();
 
   Future<String?> _readKey(String key) async {
     try {

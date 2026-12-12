@@ -24,12 +24,12 @@ from app.services.pilot_isolation import can_viewer_access_cohort, is_pilot_payl
 router = APIRouter(prefix="/ration-lists", tags=["Monthly Ration Lists"])
 
 DEFAULT_RATION_ITEMS = [
-    {"product_id": "cat_atta", "name_en": "Chakki Fresh Atta", "name_hi": "चक्की फ्रेश आटा", "unit": "5 kg", "quantity": 1, "notes": "Monthly staple flour"},
+    {"product_id": "cat_atta", "name_en": "Chakki Atta", "name_hi": "चक्की आटा", "unit": "5 kg", "quantity": 1, "notes": "Monthly staple flour"},
     {"product_id": "cat_rice", "name_en": "Sonam Rice", "name_hi": "सोनम चावल", "unit": "5 kg", "quantity": 1, "notes": "Clean polished rice"},
-    {"product_id": "cat_toor_dal", "name_en": "Desi Toor Dal", "name_hi": "देसी अरहर दाल", "unit": "2 kg", "quantity": 1, "notes": "Yellow split pulse"},
+    {"product_id": "cat_toor_dal", "name_en": "Toor / Arhar Dal", "name_hi": "अरहर दाल", "unit": "2 kg", "quantity": 1, "notes": "Yellow split pulse"},
     {"product_id": "cat_mustard_oil", "name_en": "Kachhi Ghani Mustard Oil", "name_hi": "कच्ची घानी सरसों तेल", "unit": "1 L", "quantity": 2, "notes": "Pure edible cooking oil"},
-    {"product_id": "cat_sugar", "name_en": "Refined Sugar", "name_hi": "सफेद चीनी", "unit": "2 kg", "quantity": 1, "notes": "Clean white cane sugar"},
-    {"product_id": "cat_salt", "name_en": "Tata Iodized Salt", "name_hi": "टाटा आयोडाइज्ड नमक", "unit": "1 kg", "quantity": 1, "notes": "Daily iodized salt"}
+    {"product_id": "cat_sugar", "name_en": "Cheeni (Sugar)", "name_hi": "सफेद चीनी", "unit": "2 kg", "quantity": 1, "notes": "Clean white cane sugar"},
+    {"product_id": "cat_salt", "name_en": "Tata Salt", "name_hi": "टाटा नमक", "unit": "1 kg", "quantity": 1, "notes": "Daily iodized salt"}
 ]
 
 @router.get("", response_model=List[MonthlyRationListResponse])

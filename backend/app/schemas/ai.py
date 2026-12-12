@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Literal, Optional
 
 class AIQueryRequest(BaseModel):
     query: str
@@ -41,3 +41,36 @@ class AIQueryResponse(BaseModel):
     candidate_products: Optional[List[MatchedProductInfo]] = None
     unavailable_items: Optional[List[str]] = None
     ai_provider: str = "deterministic"
+
+
+class AIConversationRequest(BaseModel):
+    turn_type: Literal["greeting", "user"] = "user"
+    query: str = Field(default="", max_length=700)
+    preferred_language: Literal["en", "hi", "hinglish"] = "en"
+    history: List[Dict[str, Any]] = Field(default_factory=list)
+    cart_items: Optional[List[Dict[str, Any]]] = None
+    active_search: Optional[Dict[str, Any]] = None
+
+
+class AIConversationResponse(BaseModel):
+    action: Literal[
+        "conversation",
+        "catalog_search",
+        "cart_add",
+        "cart_update",
+        "cart_remove",
+        "cart_show",
+        "cart_clear",
+        "track_order",
+        "find_stores",
+        "monthly_ration",
+        "recommend_products",
+        "navigate_checkout",
+    ]
+    reply: str = Field(default="", max_length=600)
+    catalog_query: str = Field(default="", max_length=300)
+    target_query: Optional[str] = Field(default=None, max_length=300)
+    quantity: Optional[int] = Field(default=None, ge=1, le=99)
+    pack_size: Optional[str] = Field(default=None, max_length=40)
+    detected_language: Optional[Literal["en", "hi", "hinglish"]] = None
+    ai_provider: Optional[str] = None

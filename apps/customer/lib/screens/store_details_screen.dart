@@ -3,8 +3,8 @@ import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
 import '../state/app_state.dart';
+import '../widgets/customer_catalog_helpers.dart';
 import 'home_tab.dart';
-import 'product_details_screen.dart';
 
 class StoreDetailsScreen extends StatefulWidget {
   final GBStore store;
@@ -317,17 +317,12 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                   ? const Center(child: GBLoadingState())
                   : Builder(
                       builder: (context) {
-                        final qLow = _searchQuery.trim().toLowerCase();
                         final filtered = _products.where((p) {
                           if (_selectedCategory != 'All' &&
                               p.category.toLowerCase() != _selectedCategory.toLowerCase()) {
                             return false;
                           }
-                          if (qLow.isEmpty) return true;
-                          final hay =
-                              '${p.nameEn} ${p.nameHi} ${p.category} ${p.subcategory ?? ''} ${p.brand ?? ''} ${p.variant ?? ''} ${p.unit}'
-                                  .toLowerCase();
-                          return hay.contains(qLow);
+                          return CustomerCatalogHelpers.matchesSearchQuery(p, _searchQuery);
                         }).toList();
                         if (filtered.isEmpty) {
                           return Center(
@@ -342,61 +337,23 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
                           );
                         }
                         return GridView.builder(
-                          padding: const EdgeInsets.all(16),
+                          key: const ValueKey('store_product_grid'),
+                          padding: const EdgeInsets.all(14),
                           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 2,
-                            mainAxisSpacing: 12,
-                            crossAxisSpacing: 12,
-                            childAspectRatio: 0.68,
+                            mainAxisSpacing: 10,
+                            crossAxisSpacing: 10,
+                            childAspectRatio: 0.60,
                           ),
                           itemCount: filtered.length,
                           itemBuilder: (context, index) {
                             final product = filtered[index];
-                            final qty = state.getItemQuantity(product.id);
-
-                            return GBProductCard(
-                              name: product.getLocalizedName(loc.isHindi),
-                              unit: product.unit,
-                              price: product.price,
-                              mrp: product.mrp,
-                              imageUrl: product.thumbnailUrl ?? product.imageUrl,
-                              quantityInCart: qty,
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => ProductDetailsScreen(
-                                      product: product,
-                                      storeName: widget.store.shopName,
-                                      storeLatitude: widget.store.latitude,
-                                      storeLongitude: widget.store.longitude,
-                                    ),
-                                  ),
-                                );
-                              },
-                              onAdd: () {
-                                if (product.hasSelectableVariants) {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => ProductDetailsScreen(
-                                        product: product,
-                                        storeName: widget.store.shopName,
-                                        storeLatitude: widget.store.latitude,
-                                        storeLongitude: widget.store.longitude,
-                                      ),
-                                    ),
-                                  );
-                                  return;
-                                }
-                                state.addToCartWithValidation(
-                                  context,
-                                  product,
-                                  widget.store.shopName,
-                                  storeLatitude: widget.store.latitude,
-                                  storeLongitude: widget.store.longitude,
-                                );
-                              },
-                              onIncrement: () => state.incrementItem(product.id),
-                              onDecrement: () => state.decrementItem(product.id),
+                            return CustomerCatalogHelpers.buildProductCard(
+                              context,
+                              rawProduct: product,
+                              store: widget.store,
+                              state: state,
+                              isHindi: loc.isHindi,
                             );
                           },
                         );

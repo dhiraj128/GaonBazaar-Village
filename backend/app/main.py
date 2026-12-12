@@ -72,6 +72,7 @@ async def _pg_schema_fast_ready() -> bool:
             AND to_regclass('public.replacements') IS NOT NULL
             AND to_regclass('public.cancellation_abuse_logs') IS NOT NULL
             AND to_regclass('public.partner_ledger_adjustments') IS NOT NULL
+            AND to_regclass('public.ai_conversation_usages') IS NOT NULL
             AND EXISTS(
                 SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = 'otp_challenges'
@@ -853,7 +854,7 @@ async def init_db_and_seed(force_full: bool = False):
                       AND c.relname IN (
                           'return_requests', 'saved_card_tokens', 'cancellation_abuse_logs',
                           'partner_ledger_adjustments', 'partner_payouts', 'cod_cash_deposits',
-                          'order_idempotency_keys', 'privacy_grievances'
+                          'order_idempotency_keys', 'privacy_grievances', 'ai_conversation_usages'
                       )
                       AND NOT EXISTS (
                           SELECT 1 FROM pg_policies p

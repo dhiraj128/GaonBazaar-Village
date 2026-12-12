@@ -194,7 +194,7 @@ async def test_all_catalog_images_and_thumbnails_exist_and_repair_bad_urls():
         assert fixed_ex is not None and fixed_ex.image_url == "" and fixed_ex.image_status == "MISSING_IMAGE"
 
         cat_elec = (await db.execute(select(GlobalCatalogItem).where(GlobalCatalogItem.id == "cat_electronics"))).scalars().first()
-        assert cat_elec is not None and "Smart LED TV" in (cat_elec.name_en or "")
+        assert cat_elec is not None and "LED TV" in (cat_elec.name_en or "")
 
 
 @pytest.mark.asyncio

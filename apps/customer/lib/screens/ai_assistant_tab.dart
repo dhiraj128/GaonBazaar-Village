@@ -3,14 +3,42 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
+import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import '../services/assistant_search.dart';
+import '../services/verified_product_images.dart';
 import '../services/voice_service.dart';
 import '../state/app_state.dart';
+import 'checkout_screen.dart';
+import 'monthly_ration_screen.dart';
+import 'order_tracking_screen.dart';
+import 'product_details_screen.dart';
+import 'store_details_screen.dart';
 import 'support_chat_screen.dart';
+
+const _assistantChannel = MethodChannel('com.gaonbazaar.customer/tts');
+
+enum _AssistantBusyState { idle, thinking, searchingStores, updatingCart }
+
+typedef BoloVoiceSessionCallback = void Function({
+  required bool active,
+  required bool listening,
+  required bool speaking,
+  required bool busy,
+  required String statusLabel,
+  VoidCallback? onEnd,
+});
 
 class AiAssistantTab extends StatefulWidget {
   final void Function(int) onTabChange;
-  const AiAssistantTab({super.key, required this.onTabChange});
+  final bool active;
+  final BoloVoiceSessionCallback? onVoiceSessionChanged;
+  const AiAssistantTab({
+    super.key,
+    this.active = true,
+    required this.onTabChange,
+    this.onVoiceSessionChanged,
+  });
 
   @override
   State<AiAssistantTab> createState() => _AiAssistantTabState();
@@ -23,16 +51,23 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   late final AnimationController _pulseController;
 
   bool _isListening = false;
-  bool _isProcessing = false;
-  bool _voiceSubmittedForSession = false;
+  _AssistantBusyState _busyState = _AssistantBusyState.idle;
+  bool get _isProcessing => _busyState != _AssistantBusyState.idle;
+  bool _session = false;
+  bool _isSpeaking = false;
+  int _generation = 0;
+  AssistantSearch _search = AssistantSearch();
+  List<AssistantSearchMatch> _focusedMatches = const [];
+  String? _lastCartTargetKey;
   bool _voiceOutputEnabled = true;
-  String _liveTranscript = '';
+  int _silentTurns = 0;
   String _voiceErrorHint = '';
   String _selectedLocaleId = 'hi_IN';
   String? _syncedAppLocale;
+  Map<String, dynamic>? _voiceSpotlight;
 
   final List<Map<String, dynamic>> _messages = [];
-  List<String> _followUpChips = const [];
+  final List<Map<String, dynamic>> _voiceHistory = [];
 
   @override
   void initState() {
@@ -45,13 +80,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final state = AppStateProvider.of(context);
-      final isHi = state.isHindi;
-      _selectedLocaleId = isHi ? 'hi_IN' : 'en_IN';
-      setState(() {
-        _followUpChips = isHi
-            ? ['1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो', 'मुझे दो किलो चावल और एक लीटर तेल चाहिए', 'मेरा कार्ट दिखाओ']
-            : ['Add one litre milk and two packets of biscuits', '2 kg potatoes and 1 kg onion', 'Show my cart'];
-      });
+      _selectedLocaleId = state.isHindi ? 'hi_IN' : 'en_IN';
     });
   }
 
@@ -62,21 +91,48 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     if (_syncedAppLocale != state.preferredLanguage) {
       _syncedAppLocale = state.preferredLanguage;
       _selectedLocaleId = state.isHindi ? 'hi_IN' : 'en_IN';
-      _followUpChips = state.isHindi
-          ? const ['1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो', '2 किलो आलू और 1 किलो प्याज', 'मेरा कार्ट दिखाओ']
-          : const ['Add 1 litre milk and 2 biscuits', '2 kg potatoes and 1 kg onion', 'Show my cart'];
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
-      if (_isListening) {
-        _stopPulse();
-        VoiceService.instance.stopListening();
-        if (mounted) setState(() => _isListening = false);
-      }
+    if (state == AppLifecycleState.paused && _session) _endVoice();
+  }
+
+  bool _isDisposing = false;
+
+  @override
+  void didUpdateWidget(AiAssistantTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Keep active voice session running seamlessly across Home, Categories, and Cart tabs.
+  }
+
+  void _emitVoiceSessionState() {
+    final cb = widget.onVoiceSessionChanged;
+    if (cb == null || _isDisposing || !mounted) return;
+    final isHi = AppStateProvider.of(context).isHindi;
+    final String statusLabel;
+    if (_busyState == _AssistantBusyState.searchingStores) {
+      statusLabel = isHi ? 'दुकानों में खोज रहे हैं...' : 'Searching stores...';
+    } else if (_busyState == _AssistantBusyState.updatingCart) {
+      statusLabel = isHi ? 'कार्ट अपडेट हो रहा है...' : 'Updating cart...';
+    } else if (_busyState == _AssistantBusyState.thinking) {
+      statusLabel = isHi ? 'सोच रहे हैं…' : 'Thinking...';
+    } else if (_isSpeaking) {
+      statusLabel = isHi ? 'बोलो • बोल रहे हैं' : 'Bolo • Speaking';
+    } else if (_isListening) {
+      statusLabel = isHi ? 'बोलो • सुन रहे हैं…' : 'Bolo • Listening';
+    } else {
+      statusLabel = isHi ? 'बोलो • सक्रिय' : 'Bolo • Active';
     }
+    cb(
+      active: _session,
+      listening: _isListening,
+      speaking: _isSpeaking,
+      busy: _isProcessing,
+      statusLabel: statusLabel,
+      onEnd: _endVoice,
+    );
   }
 
   void _startPulse() {
@@ -94,12 +150,12 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   @override
   void dispose() {
+    _isDisposing = true;
     WidgetsBinding.instance.removeObserver(this);
     _stopPulse();
     _pulseController.dispose();
-    if (_isListening) {
-      VoiceService.instance.cancelListening();
-    }
+    _generation++;
+    if (_session) unawaited(_cancelNative());
     VoiceService.instance.stopSpeaking();
     _textController.dispose();
     _scrollController.dispose();
@@ -119,7 +175,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   }
 
   List<Map<String, dynamic>> _buildHistoryPayload() {
-    return _messages.skip(_messages.length > 6 ? _messages.length - 6 : 0).map((m) {
+    return _messages
+        .skip(_messages.length > 6 ? _messages.length - 6 : 0)
+        .map((m) {
       return {
         'role': m['sender'] == 'user' ? 'user' : 'assistant',
         'text': m['text'] ?? '',
@@ -127,7 +185,104 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     }).toList();
   }
 
-  Future<bool> _confirmStoreReplaceIfNeeded(BuildContext context, String newStoreName, bool isHi) async {
+  List<Map<String, dynamic>> _buildVoiceHistoryPayload() {
+    return _voiceHistory
+        .skip(_voiceHistory.length > 8 ? _voiceHistory.length - 8 : 0)
+        .toList();
+  }
+
+  List<Map<String, dynamic>> _cartSnapshotPayload(
+      CustomerAppState state, bool isHi) {
+    return state.cartItems
+        .map((c) => {
+              'product_id': c.product.id,
+              if (c.selectedVariant != null) 'variant_id': c.selectedVariant!.id,
+              'name': isHi ? c.product.nameHi : c.product.nameEn,
+              'name_en': c.product.nameEn,
+              'name_hi': c.product.nameHi,
+              'unit': c.selectedVariant?.size ?? c.product.unit,
+              'quantity': c.quantity,
+              'price': c.effectiveUnitPrice,
+              'store_id': c.product.storeId,
+              'stock_quantity':
+                  c.selectedVariant?.stockQuantity ?? c.product.stockQuantity,
+            })
+        .toList();
+  }
+
+  Future<Map<String, dynamic>?> _syncAuthenticatedCartIfLoggedIn(
+    CustomerAppState state, {
+    required String storeId,
+  }) async {
+    if ((state.authToken ?? '').trim().isEmpty || storeId.trim().isEmpty) {
+      return null;
+    }
+    try {
+      final res = await state.apiClient.syncCart(
+        storeId: storeId,
+        deliveryLatitude:
+            state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
+        deliveryLongitude:
+            state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
+        items: state.cartItems.map((c) => c.toJson()).toList(),
+      );
+      if (res.isSuccess && res.data != null) {
+        return res.data;
+      }
+    } catch (_) {
+      // Fall back cleanly to local CustomerAppState calculation when offline or mocked.
+    }
+    return null;
+  }
+
+  String _localized(TurnLanguage lang, String en, String hi, String mixed) =>
+      switch (lang) {
+        TurnLanguage.english => en,
+        TurnLanguage.hindi => hi,
+        TurnLanguage.hinglish => mixed,
+      };
+
+  String _revisedCartTotalText(
+    CustomerAppState state,
+    TurnLanguage lang, {
+    Map<String, dynamic>? syncData,
+  }) {
+    if (state.cartItems.isEmpty) {
+      return _localized(
+        lang,
+        'Your cart is now empty. Cart total is ₹0.00.',
+        'अब आपका कार्ट खाली है। कुल बिल: ₹0.00।',
+        'Ab aapka cart khali hai. Cart total ₹0.00 hai.',
+      );
+    }
+    final syncedTotal = (syncData?['total_amount'] as num?)?.toDouble();
+    final hasFee = syncData != null
+        ? (syncData['delivery_fee'] != null &&
+            syncData['is_serviceable'] == true &&
+            syncedTotal != null)
+        : state.hasValidCartDistance;
+    final total = hasFee
+        ? (syncedTotal ?? state.cartTotal)
+        : state.cartSubtotal;
+    final count = state.cartCount;
+    if (hasFee) {
+      return _localized(
+        lang,
+        'Revised cart total ($count item${count == 1 ? '' : 's'}): ₹${total.toStringAsFixed(2)}.',
+        'अपडेटेड कार्ट कुल बिल ($count सामान): ₹${total.toStringAsFixed(2)}।',
+        'Revised cart total ($count item${count == 1 ? '' : 's'}): ₹${total.toStringAsFixed(2)}.',
+      );
+    }
+    return _localized(
+      lang,
+      'Revised cart subtotal ($count item${count == 1 ? '' : 's'}): ₹${total.toStringAsFixed(2)}.',
+      'अपडेटेड कार्ट उप-योग ($count सामान): ₹${total.toStringAsFixed(2)}।',
+      'Revised cart subtotal ($count item${count == 1 ? '' : 's'}): ₹${total.toStringAsFixed(2)}.',
+    );
+  }
+
+  Future<bool> _confirmStoreReplaceIfNeeded(
+      BuildContext context, String newStoreName, bool isHi) async {
     final res = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -138,9 +293,13 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               : 'Your cart already has items from another store. Clear your current cart and add items from "$newStoreName"?',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(isHi ? 'नहीं' : 'Keep Existing')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(isHi ? 'नहीं' : 'Keep Existing')),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: GBColors.primary,
+                foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(isHi ? 'कार्ट बदलें' : 'Replace Cart'),
           ),
@@ -150,7 +309,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     return res == true;
   }
 
-  Future<void> _addSingleProductMap(Map<String, dynamic> p, int reqQty, bool isHi) async {
+  Future<void> _addSingleProductMap(
+      Map<String, dynamic> p, int reqQty, bool isHi) async {
     final state = AppStateProvider.of(context);
     final pStoreId = (p['store_id'] ?? '').toString().trim();
     final stockQty = (p['stock_quantity'] as num?)?.toInt() ?? 0;
@@ -173,7 +333,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     final pStoreName = (p['store_name'] ?? 'Nearby Store').toString();
     if (state.hasCartStoreConflict(pStoreId) && state.cartItems.isNotEmpty) {
-      final replace = await _confirmStoreReplaceIfNeeded(context, pStoreName, isHi);
+      final replace =
+          await _confirmStoreReplaceIfNeeded(context, pStoreName, isHi);
       if (!mounted || !replace) return;
       state.clearCart();
     }
@@ -186,21 +347,38 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       category: 'Grocery',
       unit: p['unit']?.toString() ?? '1 unit',
       price: (p['price'] as num?)?.toDouble() ?? 0.0,
-      mrp: (p['mrp'] as num?)?.toDouble() ?? ((p['price'] as num?)?.toDouble() ?? 0.0),
+      mrp: (p['mrp'] as num?)?.toDouble() ??
+          ((p['price'] as num?)?.toDouble() ?? 0.0),
       imageUrl: p['image_url']?.toString() ?? '',
       inStock: true,
       stockQuantity: stockQty,
     );
+    final rawVar = p['variant'];
+    final GBProductVariant? variant = rawVar is Map
+        ? GBProductVariant.fromJson(Map<String, dynamic>.from(rawVar))
+        : null;
     final storeLat = (p['store_latitude'] as num?)?.toDouble();
     final storeLng = (p['store_longitude'] as num?)?.toDouble();
-    final beforeQty = state.getItemQuantity(prod.id);
-    final addTimes = reqQty.clamp(1, stockQty);
+    final beforeQty = variant != null
+        ? state.getVariantQuantity(prod.id, variant.id)
+        : state.getItemQuantity(prod.id);
+    final effStock = variant != null ? variant.stockQuantity : stockQty;
+    final addTimes = reqQty.clamp(1, effStock > 0 ? effStock : 1);
     for (int i = 0; i < addTimes; i++) {
-      if (!state.addToCart(prod, pStoreName, storeLatitude: storeLat, storeLongitude: storeLng)) break;
+      if (!state.addToCart(prod, pStoreName,
+          storeLatitude: storeLat, storeLongitude: storeLng, variant: variant)) {
+        break;
+      }
     }
-    final afterQty = state.getItemQuantity(prod.id);
+    final afterQty = variant != null
+        ? state.getVariantQuantity(prod.id, variant.id)
+        : state.getItemQuantity(prod.id);
     final actualAdded = afterQty - beforeQty;
     final verified = actualAdded > 0 && state.currentCartStoreId == pStoreId;
+    if (verified) {
+      _lastCartTargetKey = '${prod.id}__${variant?.id ?? 'base'}__';
+      unawaited(_syncAuthenticatedCartIfLoggedIn(state, storeId: pStoreId));
+    }
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -220,12 +398,119 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     }
   }
 
+  _AssistantBusyState _inferTextBusyState(String cleanQuery) {
+    final low = cleanQuery.toLowerCase();
+    if (RegExp(r'\b(add|remove|delete|update|change|make it|clear cart|empty cart|hata|hatao|daal do|daalo)\b|जोड़|हटा|कर दो')
+        .hasMatch(low)) {
+      return _AssistantBusyState.updatingCart;
+    }
+    if (_isPureGreetingUtterance(cleanQuery) ||
+        RegExp(r'^(hi|hello|hey|namaste|namaskar|hola|good morning|good evening|how are you|thanks|thank you|ok|okay|bye)[!.? ]*$|^(नमस्ते|नमस्कार|धन्यवाद|ठीक है)[!।? ]*$')
+            .hasMatch(low) ||
+        RegExp(r'\b(place( my| an)? order|confirm( my)? order|checkout|pay (now|via|with|by)|start payment)\b')
+            .hasMatch(low)) {
+      return _AssistantBusyState.thinking;
+    }
+    return _AssistantBusyState.searchingStores;
+  }
+
+  static const Set<String> _greetingTokens = {
+    'hi', 'hii', 'hello', 'hey', 'helo', 'suno', 'suniye', 'sunno', 'sunna',
+    'bolo', 'namaste', 'namaskar', 'pranam', 'good', 'morning', 'afternoon',
+    'evening', 'thanks', 'thank', 'you', 'ok', 'okay', 'bye',
+    'सुनो', 'सुनिए', 'बोलो', 'नमस्ते', 'नमस्कार', 'हेलो', 'हैलो', 'हाय',
+    'प्रणाम', 'धन्यवाद', 'शुक्रिया', 'ठीक', 'है',
+  };
+
+  static const Set<String> _greetingFillers = {
+    'ji', 'na', 'bhai', 'bhaiya', 'didi', 'sir', 'madam', 'haan', 'जी', 'ना', 'हाँ', 'हां',
+  };
+
+  bool _isPureGreetingUtterance(String text) {
+    final clean = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\u0900-\u097f\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty) return false;
+    final words = clean.split(' ').where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty || words.length > 3) return false;
+    return words.any(_greetingTokens.contains) &&
+        words.every((w) => _greetingTokens.contains(w) || _greetingFillers.contains(w));
+  }
+
+  bool _hasExplicitVoiceAddIntent(String text) {
+    final low = text.toLowerCase();
+    return RegExp(
+      r'\b(add|put|daal|dal do|daal do|cart mein)\b|जोड़|डाल',
+      caseSensitive: false,
+    ).hasMatch(low);
+  }
+
+  bool _isPlaceOrderRequest(String text) {
+    final low = text.toLowerCase();
+    return RegExp(
+      r'\b(place( my| an)? order|confirm( my)? order|complete checkout|checkout|start checkout|proceed to checkout)\b|ऑर्डर (करो|दे|दें|बुक|कन्फर्म)|चेकआउट करो',
+      caseSensitive: false,
+    ).hasMatch(low);
+  }
+
+  bool _isDirectPaymentRequest(String text) {
+    final low = text.toLowerCase();
+    return RegExp(
+      r'\b(pay now|start payment|make payment|complete payment|pay via|pay with|pay by)\b|पेमेंट करो|भुगतान करो',
+      caseSensitive: false,
+    ).hasMatch(low);
+  }
+
+  bool _isTrackOrderRequest(String text) {
+    final low = text.toLowerCase();
+    return RegExp(
+      r'\b(track( my)? order|order status|where is my order|my orders?|delivery status)\b|ऑर्डर कहाँ|ऑर्डर ट्रैक|मेरा ऑर्डर',
+      caseSensitive: false,
+    ).hasMatch(low);
+  }
+
+  bool _isFindStoresRequest(String text) {
+    final low = text.toLowerCase();
+    return RegExp(
+      r'\b(nearby stores?|stores? near|shops? near|find stores?)\b|पास की दुकान|नज़दीकी दुकान',
+      caseSensitive: false,
+    ).hasMatch(low);
+  }
+
+  bool _isMonthlyRationRequest(String text) {
+    final low = text.toLowerCase();
+    return RegExp(
+      r'\b(monthly grocery|monthly ration|ration list|rashan)\b|मासिक राशन',
+      caseSensitive: false,
+    ).hasMatch(low);
+  }
+
+  bool _isRecommendRequest(String text) {
+    final low = text.toLowerCase();
+    return RegExp(
+      r'\b(recommend|suggestions?|suggest|popular items?)\b|सुझाव|अच्छा सामान',
+      caseSensitive: false,
+    ).hasMatch(low) && !RegExp(r'\b(add|remove|update)\b', caseSensitive: false).hasMatch(low);
+  }
+
+  String _orderNotAllowedReply(TurnLanguage lang) => _localized(
+        lang,
+        'I can’t place an order.',
+        'मैं ऑर्डर नहीं दे सकता।',
+        'Main order place nahi kar sakta.',
+      );
+
   Future<void> _handleUserMessage(String query) async {
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return;
+    if (_session) _endVoice();
+    if (_isProcessing) return;
 
     final state = AppStateProvider.of(context);
-    final isHi = state.isHindi;
+    final detectedLang = turnLanguage(cleanQuery, null);
+    final isHi = detectedLang != TurnLanguage.english || state.isHindi;
 
     setState(() {
       _messages.add({
@@ -234,29 +519,78 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         'type': 'text',
         'time': DateTime.now(),
       });
+      _voiceHistory.add({'role': 'user', 'text': cleanQuery});
       _textController.clear();
-      _liveTranscript = '';
       _voiceErrorHint = '';
-      _isProcessing = true;
+      _busyState = _inferTextBusyState(cleanQuery);
     });
     _scrollToBottom();
 
-    final cartSnapshot = state.cartItems
-        .map((c) => {
-              'product_id': c.product.id,
-              'name': isHi ? c.product.nameHi : c.product.nameEn,
-              'quantity': c.quantity,
-              'price': c.product.price,
-            })
-        .toList();
+    if (_isDirectPaymentRequest(cleanQuery)) {
+      final refusal = _orderNotAllowedReply(detectedLang);
+      _voiceHistory.add({'role': 'assistant', 'text': refusal});
+      setState(() {
+        _busyState = _AssistantBusyState.idle;
+        _messages.add({
+          'sender': 'assistant',
+          'text': refusal,
+          'type': 'text',
+          'intent': 'CANNOT_PLACE_ORDER',
+          'time': DateTime.now(),
+        });
+      });
+      _scrollToBottom();
+      if (widget.active && _voiceOutputEnabled) {
+        VoiceService.instance.speak(refusal, isHindi: detectedLang != TurnLanguage.english);
+      }
+      return;
+    }
+
+    if (_isPlaceOrderRequest(cleanQuery)) {
+      setState(() => _busyState = _AssistantBusyState.idle);
+      await _handleNavigateCheckoutAction(0, detectedLang, spokenMode: false);
+      return;
+    }
+
+    if (_isTrackOrderRequest(cleanQuery)) {
+      setState(() => _busyState = _AssistantBusyState.idle);
+      await _handleTrackOrderAction(0, detectedLang, spokenMode: false);
+      return;
+    }
+
+    if (_isFindStoresRequest(cleanQuery)) {
+      setState(() => _busyState = _AssistantBusyState.idle);
+      await _handleFindStoresAction(0, detectedLang, spokenMode: false);
+      return;
+    }
+
+    if (_isMonthlyRationRequest(cleanQuery)) {
+      setState(() => _busyState = _AssistantBusyState.idle);
+      await _handleMonthlyRationAction(0, detectedLang, spokenMode: false);
+      return;
+    }
+
+    if (_isRecommendRequest(cleanQuery)) {
+      setState(() => _busyState = _AssistantBusyState.idle);
+      await _handleRecommendProductsAction(0, detectedLang, spokenMode: false);
+      return;
+    }
+
+    final cartSnapshot = _cartSnapshotPayload(state, isHi);
 
     final res = await state.apiClient.querySmartAssistant(
       query: cleanQuery,
       storeId: state.currentCartStoreId,
-      preferredLanguage: isHi ? 'hi' : 'en',
-      latitude: state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
-      longitude: state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
-      history: _buildHistoryPayload(),
+      preferredLanguage: detectedLang == TurnLanguage.hindi
+          ? 'hi'
+          : (detectedLang == TurnLanguage.english ? 'en' : 'auto'),
+      latitude:
+          state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
+      longitude:
+          state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
+      history: _buildVoiceHistoryPayload().isNotEmpty
+          ? _buildVoiceHistoryPayload()
+          : _buildHistoryPayload(),
       cartItems: cartSnapshot,
     );
 
@@ -270,7 +604,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               ? 'अभी शॉपिंग सहायक से संपर्क नहीं हो पा रहा है। कृपया नेटवर्क जांचकर पुनः प्रयास करें।'
               : 'Unable to reach Smart Shopping Assistant right now. Please check your internet and try again.');
       setState(() {
-        _isProcessing = false;
+        _busyState = _AssistantBusyState.idle;
         _messages.add({
           'sender': 'assistant',
           'text': errText,
@@ -286,12 +620,15 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     final data = res.data!;
     final intent = (data['intent']?.toString() ?? 'GENERAL_HELP').toUpperCase();
     final replyText = (data['reply']?.toString() ??
-            (isHi ? data['reply_hi']?.toString() : data['reply_en']?.toString()) ??
+            (isHi
+                ? data['reply_hi']?.toString()
+                : data['reply_en']?.toString()) ??
             '')
         .trim();
-    final rawItems = (data['items'] as List? ?? []).cast<Map<String, dynamic>>();
-    final candidates = (data['candidate_products'] as List? ?? []).cast<Map<String, dynamic>>();
-    final suggestions = (data['follow_up_suggestions'] as List? ?? []).map((e) => e.toString()).toList();
+    final rawItems =
+        (data['items'] as List? ?? []).cast<Map<String, dynamic>>();
+    final candidates = (data['candidate_products'] as List? ?? [])
+        .cast<Map<String, dynamic>>();
     final matchedProdMap = data['matched_product'] as Map<String, dynamic>?;
     final singleQty = (data['quantity'] as num?)?.toInt() ?? 1;
 
@@ -313,21 +650,27 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       for (final entry in itemsToProcess) {
         final p = (entry['product'] as Map?)?.cast<String, dynamic>();
         if (p == null) continue;
-        final pName = (isHi ? (p['name_hi'] ?? p['name_en']) : (p['name_en'] ?? 'Item')).toString();
+        final pName =
+            (isHi ? (p['name_hi'] ?? p['name_en']) : (p['name_en'] ?? 'Item'))
+                .toString();
         final pStoreId = (p['store_id'] ?? '').toString().trim();
         final stockQty = (p['stock_quantity'] as num?)?.toInt() ?? 0;
         final inStock = p['in_stock'] != false && stockQty > 0;
 
         if (pStoreId.isEmpty || !inStock) {
           skippedReasons.add(
-            isHi ? '$pName अभी स्टॉक में नहीं है' : '$pName is currently out of stock',
+            isHi
+                ? '$pName अभी स्टॉक में नहीं है'
+                : '$pName is currently out of stock',
           );
           continue;
         }
 
         final pStoreName = (p['store_name'] ?? 'Nearby Store').toString();
-        if (state.hasCartStoreConflict(pStoreId) && state.cartItems.isNotEmpty) {
-          final replace = await _confirmStoreReplaceIfNeeded(context, pStoreName, isHi);
+        if (state.hasCartStoreConflict(pStoreId) &&
+            state.cartItems.isNotEmpty) {
+          final replace =
+              await _confirmStoreReplaceIfNeeded(context, pStoreName, isHi);
           if (!mounted) return;
           if (!replace) {
             skippedReasons.add(
@@ -340,18 +683,21 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           state.clearCart();
         }
 
-        final reqQty = ((entry['quantity'] as num?)?.toInt() ?? 1).clamp(1, stockQty);
+        final reqQty =
+            ((entry['quantity'] as num?)?.toInt() ?? 1).clamp(1, stockQty);
         final prod = GBProduct(
           id: p['id'].toString(),
           storeId: pStoreId,
           nameEn: p['name_en']?.toString() ?? 'Item',
-          nameHi: p['name_hi']?.toString() ?? (p['name_en']?.toString() ?? 'सामान'),
+          nameHi:
+              p['name_hi']?.toString() ?? (p['name_en']?.toString() ?? 'सामान'),
           category: p['category']?.toString() ?? 'Grocery',
           subcategory: p['subcategory']?.toString(),
           brand: p['brand']?.toString(),
           unit: p['unit']?.toString() ?? '1 unit',
           price: (p['price'] as num?)?.toDouble() ?? 0.0,
-          mrp: (p['mrp'] as num?)?.toDouble() ?? ((p['price'] as num?)?.toDouble() ?? 0.0),
+          mrp: (p['mrp'] as num?)?.toDouble() ??
+              ((p['price'] as num?)?.toDouble() ?? 0.0),
           imageUrl: p['image_url']?.toString() ?? '',
           inStock: true,
           stockQuantity: stockQty,
@@ -361,13 +707,17 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         final storeLng = (p['store_longitude'] as num?)?.toDouble();
         final int beforeQty = state.getItemQuantity(prod.id);
         for (int i = 0; i < reqQty; i++) {
-          if (!state.addToCart(prod, pStoreName, storeLatitude: storeLat, storeLongitude: storeLng)) break;
+          if (!state.addToCart(prod, pStoreName,
+              storeLatitude: storeLat, storeLongitude: storeLng)) {
+            break;
+          }
         }
         final int afterQty = state.getItemQuantity(prod.id);
         final int actualAdded = afterQty - beforeQty;
 
         if (actualAdded > 0 && state.currentCartStoreId == pStoreId) {
           addedItemsSummary.add({
+            'cart_key': '${prod.id}__base__',
             'name': isHi ? prod.nameHi : prod.nameEn,
             'qty': actualAdded,
             'total_in_cart': afterQty,
@@ -393,12 +743,28 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
       if (addedItemsSummary.isNotEmpty) {
         cardType = 'added_items';
+        final firstAddedKey = addedItemsSummary.first['cart_key']?.toString();
+        if (firstAddedKey != null && firstAddedKey.isNotEmpty) {
+          _lastCartTargetKey = firstAddedKey;
+        }
+        final synced = state.currentCartStoreId != null
+            ? await _syncAuthenticatedCartIfLoggedIn(
+                state,
+                storeId: state.currentCartStoreId!,
+              )
+            : null;
+        if (!mounted) return;
         final verifiedList = addedItemsSummary
             .map((a) => '${a['qty']} x ${a['name']} (${a['unit']})')
             .join(', ');
+        final totalSuffix = _revisedCartTotalText(
+          state,
+          isHi ? TurnLanguage.hindi : TurnLanguage.english,
+          syncData: synced,
+        );
         displayMessage = isHi
-            ? 'कार्ट में जोड़ा गया: $verifiedList'
-            : 'Added to cart: $verifiedList';
+            ? 'कार्ट में जोड़ा गया: $verifiedList। $totalSuffix'
+            : 'Added to cart: $verifiedList. $totalSuffix';
         if (skippedReasons.isNotEmpty) {
           displayMessage = '$displayMessage\n${skippedReasons.join('. ')}';
         }
@@ -410,37 +776,135 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                 ? 'कार्ट में कोई सामान नहीं जुड़ पाया। कृपया जो सामान स्टॉक में है वह चुनें।'
                 : 'No items were added to your cart. Please choose an available item.');
       }
-    } else if (intent == 'REMOVE_FROM_CART' && matchedProdMap != null) {
-      final targetId = matchedProdMap['id']?.toString() ?? '';
-      final targetName = (matchedProdMap['name_en'] ?? '').toString().toLowerCase();
+    } else if (intent == 'UPDATE_QUANTITY') {
+      final firstEntry = rawItems.isNotEmpty
+          ? rawItems.first
+          : (matchedProdMap != null
+              ? {'product': matchedProdMap, 'quantity': singleQty}
+              : null);
+      final targetMap = (firstEntry?['product'] as Map?)?.cast<String, dynamic>() ??
+          matchedProdMap;
+      final desiredQty =
+          (firstEntry?['quantity'] as num?)?.toInt() ?? singleQty;
+      final targetId = targetMap?['id']?.toString() ?? '';
+      final targetName =
+          (targetMap?['name_en'] ?? '').toString().toLowerCase();
       final matchInCart = state.cartItems.cast<GBCartItem?>().firstWhere(
             (c) =>
-                c?.product.id == targetId ||
-                (targetName.isNotEmpty && (c?.product.nameEn.toLowerCase().contains(targetName) ?? false)),
+                (targetId.isNotEmpty && c?.product.id == targetId) ||
+                (targetName.isNotEmpty &&
+                    (c?.product.nameEn.toLowerCase().contains(targetName) ??
+                        false)),
+            orElse: () =>
+                state.cartItems.length == 1 ? state.cartItems.first : null,
+          );
+      if (matchInCart != null && desiredQty >= 1) {
+        final effStock = matchInCart.selectedVariant?.stockQuantity ??
+            matchInCart.product.stockQuantity;
+        final storeId = state.currentCartStoreId ?? matchInCart.product.storeId;
+        final name = isHi ? matchInCart.product.nameHi : matchInCart.product.nameEn;
+        if (desiredQty > effStock) {
+          displayMessage = isHi
+              ? '$name के केवल $effStock पैक स्टॉक में उपलब्ध हैं।'
+              : 'Only $effStock pack(s) of $name are available in stock.';
+        } else {
+          final prevQty = matchInCart.quantity;
+          while (matchInCart.quantity < desiredQty) {
+            final before = matchInCart.quantity;
+            state.incrementItem(matchInCart.uniqueKey);
+            if (matchInCart.quantity == before) break;
+          }
+          while (matchInCart.quantity > desiredQty) {
+            final before = matchInCart.quantity;
+            state.decrementItem(matchInCart.uniqueKey);
+            if (state.getItemQuantity(matchInCart.product.id) == 0 ||
+                matchInCart.quantity == before) {
+              break;
+            }
+          }
+          _lastCartTargetKey = matchInCart.uniqueKey;
+          final synced =
+              await _syncAuthenticatedCartIfLoggedIn(state, storeId: storeId);
+          if (!mounted) return;
+          final totalSuffix = _revisedCartTotalText(
+            state,
+            isHi ? TurnLanguage.hindi : TurnLanguage.english,
+            syncData: synced,
+          );
+          displayMessage = isHi
+              ? '$name की मात्रा $prevQty से बदलकर ${matchInCart.quantity} कर दी गई है। $totalSuffix'
+              : 'Updated $name from $prevQty to ${matchInCart.quantity} pack(s). $totalSuffix';
+        }
+      }
+    } else if (intent == 'REMOVE_FROM_CART' &&
+        (matchedProdMap != null || rawItems.isNotEmpty)) {
+      final firstTarget = matchedProdMap ??
+          (rawItems.first['product'] as Map?)?.cast<String, dynamic>();
+      final targetId = firstTarget?['id']?.toString() ?? '';
+      final targetName =
+          (firstTarget?['name_en'] ?? '').toString().toLowerCase();
+      final matchInCart = state.cartItems.cast<GBCartItem?>().firstWhere(
+            (c) =>
+                (targetId.isNotEmpty && c?.product.id == targetId) ||
+                (targetName.isNotEmpty &&
+                    (c?.product.nameEn.toLowerCase().contains(targetName) ??
+                        false)),
             orElse: () => null,
           );
       if (matchInCart != null) {
+        final prevStoreId =
+            state.currentCartStoreId ?? matchInCart.product.storeId;
+        final removedName =
+            isHi ? matchInCart.product.nameHi : matchInCart.product.nameEn;
         final count = matchInCart.quantity;
         for (int i = 0; i < count; i++) {
-          state.decrementItem(matchInCart.product.id);
+          state.decrementItem(matchInCart.uniqueKey);
         }
+        if (_lastCartTargetKey == matchInCart.uniqueKey) {
+          _lastCartTargetKey = null;
+        }
+        final synced = await _syncAuthenticatedCartIfLoggedIn(
+          state,
+          storeId: prevStoreId,
+        );
+        if (!mounted) return;
+        final totalSuffix = _revisedCartTotalText(
+          state,
+          isHi ? TurnLanguage.hindi : TurnLanguage.english,
+          syncData: synced,
+        );
+        displayMessage = isHi
+            ? '$removedName कार्ट से हटा दिया गया है। $totalSuffix'
+            : 'Removed $removedName from your cart. $totalSuffix';
       }
     } else if (intent == 'CLEAR_CART') {
+      final prevStoreId = state.currentCartStoreId;
       state.clearCart();
+      _lastCartTargetKey = null;
+      if (prevStoreId != null && prevStoreId.isNotEmpty) {
+        await _syncAuthenticatedCartIfLoggedIn(state, storeId: prevStoreId);
+        if (!mounted) return;
+      }
     } else if (intent == 'SHOW_CART') {
       cardType = 'cart_summary';
     } else if (intent == 'UNAVAILABLE_ITEM') {
-      cardType = 'text';
-      displayMessage = replyText.isNotEmpty ? replyText : loc.tr('product_unavailable_exact');
-    } else if ((intent == 'NEEDS_CLARIFICATION' || intent == 'SEARCH') && candidates.isNotEmpty) {
+      cardType = candidates.isNotEmpty ? 'candidates' : 'text';
+      displayMessage = replyText.isNotEmpty
+          ? replyText
+          : loc.tr('product_unavailable_exact');
+    } else if ((intent == 'NEEDS_CLARIFICATION' || intent == 'SEARCH') &&
+        candidates.isNotEmpty) {
       cardType = 'candidates';
+    } else if (intent == 'CANNOT_PLACE_ORDER') {
+      cardType = 'text';
+      displayMessage = _orderNotAllowedReply(turnLanguage(cleanQuery, null));
     } else if (intent == 'REDIRECT_SUPPORT') {
       cardType = 'redirect_support';
     }
 
     setState(() {
-      _isProcessing = false;
-      if (suggestions.isNotEmpty) _followUpChips = suggestions;
+      _busyState = _AssistantBusyState.idle;
+      _voiceHistory.add({'role': 'assistant', 'text': displayMessage});
       _messages.add({
         'sender': 'assistant',
         'text': displayMessage,
@@ -452,104 +916,1511 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       });
     });
     _scrollToBottom();
-    if (_voiceOutputEnabled && displayMessage.isNotEmpty) {
+    if (widget.active && _voiceOutputEnabled && displayMessage.isNotEmpty) {
       VoiceService.instance.speak(displayMessage, isHindi: isHi);
     }
   }
 
+  bool _current(int id) => mounted && id == _generation && _session;
+
+  void _endVoice({String hint = ''}) {
+    ++_generation;
+    if (_session) {
+      unawaited(_cancelNative());
+      unawaited(VoiceService.instance.stopSpeaking());
+    }
+    _voiceHistory.clear();
+    _focusedMatches = const [];
+    _stopPulse();
+    setState(() {
+      _busyState = _AssistantBusyState.idle;
+      _session = _isSpeaking = _isListening = false;
+      _voiceErrorHint = hint;
+    });
+    _emitVoiceSessionState();
+  }
+
+  Future<void> _cancelNative() async {
+    try {
+      await _assistantChannel.invokeMethod<void>('assistantCancel');
+    } on PlatformException {
+      // Native cancellation is best-effort.
+    } on MissingPluginException {
+      // Native cancellation is unavailable in headless widget tests.
+    }
+  }
+
   Future<void> _toggleVoiceRecognition() async {
-    if (_isListening) {
-      await _stopVoiceRecognition();
+    final isHi = AppStateProvider.of(context).isHindi;
+    if (_isSpeaking) {
+      final id = ++_generation;
+      await VoiceService.instance.stopSpeaking();
+      if (_current(id)) await _listen(id);
+      return;
+    }
+    if (_session) {
+      _endVoice();
+      return;
+    }
+    _search = AssistantSearch();
+    _focusedMatches = const [];
+    _voiceHistory.clear();
+    _silentTurns = 0;
+    final id = ++_generation;
+    setState(() {
+      _session = true;
+      _isListening = false;
+      _busyState = _AssistantBusyState.thinking;
+      _voiceErrorHint = '';
+    });
+    _emitVoiceSessionState();
+    await VoiceService.instance.cancelListening();
+    await VoiceService.instance.stopSpeaking();
+    if (!_current(id)) return;
+    final available = await VoiceService.instance.initialize();
+    if (!_current(id)) return;
+    if (!available) {
+      _endVoice(
+        hint: VoiceService.formatFriendlySpeechError(
+          'permission',
+          isHi: isHi,
+        ),
+      );
+      return;
+    }
+    await _startVoiceGreeting(id);
+  }
+
+  Future<void> _startVoiceGreeting(int id) async {
+    final state = AppStateProvider.of(context);
+    final language = state.isHindi ? TurnLanguage.hindi : TurnLanguage.english;
+    final result = await state.apiClient.queryAssistantConversation(
+      query: '',
+      turnType: 'greeting',
+      preferredLanguage: _conversationLanguage(language),
+      history: const [],
+    );
+    if (!_current(id)) return;
+    final reply = (result.data?['reply']?.toString().trim().isNotEmpty == true)
+        ? result.data!['reply'].toString().trim()
+        : _localized(
+            language,
+            'Hello! How can I help you today?',
+            'नमस्ते! बताइए आज मैं आपकी क्या मदद कर सकता हूँ?',
+            'Hello! Bataiye aaj kya madad karoon?',
+          );
+    await _continueVoiceWithReply(id, reply, language, addBubble: false);
+  }
+
+  String _conversationLanguage(TurnLanguage language) => switch (language) {
+        TurnLanguage.english => 'en',
+        TurnLanguage.hindi => 'hi',
+        TurnLanguage.hinglish => 'hinglish',
+      };
+
+  String _voiceErrorFor(
+    TurnLanguage language, {
+    int? statusCode,
+    String? errorMessage,
+    bool isGreetingStart = false,
+  }) {
+    if (statusCode == 401 || statusCode == 403) {
+      return _localized(
+        language,
+        'Please sign in with your customer account to continue.',
+        'जारी रखने के लिए कृपया अपने ग्राहक खाते से साइन इन करें।',
+        'Continue karne ke liye customer account se sign in karein.',
+      );
+    }
+    if (statusCode == 404) {
+      return _localized(
+        language,
+        'The voice conversation route is not available on this backend.',
+        'इस बैकएंड पर वॉइस बातचीत सेवा उपलब्ध नहीं है।',
+        'Is backend par voice conversation route उपलब्ध नहीं है।',
+      );
+    }
+    if (statusCode == 429) {
+      return _localized(
+        language,
+        'Daily voice limit reached for today. Please try again later or type below.',
+        'आज की वॉइस सीमा पूरी हो गई है। आप नीचे लिखकर भी पूछ सकते हैं।',
+        'Aaj ki voice limit poori ho gayi hai. Neeche type karke puchh sakte hain.',
+      );
+    }
+    if (statusCode == 503 || statusCode == 502 || statusCode == 504) {
+      return _localized(
+        language,
+        'Assistant is momentarily busy. Please tap the mic to try again or type below.',
+        'सहायक अभी व्यस्त है। कृपया माइक दबाकर फिर कोशिश करें या नीचे लिखें।',
+        'Assistant abhi busy hai. Mic dabakar phir try karein ya type karein.',
+      );
+    }
+    return isGreetingStart
+        ? _localized(
+            language,
+            'Could not connect to the backend. Check your connection and try again.',
+            'बैकएंड से संपर्क नहीं हो सका। कनेक्शन जाँचकर फिर कोशिश करें।',
+            'Backend se connection nahi hua. Network check karke phir try karein.',
+          )
+        : _localized(
+            language,
+            'Request failed. Check your connection and try again.',
+            'अनुरोध पूरा नहीं हो सका। कनेक्शन जाँचकर फिर कोशिश करें।',
+            'Request fail ho gayi. Connection check karke try karein.',
+          );
+  }
+
+  Future<void> _continueVoiceWithReply(
+    int id,
+    String reply,
+    TurnLanguage language, {
+    String type = 'text',
+    String? intent,
+    List<Map<String, dynamic>> addedItems = const [],
+    List<Map<String, dynamic>> candidates = const [],
+    bool addBubble = true,
+  }) async {
+    if (!_current(id)) return;
+    setState(() {
+      if (addBubble) {
+        _messages.add({
+          'sender': 'assistant',
+          'text': reply,
+          'type': type,
+          if (intent != null) 'intent': intent,
+          if (addedItems.isNotEmpty) 'added_items': addedItems,
+          'candidates': candidates,
+          'time': DateTime.now(),
+        });
+      } else if (candidates.isNotEmpty || addedItems.isNotEmpty || type == 'cart_summary' || type == 'orders' || type == 'stores') {
+        _voiceSpotlight = {
+          'text': reply,
+          'type': type,
+          'candidates': candidates,
+          'added_items': addedItems,
+        };
+      }
+      _voiceHistory.add({'role': 'assistant', 'text': reply});
+      _busyState = _AssistantBusyState.idle;
+      _isSpeaking = _voiceOutputEnabled;
+    });
+    _emitVoiceSessionState();
+    if (addBubble) _scrollToBottom();
+    await _speakAndListen(id, reply, language);
+  }
+
+  Future<void> _speakAndListen(
+      int id, String reply, TurnLanguage language) async {
+    if (!_current(id)) return;
+    if (!_voiceOutputEnabled) {
+      unawaited(_listen(id));
+      return;
+    }
+
+    final playback = _assistantChannel.invokeMethod<bool>('speak', {
+      'text': reply,
+      'isHindi': language != TurnLanguage.english,
+    }).timeout(const Duration(seconds: 40));
+    final interruption =
+        _assistantChannel.invokeMapMethod<String, dynamic>('assistantListen', {
+      'locale': _selectedLocaleId.replaceAll('_', '-'),
+      'echo': reply,
+    }).catchError((Object _) => null);
+
+    try {
+      final ok = await playback;
+      if (!_current(id)) return;
+      if (ok == null) {
+        setState(() {
+          _isSpeaking = false;
+          _isListening = true;
+        });
+        final turn = await interruption.timeout(const Duration(seconds: 55));
+        if (!_current(id)) return;
+        if (turn != null) {
+          await _acceptTurn(id, turn);
+        } else {
+          unawaited(_listen(id));
+        }
+        return;
+      }
+
+      await _cancelNative();
+      if (!_current(id)) return;
+      if (ok != true) {
+        _endVoice(
+          hint: language == TurnLanguage.hindi
+              ? 'आवाज़ में जवाब नहीं चल पाया। नीचे लिखकर पूछ सकते हैं।'
+              : 'Spoken reply was unavailable. You can type below.',
+        );
+        return;
+      }
+      unawaited(_listen(id));
+    } catch (error) {
+      debugPrint('Assistant voice playback failed: $error');
+      if (_current(id)) {
+        _endVoice(
+          hint: language == TurnLanguage.hindi
+              ? 'आवाज़ में जवाब नहीं चल पाया। नीचे लिखकर पूछ सकते हैं।'
+              : 'Spoken reply was unavailable. You can type below.',
+        );
+      }
+    }
+  }
+
+  Future<void> _listen(int id) async {
+    if (!_current(id)) return;
+    final isHi = AppStateProvider.of(context).isHindi;
+    setState(() {
+      _isSpeaking = false;
+      _isListening = true;
+    });
+    _emitVoiceSessionState();
+    _startPulse();
+    try {
+      final turn = await _assistantChannel
+          .invokeMapMethod<String, dynamic>('assistantListen', {
+        'locale': _selectedLocaleId.replaceAll('_', '-'),
+      }).timeout(const Duration(seconds: 55));
+      if (!_current(id)) return;
+      _stopPulse();
+      if (turn == null) {
+        _silentTurns += 1;
+        if (_silentTurns >= 2) {
+          _endVoice(
+              hint: VoiceService.formatFriendlySpeechError('no_match',
+                  isHi: isHi));
+        } else {
+          unawaited(_listen(id));
+        }
+        return;
+      }
+      await _acceptTurn(id, turn);
+    } on PlatformException catch (e) {
+      if (!_current(id)) return;
+      _stopPulse();
+      if (e.code == 'speech_9' || e.code == 'speech_3') {
+        _endVoice(
+          hint: VoiceService.formatFriendlySpeechError(
+            e.code == 'speech_9' ? 'permission' : 'audio',
+            isHi: isHi,
+          ),
+        );
+        return;
+      }
+      await _listenViaVoiceServiceFallback(id, isHi);
+    } on MissingPluginException {
+      if (!_current(id)) return;
+      _stopPulse();
+      await _listenViaVoiceServiceFallback(id, isHi);
+    } catch (_) {
+      if (_current(id)) {
+        _stopPulse();
+        await _listenViaVoiceServiceFallback(id, isHi);
+      }
+    }
+  }
+
+  Future<void> _listenViaVoiceServiceFallback(int id, bool isHi) async {
+    if (!_current(id)) return;
+    final completer = Completer<String>();
+    var latest = '';
+    final ok = await VoiceService.instance.startListening(
+      localeId: _selectedLocaleId,
+      listenMode: stt.ListenMode.dictation,
+      listenFor: const Duration(seconds: 15),
+      pauseFor: const Duration(seconds: 3),
+      onResult: (txt, isFinal) {
+        if (txt.trim().isNotEmpty) latest = txt.trim();
+        if (isFinal && !completer.isCompleted) {
+          completer.complete(latest);
+        }
+      },
+      onStatus: (s) {
+        if ((s == 'done' || s == 'notListening') && !completer.isCompleted) {
+          completer.complete(latest);
+        }
+      },
+      onError: (_) {
+        if (!completer.isCompleted) completer.complete(latest);
+      },
+    );
+    if (!ok) {
+      if (_current(id)) {
+        _endVoice(
+          hint: VoiceService.formatFriendlySpeechError('unavailable', isHi: isHi),
+        );
+      }
+      return;
+    }
+    final spokenText = await completer.future.timeout(
+      const Duration(seconds: 18),
+      onTimeout: () => latest,
+    );
+    if (!_current(id)) return;
+    await _acceptTurn(id, {'text': spokenText});
+  }
+
+  Future<void> _acceptTurn(int id, Map<String, dynamic> turn) async {
+    final text = (turn['text'] as String? ?? '').trim();
+    _silentTurns = text.isEmpty ? _silentTurns + 1 : 0;
+    if (_silentTurns >= 2) {
+      _endVoice(
+          hint: VoiceService.formatFriendlySpeechError('no_match',
+              isHi: AppStateProvider.of(context).isHindi));
+      return;
+    }
+    if (text.isEmpty) {
+      unawaited(_listen(id));
+      return;
+    }
+    final lang = turnLanguage(
+      text,
+      turn['language'] as String?,
+    );
+    _selectedLocaleId = lang == TurnLanguage.english ? 'en_IN' : 'hi_IN';
+    setState(() {
+      _isListening = false;
+      _isSpeaking = false;
+      _busyState = _AssistantBusyState.thinking;
+    });
+    _emitVoiceSessionState();
+
+    if (_isDirectPaymentRequest(text)) {
+      _voiceHistory.add({'role': 'user', 'text': text});
+      await _continueVoiceWithReply(
+        id,
+        _orderNotAllowedReply(lang),
+        lang,
+        intent: 'CANNOT_PLACE_ORDER',
+        addBubble: false,
+      );
+      return;
+    }
+
+    if (_isPlaceOrderRequest(text)) {
+      _voiceHistory.add({'role': 'user', 'text': text});
+      await _handleNavigateCheckoutAction(id, lang, spokenMode: true);
       return;
     }
 
     final state = AppStateProvider.of(context);
-    final isHi = state.isHindi;
-    _voiceSubmittedForSession = false;
+    final history = _buildVoiceHistoryPayload();
+    final cartSnapshot = _cartSnapshotPayload(state, state.isHindi);
+    final searchSnapshot = _search.toContextJson(_focusedMatches);
 
-    setState(() {
-      _isListening = true;
-      _liveTranscript = '';
-      _voiceErrorHint = '';
-    });
-    _startPulse();
-
-    final started = await VoiceService.instance.startListening(
-      localeId: _selectedLocaleId,
-      listenMode: stt.ListenMode.search,
-      listenFor: const Duration(seconds: 30),
-      pauseFor: const Duration(seconds: 4),
-      onResult: (text, isFinal) {
-        if (!mounted) return;
-        final clean = text.trim();
-        setState(() {
-          if (clean.isNotEmpty) {
-            _liveTranscript = clean;
-            _voiceErrorHint = '';
-            _textController.text = clean;
-            _textController.selection = TextSelection.collapsed(offset: clean.length);
-          }
-        });
-        if (isFinal) {
-          _stopPulse();
-          setState(() => _isListening = false);
-          if (clean.isNotEmpty && !_voiceSubmittedForSession) {
-            _voiceSubmittedForSession = true;
-            _handleUserMessage(clean);
-          }
-        }
-      },
-      onStatus: (status) {
-        if (!mounted) return;
-        if (status == 'done' || status == 'notListening') {
-          _stopPulse();
-          setState(() => _isListening = false);
-        }
-      },
-      onError: (err) {
-        if (!mounted) return;
-        _stopPulse();
-        final friendly = VoiceService.formatFriendlySpeechError(err, isHi: isHi);
-        setState(() {
-          _isListening = false;
-          _voiceErrorHint = friendly;
-        });
-      },
+    final result = await state.apiClient.queryAssistantConversation(
+      query: text,
+      turnType: 'user',
+      preferredLanguage: _conversationLanguage(lang),
+      history: history,
+      cartItems: cartSnapshot.isNotEmpty ? cartSnapshot : null,
+      activeSearch: searchSnapshot,
     );
+    if (!_current(id)) return;
+    if (!result.isSuccess || result.data == null) {
+      _endVoice(
+        hint: _voiceErrorFor(
+          lang,
+          statusCode: result.statusCode,
+          errorMessage: result.errorMessage,
+        ),
+      );
+      return;
+    }
+    _voiceHistory.add({'role': 'user', 'text': text});
 
-    if (!started && mounted) {
-      _stopPulse();
+    final data = result.data!;
+    final action = data['action']?.toString();
+    final backendLangStr = data['detected_language']?.toString();
+    final effLang = switch (backendLangStr) {
+      'hi' => TurnLanguage.hindi,
+      'hinglish' => TurnLanguage.hinglish,
+      'en' => TurnLanguage.english,
+      _ => lang,
+    };
+    _selectedLocaleId = effLang == TurnLanguage.english ? 'en_IN' : 'hi_IN';
+    final targetQuery = data['target_query']?.toString().trim();
+    final rawQty = data['quantity'];
+    final quantity = rawQty is num ? rawQty.toInt() : int.tryParse('$rawQty');
+    final packSize = data['pack_size']?.toString().trim();
+
+    if (action == 'track_order') {
+      await _handleTrackOrderAction(id, effLang, spokenMode: true);
+      return;
+    }
+    if (action == 'find_stores') {
+      await _handleFindStoresAction(id, effLang, spokenMode: true);
+      return;
+    }
+    if (action == 'monthly_ration') {
+      await _handleMonthlyRationAction(id, effLang, spokenMode: true);
+      return;
+    }
+    if (action == 'recommend_products') {
+      await _handleRecommendProductsAction(id, effLang, spokenMode: true);
+      return;
+    }
+    if (action == 'navigate_checkout') {
+      await _handleNavigateCheckoutAction(id, effLang, spokenMode: true);
+      return;
+    }
+
+    if (action == 'catalog_search' ||
+        (action == 'cart_add' && !_hasExplicitVoiceAddIntent(text) && _focusedMatches.isEmpty)) {
+      final catalogQuery = action == 'catalog_search'
+          ? (data['catalog_query']?.toString().trim() ?? '')
+          : (targetQuery?.isNotEmpty == true
+              ? targetQuery!
+              : (data['catalog_query']?.toString().trim() ?? text));
+      if (catalogQuery.isEmpty) {
+        _endVoice(hint: _voiceErrorFor(effLang));
+        return;
+      }
+      if (mounted) {
+        setState(() => _busyState = _AssistantBusyState.searchingStores);
+        _emitVoiceSessionState();
+      }
+      await _searchAndReply(
+        id,
+        catalogQuery,
+        effLang,
+        packSizeHint: packSize,
+      );
+    } else if (action == 'cart_add' ||
+        action == 'cart_update' ||
+        action == 'cart_remove' ||
+        action == 'cart_show' ||
+        action == 'cart_clear') {
+      if (mounted && action != 'cart_show') {
+        setState(() => _busyState = _AssistantBusyState.updatingCart);
+        _emitVoiceSessionState();
+      }
+      await _handleVoiceCartAction(
+        id,
+        action!,
+        effLang,
+        targetQuery: (targetQuery != null && targetQuery.isNotEmpty)
+            ? targetQuery
+            : data['catalog_query']?.toString().trim(),
+        spokenText: text,
+        quantity: quantity,
+        packSize: packSize,
+      );
+    } else if (action == 'conversation') {
+      final reply = data['reply']?.toString().trim() ?? '';
+      if (reply.isEmpty) {
+        _endVoice(hint: _voiceErrorFor(effLang));
+        return;
+      }
+      await _continueVoiceWithReply(id, reply, effLang, addBubble: false);
+    } else {
+      _endVoice(hint: _voiceErrorFor(effLang));
+    }
+  }
+
+  Future<void> _handleTrackOrderAction(int id, TurnLanguage lang, {required bool spokenMode}) async {
+    final state = AppStateProvider.of(context);
+    await state.fetchOrders();
+    if (!mounted || (spokenMode && !_current(id))) return;
+    final all = state.myOrders.where(state.isOrderConfirmedForDisplay).toList();
+    final active = all.where((o) {
+      final s = o.status.trim().toUpperCase();
+      return s != 'DELIVERED' && s != 'CANCELLED' && s != 'REJECTED' && s != 'RETURNED';
+    }).toList();
+    final delivered = all.where((o) => o.status.trim().toUpperCase() == 'DELIVERED').toList();
+
+    if (active.length == 1) {
+      final ord = active.first;
+      final reply = _localized(
+        lang,
+        'Opening live tracking for your order from ${ord.storeName}.',
+        '${ord.storeName} से आपके ऑर्डर की लाइव ट्रैकिंग खोल रहा हूँ।',
+        '${ord.storeName} ke order ki live tracking khol raha hoon.',
+      );
+      if (spokenMode) {
+        if (_voiceOutputEnabled) {
+          unawaited(_assistantChannel.invokeMethod<bool>('speak', {'text': reply, 'isHindi': lang != TurnLanguage.english}));
+        }
+        _endVoice();
+      } else {
+        setState(() => _messages.add({'sender': 'assistant', 'text': reply, 'type': 'text', 'time': DateTime.now()}));
+      }
+      if (!mounted) return;
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => OrderTrackingScreen(order: ord)));
+      return;
+    }
+
+    if (active.length > 1) {
+      final reply = _localized(
+        lang,
+        'You have ${active.length} active orders. Please select the order you want to track.',
+        'आपके ${active.length} चालू ऑर्डर हैं। कृपया वह ऑर्डर चुनें जिसे ट्रैक करना है।',
+        'Aapke ${active.length} active orders hain. Track karne ke liye select karein.',
+      );
+      final orderCards = active.map((o) => {
+        'id': o.id,
+        'store_name': o.storeName,
+        'status': o.status,
+        'total_amount': o.totalAmount,
+        'item_count': o.items.length,
+        'order_obj': o,
+      }).toList();
+      if (spokenMode) {
+        setState(() {
+          _voiceSpotlight = {'text': reply, 'type': 'orders', 'orders': orderCards};
+          _busyState = _AssistantBusyState.idle;
+        });
+        await _continueVoiceWithReply(id, reply, lang, type: 'orders', addBubble: false);
+      } else {
+        setState(() => _messages.add({'sender': 'assistant', 'text': reply, 'type': 'orders', 'orders': orderCards, 'time': DateTime.now()}));
+      }
+      return;
+    }
+
+    if (delivered.isNotEmpty) {
+      final ord = delivered.first;
+      final reply = _localized(
+        lang,
+        'Opening details for your delivered order from ${ord.storeName}.',
+        '${ord.storeName} से डिलीवर हो चुके ऑर्डर का विवरण खोल रहा हूँ।',
+        '${ord.storeName} ke delivered order ki details khol raha hoon.',
+      );
+      if (spokenMode) {
+        if (_voiceOutputEnabled) {
+          unawaited(_assistantChannel.invokeMethod<bool>('speak', {'text': reply, 'isHindi': lang != TurnLanguage.english}));
+        }
+        _endVoice();
+      } else {
+        setState(() => _messages.add({'sender': 'assistant', 'text': reply, 'type': 'text', 'time': DateTime.now()}));
+      }
+      if (!mounted) return;
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => OrderTrackingScreen(order: ord)));
+      return;
+    }
+
+    final emptyReply = _localized(
+      lang,
+      "You don't have any orders yet. Tell me what groceries you'd like to shop for!",
+      'अभी आपका कोई ऑर्डर नहीं है। बताइए आज क्या सामान ढूँढें?',
+      'Abhi aapka koi order nahi hai. Bataiye kya saaman chahiye?',
+    );
+    if (spokenMode) {
+      await _continueVoiceWithReply(id, emptyReply, lang, addBubble: false);
+    } else {
+      setState(() => _messages.add({'sender': 'assistant', 'text': emptyReply, 'type': 'text', 'time': DateTime.now()}));
+      if (_voiceOutputEnabled) VoiceService.instance.speak(emptyReply, isHindi: lang != TurnLanguage.english);
+    }
+  }
+
+  Future<void> _handleFindStoresAction(int id, TurnLanguage lang, {required bool spokenMode}) async {
+    final state = AppStateProvider.of(context);
+    if (spokenMode) {
+      if (!await _ensureCatalogLoaded(id, lang)) return;
+    } else {
+      await state.refreshBrowseCatalogIfNeeded();
+    }
+    if (!mounted || (spokenMode && !_current(id))) return;
+    final openStores = state.browseStores.where((s) => s.isOnline).toList();
+    final stores = openStores.isNotEmpty ? openStores : state.browseStores;
+    if (stores.isEmpty) {
+      final msg = _localized(
+        lang,
+        'No nearby stores were found for your selected address yet.',
+        'आपके चुने पते के पास अभी कोई दुकान उपलब्ध नहीं मिली।',
+        'Selected address ke paas abhi koi dukaan nahi mili.',
+      );
+      if (spokenMode) {
+        await _continueVoiceWithReply(id, msg, lang, addBubble: false);
+      } else {
+        setState(() => _messages.add({'sender': 'assistant', 'text': msg, 'type': 'text', 'time': DateTime.now()}));
+      }
+      return;
+    }
+    final topNames = stores.take(3).map((s) => s.shopName).join(', ');
+    final reply = _localized(
+      lang,
+      'Here are ${stores.length} nearby store(s): $topNames. Tap any store to browse items.',
+      'यहाँ ${stores.length} नज़दीकी दुकानें हैं: $topNames।',
+      'Paas mein ${stores.length} dukaan hain: $topNames.',
+    );
+    final storeList = stores.take(5).toList();
+    if (spokenMode) {
       setState(() {
-        _isListening = false;
-        _voiceErrorHint = isHi
-            ? 'इस फ़ोन में बोलकर खोजने की सुविधा नहीं चल रही या माइक की इजाज़त बंद है।'
-            : 'Speech recognition unavailable or microphone permission denied on this device.';
+        _voiceSpotlight = {'text': reply, 'type': 'stores', 'stores': storeList};
+        _busyState = _AssistantBusyState.idle;
       });
+      await _continueVoiceWithReply(id, reply, lang, type: 'stores', addBubble: false);
+    } else {
+      setState(() => _messages.add({'sender': 'assistant', 'text': reply, 'type': 'stores', 'stores': storeList, 'time': DateTime.now()}));
     }
   }
 
-  Future<void> _stopVoiceRecognition() async {
-    _stopPulse();
-    final captured = await VoiceService.instance.stopListening();
+  Future<void> _handleMonthlyRationAction(int id, TurnLanguage lang, {required bool spokenMode}) async {
+    final reply = _localized(
+      lang,
+      'Opening your Monthly Grocery List.',
+      'आपकी मासिक राशन सूची खोल रहा हूँ।',
+      'Aapki Monthly Grocery List khol raha hoon.',
+    );
+    if (spokenMode) {
+      if (_voiceOutputEnabled) {
+        unawaited(_assistantChannel.invokeMethod<bool>('speak', {'text': reply, 'isHindi': lang != TurnLanguage.english}));
+      }
+      _endVoice();
+    } else {
+      setState(() => _messages.add({'sender': 'assistant', 'text': reply, 'type': 'text', 'time': DateTime.now()}));
+    }
     if (!mounted) return;
-    setState(() {
-      _isListening = false;
-    });
-    final candidate = _textController.text.trim().isNotEmpty
-        ? _textController.text.trim()
-        : (_liveTranscript.trim().isNotEmpty ? _liveTranscript.trim() : captured);
-    if (candidate.isNotEmpty && !_voiceSubmittedForSession) {
-      _voiceSubmittedForSession = true;
-      await _handleUserMessage(candidate);
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => MonthlyRationScreen(onNavigateTab: widget.onTabChange)),
+    );
+  }
+
+  Future<void> _handleRecommendProductsAction(int id, TurnLanguage lang, {required bool spokenMode}) async {
+    final state = AppStateProvider.of(context);
+    if (spokenMode) {
+      if (!await _ensureCatalogLoaded(id, lang)) return;
+    } else {
+      await state.refreshBrowseCatalogIfNeeded();
+    }
+    if (!mounted || (spokenMode && !_current(id))) return;
+    final inStock = state.browseProductsByStore.values
+        .expand((list) => list)
+        .where((p) => p.inStock && p.stockQuantity > 0)
+        .take(6)
+        .toList();
+    final matches = inStock
+        .map((p) => AssistantSearchMatch(
+              product: p,
+              packs: 1,
+              effectiveUnit: p.unit,
+              unitPrice: p.price,
+              totalPrice: p.price,
+              availableStock: p.stockQuantity,
+            ))
+        .toList();
+    _focusedMatches = matches;
+    final cards = _cardsFromMatches(matches, state);
+    final summary = matches.take(2).map((m) => _matchSpeakSummary(m, state, lang)).join('; ');
+    final reply = cards.isEmpty
+        ? _localized(lang, 'No recommendations available nearby yet.', 'अभी पास में कोई सुझाव उपलब्ध नहीं है।', 'Abhi koi recommendation available nahi hai.')
+        : _localized(
+            lang,
+            'Here are popular items nearby: $summary. Would you like me to add any to your cart?',
+            'यहाँ नज़दीकी लोकप्रिय सामान हैं: $summary। क्या मैं इन्हें कार्ट में जोड़ दूँ?',
+            'Ye popular items paas mein mil rahe hain: $summary. Kya cart mein add karoon?',
+          );
+    if (spokenMode) {
+      await _continueVoiceWithReply(id, reply, lang, type: cards.isEmpty ? 'text' : 'candidates', candidates: cards, addBubble: false);
+    } else {
+      setState(() => _messages.add({'sender': 'assistant', 'text': reply, 'type': cards.isEmpty ? 'text' : 'candidates', 'candidates': cards, 'time': DateTime.now()}));
     }
   }
 
-  Widget _buildCenteredMicHero(GBLocalizations loc, bool isHi, bool isDark, {bool compact = false}) {
+  Future<void> _handleNavigateCheckoutAction(int id, TurnLanguage lang, {required bool spokenMode}) async {
+    final state = AppStateProvider.of(context);
+    if (state.cartItems.isEmpty) {
+      final msg = _localized(
+        lang,
+        'Your cart is currently empty. Add products first before checking out.',
+        'आपका कार्ट अभी खाली है। चेकआउट से पहले कृपया सामान जोड़ें।',
+        'Aapka cart abhi khali hai. Checkout se pehle items add karein.',
+      );
+      if (spokenMode) {
+        await _continueVoiceWithReply(id, msg, lang, addBubble: false);
+      } else {
+        setState(() => _messages.add({'sender': 'assistant', 'text': msg, 'type': 'text', 'time': DateTime.now()}));
+        if (_voiceOutputEnabled) VoiceService.instance.speak(msg, isHindi: lang != TurnLanguage.english);
+      }
+      return;
+    }
+    final msg = _localized(
+      lang,
+      'Opening Checkout so you can review and confirm your order.',
+      'चेकआउट खोल रहा हूँ ताकि आप ऑर्डर जाँचकर कन्फर्म कर सकें।',
+      'Checkout khol raha hoon taaki aap review karke order confirm kar sakein.',
+    );
+    if (spokenMode) {
+      if (_voiceOutputEnabled) {
+        unawaited(_assistantChannel.invokeMethod<bool>('speak', {'text': msg, 'isHindi': lang != TurnLanguage.english}));
+      }
+      _endVoice();
+    } else {
+      setState(() => _messages.add({'sender': 'assistant', 'text': msg, 'type': 'text', 'time': DateTime.now()}));
+    }
+    if (!mounted) return;
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CheckoutScreen()));
+  }
+
+  List<Map<String, dynamic>> _cardsFromMatches(
+    List<AssistantSearchMatch> matches,
+    CustomerAppState state,
+  ) {
+    final stores = {for (final s in state.browseStores) s.id: s};
+    return matches.take(8).map((m) {
+      final st = stores[m.product.storeId];
+      return {
+        ...m.product.toJson(),
+        'unit': m.effectiveUnit,
+        'price': m.unitPrice,
+        'stock_quantity': m.availableStock,
+        'requested_count': m.packs,
+        if (m.variant != null) 'variant': m.variant!.toJson(),
+        'store_name': st?.shopName,
+        'store_latitude': st?.latitude,
+        'store_longitude': st?.longitude,
+      };
+    }).toList();
+  }
+
+  String _matchSpeakSummary(
+    AssistantSearchMatch m,
+    CustomerAppState state,
+    TurnLanguage lang,
+  ) {
+    final name = state.isHindi ? m.product.nameHi : m.product.nameEn;
+    final total = '₹${m.totalPrice.toStringAsFixed(2)}';
+    final packText = '${m.packs > 1 ? "${m.packs} × " : ""}${m.effectiveUnit}';
+    return switch (lang) {
+      TurnLanguage.hindi =>
+        '$name, $packText (स्टॉक में ${m.availableStock} पैक), $total',
+      TurnLanguage.hinglish =>
+        '$name, $packText (${m.availableStock} stock mein), $total',
+      TurnLanguage.english =>
+        '$name, $packText, ${m.availableStock} in stock, $total',
+    };
+  }
+
+  Future<bool> _ensureCatalogLoaded(int id, TurnLanguage lang) async {
+    final state = AppStateProvider.of(context);
+    final incomplete = state.browseStores.any(
+      (s) => !state.browseProductsByStore.containsKey(s.id),
+    );
+    try {
+      await state
+          .refreshBrowseCatalogIfNeeded(force: incomplete)
+          .timeout(const Duration(seconds: 25));
+    } catch (error, stackTrace) {
+      debugPrint('Assistant catalog refresh failed: $error\n$stackTrace');
+      if (!_current(id)) return false;
+      _endVoice(
+        hint: _localized(
+          lang,
+          'Could not load the catalog. Check your connection or type below.',
+          'कैटलॉग लोड नहीं हुआ। कनेक्शन जाँचें या नीचे लिखें।',
+          'Catalog load नहीं हुआ। Connection check करें या नीचे type करें।',
+        ),
+      );
+      return false;
+    }
+    if (!_current(id)) return false;
+    final catalog = state.browseProductsByStore;
+    if (!state.hasCurrentBrowseCatalog ||
+        state.browseStores.any((store) => !catalog.containsKey(store.id))) {
+      _endVoice(
+        hint: _localized(
+          lang,
+          'Could not load the catalog. Check your connection or type below.',
+          'कैटलॉग लोड नहीं हुआ। कनेक्शन जाँचें या नीचे लिखें।',
+          'Catalog load नहीं हुआ। Connection check करें या नीचे type करें।',
+        ),
+      );
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _searchAndReply(
+    int id,
+    String text,
+    TurnLanguage lang, {
+    String? packSizeHint,
+  }) async {
+    final state = AppStateProvider.of(context);
+    String reply;
+    List<Map<String, dynamic>> cards = [];
+    var queryText = text.trim();
+    if (packSizeHint != null &&
+        packSizeHint.isNotEmpty &&
+        !queryText.toLowerCase().contains(packSizeHint.toLowerCase())) {
+      queryText = '$packSizeHint $queryText';
+    }
+
+    if (queryText.isEmpty) {
+      _focusedMatches = const [];
+      reply = _localized(
+        lang,
+        'What product should I look for?',
+        'कौन सा सामान ढूँढूँ?',
+        'कौन सा product ढूँढूँ?',
+      );
+    } else if (!state.hasConfirmedAddress) {
+      _focusedMatches = const [];
+      reply = _localized(
+        lang,
+        'Please select your delivery address to search nearby stores.',
+        'आस-पास का सामान खोजने के लिए डिलीवरी पता चुनें।',
+        'Nearby stores देखने के लिए delivery address चुनें।',
+      );
+    } else {
+      if (!await _ensureCatalogLoaded(id, lang)) return;
+      final allProducts =
+          state.browseProductsByStore.values.expand((p) => p).toList();
+      final clauses = queryText
+          .split(RegExp(r'\s*(?:\band\b|\baur\b|\btatha\b|और|,)\s*', caseSensitive: false))
+          .map((c) => c.trim())
+          .where((c) => c.isNotEmpty)
+          .toList();
+      List<AssistantSearchMatch>? matches;
+      if (clauses.length > 1) {
+        final combined = <AssistantSearchMatch>[];
+        final seenIds = <String>{};
+        for (final cl in clauses) {
+          final partSearch = AssistantSearch();
+          final partMatches = partSearch.findMatches(cl, allProducts);
+          if (partMatches != null && partMatches.isNotEmpty) {
+            for (final pm in partMatches.take(2)) {
+              if (seenIds.add(pm.product.id)) combined.add(pm);
+            }
+          }
+        }
+        if (combined.isNotEmpty) matches = combined;
+      }
+      matches ??= _search.findMatches(queryText, allProducts);
+      if (matches == null) {
+        _focusedMatches = const [];
+        reply = _localized(
+          lang,
+          'Which product and quantity would you like?',
+          'आपको कौन सा सामान और कितनी मात्रा चाहिए?',
+          'Aapko kaun sa product aur kitni quantity chahiye?',
+        );
+      } else if (matches.isEmpty) {
+        final alts = _search.alternatives(allProducts);
+        _focusedMatches = alts;
+        if (alts.isEmpty) {
+          reply = _localized(
+            lang,
+            'No matching product is available nearby.',
+            'आस-पास ऐसा कोई सामान उपलब्ध नहीं मिला।',
+            'Nearby कोई matching product उपलब्ध नहीं मिला।',
+          );
+        } else {
+          cards = _cardsFromMatches(alts, state);
+          final altText =
+              alts.take(2).map((m) => _matchSpeakSummary(m, state, lang)).join('; ');
+          reply = _localized(
+            lang,
+            'No exact match found for that size or budget, but available in-stock alternatives are: $altText. Would you like me to add any to your cart?',
+            'उस पैक या बजट में पूरा मैच नहीं मिला, लेकिन स्टॉक में ये विकल्प उपलब्ध हैं: $altText। क्या मैं इनमें से किसी को कार्ट में जोड़ दूँ?',
+            'Us pack ya budget mein exact match nahi mila, lekin stock mein ye options hain: $altText. Kya cart mein add karoon?',
+          );
+        }
+      } else {
+        _focusedMatches = matches;
+        cards = _cardsFromMatches(matches, state);
+        final topText = _matchSpeakSummary(matches.first, state, lang);
+        if (matches.length > 1) {
+          final secondText = _matchSpeakSummary(matches[1], state, lang);
+          reply = _localized(
+            lang,
+            'Here are the available products from nearby stores: $topText, and $secondText. Would you like me to add them to your cart?',
+            'नज़दीकी दुकानों में यह उपलब्ध है: $topText, और $secondText। क्या मैं इन्हें आपके कार्ट में जोड़ दूँ?',
+            'Paas ki dukaanon mein ye mila: $topText, aur $secondText. Kya main inhein cart mein add kar doon?',
+          );
+        } else {
+          reply = _localized(
+            lang,
+            'I found $topText. Would you like me to add it to your cart?',
+            'यह मिला: $topText। क्या मैं इसे आपके कार्ट में जोड़ दूँ?',
+            'Ye mila: $topText. Kya main isse cart mein add kar doon?',
+          );
+        }
+      }
+    }
+    await _continueVoiceWithReply(
+      id,
+      reply,
+      lang,
+      type: cards.isEmpty ? 'text' : 'candidates',
+      candidates: cards,
+      addBubble: false,
+    );
+  }
+
+  GBCartItem? _resolveCartTarget(
+    CustomerAppState state,
+    String? targetQuery,
+    TurnLanguage lang, {
+    required void Function(String clarification) onAmbiguous,
+  }) {
+    final items = state.cartItems;
+    if (items.isEmpty) return null;
+    final q = (targetQuery ?? '').trim().toLowerCase();
+    final isPronounOnly = q.isEmpty ||
+        RegExp(r'^(that|it|this|one|them|isko|isse|usko|usse|इसे|इसको|उसे)$')
+            .hasMatch(q);
+
+    if (!isPronounOnly) {
+      final tokens = q
+          .split(RegExp(r'[^a-z0-9\u0900-\u097f]+'))
+          .where((t) => t.length >= 2)
+          .toList();
+      final hits = items.where((it) {
+        final hay =
+            '${it.product.nameEn} ${it.product.nameHi} ${it.product.brand ?? ''}'
+                .toLowerCase();
+        return hay.contains(q) ||
+            (tokens.isNotEmpty && tokens.every(hay.contains));
+      }).toList();
+      if (hits.length == 1) return hits.first;
+      if (hits.length > 1) {
+        final names = hits
+            .take(3)
+            .map((e) => state.isHindi ? e.product.nameHi : e.product.nameEn)
+            .join(', ');
+        onAmbiguous(_localized(
+          lang,
+          'You have multiple matching items in your cart ($names). Which one do you mean?',
+          'आपके कार्ट में इससे मिलते-जुलते कई सामान हैं ($names)। आपका मतलब किससे है?',
+          'Cart mein multiple matching items hain ($names). Kaunsa item?',
+        ));
+        return null;
+      }
+      return null;
+    }
+
+    if (items.length == 1) return items.first;
+    final names = items
+        .take(3)
+        .map((e) => state.isHindi ? e.product.nameHi : e.product.nameEn)
+        .join(', ');
+    onAmbiguous(_localized(
+      lang,
+      'You have multiple items in your cart ($names). Which item should I update?',
+      'आपके कार्ट में कई सामान हैं ($names)। किस सामान को बदलना है?',
+      'Aapke cart mein multiple items hain ($names). Kaunse item ko change karna hai?',
+    ));
+    return null;
+  }
+
+  Future<void> _handleVoiceCartAction(
+    int id,
+    String action,
+    TurnLanguage lang, {
+    String? targetQuery,
+    String? spokenText,
+    int? quantity,
+    String? packSize,
+  }) async {
+    final state = AppStateProvider.of(context);
+    final isHi = state.isHindi;
+
+    if (action == 'cart_show') {
+      final reply = _revisedCartTotalText(state, lang);
+      await _continueVoiceWithReply(
+        id,
+        reply,
+        lang,
+        type: 'cart_summary',
+        addBubble: false,
+      );
+      return;
+    }
+
+    if (action == 'cart_clear') {
+      final prevStoreId = state.currentCartStoreId;
+      state.clearCart();
+      _lastCartTargetKey = null;
+      final synced = prevStoreId != null
+          ? await _syncAuthenticatedCartIfLoggedIn(state, storeId: prevStoreId)
+          : null;
+      if (!_current(id)) return;
+      final reply = _revisedCartTotalText(state, lang, syncData: synced);
+      await _continueVoiceWithReply(id, reply, lang, addBubble: false);
+      return;
+    }
+
+    if (action == 'cart_add') {
+      if (!state.hasConfirmedAddress) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'Please select your delivery address before adding items.',
+            'सामान जोड़ने से पहले कृपया डिलीवरी पता चुनें।',
+            'Items add करने से पहले delivery address चुनें।',
+          ),
+          lang,
+        );
+        return;
+      }
+      if (!await _ensureCatalogLoaded(id, lang)) return;
+      final catalog = state.browseProductsByStore.values.expand((p) => p);
+      List<AssistantSearchMatch> targets = const [];
+      final cleanTarget = (targetQuery ?? '').trim();
+      final isPronounTarget = cleanTarget.isEmpty ||
+          RegExp(r'^(that|it|this|them|isko|isse|usko)$', caseSensitive: false)
+              .hasMatch(cleanTarget);
+
+      if (!isPronounTarget && _focusedMatches.isNotEmpty) {
+        final ordinalIdx =
+            AssistantSearch.resolveOrdinalIndex('$cleanTarget ${spokenText ?? ''}');
+        if (ordinalIdx != null) {
+          final clamped = ordinalIdx < 0
+              ? _focusedMatches.length - 1
+              : ordinalIdx.clamp(0, _focusedMatches.length - 1);
+          targets = [_focusedMatches[clamped]];
+        } else {
+          final low = cleanTarget.toLowerCase();
+          final focusedHits = _focusedMatches
+              .where((m) =>
+                  m.product.nameEn.toLowerCase().contains(low) ||
+                  m.product.nameHi.toLowerCase().contains(low))
+              .toList();
+          targets = focusedHits.isNotEmpty
+              ? focusedHits
+              : _search.resolveTargetMatches(
+                  cleanTarget,
+                  catalog,
+                  packSize: packSize,
+                  explicitQty: quantity,
+                );
+        }
+      } else if (!isPronounTarget) {
+        targets = _search.resolveTargetMatches(
+          cleanTarget,
+          catalog,
+          packSize: packSize,
+          explicitQty: quantity,
+        );
+      } else {
+        final ordinalIdx = AssistantSearch.resolveOrdinalIndex(spokenText ?? '');
+        if (ordinalIdx != null && _focusedMatches.isNotEmpty) {
+          final clamped = ordinalIdx < 0
+              ? _focusedMatches.length - 1
+              : ordinalIdx.clamp(0, _focusedMatches.length - 1);
+          targets = [_focusedMatches[clamped]];
+        } else {
+          targets = _focusedMatches;
+        }
+      }
+
+      if (targets.isEmpty) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'Which product would you like me to add to your cart?',
+            'आप किस सामान को कार्ट में जोड़ना चाहते हैं?',
+            'Kaunsa product cart mein add karna hai?',
+          ),
+          lang,
+        );
+        return;
+      }
+
+      final wantsBatchAdd = RegExp(
+        r'\b(them|both|all|inhein|dono|sab)\b|सभी|दोनों|इन्हें',
+        caseSensitive: false,
+      ).hasMatch((spokenText ?? '').toLowerCase());
+      if (targets.length > 1 && wantsBatchAdd) {
+        final addedSummaries = <Map<String, dynamic>>[];
+        final storesMap = {for (final s in state.browseStores) s.id: s};
+        for (final m in targets.take(4)) {
+          if (m.requiresVariantSelection || m.availableStock <= 0) continue;
+          final st = storesMap[m.product.storeId];
+          final sName = st?.shopName ?? 'Nearby Store';
+          if (state.hasCartStoreConflict(m.product.storeId) && state.cartItems.isNotEmpty) continue;
+          final addCount = m.packs.clamp(1, m.availableStock);
+          final before = state.getItemQuantity(m.product.id);
+          for (int i = 0; i < addCount; i++) {
+            if (!state.addToCart(m.product, sName, storeLatitude: st?.latitude, storeLongitude: st?.longitude, variant: m.variant)) break;
+          }
+          final added = state.getItemQuantity(m.product.id) - before;
+          if (added > 0) {
+            addedSummaries.add({
+              'name': isHi ? m.product.nameHi : m.product.nameEn,
+              'qty': added,
+              'unit': m.effectiveUnit,
+              'price': m.unitPrice,
+              'store_name': sName,
+            });
+          }
+        }
+        if (addedSummaries.isNotEmpty) {
+          final synced = state.currentCartStoreId != null
+              ? await _syncAuthenticatedCartIfLoggedIn(state, storeId: state.currentCartStoreId!)
+              : null;
+          if (!_current(id)) return;
+          final names = addedSummaries.map((a) => '${a['qty']} × ${a['name']}').join(', ');
+          final totalStr = _revisedCartTotalText(state, lang, syncData: synced);
+          await _continueVoiceWithReply(
+            id,
+            _localized(
+              lang,
+              'Added $names to your cart. $totalStr',
+              'कार्ट में $names जोड़ दिया गया है। $totalStr',
+              'Cart mein $names add kar diya hai. $totalStr',
+            ),
+            lang,
+            type: 'added_items',
+            intent: 'ADD_TO_CART',
+            addBubble: false,
+            addedItems: addedSummaries,
+          );
+          return;
+        }
+      }
+
+      if (targets.length > 1) {
+        final cards = _cardsFromMatches(targets, state);
+        final names = targets
+            .take(3)
+            .map((m) =>
+                '${isHi ? m.product.nameHi : m.product.nameEn} (${m.effectiveUnit}, ₹${m.unitPrice.toStringAsFixed(0)})')
+            .join(', ');
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'I found multiple matching options: $names. Which one should I add?',
+            'कई विकल्प मिले हैं: $names। इनमें से किसे कार्ट में जोड़ूँ?',
+            'Multiple options mile hain: $names. Kaunsa add karoon?',
+          ),
+          lang,
+          type: 'candidates',
+          candidates: cards,
+        );
+        return;
+      }
+
+      final m = targets.first;
+      if (m.requiresVariantSelection) {
+        final cards = _cardsFromMatches([m], state);
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'Please specify which pack size of ${isHi ? m.product.nameHi : m.product.nameEn} you want.',
+            'कृपया बताएं कि ${m.product.nameHi} का कौन-सा पैक साइज जोड़ना है।',
+            '${m.product.nameEn} ka kaunsa pack size add karna hai?',
+          ),
+          lang,
+          type: 'candidates',
+          candidates: cards,
+        );
+        return;
+      }
+
+      final samePackAsSearch = _search.activeUnit != null &&
+          (packSize == null ||
+              packSize.isEmpty ||
+              packSize.toLowerCase() == _search.activeUnit!.toLowerCase());
+      final desiredPacks = (samePackAsSearch &&
+              _focusedMatches.contains(m) &&
+              (quantity == null || quantity == 1))
+          ? m.packs
+          : (quantity != null && quantity > 0 ? quantity : m.packs);
+
+      if (desiredPacks > m.availableStock) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'Only ${m.availableStock} pack(s) of ${isHi ? m.product.nameHi : m.product.nameEn} (${m.effectiveUnit}) are in stock.',
+            '${m.product.nameHi} (${m.effectiveUnit}) के केवल ${m.availableStock} पैक स्टॉक में उपलब्ध हैं।',
+            '${m.product.nameEn} (${m.effectiveUnit}) ke sirf ${m.availableStock} pack stock mein hain.',
+          ),
+          lang,
+        );
+        return;
+      }
+
+      final stores = {for (final s in state.browseStores) s.id: s};
+      final st = stores[m.product.storeId];
+      final storeName = st?.shopName ?? 'Nearby Store';
+      if (state.hasCartStoreConflict(m.product.storeId) &&
+          state.cartItems.isNotEmpty) {
+        if (!mounted) return;
+        final replace =
+            await _confirmStoreReplaceIfNeeded(context, storeName, isHi);
+        if (!_current(id)) return;
+        if (!replace) {
+          await _continueVoiceWithReply(
+            id,
+            _localized(
+              lang,
+              'Okay, I kept your existing cart unchanged.',
+              'ठीक है, आपका मौजूदा कार्ट वैसा ही रखा गया है।',
+              'Theek hai, existing cart ko unchanged rakha hai.',
+            ),
+            lang,
+          );
+          return;
+        }
+        state.clearCart();
+      }
+
+      final beforeQty = m.variant != null
+          ? state.getVariantQuantity(m.product.id, m.variant!.id)
+          : state.getItemQuantity(m.product.id);
+      for (int i = 0; i < desiredPacks; i++) {
+        if (!state.addToCart(
+          m.product,
+          storeName,
+          storeLatitude: st?.latitude,
+          storeLongitude: st?.longitude,
+          variant: m.variant,
+        )) {
+          break;
+        }
+      }
+      final afterQty = m.variant != null
+          ? state.getVariantQuantity(m.product.id, m.variant!.id)
+          : state.getItemQuantity(m.product.id);
+      final addedCount = afterQty - beforeQty;
+      if (addedCount <= 0) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'Could not add ${m.product.nameEn} because available stock limit (${m.availableStock}) is reached.',
+            '${m.product.nameHi} की अधिकतम स्टॉक सीमा (${m.availableStock}) पूरी हो चुकी है।',
+            '${m.product.nameEn} ki stock limit (${m.availableStock}) poori ho chuki hai.',
+          ),
+          lang,
+        );
+        return;
+      }
+
+      _lastCartTargetKey = '${m.product.id}__${m.variant?.id ?? 'base'}__';
+      final synced = await _syncAuthenticatedCartIfLoggedIn(
+        state,
+        storeId: m.product.storeId,
+      );
+      if (!_current(id)) return;
+      final itemName = isHi ? m.product.nameHi : m.product.nameEn;
+      final totalStr = _revisedCartTotalText(state, lang, syncData: synced);
+      final changeReply = _localized(
+        lang,
+        'Added $addedCount × $itemName (${m.effectiveUnit}) to your cart. $totalStr',
+        'कार्ट में $addedCount × $itemName (${m.effectiveUnit}) जोड़ दिया गया है। $totalStr',
+        'Cart mein $addedCount × $itemName (${m.effectiveUnit}) add kar diya hai. $totalStr',
+      );
+      await _continueVoiceWithReply(
+        id,
+        changeReply,
+        lang,
+        type: 'added_items',
+        intent: 'ADD_TO_CART',
+        addBubble: false,
+        addedItems: [
+          {
+            'name': itemName,
+            'qty': addedCount,
+            'total_in_cart': afterQty,
+            'unit': m.effectiveUnit,
+            'price': m.unitPrice,
+            'store_name': storeName,
+          }
+        ],
+      );
+      return;
+    }
+
+    if (action == 'cart_update') {
+      if (state.cartItems.isEmpty) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'Your cart is currently empty. What would you like to add?',
+            'आपका कार्ट अभी खाली है। कौन-सा सामान जोड़ना है?',
+            'Aapka cart abhi khali hai. Kya add karna hai?',
+          ),
+          lang,
+        );
+        return;
+      }
+      String? ambiguityMsg;
+      final target = _resolveCartTarget(
+        state,
+        targetQuery,
+        lang,
+        onAmbiguous: (msg) => ambiguityMsg = msg,
+      );
+      if (ambiguityMsg != null) {
+        await _continueVoiceWithReply(id, ambiguityMsg!, lang);
+        return;
+      }
+      if (target == null) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'I could not find that item in your cart.',
+            'वह सामान आपके कार्ट में नहीं मिला।',
+            'Wo item aapke cart mein nahi mila.',
+          ),
+          lang,
+        );
+        return;
+      }
+      if (quantity == null || quantity < 1) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'How many packs of ${isHi ? target.product.nameHi : target.product.nameEn} would you like in your cart?',
+            '${target.product.nameHi} के कितने पैक कार्ट में रखने हैं?',
+            '${target.product.nameEn} ke kitne pack rakhne hain?',
+          ),
+          lang,
+        );
+        return;
+      }
+      final effStock =
+          target.selectedVariant?.stockQuantity ?? target.product.stockQuantity;
+      final itemName = isHi ? target.product.nameHi : target.product.nameEn;
+      if (quantity > effStock) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'Only $effStock pack(s) of $itemName are in stock.',
+            '$itemName के केवल $effStock पैक स्टॉक में हैं।',
+            '$itemName ke sirf $effStock pack stock mein hain.',
+          ),
+          lang,
+        );
+        return;
+      }
+      final prevQty = target.quantity;
+      final itemUnit = target.selectedVariant?.size ?? target.product.unit;
+      while (target.quantity < quantity) {
+        final before = target.quantity;
+        state.incrementItem(target.uniqueKey);
+        if (target.quantity == before) break;
+      }
+      while (target.quantity > quantity) {
+        final before = target.quantity;
+        state.decrementItem(target.uniqueKey);
+        if (state.getItemQuantity(target.product.id) == 0 ||
+            target.quantity == before) {
+          break;
+        }
+      }
+      _lastCartTargetKey = target.uniqueKey;
+      final synced = await _syncAuthenticatedCartIfLoggedIn(
+        state,
+        storeId: state.currentCartStoreId ?? target.product.storeId,
+      );
+      if (!_current(id)) return;
+      final totalStr = _revisedCartTotalText(state, lang, syncData: synced);
+      await _continueVoiceWithReply(
+        id,
+        _localized(
+          lang,
+          'Updated $itemName ($itemUnit) from $prevQty to ${target.quantity} pack(s). $totalStr',
+          '$itemName ($itemUnit) की मात्रा $prevQty से बदलकर ${target.quantity} पैक कर दी गई है। $totalStr',
+          '$itemName ($itemUnit) ko $prevQty se ${target.quantity} pack kar diya hai. $totalStr',
+        ),
+        lang,
+        type: 'cart_summary',
+        addBubble: false,
+      );
+      return;
+    }
+
+    if (action == 'cart_remove') {
+      if (state.cartItems.isEmpty) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'Your cart is already empty.',
+            'आपका कार्ट पहले से खाली है।',
+            'Aapka cart pehle se khali hai.',
+          ),
+          lang,
+          addBubble: false,
+        );
+        return;
+      }
+      String? ambiguityMsg;
+      final target = _resolveCartTarget(
+        state,
+        targetQuery,
+        lang,
+        onAmbiguous: (msg) => ambiguityMsg = msg,
+      );
+      if (ambiguityMsg != null) {
+        await _continueVoiceWithReply(id, ambiguityMsg!, lang, addBubble: false);
+        return;
+      }
+      if (target == null) {
+        await _continueVoiceWithReply(
+          id,
+          _localized(
+            lang,
+            'That item is not in your cart.',
+            'वह सामान आपके कार्ट में नहीं है।',
+            'Wo item aapke cart mein nahi hai.',
+          ),
+          lang,
+          addBubble: false,
+        );
+        return;
+      }
+      final prevStoreId = state.currentCartStoreId ?? target.product.storeId;
+      final itemName = isHi ? target.product.nameHi : target.product.nameEn;
+      final itemUnit = target.selectedVariant?.size ?? target.product.unit;
+      final removedQty = target.quantity;
+      for (int i = 0; i < removedQty; i++) {
+        state.decrementItem(target.uniqueKey);
+      }
+      if (_lastCartTargetKey == target.uniqueKey) {
+        _lastCartTargetKey = null;
+      }
+      final synced = await _syncAuthenticatedCartIfLoggedIn(
+        state,
+        storeId: prevStoreId,
+      );
+      if (!_current(id)) return;
+      final totalStr = _revisedCartTotalText(state, lang, syncData: synced);
+      await _continueVoiceWithReply(
+        id,
+        _localized(
+          lang,
+          'Removed $removedQty × $itemName ($itemUnit) from your cart. $totalStr',
+          'कार्ट से $removedQty × $itemName ($itemUnit) हटा दिया गया है। $totalStr',
+          'Cart se $removedQty × $itemName ($itemUnit) hata diya hai. $totalStr',
+        ),
+        lang,
+        type: 'cart_summary',
+        addBubble: false,
+      );
+    }
+  }
+
+  Widget _buildCenteredMicHero(GBLocalizations loc, bool isHi, bool isDark,
+      {bool compact = false}) {
     final String statusLabel;
-    if (_isProcessing) {
-      statusLabel = isHi ? 'उत्पाद खोजे जा रहे हैं...' : 'Finding items...';
+    if (_busyState == _AssistantBusyState.searchingStores) {
+      statusLabel = isHi ? 'दुकानों में खोज रहे हैं...' : 'Searching stores...';
+    } else if (_busyState == _AssistantBusyState.updatingCart) {
+      statusLabel = isHi ? 'कार्ट अपडेट हो रहा है...' : 'Updating cart...';
+    } else if (_busyState == _AssistantBusyState.thinking) {
+      statusLabel = isHi ? 'सोच रहे हैं…' : 'Thinking...';
+    } else if (_isSpeaking) {
+      statusLabel = isHi
+          ? 'बोल रहे हैं · बीच में बोलने के लिए माइक टैप करें'
+          : 'Speaking · Tap mic to interrupt';
     } else if (_isListening) {
-      statusLabel = isHi ? 'सुन रहे हैं... अभी बोलिए (रोकने के लिए टैप करें)' : 'Listening... Speak now (Tap to Stop)';
+      statusLabel = isHi ? 'सुन रहे हैं…' : 'Listening';
     } else {
       statusLabel = loc.tr('tap_to_speak');
     }
@@ -560,12 +2431,14 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.fromLTRB(20, compact ? 12 : 24, 20, compact ? 10 : 18),
+      padding:
+          EdgeInsets.fromLTRB(20, compact ? 12 : 24, 20, compact ? 10 : 18),
       decoration: compact
           ? BoxDecoration(
               color: isDark ? GBColors.cardDark : Colors.white,
               border: Border(
-                bottom: BorderSide(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                bottom: BorderSide(
+                    color: isDark ? GBColors.borderDark : GBColors.borderLight),
               ),
             )
           : null,
@@ -579,8 +2452,12 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               child: AnimatedBuilder(
                 animation: _pulseController,
                 builder: (context, child) {
-                  final scale = _isListening ? 1.0 + (_pulseController.value * 0.16) : 1.0;
-                  final ringAlpha = _isListening ? (0.32 - (_pulseController.value * 0.16)) : 0.0;
+                  final scale = _isListening
+                      ? 1.0 + (_pulseController.value * 0.16)
+                      : 1.0;
+                  final ringAlpha = _isListening
+                      ? (0.32 - (_pulseController.value * 0.16))
+                      : 0.0;
                   return SizedBox(
                     width: outerBoxSize,
                     height: outerBoxSize,
@@ -595,7 +2472,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                               height: circleDiameter + 16,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: GBColors.error.withValues(alpha: ringAlpha),
+                                color:
+                                    GBColors.error.withValues(alpha: ringAlpha),
                               ),
                             ),
                           ),
@@ -604,17 +2482,24 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                           height: circleDiameter,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: _isListening ? GBColors.error : GBColors.primary,
+                            color: _isListening
+                                ? GBColors.error
+                                : GBColors.primary,
                             boxShadow: [
                               BoxShadow(
-                                color: (_isListening ? GBColors.error : GBColors.primary).withValues(alpha: 0.3),
+                                color: (_isListening
+                                        ? GBColors.error
+                                        : GBColors.primary)
+                                    .withValues(alpha: 0.3),
                                 blurRadius: 16,
                                 offset: const Offset(0, 4),
                               ),
                             ],
                           ),
                           child: Icon(
-                            _isListening ? Icons.stop_rounded : Icons.mic_rounded,
+                            _isListening
+                                ? Icons.stop_rounded
+                                : Icons.mic_rounded,
                             color: Colors.white,
                             size: iconSize,
                           ),
@@ -636,33 +2521,22 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               color: _isListening ? GBColors.error : GBColors.primary,
             ),
           ),
-          if (!compact && _voiceErrorHint.isEmpty && _liveTranscript.isEmpty) ...[
+          if (_session)
+            TextButton.icon(
+              key: const Key('assistant_end'),
+              onPressed: _endVoice,
+              icon: const Icon(Icons.call_end),
+              label: Text(isHi ? 'समाप्त करें' : 'End'),
+            ),
+          if (!compact && _voiceErrorHint.isEmpty) ...[
             const SizedBox(height: 6),
             Text(
-              isHi
-                  ? 'उदाहरण: "1 लीटर दूध और 2 पैकेट बिस्कुट जोड़ो"'
-                  : 'Try saying: "Add 1 litre milk and 2 biscuits"',
+              isHi ? 'बोलकर सामान ढूँढें।' : 'Speak to find products',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 12.5,
-                color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-              ),
-            ),
-          ],
-          if (_liveTranscript.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: GBColors.primary.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: GBColors.primary.withValues(alpha: 0.25)),
-              ),
-              child: Text(
-                '"$_liveTranscript"',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                fontSize: 13,
+                color:
+                    isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
               ),
             ),
           ],
@@ -678,7 +2552,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               child: Text(
                 _voiceErrorHint,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Colors.orange.shade900, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.orange.shade900,
+                    fontWeight: FontWeight.w600),
               ),
             ),
           ],
@@ -687,10 +2564,13 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     );
   }
 
-  Widget _buildAssistantBubble(Map<String, dynamic> msg, CustomerAppState state, bool isDark, bool isHi) {
+  Widget _buildAssistantBubble(Map<String, dynamic> msg, CustomerAppState state,
+      bool isDark, bool isHi) {
     final type = msg['type']?.toString() ?? 'text';
-    final addedList = (msg['added_items'] as List? ?? []).cast<Map<String, dynamic>>();
-    final candidates = (msg['candidates'] as List? ?? []).cast<Map<String, dynamic>>();
+    final addedList =
+        (msg['added_items'] as List? ?? []).cast<Map<String, dynamic>>();
+    final candidates =
+        (msg['candidates'] as List? ?? []).cast<Map<String, dynamic>>();
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -703,14 +2583,16 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           bottomRight: Radius.circular(16),
           bottomLeft: Radius.circular(4),
         ),
-        border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+        border: Border.all(
+            color: isDark ? GBColors.borderDark : GBColors.borderLight),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             msg['text']?.toString() ?? '',
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.38),
+            style: const TextStyle(
+                fontSize: 14, fontWeight: FontWeight.w600, height: 1.38),
           ),
           if (type == 'added_items' && addedList.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -719,7 +2601,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               decoration: BoxDecoration(
                 color: GBColors.primary.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: GBColors.primary.withValues(alpha: 0.3)),
+                border:
+                    Border.all(color: GBColors.primary.withValues(alpha: 0.3)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -729,12 +2612,14 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Row(
                         children: [
-                          const Icon(Icons.check_circle, color: GBColors.primary, size: 18),
+                          const Icon(Icons.check_circle,
+                              color: GBColors.primary, size: 18),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               '${added['name']} (${added['qty']} x ${added['unit']}) • ₹${added['price']}',
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 12.5),
                             ),
                           ),
                         ],
@@ -750,7 +2635,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                         padding: const EdgeInsets.symmetric(vertical: 8),
                       ),
                       onPressed: () => widget.onTabChange(2),
-                      child: Text(isHi ? 'कार्ट खोलें' : 'Go to Cart', style: const TextStyle(fontSize: 12)),
+                      child: Text(isHi ? 'कार्ट खोलें' : 'Go to Cart',
+                          style: const TextStyle(fontSize: 12)),
                     ),
                   ),
                 ],
@@ -760,43 +2646,90 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           if (type == 'candidates' && candidates.isNotEmpty) ...[
             const SizedBox(height: 10),
             for (final c in candidates)
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isDark ? GBColors.surfaceDark : GBColors.surfaceLight,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            isHi ? (c['name_hi'] ?? c['name_en']).toString() : (c['name_en'] ?? '').toString(),
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              Builder(
+                builder: (context) {
+                  final prod = VerifiedProductImages.sanitizeProduct(
+                    GBProduct.fromJson(c),
+                  );
+                  final thumb = (prod.thumbnailUrl ?? '').trim();
+                  final imgUrl = thumb.isNotEmpty
+                      ? thumb
+                      : (VerifiedProductImages.resolveImageUrl(prod).isNotEmpty
+                          ? VerifiedProductImages.resolveImageUrl(prod)
+                          : prod.imageUrl);
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () {
+                      final rawStoreId = (c['store_id'] ?? '').toString().trim();
+                      if (rawStoreId.isEmpty) return;
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ProductDetailsScreen(
+                            product: prod,
+                            storeName: (c['store_name'] ?? 'Nearby Store').toString(),
+                            storeLatitude: (c['store_latitude'] as num?)?.toDouble(),
+                            storeLongitude: (c['store_longitude'] as num?)?.toDouble(),
                           ),
-                          Text(
-                            '${c['unit'] ?? ''} • ₹${c['price'] ?? 0}${c['store_name'] != null ? ' • ${c['store_name']}' : ''}',
-                            style: const TextStyle(fontSize: 11, color: GBColors.textSecondaryLight),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: isDark ? GBColors.surfaceDark : GBColors.surfaceLight,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color:
+                                isDark ? GBColors.borderDark : GBColors.borderLight),
+                      ),
+                      child: Row(
+                        children: [
+                          GBProductImage(
+                            imageUrl: imgUrl,
+                            width: 44,
+                            height: 44,
+                            borderRadius: 8,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  isHi
+                                      ? (c['name_hi'] ?? c['name_en']).toString()
+                                      : (c['name_en'] ?? '').toString(),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700, fontSize: 12.5),
+                                ),
+                                Text(
+                                  '${(c['requested_count'] as int? ?? 1) > 1 ? "${c['requested_count']} × " : ""}${c['unit'] ?? ''} • ₹${(c['price'] as num? ?? 0) * (c['requested_count'] as int? ?? 1)}${c['stock_quantity'] != null ? (isHi ? ' • स्टॉक: ${c['stock_quantity']}' : ' • ${c['stock_quantity']} in stock') : ''}${c['store_name'] != null ? ' • ${c['store_name']}' : ''}',
+                                  style: const TextStyle(
+                                      fontSize: 11,
+                                      color: GBColors.textSecondaryLight),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => _addSingleProductMap(
+                                c, c['requested_count'] as int? ?? 1, isHi),
+                            child: Text(isHi ? '+ जोड़ें' : '+ Add'),
                           ),
                         ],
                       ),
                     ),
-                    TextButton(
-                      onPressed: () => _addSingleProductMap(c, 1, isHi),
-                      child: Text(isHi ? '+ जोड़ें' : '+ Add'),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
           ],
           if (type == 'cart_summary') ...[
             const SizedBox(height: 10),
             if (state.cartItems.isEmpty)
-              Text(isHi ? 'कार्ट अभी खाली है।' : 'Cart is currently empty.', style: const TextStyle(fontSize: 12))
+              Text(isHi ? 'कार्ट अभी खाली है।' : 'Cart is currently empty.',
+                  style: const TextStyle(fontSize: 12))
             else ...[
               ...state.cartItems.map(
                 (it) => Padding(
@@ -804,8 +2737,14 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Expanded(child: Text('${it.quantity}x ${isHi ? it.product.nameHi : it.product.nameEn}', style: const TextStyle(fontSize: 12.5))),
-                      Text('₹${(it.product.price * it.quantity).toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                      Expanded(
+                          child: Text(
+                              '${it.quantity}x ${isHi ? it.product.nameHi : it.product.nameEn}',
+                              style: const TextStyle(fontSize: 12.5))),
+                      Text(
+                          '₹${(it.product.price * it.quantity).toStringAsFixed(0)}',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 12.5)),
                     ],
                   ),
                 ),
@@ -814,25 +2753,90 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(isHi ? 'कुल बिल:' : 'Cart Total:', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                  Text('₹${state.cartTotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: GBColors.primary)),
+                  Text(isHi ? 'कुल बिल:' : 'Cart Total:',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 13)),
+                  Text('₹${state.cartTotal.toStringAsFixed(0)}',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                          color: GBColors.primary)),
                 ],
               ),
               const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: GBColors.primary,
+                      foregroundColor: Colors.white),
                   onPressed: () => widget.onTabChange(2),
-                  child: Text(isHi ? 'कार्ट व चेकआउट खोलें' : 'Go to Cart & Checkout'),
+                  child: Text(
+                      isHi ? 'कार्ट व चेकआउट खोलें' : 'Go to Cart & Checkout'),
                 ),
               ),
             ],
+          ],
+          if (type == 'orders' && (msg['orders'] is List)) ...[
+            const SizedBox(height: 10),
+            for (final ordMap in (msg['orders'] as List).whereType<Map>())
+              Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.local_shipping_outlined, color: GBColors.primary),
+                  title: Text(
+                    (ordMap['store_name'] ?? 'Order').toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  subtitle: Text(
+                    '₹${((ordMap['total_amount'] as num?) ?? 0).toStringAsFixed(0)} • ${ordMap['status']}',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    final ord = ordMap['order_obj'];
+                    if (ord is GBOrder) {
+                      if (_session) _endVoice();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => OrderTrackingScreen(order: ord)),
+                      );
+                    }
+                  },
+                ),
+              ),
+          ],
+          if (type == 'stores' && (msg['stores'] is List)) ...[
+            const SizedBox(height: 10),
+            for (final stObj in (msg['stores'] as List).whereType<GBStore>())
+              Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.storefront_outlined, color: GBColors.primary),
+                  title: Text(
+                    stObj.shopName,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  subtitle: Text(
+                    '${stObj.village} • ${stObj.isOnline ? (isHi ? "खुला है" : "Open") : (isHi ? "बंद" : "Closed")}',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    if (_session) _endVoice();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => StoreDetailsScreen(store: stObj)),
+                    );
+                  },
+                ),
+              ),
           ],
           if (type == 'redirect_support') ...[
             const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: () {
+                if (_session) _endVoice();
                 Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const SupportChatScreen()),
                 );
@@ -856,22 +2860,18 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     return Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: Text(loc.tr('smart_shopping_assistant'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        title: Text(
+          isHi ? 'बोलो' : 'Bolo',
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
         actions: [
-          if (state.cartCount > 0)
-            TextButton.icon(
-              onPressed: () => widget.onTabChange(2),
-              icon: const Icon(Icons.shopping_cart_outlined, size: 17),
-              label: Text(
-                '${state.cartCount} • ₹${state.cartSubtotal.toStringAsFixed(0)}',
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-              ),
-            ),
           IconButton(
             tooltip: _voiceOutputEnabled
                 ? (isHi ? 'आवाज़ उत्तर बंद करें' : 'Mute Voice Reply')
                 : (isHi ? 'आवाज़ उत्तर चालू करें' : 'Enable Voice Reply'),
-            icon: Icon(_voiceOutputEnabled ? Icons.volume_up_outlined : Icons.volume_off_outlined),
+            icon: Icon(_voiceOutputEnabled
+                ? Icons.volume_up_outlined
+                : Icons.volume_off_outlined),
             onPressed: () {
               setState(() => _voiceOutputEnabled = !_voiceOutputEnabled);
               if (!_voiceOutputEnabled) {
@@ -879,105 +2879,95 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               }
             },
           ),
-          PopupMenuButton<String>(
-            initialValue: _selectedLocaleId,
-            icon: const Icon(Icons.translate),
-            tooltip: isHi ? 'आवाज़ भाषा चुनें' : 'Voice Language',
-            onSelected: (val) => setState(() => _selectedLocaleId = val),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'hi_IN', child: Text('हिंदी / Hinglish (hi-IN)')),
-              PopupMenuItem(value: 'en_IN', child: Text('English / Hinglish (en-IN)')),
-            ],
-          ),
         ],
       ),
       body: Column(
         children: [
-          // Middle Workspace: Centered Microphone Hero ("Tap to Speak") + Scrollable Results Area
+          // Middle Workspace: Centered Microphone Hero + Spotlight Visual Cards (no continuous voice transcript) + Optional Typed History
           Expanded(
-            child: _messages.isEmpty && !_isProcessing
+            child: _messages.isEmpty && _voiceSpotlight == null && !_isProcessing
                 ? Center(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: _buildCenteredMicHero(loc, isHi, isDark, compact: false),
+                      child: _buildCenteredMicHero(loc, isHi, isDark,
+                          compact: false),
                     ),
                   )
                 : Column(
                     children: [
                       _buildCenteredMicHero(loc, isHi, isDark, compact: true),
                       Expanded(
-                        child: ListView.builder(
+                        child: ListView(
                           controller: _scrollController,
                           padding: const EdgeInsets.all(16),
-                          itemCount: _messages.length + (_isProcessing ? 1 : 0),
-                          itemBuilder: (_, idx) {
-                            if (_isProcessing && idx == _messages.length) {
-                              return Container(
+                          children: [
+                            if (_voiceSpotlight != null)
+                              _buildAssistantBubble(
+                                  _voiceSpotlight!, state, isDark, isHi),
+                            for (final msg in _messages)
+                              msg['sender'] == 'user'
+                                  ? Align(
+                                      alignment: Alignment.centerRight,
+                                      child: Container(
+                                        margin:
+                                            const EdgeInsets.only(bottom: 10),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 14, vertical: 10),
+                                        decoration: const BoxDecoration(
+                                          color: GBColors.primary,
+                                          borderRadius: BorderRadius.only(
+                                            topLeft: Radius.circular(16),
+                                            topRight: Radius.circular(16),
+                                            bottomLeft: Radius.circular(16),
+                                            bottomRight: Radius.circular(4),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          msg['text']?.toString() ?? '',
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 13.5),
+                                        ),
+                                      ),
+                                    )
+                                  : _buildAssistantBubble(
+                                      msg, state, isDark, isHi),
+                            if (_isProcessing)
+                              Container(
                                 margin: const EdgeInsets.only(bottom: 12),
                                 padding: const EdgeInsets.all(14),
                                 decoration: BoxDecoration(
-                                  color: isDark ? GBColors.cardDark : Colors.white,
+                                  color:
+                                      isDark ? GBColors.cardDark : Colors.white,
                                   borderRadius: BorderRadius.circular(14),
                                 ),
                                 child: Row(
                                   children: [
-                                    const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                                    const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                            strokeWidth: 2)),
                                     const SizedBox(width: 10),
-                                    Text(isHi ? 'सामान खोजा जा रहा है...' : 'Searching stores & updating cart...'),
+                                    Text(
+                                      switch (_busyState) {
+                                        _AssistantBusyState.searchingStores =>
+                                          isHi ? 'दुकानों में खोज रहे हैं...' : 'Searching stores...',
+                                        _AssistantBusyState.updatingCart =>
+                                          isHi ? 'कार्ट अपडेट हो रहा है...' : 'Updating cart...',
+                                        _ => isHi ? 'सोच रहे हैं...' : 'Thinking...',
+                                      },
+                                    ),
                                   ],
                                 ),
-                              );
-                            }
-
-                            final msg = _messages[idx];
-                            final isUser = msg['sender'] == 'user';
-                            if (!isUser) {
-                              return _buildAssistantBubble(msg, state, isDark, isHi);
-                            }
-
-                            return Align(
-                              alignment: Alignment.centerRight,
-                              child: Container(
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                decoration: const BoxDecoration(
-                                  color: GBColors.primary,
-                                  borderRadius: BorderRadius.only(
-                                    topLeft: Radius.circular(16),
-                                    topRight: Radius.circular(16),
-                                    bottomLeft: Radius.circular(16),
-                                    bottomRight: Radius.circular(4),
-                                  ),
-                                ),
-                                child: Text(
-                                  msg['text']?.toString() ?? '',
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
-                                ),
                               ),
-                            );
-                          },
+                          ],
                         ),
                       ),
                     ],
                   ),
           ),
-
-          // Quick Suggestion Chips right above anchored bottom input bar
-          if (_followUpChips.isNotEmpty)
-            Container(
-              height: 42,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              color: isDark ? GBColors.surfaceDark : Colors.white,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _followUpChips.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) => ActionChip(
-                  label: Text(_followUpChips[i], style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                  onPressed: () => _handleUserMessage(_followUpChips[i]),
-                ),
-              ),
-            ),
 
           // Bottom Anchored Text Input + Send Button (sits cleanly above BottomNavigationBar and rises above keyboard)
           Container(
@@ -986,7 +2976,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             decoration: BoxDecoration(
               color: isDark ? GBColors.cardDark : Colors.white,
               border: Border(
-                top: BorderSide(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                top: BorderSide(
+                    color: isDark ? GBColors.borderDark : GBColors.borderLight),
               ),
             ),
             child: SafeArea(
@@ -999,16 +2990,17 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                       controller: _textController,
                       onSubmitted: _handleUserMessage,
                       decoration: InputDecoration(
-                        hintText: isHi
-                            ? 'लिखें (जैसे "2 kilo chawal aur 1 litre tel")...'
-                            : 'Type items (e.g. "1L milk and 2 biscuits")...',
+                        hintText: isHi ? 'लिखें...' : 'Type a message...',
                         hintStyle: const TextStyle(fontSize: 12.5),
                         prefixIcon: const Icon(Icons.search, size: 19),
                         isDense: true,
                         filled: true,
-                        fillColor: isDark ? GBColors.surfaceDark : Colors.grey.shade50,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        fillColor:
+                            isDark ? GBColors.surfaceDark : Colors.grey.shade50,
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24)),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
                       ),
                     ),
                   ),
@@ -1017,7 +3009,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                     backgroundColor: GBColors.primary,
                     child: IconButton(
                       key: const Key('assistant_send_btn'),
-                      icon: const Icon(Icons.send_rounded, color: Colors.white, size: 19),
+                      icon: const Icon(Icons.send_rounded,
+                          color: Colors.white, size: 19),
                       onPressed: () => _handleUserMessage(_textController.text),
                     ),
                   ),

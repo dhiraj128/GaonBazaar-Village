@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import uuid
 from sqlalchemy import (
-    Column, String, Boolean, Float, Integer, ForeignKey, DateTime, Text, Enum, Numeric, TypeDecorator, JSON, UniqueConstraint, Index, text
+    Column, String, Boolean, Float, Integer, ForeignKey, DateTime, Date, Text, Enum, Numeric, TypeDecorator, JSON, UniqueConstraint, Index, text
 )
 from sqlalchemy.orm import declarative_base, relationship
 
@@ -110,6 +110,13 @@ class User(Base):
     store = relationship("Store", back_populates="owner", uselist=False)
     runner = relationship("Runner", back_populates="user", uselist=False)
     notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan")
+
+class AIConversationUsage(Base):
+    __tablename__ = "ai_conversation_usages"
+
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    usage_date = Column(Date, nullable=False)
+    request_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
 
 class Address(Base):
     __tablename__ = "addresses"

@@ -675,6 +675,8 @@ export interface ProductItem {
   subcategory?: string | null;
   brand?: string | null;
   variant?: string | null;
+  aliases?: string[];
+  tags?: string[];
   sku_barcode?: string | null;
   unit: string;
   price: number;
@@ -1284,6 +1286,16 @@ export interface AiQueryResponse {
   follow_up_suggestions?: string[];
 }
 
+export interface PaymentEmiPlan {
+  issuer: string;
+  min_amount_inr?: number;
+  tenures?: Array<{
+    months: number;
+    interest_rate_pct?: number | null;
+    min_amount_inr?: number;
+  }>;
+}
+
 export interface PaymentGatewayStatus {
   online_enabled: boolean;
   cod_enabled: boolean;
@@ -1294,12 +1306,15 @@ export interface PaymentGatewayStatus {
   merchant_name?: string;
   message?: string;
   cards_enabled?: boolean;
+  debit_card_enabled?: boolean;
+  credit_card_enabled?: boolean;
   netbanking_enabled?: boolean;
   emi_enabled?: boolean;
   credit_card_emi_enabled?: boolean;
   debit_card_emi_enabled?: boolean;
   emi_min_amount_inr?: number;
   emi_providers?: string[];
+  emi_plans?: PaymentEmiPlan[];
   cardless_emi_enabled?: boolean;
   cardless_emi_providers?: string[];
   no_cost_emi_enabled?: boolean;
@@ -1325,6 +1340,7 @@ export interface PaymentCapabilities {
   debit_card_emi_enabled?: boolean;
   emi_min_amount_inr?: number;
   emi_providers: string[];
+  emi_plans?: PaymentEmiPlan[];
   cardless_emi_enabled: boolean;
   cardless_emi_providers?: string[];
   saved_cards_enabled: boolean;
@@ -1332,6 +1348,36 @@ export interface PaymentCapabilities {
   no_cost_emi_enabled?: boolean;
   split_payments_enabled?: boolean;
   supported_methods: string[];
+}
+
+export interface AiConversationResponse {
+  action: string;
+  reply: string;
+  catalog_query?: string | null;
+  target_query?: string | null;
+  quantity?: number;
+  pack_size?: string | null;
+  max_budget?: number | null;
+  detected_language?: string | null;
+  ai_provider?: string | null;
+}
+
+export async function postAiConversation(payload: {
+  turn_type: 'voice' | 'text';
+  query: string;
+  preferred_language: string;
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  cart_items: Array<{ id: string; name: string; unit: string; price: number; quantity: number }>;
+  active_search?: {
+    query: string;
+    items: Array<{ id: string; name: string; unit: string; price: number; store_name: string }>;
+  };
+}): Promise<AiConversationResponse> {
+  return apiFetch<AiConversationResponse>('customer', '/ai/conversation', {
+    method: 'POST',
+    timeoutMs: 25_000,
+    body: JSON.stringify(payload),
+  });
 }
 
 export interface ReturnRequestRecord {
