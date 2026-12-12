@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:customer/screens/cart_tab.dart';
 import 'package:customer/screens/checkout_screen.dart';
 import 'package:customer/screens/order_tracking_screen.dart';
+import 'package:customer/screens/orders_tab.dart';
 import 'package:customer/screens/product_details_screen.dart';
 import 'package:customer/screens/store_details_screen.dart';
 import 'package:customer/state/app_state.dart';
@@ -436,18 +437,29 @@ void main() {
       // Delivery PIN visible for confirmed paid order
       expect(find.text('4829'), findsOneWidget);
 
-      // Scroll to bottom where 120s Cancel Order & Buy Again live
+      // Live tracking screen hides Buy Again and View Receipt; Cancel Order remains visible
+      expect(find.byKey(const Key('btn_order_buy_again')), findsNothing);
+      expect(find.byKey(const Key('btn_order_view_receipt')), findsNothing);
       await tester.dragUntilVisible(
-        find.byKey(const Key('btn_order_buy_again')),
+        find.text('Cancel Order'),
         find.byType(ListView).first,
         const Offset(0, -300),
       );
       await tester.pump(const Duration(milliseconds: 100));
-
-      // Paid CONFIRMED online order keeps 120s Cancel Order option visible
       expect(find.text('Cancel Order'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('btn_order_buy_again')));
+      // Buy Again on DELIVERED order card in OrdersTab preserves store coords & distance fee
+      final deliveredOrder = _trackingSampleOrder(
+        status: 'DELIVERED',
+        paymentMethod: 'ONLINE',
+        paymentStatus: 'PAID',
+        cancelSecondsRemaining: 0,
+      );
+      state.upsertOrder(deliveredOrder);
+      await tester.pumpWidget(_wrapWithState(state, OrdersTab(onTabChange: (_) {})));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Buy Again'));
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(state.cartStoreLatitude, 26.2230);
@@ -520,7 +532,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('30-60'), findsNothing);
 
-      await tester.tap(find.text('ADD'));
+      await tester.tap(find.text('Add to Cart'));
       await tester.pumpAndSettle();
       expect(state.cartStoreLatitude, 26.2230);
       expect(state.cartStoreLongitude, 85.3520);

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -49,7 +48,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   Timer? _liveExpiryTimer;
   bool _isCancelling = false;
   bool _isProcessingPayment = false;
-  bool _isBuyingAgain = false;
   bool _isSharingLiveLocation = false;
   List<GBReturnRequest> _orderReturns = [];
   List<Map<String, dynamic>> _orderRefunds = [];
@@ -233,6 +231,11 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     if (hasValidCoordinates(rLat, rLng)) points.add(gmaps.LatLng(rLat!, rLng!));
     if (hasValidCoordinates(dLat, dLng)) points.add(gmaps.LatLng(dLat!, dLng!));
     if (hasValidCoordinates(sLat, sLng)) points.add(gmaps.LatLng(sLat!, sLng!));
+    if (t != null) {
+      for (final pt in t.routePoints) {
+        if (pt.length >= 2) points.add(gmaps.LatLng(pt[0], pt[1]));
+      }
+    }
     if (points.length < 2) {
       if (points.length == 1) {
         ctrl.animateCamera(gmaps.CameraUpdate.newLatLngZoom(points.first, 15.0));
@@ -824,94 +827,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     );
   }
 
-  Future<void> _buyAgain() async {
-    if (_isBuyingAgain) return;
-    final loc = GBLocalizations.of(context);
-    final state = AppStateProvider.of(context);
-    if (_order.items.isEmpty) return;
-
-    setState(() => _isBuyingAgain = true);
-    final res = await state.apiClient.getStoreProducts(_order.storeId);
-    if (!mounted) return;
-    setState(() => _isBuyingAgain = false);
-
-    if (!res.isSuccess || res.data == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            loc.isHindi
-                ? 'वर्तमान स्टोर स्टॉक जांचने में त्रुटि। कृपया पुनः प्रयास करें।'
-                : 'Unable to verify current store availability. Please try again.',
-          ),
-          backgroundColor: GBColors.warning,
-        ),
-      );
-      return;
-    }
-
-    final liveCatalog = <String, GBProduct>{};
-    for (final p in res.data!) {
-      liveCatalog[p.id] = p;
-    }
-
-    final eligibleToAdd = <Map<String, dynamic>>[];
-    int skippedCount = 0;
-    for (final item in _order.items) {
-      final liveProd = liveCatalog[item.productId];
-      if (liveProd == null || !liveProd.inStock || liveProd.stockQuantity <= 0) {
-        skippedCount++;
-        continue;
-      }
-      final desiredQty = item.quantity.clamp(1, liveProd.stockQuantity);
-      eligibleToAdd.add({'product': liveProd, 'qty': desiredQty});
-    }
-
-    if (eligibleToAdd.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            loc.isHindi
-                ? 'इस ऑर्डर का कोई भी सामान अभी स्टोर में उपलब्ध नहीं है।'
-                : 'None of the items from this order are currently in stock at this store.',
-          ),
-          backgroundColor: GBColors.warning,
-        ),
-      );
-      return;
-    }
-
-    state.clearCart();
-    int addedItems = 0;
-    for (final entry in eligibleToAdd) {
-      final prod = entry['product'] as GBProduct;
-      final qty = entry['qty'] as int;
-      for (int q = 0; q < qty; q++) {
-        state.addToCart(
-          prod,
-          _order.storeName,
-          storeLatitude: _order.storeLatitude,
-          storeLongitude: _order.storeLongitude,
-        );
-      }
-      addedItems++;
-    }
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          skippedCount > 0
-              ? (loc.isHindi
-                  ? '$addedItems उपलब्ध सामग्री कार्ट में जोड़ी गई ($skippedCount स्टॉक में नहीं)'
-                  : 'Added $addedItems available items to cart ($skippedCount unavailable). Check cart before checkout.')
-              : (loc.isHindi
-                  ? 'उपलब्ध सामग्री वर्तमान मूल्य पर कार्ट में जोड़ दी गई है।'
-                  : 'Added $addedItems available items at current store prices to your cart.'),
-        ),
-        backgroundColor: GBColors.success,
-      ),
-    );
-  }
-
   DateTime? _timelineTimestampForStage(String stageStatus) {
     final normalizedTarget = stageStatus.toUpperCase();
     for (final entry in _order.timeline) {
@@ -1089,14 +1004,29 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     }
 
     final polylines = <gmaps.Polyline>{};
-    if (hasRunnerCoords && hasDestCoords) {
+    final roadPoints = (_tracking?.routePoints ?? const <List<double>>[])
+        .where((pt) => pt.length >= 2)
+        .map((pt) => gmaps.LatLng(pt[0], pt[1]))
+        .toList();
+    if (roadPoints.length >= 2) {
+      polylines.add(
+        gmaps.Polyline(
+          polylineId: const gmaps.PolylineId('road_delivery_route'),
+          points: roadPoints,
+          color: GBColors.primary,
+          width: 5,
+          jointType: gmaps.JointType.round,
+          startCap: gmaps.Cap.roundCap,
+          endCap: gmaps.Cap.roundCap,
+        ),
+      );
+    } else if (hasRunnerCoords && hasDestCoords) {
       polylines.add(
         gmaps.Polyline(
           polylineId: const gmaps.PolylineId('runner_to_customer'),
           points: [gmaps.LatLng(rLat!, rLng!), gmaps.LatLng(dLat!, dLng!)],
           color: GBColors.primary,
           width: 4,
-          patterns: [gmaps.PatternItem.dash(16), gmaps.PatternItem.gap(8)],
         ),
       );
     } else if (hasStoreCoords && hasDestCoords) {
@@ -1104,20 +1034,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         gmaps.Polyline(
           polylineId: const gmaps.PolylineId('store_to_customer'),
           points: [gmaps.LatLng(sLat!, sLng!), gmaps.LatLng(dLat!, dLng!)],
-          color: GBColors.primary.withValues(alpha: 0.7),
-          width: 3,
-          patterns: [gmaps.PatternItem.dash(12), gmaps.PatternItem.gap(8)],
+          color: GBColors.primary.withValues(alpha: 0.75),
+          width: 4,
         ),
       );
-    }
-
-    final double? routeProgressFraction;
-    if (isPickedUpOrTransit && remainingKm != null && orderKm != null && orderKm > 0.05) {
-      routeProgressFraction = (1.0 - (remainingKm / orderKm)).clamp(0.05, 0.95);
-    } else if (isPickedUpOrTransit) {
-      routeProgressFraction = 0.55;
-    } else {
-      routeProgressFraction = null;
     }
 
     return Container(
@@ -1165,10 +1085,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
           if (hasStoreCoords || hasDestCoords || hasRunnerCoords) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                height: 190,
-                child: _useNativeGoogleMaps && initialCenter != null
-                    ? Stack(
+              child: _useNativeGoogleMaps && initialCenter != null
+                  ? SizedBox(
+                      height: 210,
+                      child: Stack(
                         children: [
                           gmaps.GoogleMap(
                             key: const Key('live_tracking_google_map'),
@@ -1203,94 +1123,33 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                             ),
                           ),
                         ],
-                      )
-                    : Container(
-                        key: const Key('live_tracking_route_canvas'),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF3F8F4),
-                          border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Flexible(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.storefront, size: 15, color: GBColors.success),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          _tracking?.storeName ?? _order.storeName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.location_on, size: 15, color: GBColors.error),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          _tracking?.destinationVillage ?? (isHi ? 'आपका पता' : 'Your Location'),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Expanded(
-                              child: CustomPaint(
-                                size: Size.infinite,
-                                painter: _TrackingRoutePainter(
-                                  runnerProgress: routeProgressFraction,
-                                  hasRunner: isPickedUpOrTransit && hasRunnerCoords,
-                                  primaryColor: GBColors.primary,
-                                  isDark: isDark,
-                                ),
-                              ),
-                            ),
-                            Wrap(
-                              spacing: 12,
-                              runSpacing: 4,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                if (hasDestCoords)
-                                  Text(
-                                    _tracking?.destinationAddress ??
-                                        (_tracking?.destinationVillage ??
-                                            (isHi ? 'डिलीवरी स्थान सेट है' : 'Delivery location set')),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 10.5, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700),
-                                  ),
-                                if (hasRunnerCoords)
-                                  Text(
-                                    isHi ? 'राइडर लाइव GPS सक्रिय' : 'Rider live GPS active',
-                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: GBColors.primary),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
                       ),
-              ),
+                    )
+                  : Container(
+                      key: const Key('live_tracking_map_unavailable'),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF3F8F4),
+                        border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.map_outlined, size: 20, color: GBColors.primary),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              isHi
+                                  ? '${_tracking?.storeName ?? _order.storeName} → ${_tracking?.destinationAddress ?? _order.deliveryAddress}'
+                                  : '${_tracking?.storeName ?? _order.storeName} → ${_tracking?.destinationAddress ?? _order.deliveryAddress}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
             ),
             const SizedBox(height: 12),
           ],
@@ -1340,33 +1199,45 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
             const SizedBox(height: 10),
           ],
 
-          _buildTrackingMetricRow(
-            key: const Key('metric_remaining_distance'),
-            icon: Icons.straighten_outlined,
-            label: isPickedUpOrTransit ? loc.tr('remaining_distance_label') : loc.tr('distance_label'),
-            value: isPickedUpOrTransit
-                ? (remainingKm != null
-                    ? '${remainingKm.toStringAsFixed(1)} ${isHi ? "किमी" : "km"}'
-                    : loc.tr('gps_unavailable_label'))
-                : (orderKm != null
-                    ? '${orderKm.toStringAsFixed(1)} ${isHi ? "किमी" : "km"}'
-                    : loc.tr('distance_unavailable_label')),
-            subtitle: ((isPickedUpOrTransit && remainingKm != null) || (!isPickedUpOrTransit && orderKm != null))
-                ? loc.tr('approximate_straight_line_note')
-                : null,
-            isDark: isDark,
-          ),
-          const SizedBox(height: 8),
-          _buildTrackingMetricRow(
-            key: const Key('metric_estimated_arrival'),
-            icon: Icons.schedule_outlined,
-            label: loc.tr('estimated_delivery_time_label'),
-            value: etaMinutes != null
-                ? (etaMinutes <= 1
-                    ? (isHi ? 'लगभग 1 मिनट (पहुँचने वाले हैं)' : 'Arriving (~1 min)')
-                    : (isHi ? 'लगभग $etaMinutes मिनट' : 'Approx. $etaMinutes mins'))
-                : (isHi ? 'लाइव GPS अपडेट के बाद उपलब्ध' : 'Available once Runner GPS updates'),
-            isDark: isDark,
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _buildTrackingMetricRow(
+                    key: const Key('metric_estimated_arrival'),
+                    icon: Icons.schedule_outlined,
+                    label: loc.tr('estimated_delivery_time_label'),
+                    value: etaMinutes != null
+                        ? (etaMinutes <= 1
+                            ? (isHi ? 'लगभग 1 मिनट' : 'Arriving (~1 min)')
+                            : (isHi ? 'लगभग $etaMinutes मिनट' : 'Approx. $etaMinutes mins'))
+                        : (isHi ? 'GPS के बाद' : 'Pending GPS'),
+                    isDark: isDark,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildTrackingMetricRow(
+                    key: const Key('metric_remaining_distance'),
+                    icon: Icons.straighten_outlined,
+                    label: isPickedUpOrTransit ? loc.tr('remaining_distance_label') : loc.tr('distance_label'),
+                    value: isPickedUpOrTransit
+                        ? (remainingKm != null
+                            ? '${remainingKm.toStringAsFixed(1)} ${isHi ? "किमी" : "km"}'
+                            : loc.tr('gps_unavailable_label'))
+                        : (orderKm != null
+                            ? '${orderKm.toStringAsFixed(1)} ${isHi ? "किमी" : "km"}'
+                            : loc.tr('distance_unavailable_label')),
+                    subtitle: (_tracking?.distanceIsApproximate == true &&
+                            ((isPickedUpOrTransit ? remainingKm : orderKm) != null))
+                        ? loc.tr('approximate_straight_line_note')
+                        : null,
+                    isDark: isDark,
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 8),
           _buildTrackingMetricRow(
@@ -1884,28 +1755,14 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          '${loc.tr('order_id')}${_order.id.length > 8 ? _order.id.substring(0, 8) : _order.id}',
+                          '${loc.tr('order_id')}${_order.shortDisplayId}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: GBColors.primary.withAlpha(25),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          _order.status,
-                          style: const TextStyle(
-                            color: GBColors.primary,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
+                      GBOrderStatusBadge(status: _order.status),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -2794,49 +2651,26 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   ),
                   const SizedBox(height: 10),
                 ],
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    key: const Key('btn_order_view_receipt'),
-                    onPressed: _showCommercialReceiptModal,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: GBColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    icon: const Icon(Icons.receipt_long, size: 19),
-                    label: Text(
-                      loc.isHindi ? 'रसीद देखें' : 'View Receipt',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const Key('btn_order_buy_again'),
-                    onPressed: _isBuyingAgain ? null : _buyAgain,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: GBColors.primary,
-                      side: const BorderSide(color: GBColors.primary, width: 1.4),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    icon: _isBuyingAgain
-                        ? const SizedBox(
-                            width: 17,
-                            height: 17,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.replay, size: 19),
-                    label: Text(
-                      loc.isHindi ? 'पुनः ऑर्डर करें' : 'Buy Again',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                if (_isOrderClosed) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      key: const Key('btn_order_view_receipt'),
+                      onPressed: _showCommercialReceiptModal,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: GBColors.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      icon: const Icon(Icons.receipt_long, size: 19),
+                      label: Text(
+                        loc.isHindi ? 'रसीद देखें' : 'View Receipt',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
             const SizedBox(height: 16),
@@ -2844,73 +2678,5 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         ),
       ),
     );
-  }
-}
-
-class _TrackingRoutePainter extends CustomPainter {
-  final double? runnerProgress;
-  final bool hasRunner;
-  final Color primaryColor;
-  final bool isDark;
-
-  const _TrackingRoutePainter({
-    required this.runnerProgress,
-    required this.hasRunner,
-    required this.primaryColor,
-    required this.isDark,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final start = Offset(22, size.height * 0.55);
-    final end = Offset(size.width - 22, size.height * 0.55);
-    final linePaint = Paint()
-      ..color = isDark ? Colors.white24 : Colors.grey.shade400
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke;
-
-    const dashWidth = 8.0;
-    const dashSpace = 6.0;
-    final totalDx = end.dx - start.dx;
-    if (totalDx <= 0) return;
-
-    double currentX = start.dx;
-    while (currentX < end.dx) {
-      final nextX = math.min(currentX + dashWidth, end.dx);
-      canvas.drawLine(Offset(currentX, start.dy), Offset(nextX, start.dy), linePaint);
-      currentX += dashWidth + dashSpace;
-    }
-
-    if (runnerProgress != null) {
-      final activeX = start.dx + totalDx * runnerProgress!.clamp(0.0, 1.0);
-      final activePaint = Paint()
-        ..color = primaryColor
-        ..strokeWidth = 3.5
-        ..style = PaintingStyle.stroke;
-      canvas.drawLine(start, Offset(activeX, start.dy), activePaint);
-
-      if (hasRunner) {
-        canvas.drawCircle(
-          Offset(activeX, start.dy),
-          10,
-          Paint()..color = primaryColor.withValues(alpha: 0.25),
-        );
-        canvas.drawCircle(
-          Offset(activeX, start.dy),
-          6,
-          Paint()..color = primaryColor,
-        );
-      }
-    }
-
-    canvas.drawCircle(start, 7, Paint()..color = GBColors.success);
-    canvas.drawCircle(end, 7, Paint()..color = GBColors.error);
-  }
-
-  @override
-  bool shouldRepaint(covariant _TrackingRoutePainter oldDelegate) {
-    return oldDelegate.runnerProgress != runnerProgress ||
-        oldDelegate.hasRunner != hasRunner ||
-        oldDelegate.isDark != isDark;
   }
 }

@@ -23,7 +23,8 @@ import {
   type PortalLang,
   type ReturnRequestRecord,
 } from '../shared/apiClient';
-import LeafletMap, { type MapMarkerPoint } from '../shared/LeafletMap';
+import GoogleOrderMap from '../shared/GoogleOrderMap';
+import type { MapMarkerPoint } from '../shared/LeafletMap';
 import { StatusBadge } from '../shared/components';
 
 interface RefundRecord {
@@ -76,6 +77,7 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
   const [orderReturns, setOrderReturns] = useState<ReturnRequestRecord[]>([]);
   const [orderRefunds, setOrderRefunds] = useState<RefundRecord[]>([]);
   const [issueSuccess, setIssueSuccess] = useState<string | null>(null);
+  const [showReceipt, setShowReceipt] = useState(false);
 
   const orderId = order?.id;
 
@@ -102,6 +104,7 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
     setActionError(null);
     setIssueSuccess(null);
     setShowIssueForm(false);
+    setShowReceipt(false);
     setEvidenceUrls([]);
     setIssueQty(1);
     void refreshLive();
@@ -251,8 +254,8 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
   const mapPoints: MapMarkerPoint[] = [];
   const sLat = tracking?.store_latitude ?? order.store_latitude;
   const sLng = tracking?.store_longitude ?? order.store_longitude;
-  const dLat = tracking?.delivery_latitude ?? order.delivery_latitude;
-  const dLng = tracking?.delivery_longitude ?? order.delivery_longitude;
+  const dLat = tracking?.destination_latitude ?? tracking?.delivery_latitude ?? order.delivery_latitude;
+  const dLng = tracking?.destination_longitude ?? tracking?.delivery_longitude ?? order.delivery_longitude;
   const rLat = tracking?.runner_latitude;
   const rLng = tracking?.runner_longitude;
 
@@ -276,6 +279,10 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
   const runnerPhone = tracking?.runner_phone || order.runner_phone;
   const formatTimelineTitle = (rawTitle: string) =>
     isHi ? rawTitle : rawTitle.replace(/\s*\([^)]*[\u0900-\u097F]+[^)]*\)/g, '').trim();
+  const lastUpdatedIso = tracking?.last_location_updated_at || tracking?.location_timestamp;
+  const lastUpdatedLabel = lastUpdatedIso
+    ? new Date(lastUpdatedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -340,12 +347,12 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Map + ETA */}
+        {/* Map + Horizontal ETA & Distance */}
         {mapPoints.length > 0 && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+            <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-700">
               <span>
-                {tracking?.gps_status === 'LIVE' || tracking?.runner_latitude != null
+                {tracking?.gps_status === 'LIVE' && tracking?.runner_latitude != null
                   ? isHi
                     ? 'लाइव डिलीवरी ट्रैकिंग'
                     : 'Live Delivery Tracking'
@@ -353,18 +360,40 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
                   ? 'ऑर्डर रूट मानचित्र'
                   : 'Order Route Map'}
               </span>
-              {tracking?.estimated_arrival_minutes != null && !isClosed && !isGpsStale && (
-                <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                  ETA ~{tracking.estimated_arrival_minutes} min
-                  {validRemainingKm != null ? ` (${validRemainingKm.toFixed(1)} km)` : ''}
-                </span>
-              )}
-              {isGpsStale && !isClosed && (
-                <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                  {isHi ? 'GPS सिग्नल पुराना — लाइव लोकेशन की प्रतीक्षा' : 'GPS update delayed — awaiting live signal'}
+              {lastUpdatedLabel && !isClosed && (
+                <span className="text-[10px] font-semibold text-slate-500">
+                  {isHi ? `अपडेट ${lastUpdatedLabel}` : `Updated ${lastUpdatedLabel}`}
                 </span>
               )}
             </div>
+            {!isClosed && (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-emerald-900">
+                    {isHi ? 'अनुमानित समय' : 'Estimated Arrival'}
+                  </span>
+                  <span className="text-xs font-extrabold text-emerald-800">
+                    {!isGpsStale && tracking?.estimated_arrival_minutes != null
+                      ? `~${tracking.estimated_arrival_minutes} min`
+                      : isHi
+                      ? 'अपडेट हो रहा है'
+                      : 'Updating'}
+                  </span>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-blue-900">
+                    {isHi ? 'शेष दूरी' : 'Distance'}
+                  </span>
+                  <span className="text-xs font-extrabold text-blue-800">
+                    {validRemainingKm != null
+                      ? `${validRemainingKm.toFixed(1)} km`
+                      : isHi
+                      ? 'प्रतीक्षा'
+                      : 'Awaiting GPS'}
+                  </span>
+                </div>
+              </div>
+            )}
             {(tracking?.runner_name || order.runner_name || runnerPhone) && !isClosed && (
               <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
                 <span className="font-bold text-slate-800 truncate">
@@ -380,10 +409,11 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
                 )}
               </div>
             )}
-            <LeafletMap
+            <GoogleOrderMap
               center={[mapPoints[0].lat, mapPoints[0].lng]}
               points={mapPoints}
-              connectRoute={mapPoints.length >= 2}
+              routePoints={tracking?.route_points}
+              connectRoute={Boolean(tracking?.route_points && tracking.route_points.length >= 2)}
               className="h-52 w-full rounded-2xl overflow-hidden border border-slate-200"
             />
           </div>
@@ -421,6 +451,58 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
             </span>
             <span>{formatInr(order.total_amount)}</span>
           </div>
+          {isClosed && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => setShowReceipt((v) => !v)}
+                className="w-full py-2 px-3 rounded-xl border border-[#0C8346] text-[#0C8346] bg-white hover:bg-[#0C8346]/5 text-xs font-extrabold"
+              >
+                {showReceipt
+                  ? isHi
+                    ? 'रसीद छिपाएँ'
+                    : 'Hide Receipt'
+                  : isHi
+                  ? 'रसीद देखें'
+                  : 'View Receipt'}
+              </button>
+              {showReceipt && (
+                <div className="mt-2 p-3 rounded-xl bg-white border border-slate-200 space-y-1 text-[11px] text-slate-700">
+                  <div className="font-extrabold text-slate-900 flex justify-between">
+                    <span>{isHi ? 'ऑर्डर रसीद' : 'Order Receipt'}</span>
+                    <span>#{order.order_id || order.id.slice(0, 8)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{isHi ? 'सामान का कुल' : 'Item Total'}</span>
+                    <span>{formatInr(order.subtotal)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{isHi ? 'डिलीवरी शुल्क' : 'Delivery Partner Fee'}</span>
+                    <span>{formatInr(order.delivery_fee)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee'}</span>
+                    <span>{formatInr(order.platform_fee)}</span>
+                  </div>
+                  {(order.cod_fee || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span>{isHi ? 'कैश हैंडलिंग शुल्क' : 'COD Fee'}</span>
+                      <span>{formatInr(order.cod_fee)}</span>
+                    </div>
+                  )}
+                  <div className="border-t border-slate-200 pt-1 flex justify-between font-extrabold text-slate-900">
+                    <span>{isHi ? 'भुगतान राशि' : 'Total Paid'}</span>
+                    <span>{formatInr(order.total_amount)}</span>
+                  </div>
+                  {order.delivery_address && (
+                    <div className="text-[10px] text-slate-500 pt-1">
+                      {isHi ? 'पता:' : 'Delivered to:'} {order.delivery_address}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {(orderRefunds.length > 0 || (order.refund_amount || 0) > 0 || order.refund_status) && (

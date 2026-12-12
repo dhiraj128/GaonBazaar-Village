@@ -283,7 +283,8 @@ void main() {
     expect(find.byKey(const Key('order_card_ord_del_222')), findsOneWidget);
     expect(find.byKey(const Key('order_card_ord_act_111')), findsNothing);
     expect(find.text('Buy Again'), findsOneWidget);
-    expect(find.text('View Receipt'), findsOneWidget);
+    expect(find.text('View Details'), findsOneWidget);
+    expect(find.text('View Receipt'), findsNothing);
 
     // Tapping Buy Again checks live price (₹215 from mock store) and adds to cart
     await tester.tap(find.text('Buy Again'));
@@ -365,7 +366,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('pdp_main_add_to_cart_card')), findsOneWidget);
+    expect(find.byKey(const Key('btn_pdp_add_to_cart')), findsOneWidget);
+    expect(find.text('Add to Cart'), findsOneWidget);
     expect(find.byKey(const Key('btn_pdp_buy_now')), findsOneWidget);
+    expect(find.text('Buy Now'), findsOneWidget);
 
     await tester.dragUntilVisible(
       find.byKey(const Key('section_you_may_also_like')),

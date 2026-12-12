@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import uuid
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -526,8 +527,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_green_chili",
-        "name_en": "Hari Mirch & Hara Dhania",
-        "name_hi": "हरी मिर्च और हरा धनिया",
+        "name_en": "Hari Mirch & Dhania",
+        "name_hi": "हरी मिर्च और धनिया",
         "category": "Vegetables",
         "subcategory": "Herbs & Chilies",
         "brand": "Farm Fresh",
@@ -2127,10 +2128,32 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
 
     # Build quick name/keyword map for repairing legacy store_products with missing global_product_id
     name_to_repaired_url = {m["name_en"].lower(): m["image_url"] for m in MASTER_CATALOG_SEED}
+    pilot_seed_names: Dict[str, Tuple[str, str]] = {}
+    try:
+        seed_json_path = Path(__file__).resolve().parents[2] / "data" / "pilot_catalog_seed.json"
+        if seed_json_path.exists():
+            with open(seed_json_path, "r", encoding="utf-8") as f:
+                seed_payload = json.load(f)
+            seed_rows = seed_payload.get("products") if isinstance(seed_payload, dict) else seed_payload
+            if isinstance(seed_rows, list):
+                for item in seed_rows:
+                    pk = str(item.get("pilot_key") or "").strip()
+                    n_en = str(item.get("name_en") or "").strip()
+                    n_hi = str(item.get("name_hi") or n_en).strip()
+                    if pk and n_en:
+                        pilot_seed_names[pk] = (n_en, n_hi)
+                        pilot_seed_names[f"rev_play_{pk.lower()}"] = (n_en, n_hi)
+    except Exception:
+        pilot_seed_names = {}
 
-    # 3. Repair legacy broken/wrong URLs on store_products without touching price/stock
+    # 3. Repair legacy broken/wrong URLs and verbose pilot/reviewer names without touching price/stock
     sp_res = await session.execute(select(StoreProduct))
     for sp in sp_res.scalars().all():
+        if sp.id in pilot_seed_names:
+            sp.custom_name_en, sp.custom_name_hi = pilot_seed_names[sp.id]
+        elif sp.id in ("rev_play_sp_01", "rev_play_sp_04", "rev_play_sp_05", "rev_play_sp_06", "rev_play_sp_07") and sp.global_product_id in existing_global:
+            sp.custom_name_en = existing_global[sp.global_product_id].name_en
+            sp.custom_name_hi = existing_global[sp.global_product_id].name_hi
         if sp.custom_name_en and "minapur special" in sp.custom_name_en.lower():
             cleaned_sp_en = re.sub(
                 r"\s*\(?minapur\s+special\)?", "", sp.custom_name_en, flags=re.IGNORECASE

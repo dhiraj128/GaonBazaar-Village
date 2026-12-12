@@ -599,20 +599,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     if (res.isSuccess && res.data != null) {
       // handled below
     } else {
-      final errText = res.errorMessage ??
-          (isHi
-              ? 'अभी शॉपिंग सहायक से संपर्क नहीं हो पा रहा है। कृपया नेटवर्क जांचकर पुनः प्रयास करें।'
-              : 'Unable to reach Smart Shopping Assistant right now. Please check your internet and try again.');
-      setState(() {
-        _busyState = _AssistantBusyState.idle;
-        _messages.add({
-          'sender': 'assistant',
-          'text': errText,
-          'type': 'text',
-          'time': DateTime.now(),
-        });
-      });
-      _scrollToBottom();
+      await _handleTypedCatalogFallback(cleanQuery, detectedLang, state);
       return;
     }
 
@@ -1110,6 +1097,133 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     await _speakAndListen(id, reply, language);
   }
 
+  Future<void> _handleTypedCatalogFallback(
+    String cleanQuery,
+    TurnLanguage lang,
+    CustomerAppState state,
+  ) async {
+    String reply;
+    String cardType = 'text';
+    List<Map<String, dynamic>> cards = [];
+
+    if (_isPureGreetingUtterance(cleanQuery)) {
+      reply = _localized(
+        lang,
+        'Hello! How can I help you find groceries or daily essentials today?',
+        'नमस्ते! आज मैं आपके लिए कौन सा सामान खोजने में मदद करूँ?',
+        'Hello! Aaj main aapke liye kaun sa samaan dhoondhne mein madad karoon?',
+      );
+    } else if (!state.hasConfirmedAddress) {
+      reply = _localized(
+        lang,
+        'Please select your delivery address to search nearby stores.',
+        'आस-पास का सामान खोजने के लिए डिलीवरी पता चुनें।',
+        'Nearby stores देखने के लिए delivery address चुनें।',
+      );
+    } else {
+      final incomplete = state.browseStores.any(
+        (s) => !state.browseProductsByStore.containsKey(s.id),
+      );
+      try {
+        await state
+            .refreshBrowseCatalogIfNeeded(force: incomplete)
+            .timeout(const Duration(seconds: 20));
+      } catch (_) {}
+      if (!mounted) return;
+
+      final allProducts =
+          state.browseProductsByStore.values.expand((p) => p).toList();
+      if (allProducts.isEmpty) {
+        reply = _localized(
+          lang,
+          'Unable to load nearby store items right now. Please check your internet and try again.',
+          'अभी नज़दीकी दुकानों का सामान लोड नहीं हो पाया। कृपया नेटवर्क जाँचकर फिर प्रयास करें।',
+          'Abhi nearby stores ka catalog load nahi ho paaya. Network check karke fir try karein.',
+        );
+      } else {
+        final clauses = cleanQuery
+            .split(RegExp(r'\s*(?:\band\b|\baur\b|\btatha\b|और|,)\s*', caseSensitive: false))
+            .map((c) => c.trim())
+            .where((c) => c.isNotEmpty)
+            .toList();
+        List<AssistantSearchMatch>? matches;
+        if (clauses.length > 1) {
+          final combined = <AssistantSearchMatch>[];
+          final seenIds = <String>{};
+          for (final cl in clauses) {
+            final partSearch = AssistantSearch();
+            final partMatches = partSearch.findMatches(cl, allProducts);
+            if (partMatches != null && partMatches.isNotEmpty) {
+              for (final pm in partMatches.take(2)) {
+                if (seenIds.add(pm.product.id)) combined.add(pm);
+              }
+            }
+          }
+          if (combined.isNotEmpty) matches = combined;
+        }
+        matches ??= _search.findMatches(cleanQuery, allProducts);
+        if (matches == null) {
+          reply = _localized(
+            lang,
+            'Which product and quantity would you like?',
+            'आपको कौन सा सामान और कितनी मात्रा चाहिए?',
+            'Aapko kaun sa product aur kitni quantity chahiye?',
+          );
+        } else if (matches.isEmpty) {
+          final alts = _search.alternatives(allProducts);
+          if (alts.isEmpty) {
+            reply = _localized(
+              lang,
+              'No matching product is available nearby.',
+              'आस-पास ऐसा कोई सामान उपलब्ध नहीं मिला।',
+              'Nearby कोई matching product उपलब्ध नहीं मिला।',
+            );
+          } else {
+            _focusedMatches = alts;
+            cards = _cardsFromMatches(alts, state);
+            cardType = 'candidates';
+            final altText =
+                alts.take(2).map((m) => _matchSpeakSummary(m, state, lang)).join('; ');
+            reply = _localized(
+              lang,
+              'No exact match found, but these nearby items are in stock: $altText.',
+              'पूरा मैच नहीं मिला, लेकिन स्टॉक में ये विकल्प उपलब्ध हैं: $altText।',
+              'Exact match nahi mila, lekin stock mein ye options hain: $altText.',
+            );
+          }
+        } else {
+          _focusedMatches = matches;
+          cards = _cardsFromMatches(matches, state);
+          cardType = 'candidates';
+          final summary = matches
+              .take(2)
+              .map((m) => _matchSpeakSummary(m, state, lang))
+              .join(' • ');
+          reply = _localized(
+            lang,
+            'Here are the available products from nearby stores: $summary.',
+            'नज़दीकी दुकानों में यह उपलब्ध है: $summary।',
+            'Paas ki dukaanon mein ye mila: $summary.',
+          );
+        }
+      }
+    }
+
+    if (!mounted) return;
+    _voiceHistory.add({'role': 'assistant', 'text': reply});
+    setState(() {
+      _busyState = _AssistantBusyState.idle;
+      _messages.add({
+        'sender': 'assistant',
+        'text': reply,
+        'type': cardType,
+        'candidates': cards,
+        'time': DateTime.now(),
+      });
+    });
+    _scrollToBottom();
+  }
+
   Future<void> _speakAndListen(
       int id, String reply, TurnLanguage language) async {
     if (!_current(id)) return;
@@ -1319,6 +1433,27 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       activeSearch: searchSnapshot,
     );
     if (!_current(id)) return;
+    final isServerOrNetworkFallback =
+        !result.isSuccess && (result.statusCode == 0 || result.statusCode >= 500);
+    if (isServerOrNetworkFallback) {
+      _voiceHistory.add({'role': 'user', 'text': text});
+      if (_isPureGreetingUtterance(text)) {
+        final greetReply = _localized(
+          lang,
+          'Hello! What would you like to order today?',
+          'नमस्ते! आज आपको कौन सा सामान चाहिए?',
+          'Namaste! Aaj aapko kaun sa samaan chahiye?',
+        );
+        await _continueVoiceWithReply(id, greetReply, lang, addBubble: false);
+        return;
+      }
+      if (mounted) {
+        setState(() => _busyState = _AssistantBusyState.searchingStores);
+        _emitVoiceSessionState();
+      }
+      await _searchAndReply(id, text, lang);
+      return;
+    }
     if (!result.isSuccess || result.data == null) {
       _endVoice(
         hint: _voiceErrorFor(

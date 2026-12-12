@@ -160,6 +160,10 @@ async def _call_single_model_interaction(
                 _last_gemini_error_kind.set("rate_limit")
                 logger.warning("Gemini SDK rate-limited for model=%s; skipping duplicate REST call", model_name)
                 return None
+            if "not_found" in err_str or "not found" in err_str or "404" in err_str or "400" in err_str or "403" in err_str or "invalid" in err_str:
+                _last_gemini_error_kind.set("bad_response")
+                logger.warning("Gemini SDK rejected model=%s (%s); skipping REST retry", model_name, type(exc).__name__)
+                return None
             if "timeout" in err_str or "timed out" in err_str:
                 _last_gemini_error_kind.set("timeout")
                 logger.warning("Gemini SDK timed out for model=%s: %s", model_name, type(exc).__name__)
@@ -220,7 +224,8 @@ async def _call_interactions_json(
     system_instruction: str,
     user_payload: Dict[str, Any],
     response_schema: Dict[str, Any],
-    timeout_seconds: float = 12.0,
+    timeout_seconds: float = 9.0,
+    max_total_seconds: float = 12.0,
 ) -> Optional[Dict[str, Any]]:
     _last_gemini_error_kind.set(None)
     api_key = settings.RESOLVED_GEMINI_API_KEY
@@ -236,6 +241,7 @@ async def _call_interactions_json(
     }
 
     now = time.monotonic()
+    deadline = now + max(3.5, float(max_total_seconds))
     candidates = _model_candidates()
     active_models = [m for m in candidates if now >= _MODEL_RATE_LIMITED_UNTIL.get(m, 0.0)]
     if not active_models:
@@ -243,13 +249,18 @@ async def _call_interactions_json(
         return None
 
     for model_name in active_models:
+        remaining = deadline - time.monotonic()
+        if remaining < 2.5:
+            _last_gemini_error_kind.set(_last_gemini_error_kind.get() or "timeout")
+            break
+        attempt_timeout = min(float(timeout_seconds), remaining)
         parsed = await _call_single_model_interaction(
             model_name=model_name,
             api_key=api_key,
             system_instruction=system_instruction,
             prompt_input=prompt_input,
             response_format=response_format,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=attempt_timeout,
         )
         if parsed is not None:
             _last_gemini_error_kind.set(None)
@@ -428,7 +439,8 @@ async def generate_conversational_response(
         system_instruction=system_instruction,
         user_payload=payload,
         response_schema=CONVERSATION_ASSISTANT_SCHEMA,
-        timeout_seconds=18.0,
+        timeout_seconds=10.0,
+        max_total_seconds=12.0,
     )
 
 

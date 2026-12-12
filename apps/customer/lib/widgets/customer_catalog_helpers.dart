@@ -474,6 +474,7 @@ class CustomerCatalogHelpers {
     ['cauliflower', 'phool gobhi', 'gobhi', 'gobi', 'phoolgobi', 'फूल गोभी', 'गोभी'],
     ['cabbage', 'patta gobhi', 'pattagobhi', 'पत्ता गोभी'],
     ['okra', 'lady finger', 'ladyfinger', 'bhindi', 'भिंडी'],
+    ['brinjal', 'baingan', 'eggplant', 'बैंगन'],
     ['pomegranate', 'anaar', 'anar', 'अनार'],
     ['carrot', 'gajar', 'गाजर'],
     ['garlic', 'lahsun', 'lasun', 'लहसुन'],

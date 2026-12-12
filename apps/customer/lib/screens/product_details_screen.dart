@@ -559,7 +559,13 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
             else ...[
               Expanded(
                 child: GBAddToCartButton(
+                  key: const Key('btn_pdp_add_to_cart'),
                   quantity: qty,
+                  addLabel: isHi ? 'कार्ट में जोड़ें' : 'Add to Cart',
+                  showPlusIcon: false,
+                  outlined: true,
+                  expandFullWidth: true,
+                  height: 48,
                   onAdd: () => state.addToCartWithValidation(
                     context,
                     product,
@@ -600,22 +606,25 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                   },
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
                   key: const Key('btn_pdp_buy_now'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: CustomerPalette.primaryGreen,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                    minimumSize: const Size.fromHeight(48),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                    textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
                   ),
                   onPressed: _effectiveInStock && _effectiveStock > 0 ? handleBuyNow : null,
-                  child: Text(
-                    isHi ? 'अभी खरीदें' : 'Buy Now',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      isHi ? 'अभी खरीदें' : 'Buy Now',
+                      maxLines: 1,
+                    ),
                   ),
                 ),
               ),

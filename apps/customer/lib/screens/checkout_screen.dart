@@ -1038,11 +1038,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
                 final onlineAvailable = caps.onlineEnabled || isReviewerSandbox;
                 final showCards = onlineAvailable && caps.cardsEnabled;
                 final showNetbanking = onlineAvailable && caps.netbankingEnabled;
+                final bool emiAmountOk =
+                    isReviewerSandbox || !hasReadyPricing || onlineTotal >= caps.emiMinAmountInr;
                 final showEmi = onlineAvailable &&
-                    ((caps.emiEnabled &&
-                            (isReviewerSandbox ||
-                                !hasReadyPricing ||
-                                onlineTotal >= caps.emiMinAmountInr)) ||
+                    emiAmountOk &&
+                    (caps.emiEnabled ||
                         (caps.cardlessEmiEnabled && caps.cardlessEmiProviders.isNotEmpty));
                 final netbankingBanks = mergeSupportedBanks(caps.netbankingBanks);
                 final nbQuery = _bankSearchQuery.trim().toLowerCase();
@@ -1535,7 +1535,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
                         title: isHi ? '$nbNum. नेट बैंकिंग (Net Banking)' : '$nbNum. Net Banking',
                         subtitle: activeBankCode.isNotEmpty
                             ? bankDisplayName(activeBankCode, netbankingBanks)
-                            : (isHi ? 'SBI, HDFC, ICICI, Axis व सभी प्रमुख बैंक' : 'All major Indian banks (₹0 COD fee)'),
+                            : (isHi ? 'SBI, HDFC, ICICI, Axis व सभी प्रमुख बैंक' : 'All major Indian banks'),
                         isDark: isDark,
                         body: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,

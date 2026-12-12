@@ -15,14 +15,17 @@ interface LeafletMapProps {
   onSelectPosition?: (lat: number, lng: number) => void;
   radiusKm?: number;
   points?: MapMarkerPoint[];
+  routePoints?: [number, number][];
   connectRoute?: boolean;
   className?: string;
 }
 
+const RUNNER_BIKE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6h-5l-3 7h8l3-5h2"/><path d="M12 17.5V14l-3-1"/></svg>`;
+
 const KIND_STYLES: Record<MapMarkerPoint['kind'], { bg: string; ring: string; glyph: string }> = {
   store: { bg: '#EA580C', ring: '#FED7AA', glyph: 'S' },
-  customer: { bg: '#16A34A', ring: '#BBF7D0', glyph: 'H' },
-  runner: { bg: '#2563EB', ring: '#BFDBFE', glyph: 'R' },
+  customer: { bg: '#0C8346', ring: '#BBF7D0', glyph: 'H' },
+  runner: { bg: '#2563EB', ring: '#BFDBFE', glyph: RUNNER_BIKE_SVG },
   pin: { bg: '#DC2626', ring: '#FECACA', glyph: '•' },
 };
 
@@ -49,6 +52,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
   onSelectPosition,
   radiusKm,
   points,
+  routePoints,
   connectRoute = false,
   className = 'h-64 w-full rounded-2xl overflow-hidden border border-slate-200',
 }) => {
@@ -141,24 +145,50 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
       marker.addTo(group);
     }
 
-    if (connectRoute && latLngs.length >= 2) {
-      L.polyline(latLngs, {
-        color: '#2563EB',
-        weight: 3,
-        dashArray: '6, 6',
+    const validRoutePoints: L.LatLngExpression[] = (routePoints || [])
+      .filter((pt) => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1]))
+      .map((pt) => [pt[0], pt[1]] as [number, number]);
+
+    if (connectRoute && validRoutePoints.length >= 2) {
+      L.polyline(validRoutePoints, {
+        color: '#0C8346',
+        weight: 4,
+        opacity: 0.9,
       }).addTo(group);
     }
 
-    if (latLngs.length > 1 && !radiusKm) {
-      map.fitBounds(L.latLngBounds(latLngs), { padding: [36, 36], maxZoom: 15 });
+    const boundsCoords: L.LatLngExpression[] = [...latLngs, ...validRoutePoints];
+    if (boundsCoords.length > 1 && !radiusKm) {
+      map.fitBounds(L.latLngBounds(boundsCoords), { padding: [36, 36], maxZoom: 16 });
     } else {
       map.setView(center, radiusKm ? 12 : zoom, { animate: true });
     }
-  }, [center, zoom, radiusKm, points, connectRoute, interactive]);
+  }, [center, zoom, radiusKm, points, routePoints, connectRoute, interactive]);
+
+  const handleRecenter = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    const coords: L.LatLngExpression[] = (points || [])
+      .filter((pt) => Number.isFinite(pt.lat) && Number.isFinite(pt.lng))
+      .map((pt) => [pt.lat, pt.lng] as [number, number]);
+    if (coords.length > 1 && !radiusKm) {
+      map.fitBounds(L.latLngBounds(coords), { padding: [36, 36], maxZoom: 16 });
+    } else {
+      map.setView(center, zoom, { animate: true });
+    }
+  };
 
   return (
     <div className={`relative bg-slate-100 ${className}`}>
       <div ref={containerRef} className="w-full h-full z-0" />
+      <button
+        type="button"
+        onClick={handleRecenter}
+        title="Recenter map"
+        className="absolute bottom-2.5 right-2.5 z-[400] bg-white/95 hover:bg-white border border-slate-200 text-slate-800 text-[11px] font-bold px-2.5 py-1.5 rounded-lg shadow-xs"
+      >
+        Recenter
+      </button>
       {tileError && (
         <div className="pointer-events-none absolute top-2 left-2 z-[400] bg-white/95 border border-slate-200 text-slate-700 text-[11px] font-semibold px-2.5 py-1 rounded-lg shadow-xs">
           Map tiles offline — GPS pins remain active ({center[0].toFixed(4)}, {center[1].toFixed(4)})

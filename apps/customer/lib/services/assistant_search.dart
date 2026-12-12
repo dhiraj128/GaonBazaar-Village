@@ -53,6 +53,7 @@ const _aliases = {
   'गोभी gobi gobhi cauliflower phool': 'cauliflower',
   'पत्ता patta cabbage': 'cabbage',
   'भिंडी bhindi okra ladyfinger': 'bhindi',
+  'बैंगन baingan brinjal eggplant': 'baingan',
   'धनिया dhania dhaniya coriander': 'dhaniya',
   'हरा hara': 'hara',
   'अदरक adrak ginger': 'ginger',

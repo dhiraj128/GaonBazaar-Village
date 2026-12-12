@@ -440,27 +440,69 @@ void main() {
       expect(callTab, findsOneWidget);
       expect(tester.getRect(chatTab).right, lessThanOrEqualTo(tester.getRect(callTab).left + 2.0));
 
-      // Bottom actions: View Receipt and Buy Again stacked vertically full-width
-      final receiptBtn = find.byKey(const Key('btn_order_view_receipt'));
-      final buyAgainBtn = find.byKey(const Key('btn_order_buy_again'));
-      await tester.dragUntilVisible(
-        buyAgainBtn,
-        find.byType(ListView).first,
-        const Offset(0, -250),
-      );
-      await tester.pumpAndSettle();
+      // Active tracking hides View Receipt, Buy Again, and any dotted-line canvas placeholder
+      expect(find.byKey(const Key('btn_order_view_receipt')), findsNothing);
+      expect(find.byKey(const Key('btn_order_buy_again')), findsNothing);
+      expect(find.byKey(const Key('live_tracking_route_canvas')), findsNothing);
 
-      final receiptRect = tester.getRect(receiptBtn);
-      final buyAgainRect = tester.getRect(buyAgainBtn);
-      expect(receiptRect.bottom, lessThan(buyAgainRect.top));
-      expect((receiptRect.left - buyAgainRect.left).abs(), lessThan(4.0));
-      expect((receiptRect.width - buyAgainRect.width).abs(), lessThan(4.0));
+      // Horizontal compact ETA & Distance strip appears on active tracking
+      final etaCard = find.byKey(const Key('metric_estimated_arrival'));
+      final distCard = find.byKey(const Key('metric_remaining_distance'));
+      expect(etaCard, findsOneWidget);
+      expect(distCard, findsOneWidget);
+      expect((tester.getRect(etaCard).top - tester.getRect(distCard).top).abs(), lessThan(4.0));
+      expect(tester.getRect(etaCard).right, lessThanOrEqualTo(tester.getRect(distCard).left + 2.0));
 
       // Switch to Hindi and confirm localized labels render without error
       state.setLocale('hi');
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('btn_order_view_receipt')), findsNothing);
+      expect(tester.takeException(), isNull);
+    }, createHttpClient: (_) => _FakeHttpClient(handler));
+  });
+
+  testWidgets('Closed Order Details keeps View Receipt accessible inside order details',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState()..setLocale('en')..authToken = 'tok_closed';
+    final deliveredOrder = _sampleOrder(
+      id: 'ord_closed_888',
+      status: 'DELIVERED',
+      paymentMethod: 'ONLINE',
+      paymentStatus: 'PAID',
+      runnerId: 'run_1',
+      runnerName: 'Santosh Kumar',
+      runnerPhone: '9800000003',
+    );
+    _MockApiResponse handler(Uri uri, String method) {
+      if (uri.path.endsWith('/orders/ord_closed_888')) {
+        return const _MockApiResponse(404, {'detail': 'skip poll'});
+      }
+      return const _MockApiResponse(200, {});
+    }
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(_wrapWithState(state, OrderTrackingScreen(order: deliveredOrder)));
+      await tester.pumpAndSettle();
+
+      final receiptBtn = find.byKey(const Key('btn_order_view_receipt'));
+      await tester.dragUntilVisible(
+        receiptBtn,
+        find.byType(ListView).first,
+        const Offset(0, -250),
+      );
+      await tester.pumpAndSettle();
+      expect(receiptBtn, findsOneWidget);
+      expect(find.byKey(const Key('btn_order_buy_again')), findsNothing);
+
+      state.setLocale('hi');
+      await tester.pumpAndSettle();
       expect(find.text('रसीद देखें'), findsOneWidget);
-      expect(find.text('पुनः ऑर्डर करें'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _FakeHttpClient(handler));
   });

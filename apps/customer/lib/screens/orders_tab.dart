@@ -270,105 +270,6 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
     ).then((_) => state.fetchOrders());
   }
 
-  void _showReceiptQuickSheet(GBOrder order, GBLocalizations loc, bool isDark) {
-    final isHi = loc.isHindi;
-    final shortId = order.id.length > 8 ? order.id.substring(0, 8) : order.id;
-    final itemSubtotal = order.subtotal > 0
-        ? order.subtotal
-        : order.items.fold<double>(0.0, (sum, i) => sum + i.totalPrice);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: isDark ? GBColors.cardDark : Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    isHi ? 'ऑर्डर रसीद #$shortId' : 'Order Receipt #$shortId',
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _paymentStatusColor(order).withAlpha(25),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      _paymentStatusLabel(order, isHi),
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: _paymentStatusColor(order)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '${order.storeName} • ${_formatOrderDateTime(order.placedAt, isHi)}',
-                style: TextStyle(fontSize: 12, color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight),
-              ),
-              const Divider(height: 20),
-              ...order.items.take(8).map(
-                (it) => Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${it.quantity}× ${isHi ? it.nameHi : it.nameEn}${it.selectedVariantLabel != null ? " (${it.selectedVariantLabel})" : ""}',
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text('₹${it.totalPrice.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    ],
-                  ),
-                ),
-              ),
-              const Divider(height: 18),
-              _receiptRow(isHi ? 'सामान कुल' : 'Item Total', '₹${itemSubtotal.toStringAsFixed(0)}'),
-              _receiptRow(isHi ? 'डिलीवरी शुल्क' : 'Delivery Fee', '₹${order.deliveryFee.toStringAsFixed(0)}'),
-              _receiptRow(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', '₹${order.platformFee.toStringAsFixed(0)}'),
-              if (order.codFee > 0) _receiptRow(isHi ? 'COD हैंडलिंग शुल्क' : 'COD Fee', '₹${order.codFee.toStringAsFixed(0)}'),
-              const SizedBox(height: 6),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(isHi ? 'कुल भुगतान' : 'Grand Total', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                  Text(
-                    '₹${order.totalAmount.toStringAsFixed(0)}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: GBColors.primary),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _receiptRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-          Text(value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-        ],
-      ),
-    );
-  }
-
   String _orderPaymentLabel(GBOrder order, bool isHi) {
     final pm = order.paymentMethod.trim().toUpperCase();
     final sub = (order.paymentSubmethod ?? '').trim().toUpperCase();
@@ -614,7 +515,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
           if (index < pendingList.length) {
             final pending = pendingList[index];
             final oid = (pending['order_id'] ?? '').toString();
-            final shortPendingId = oid.length > 8 ? oid.substring(0, 8) : oid;
+            final shortPendingId = GBOrder.formatShortOrderId(oid);
             final amt = (pending['amount'] as num?)?.toDouble() ?? 0.0;
             return Container(
               margin: const EdgeInsets.only(bottom: 14),
@@ -656,7 +557,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
             );
           }
           final order = orders[index - pendingList.length];
-          final shortId = order.id.length > 8 ? order.id.substring(0, 8) : order.id;
+          final shortId = order.shortDisplayId;
           final isOrderActive = _isActiveOrder(order.status);
           final isOrderDelivered = _isDeliveredOrder(order.status);
           final canSelfCancel = isOrderActive && order.canCancel && order.cancelSecondsRemaining > 0;
@@ -849,19 +750,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
                             ),
                             child: Text(loc.isHindi ? 'विवरण देखें' : 'View Details'),
                           ),
-                        OutlinedButton.icon(
-                          onPressed: () => _showReceiptQuickSheet(order, loc, isDark),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: isDark ? Colors.white : Colors.black87,
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            textStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                          ),
-                          icon: const Icon(Icons.receipt_long_outlined, size: 14),
-                          label: Text(loc.isHindi ? 'रसीद देखें' : 'View Receipt'),
-                        ),
-                        if ((isOrderDelivered || _isCancelledOrder(order.status)) && order.items.isNotEmpty)
+                        if (isOrderDelivered && order.items.isNotEmpty)
                           ElevatedButton.icon(
                             onPressed: () => _buyAgainOrder(order, state, loc),
                             style: ElevatedButton.styleFrom(

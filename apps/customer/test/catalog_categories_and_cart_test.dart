@@ -140,7 +140,7 @@ void main() {
     expect(find.text('Philips'), findsOneWidget);
     expect(find.text('9W'), findsOneWidget);
 
-    await tester.tap(find.text('ADD'));
+    await tester.tap(find.text('Add to Cart'));
     await tester.pumpAndSettle();
 
     expect(find.text('Replace Cart Items?'), findsOneWidget);

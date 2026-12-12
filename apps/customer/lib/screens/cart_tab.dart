@@ -449,6 +449,12 @@ class _CartTabState extends State<CartTab> {
                           data: Theme.of(context).copyWith(
                             elevatedButtonTheme: ElevatedButtonThemeData(
                               style: ElevatedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                disabledForegroundColor: Colors.white70,
+                                textStyle: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                               ),
                             ),

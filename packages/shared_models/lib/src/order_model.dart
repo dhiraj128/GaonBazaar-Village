@@ -210,6 +210,20 @@ class GBOrder {
     required this.timeline,
   });
 
+  static String formatShortOrderId(String rawId) {
+    final trimmed = rawId.trim();
+    if (trimmed.startsWith('rev_ord_') && trimmed.length > 8) {
+      return 'REV-${trimmed.substring(8).toUpperCase()}';
+    }
+    if (trimmed.length > 8) {
+      final prefix = trimmed.substring(0, 8).replaceAll(RegExp(r'_+$'), '');
+      return prefix.isNotEmpty ? prefix : trimmed.substring(0, 8);
+    }
+    return trimmed;
+  }
+
+  String get shortDisplayId => formatShortOrderId(id);
+
   factory GBOrder.fromJson(Map<String, dynamic> json) {
     return GBOrder(
       id: json['id'] as String,
@@ -386,6 +400,7 @@ class GBOrderTracking {
   final String? storeName;
   final double? storeLatitude;
   final double? storeLongitude;
+  final List<List<double>> routePoints;
   final List<GBOrderTimelineItem> timeline;
 
   GBOrderTracking({
@@ -413,6 +428,7 @@ class GBOrderTracking {
     this.storeName,
     this.storeLatitude,
     this.storeLongitude,
+    this.routePoints = const [],
     this.timeline = const [],
   });
 
@@ -448,6 +464,12 @@ class GBOrderTracking {
       storeName: json['store_name'] as String?,
       storeLatitude: (json['store_latitude'] as num?)?.toDouble(),
       storeLongitude: (json['store_longitude'] as num?)?.toDouble(),
+      routePoints: (json['route_points'] as List<dynamic>?)
+              ?.whereType<List>()
+              .where((pt) => pt.length >= 2 && pt[0] is num && pt[1] is num)
+              .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
+              .toList() ??
+          const [],
       timeline: (json['timeline'] as List<dynamic>?)
               ?.map((item) => GBOrderTimelineItem.fromJson(item as Map<String, dynamic>))
               .toList() ??

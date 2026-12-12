@@ -40,6 +40,7 @@ from app.core.security import get_current_user_payload, get_optional_user_payloa
 from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 from app.services.geo_service import (
     calculate_haversine_distance,
+    calculate_road_route_details,
     calculate_road_route_distance,
     estimate_delivery_minutes,
     has_valid_coordinates,
@@ -1000,6 +1001,9 @@ async def track_order_delivery(
     gps_age_seconds: Optional[int] = None
     remaining_distance_km: Optional[float] = None
     estimated_arrival_minutes: Optional[int] = None
+    distance_type = "approximate_straight_line"
+    distance_is_approximate = True
+    route_points: List[List[float]] = []
     gps_status = "STOPPED"
 
     if order_status_upper == "DELIVERED":
@@ -1020,8 +1024,19 @@ async def track_order_delivery(
         if has_valid_coordinates(raw_r_lat, raw_r_lng):
             runner_lat = float(raw_r_lat)
             runner_lng = float(raw_r_lng)
-            remaining_distance_km = try_calculate_haversine_distance(runner_lat, runner_lng, dest_lat, dest_lng)
-            estimated_arrival_minutes = estimate_delivery_minutes(remaining_distance_km, include_prep_buffer=False)
+            if has_valid_coordinates(dest_lat, dest_lng):
+                route_info = await calculate_road_route_details(runner_lat, runner_lng, float(dest_lat), float(dest_lng))
+                remaining_distance_km = route_info.get("distance_km")
+                route_points = route_info.get("route_points") or []
+                distance_type = str(route_info.get("source") or "approximate_straight_line")
+                distance_is_approximate = (distance_type == "approximate_straight_line")
+                estimated_arrival_minutes = (
+                    route_info.get("duration_minutes")
+                    or estimate_delivery_minutes(remaining_distance_km, include_prep_buffer=False)
+                )
+            else:
+                remaining_distance_km = try_calculate_haversine_distance(runner_lat, runner_lng, dest_lat, dest_lng)
+                estimated_arrival_minutes = estimate_delivery_minutes(remaining_distance_km, include_prep_buffer=False)
             if gps_age_seconds is not None and gps_age_seconds <= 300:
                 gps_status = "LIVE"
             else:
@@ -1031,12 +1046,26 @@ async def track_order_delivery(
     elif runner is not None or order_status_upper in ("RUNNER_ASSIGNED", "ASSIGNED"):
         gps_status = "AWAITING_PICKUP"
         order_dist = getattr(order, "distance_km", None)
+        if has_valid_coordinates(store_lat, store_lng) and has_valid_coordinates(dest_lat, dest_lng):
+            route_info = await calculate_road_route_details(float(store_lat), float(store_lng), float(dest_lat), float(dest_lng))
+            route_points = route_info.get("route_points") or []
+            if order_dist is None:
+                order_dist = route_info.get("distance_km")
+            distance_type = str(route_info.get("source") or "approximate_straight_line")
+            distance_is_approximate = (distance_type == "approximate_straight_line")
         if order_dist is None:
             order_dist = try_calculate_haversine_distance(store_lat, store_lng, dest_lat, dest_lng)
         estimated_arrival_minutes = estimate_delivery_minutes(order_dist, include_prep_buffer=True)
     else:
         gps_status = "AWAITING_RUNNER"
         order_dist = getattr(order, "distance_km", None)
+        if has_valid_coordinates(store_lat, store_lng) and has_valid_coordinates(dest_lat, dest_lng):
+            route_info = await calculate_road_route_details(float(store_lat), float(store_lng), float(dest_lat), float(dest_lng))
+            route_points = route_info.get("route_points") or []
+            if order_dist is None:
+                order_dist = route_info.get("distance_km")
+            distance_type = str(route_info.get("source") or "approximate_straight_line")
+            distance_is_approximate = (distance_type == "approximate_straight_line")
         if order_dist is None:
             order_dist = try_calculate_haversine_distance(store_lat, store_lng, dest_lat, dest_lng)
         estimated_arrival_minutes = estimate_delivery_minutes(order_dist, include_prep_buffer=True)
@@ -1069,8 +1098,9 @@ async def track_order_delivery(
         "order_distance_km": getattr(order, "distance_km", None),
         "remaining_distance_km": remaining_distance_km,
         "estimated_arrival_minutes": estimated_arrival_minutes,
-        "distance_type": "approximate_straight_line",
-        "distance_is_approximate": True,
+        "distance_type": distance_type,
+        "distance_is_approximate": distance_is_approximate,
+        "route_points": route_points,
         "destination_latitude": dest_lat,
         "destination_longitude": dest_lng,
         "destination_address": f"{order.delivery_address.village}, Near {order.delivery_address.landmark}" if (order.delivery_address and order.delivery_address.landmark) else (order.delivery_address.village if order.delivery_address else None),

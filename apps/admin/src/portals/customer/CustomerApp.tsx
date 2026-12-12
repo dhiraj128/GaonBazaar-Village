@@ -140,6 +140,10 @@ const HINGLISH_SYNONYMS: string[][] = [
   ['coriander', 'dhaniya', 'dhania', 'hara dhania', 'धनिया', 'हरा धनिया'],
   ['cauliflower', 'phool gobhi', 'gobhi', 'फूल गोभी', 'गोभी'],
   ['cabbage', 'patta gobhi', 'band gobhi', 'पत्ता गोभी'],
+  ['okra', 'lady finger', 'ladyfinger', 'bhindi', 'भिंडी'],
+  ['brinjal', 'baingan', 'eggplant', 'बैंगन'],
+  ['pomegranate', 'anaar', 'anar', 'अनार'],
+  ['carrot', 'gajar', 'गाजर'],
   ['ginger', 'adrak', 'अदरक'],
   ['banana', 'kela', 'keela', 'केला'],
   ['apple', 'apples', 'seb', 'sev', 'सेब'],
@@ -2728,9 +2732,9 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                                     oActive ? 'bg-[#0C8346] text-white' : 'border border-[#0C8346] text-[#0C8346]'
                                   }`}
                                 >
-                                  {oActive ? (isHi ? 'ट्रैक ऑर्डर' : 'Track Order') : isHi ? 'विवरण / रसीद' : 'View Details / Receipt'}
+                                  {oActive ? (isHi ? 'ट्रैक ऑर्डर' : 'Track Order') : isHi ? 'विवरण देखें' : 'View Details'}
                                 </button>
-                                {(oDelivered || oCancelled) && (o.items || []).length > 0 && (
+                                {oDelivered && (o.items || []).length > 0 && (
                                   <button
                                     type="button"
                                     onClick={() => void buyAgainFromOrder(o)}
@@ -3343,12 +3347,12 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       });
                       showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
                     }}
-                    className="px-6 py-3.5 rounded-[12px] border border-[#0C8346] text-[#0C8346] hover:bg-[#0C8346]/5 text-sm font-extrabold disabled:opacity-50"
+                    className="px-6 py-3.5 rounded-[12px] border-2 border-[#0C8346] text-[#0C8346] hover:bg-[#0C8346]/5 text-sm font-extrabold whitespace-nowrap disabled:opacity-50"
                   >
                     {needsVarPick
                       ? isHi ? 'विकल्प चुनें' : 'Select Variant'
                       : qtyForSelection > 0
-                      ? isHi ? `कार्ट में (${qtyForSelection}) • +1` : `In Cart (${qtyForSelection}) • +1`
+                      ? isHi ? `कार्ट में (${qtyForSelection}) • +1` : `Add to Cart (${qtyForSelection})`
                       : isHi ? 'कार्ट में डालें' : 'Add to Cart'}
                   </button>
                   <button
@@ -3364,7 +3368,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       else if (!hasConfirmedLocation) setLocationModalOpen(true);
                       else setCheckoutOpen(true);
                     }}
-                    className="px-7 py-3.5 rounded-[12px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-extrabold disabled:opacity-50 shadow-xs"
+                    className="px-7 py-3.5 rounded-[12px] bg-[#0C8346] hover:bg-[#065F36] text-white text-sm font-extrabold whitespace-nowrap disabled:opacity-50 shadow-xs"
                   >
                     {isHi ? 'अभी खरीदें' : 'Buy Now'}
                   </button>
@@ -3464,7 +3468,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                   </div>
                   <div className="text-[11px] text-[#9CA3AF] truncate">{selVar ? selVar.label : dp.unit}</div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     disabled={!effInStock || needsVarPick}
@@ -3475,9 +3479,11 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       });
                       showToast(isHi ? 'कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
                     }}
-                    className="px-3.5 py-2.5 rounded-[10px] border border-[#0C8346] text-[#0C8346] text-xs font-extrabold disabled:opacity-50"
+                    className="px-3.5 py-2.5 rounded-[10px] border-[1.5px] border-[#0C8346] text-[#0C8346] text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
                   >
-                    {isHi ? 'कार्ट में जोड़ें' : 'Add to Cart'}
+                    {qtyForSelection > 0
+                      ? isHi ? `कार्ट में (${qtyForSelection})` : `Add to Cart (${qtyForSelection})`
+                      : isHi ? 'कार्ट में जोड़ें' : 'Add to Cart'}
                   </button>
                   <button
                     type="button"
@@ -3492,7 +3498,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       else if (!hasConfirmedLocation) setLocationModalOpen(true);
                       else setCheckoutOpen(true);
                     }}
-                    className="px-4 py-2.5 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold disabled:opacity-50"
+                    className="px-4 py-2.5 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
                   >
                     {isHi ? 'अभी खरीदें' : 'Buy Now'}
                   </button>

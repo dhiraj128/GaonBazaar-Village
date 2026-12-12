@@ -23,6 +23,7 @@ class GBPrimaryButton extends StatelessWidget {
       onPressed: isLoading ? null : onPressed,
       style: ElevatedButton.styleFrom(
         backgroundColor: backgroundColor,
+        foregroundColor: backgroundColor != null ? Colors.white : null,
         minimumSize: const Size.fromHeight(48),
       ),
       child: isLoading
@@ -106,6 +107,11 @@ class GBAddToCartButton extends StatelessWidget {
   final VoidCallback onAdd;
   final VoidCallback onIncrement;
   final VoidCallback onDecrement;
+  final String addLabel;
+  final bool showPlusIcon;
+  final bool outlined;
+  final bool expandFullWidth;
+  final double? height;
 
   const GBAddToCartButton({
     super.key,
@@ -113,6 +119,11 @@ class GBAddToCartButton extends StatelessWidget {
     required this.onAdd,
     required this.onIncrement,
     required this.onDecrement,
+    this.addLabel = 'ADD',
+    this.showPlusIcon = true,
+    this.outlined = false,
+    this.expandFullWidth = false,
+    this.height,
   });
 
   @override
@@ -120,27 +131,42 @@ class GBAddToCartButton extends StatelessWidget {
     if (quantity == 0) {
       return InkWell(
         onTap: onAdd,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          height: height,
+          width: expandFullWidth ? double.infinity : null,
+          padding: EdgeInsets.symmetric(
+            horizontal: expandFullWidth ? 12 : 16,
+            vertical: height != null ? 0 : 8,
+          ),
+          alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: GBColors.primary.withOpacity(0.1),
-            borderRadius: BorderRadius.circular(8),
+            color: outlined ? Colors.white : GBColors.primary.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(expandFullWidth ? 10 : 8),
             border: Border.all(color: GBColors.primary, width: 1.5),
           ),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
+          child: Row(
+            mainAxisSize: expandFullWidth ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                'ADD',
-                style: TextStyle(
-                  color: GBColors.primary,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 14,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    addLabel,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      color: GBColors.primary,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
                 ),
               ),
-              SizedBox(width: 4),
-              Icon(Icons.add, size: 16, color: GBColors.primary),
+              if (showPlusIcon) ...[
+                const SizedBox(width: 4),
+                const Icon(Icons.add, size: 16, color: GBColors.primary),
+              ],
             ],
           ),
         ),
@@ -148,12 +174,15 @@ class GBAddToCartButton extends StatelessWidget {
     }
 
     return Container(
+      height: height,
+      width: expandFullWidth ? double.infinity : null,
       decoration: BoxDecoration(
         color: GBColors.primary,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(expandFullWidth ? 10 : 8),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: expandFullWidth ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisAlignment: expandFullWidth ? MainAxisAlignment.spaceEvenly : MainAxisAlignment.center,
         children: [
           InkWell(
             onTap: onDecrement,

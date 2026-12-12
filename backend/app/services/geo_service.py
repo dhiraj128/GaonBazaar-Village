@@ -7,6 +7,7 @@ from typing import Tuple, Optional, List, Dict, Any
 from app.core.config import settings
 
 _ROUTE_CACHE: Dict[Tuple[float, float, float, float], Tuple[float, float, str]] = {}
+_ROUTE_DETAILS_CACHE: Dict[Tuple[float, float, float, float], Tuple[float, float, Optional[int], str, List[List[float]]]] = {}
 _ROUTE_CACHE_TTL_SECONDS = 300.0
 
 _logger = logging.getLogger(__name__)
@@ -333,6 +334,162 @@ def is_within_service_radius(
     limit = float(max_radius_km) if max_radius_km is not None and float(max_radius_km) > 0 else float(settings.MAX_DELIVERY_RADIUS_KM)
     dist = calculate_haversine_distance(store_lat, store_lon, customer_lat, customer_lon)
     return dist <= limit, dist
+
+
+def _decode_encoded_polyline(encoded: str) -> List[List[float]]:
+    """Decode a Google Maps encoded polyline string into [[lat, lng], ...] coordinates."""
+    if not encoded:
+        return []
+    coords: List[List[float]] = []
+    index = 0
+    lat = 0
+    lng = 0
+    length = len(encoded)
+    try:
+        while index < length:
+            shift = 0
+            result = 0
+            while True:
+                b = ord(encoded[index]) - 63
+                index += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            lat += ~(result >> 1) if (result & 1) else (result >> 1)
+
+            shift = 0
+            result = 0
+            while True:
+                b = ord(encoded[index]) - 63
+                index += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            lng += ~(result >> 1) if (result & 1) else (result >> 1)
+            coords.append([round(lat / 1e5, 6), round(lng / 1e5, 6)])
+    except Exception:
+        return []
+    return coords
+
+
+def _parse_google_duration_minutes(raw_duration: Any) -> Optional[int]:
+    if not isinstance(raw_duration, str):
+        return None
+    m = re.match(r"^(\d+(?:\.\d+)?)s$", raw_duration.strip())
+    if not m:
+        return None
+    secs = float(m.group(1))
+    return max(1, int(math.ceil(secs / 60.0)))
+
+
+async def calculate_road_route_details(
+    origin_lat: float,
+    origin_lon: float,
+    dest_lat: float,
+    dest_lon: float,
+) -> Dict[str, Any]:
+    """
+    Compute real road-route distance, ETA duration, and decoded road polyline points
+    using Google Routes API / OSRM with bounded timeouts and deterministic Haversine fallback.
+    """
+    straight_km = calculate_haversine_distance(origin_lat, origin_lon, dest_lat, dest_lon)
+    if straight_km < 0.05 or getattr(settings, "TESTING", False) or str(getattr(settings, "ENVIRONMENT", "")).lower() == "test":
+        return {
+            "distance_km": straight_km,
+            "duration_minutes": None,
+            "source": "approximate_straight_line",
+            "route_points": [],
+        }
+
+    cache_key = (round(origin_lat, 4), round(origin_lon, 4), round(dest_lat, 4), round(dest_lon, 4))
+    now_ts = time.time()
+    cached = _ROUTE_DETAILS_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < 60.0:
+        return {
+            "distance_km": cached[1],
+            "duration_minutes": cached[2],
+            "source": cached[3],
+            "route_points": cached[4],
+        }
+
+    # 1. Try Google Routes API with polyline & duration
+    gmaps_key = getattr(settings, "RESOLVED_GOOGLE_MAPS_API_KEY", "") or ""
+    if gmaps_key:
+        try:
+            async with httpx.AsyncClient(timeout=2.8) as client:
+                resp = await client.post(
+                    "https://routes.googleapis.com/directions/v2:computeRoutes",
+                    headers={
+                        "X-Goog-Api-Key": gmaps_key,
+                        "X-Goog-FieldMask": "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "origin": {"location": {"latLng": {"latitude": origin_lat, "longitude": origin_lon}}},
+                        "destination": {"location": {"latLng": {"latitude": dest_lat, "longitude": dest_lon}}},
+                        "travelMode": "TWO_WHEELER",
+                    },
+                )
+            if resp.status_code == 200:
+                routes = (resp.json() or {}).get("routes") or []
+                if routes and routes[0].get("distanceMeters") is not None:
+                    r0 = routes[0]
+                    road_km = round(max(straight_km, float(r0["distanceMeters"]) / 1000.0), 2)
+                    dur_mins = _parse_google_duration_minutes(r0.get("duration"))
+                    encoded = ((r0.get("polyline") or {}).get("encodedPolyline") or "").strip()
+                    pts = _decode_encoded_polyline(encoded)
+                    _ROUTE_DETAILS_CACHE[cache_key] = (now_ts, road_km, dur_mins, "google_routes", pts)
+                    _ROUTE_CACHE[cache_key] = (now_ts, road_km, "google_routes")
+                    return {
+                        "distance_km": road_km,
+                        "duration_minutes": dur_mins,
+                        "source": "google_routes",
+                        "route_points": pts,
+                    }
+        except Exception as exc:
+            _logger.debug("Google Routes API route details fallback to OSRM/Haversine: %s", exc)
+
+    # 2. Try OSRM road router with GeoJSON geometry
+    try:
+        async with httpx.AsyncClient(timeout=2.8) as client:
+            url = (
+                f"https://router.project-osrm.org/route/v1/driving/"
+                f"{origin_lon:.6f},{origin_lat:.6f};{dest_lon:.6f},{dest_lat:.6f}"
+                "?overview=simplified&geometries=geojson"
+            )
+            resp = await client.get(url)
+        if resp.status_code == 200:
+            routes = (resp.json() or {}).get("routes") or []
+            if routes and routes[0].get("distance") is not None:
+                r0 = routes[0]
+                road_km = round(max(straight_km, float(r0["distance"]) / 1000.0), 2)
+                raw_dur = r0.get("duration")
+                dur_mins = max(1, int(math.ceil(float(raw_dur) / 60.0))) if isinstance(raw_dur, (int, float)) else None
+                raw_coords = ((r0.get("geometry") or {}).get("coordinates") or [])
+                pts = [
+                    [round(float(c[1]), 6), round(float(c[0]), 6)]
+                    for c in raw_coords
+                    if isinstance(c, (list, tuple)) and len(c) >= 2
+                ]
+                _ROUTE_DETAILS_CACHE[cache_key] = (now_ts, road_km, dur_mins, "osrm_road", pts)
+                _ROUTE_CACHE[cache_key] = (now_ts, road_km, "osrm_road")
+                return {
+                    "distance_km": road_km,
+                    "duration_minutes": dur_mins,
+                    "source": "osrm_road",
+                    "route_points": pts,
+                }
+    except Exception as exc:
+        _logger.debug("OSRM route details fallback to Haversine: %s", exc)
+
+    return {
+        "distance_km": straight_km,
+        "duration_minutes": None,
+        "source": "approximate_straight_line",
+        "route_points": [],
+    }
 
 
 async def calculate_road_route_distance(

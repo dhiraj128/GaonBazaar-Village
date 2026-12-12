@@ -883,13 +883,19 @@ export interface OrderTrackingInfo {
   store_longitude?: number | null;
   delivery_latitude?: number | null;
   delivery_longitude?: number | null;
+  destination_latitude?: number | null;
+  destination_longitude?: number | null;
   runner_latitude?: number | null;
   runner_longitude?: number | null;
   remaining_distance_km?: number | null;
   estimated_arrival_minutes?: number | null;
+  distance_type?: string | null;
+  distance_is_approximate?: boolean;
+  route_points?: [number, number][];
   runner_name?: string | null;
   runner_phone?: string | null;
   location_timestamp?: string | null;
+  last_location_updated_at?: string | null;
   gps_age_seconds?: number | null;
 }
 
