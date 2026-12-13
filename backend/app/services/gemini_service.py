@@ -703,7 +703,7 @@ async def stream_conversational_response(
         payload["active_search"] = active_search
     prompt_input = json.dumps(payload, ensure_ascii=False)
 
-    stream_models = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+    stream_models = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
     now = time.monotonic()
     active_models = [m for m in stream_models if now >= _MODEL_RATE_LIMITED_UNTIL.get(m, 0.0)]
     if not active_models:
@@ -718,7 +718,7 @@ async def stream_conversational_response(
             system_instruction=system_instruction,
             prompt_input=prompt_input,
             response_schema=CONVERSATION_ASSISTANT_SCHEMA,
-            timeout_seconds=6.0,
+            timeout_seconds=3.8,
         ):
             yield ev
             if ev.get("type") == "final":

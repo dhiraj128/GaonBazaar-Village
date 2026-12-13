@@ -2576,12 +2576,6 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                         </div>
                       </div>
                     ))}
-                    {aiBusy && (
-                      <div className="flex items-center gap-2 text-xs text-[#4B5563] bg-white border border-[#E5E7EB] rounded-xl p-3">
-                        <Loader2 className="w-4 h-4 animate-spin text-[#0C8346]" />
-                        {isHi ? 'सोच रही हूँ...' : 'Thinking...'}
-                      </div>
-                    )}
                   </div>
                 ) : !boloSpotlight ? (
                   <div className="hidden md:flex flex-1 flex-col items-center justify-center text-center p-6 rounded-xl bg-[#F8F9FA] border border-dashed border-[#E5E7EB]">
