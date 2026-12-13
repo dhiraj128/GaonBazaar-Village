@@ -18,6 +18,7 @@ class StoreDetailsScreen extends StatefulWidget {
 class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
   List<GBProduct> _products = [];
   bool _isLoading = true;
+  bool _seededFromCache = false;
   String _selectedCategory = 'All';
   String _searchQuery = '';
   String _sortBy = 'featured';
@@ -74,10 +75,23 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_seededFromCache) {
+      _seededFromCache = true;
+      final cached = AppStateProvider.of(context).browseProductsByStore[widget.store.id];
+      if (cached != null && cached.isNotEmpty) {
+        _products = List<GBProduct>.from(cached);
+        _isLoading = false;
+      }
+    }
+  }
+
+  @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _fetchProducts();
+      if (mounted) _fetchProducts(silent: _products.isNotEmpty);
     });
   }
 
@@ -87,9 +101,11 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
     super.dispose();
   }
 
-  Future<void> _fetchProducts() async {
+  Future<void> _fetchProducts({bool silent = false}) async {
     if (!mounted) return;
-    setState(() => _isLoading = true);
+    if (!silent || _products.isEmpty) {
+      setState(() => _isLoading = true);
+    }
     final state = AppStateProvider.of(context);
     final res = await state.apiClient.getStoreProducts(
       widget.store.id,
@@ -99,7 +115,7 @@ class _StoreDetailsScreenState extends State<StoreDetailsScreen> {
     );
     if (res.isSuccess && res.data != null) {
       _products = res.data!;
-    } else {
+    } else if (!silent) {
       _products = [];
     }
     if (mounted) {

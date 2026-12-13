@@ -2434,7 +2434,7 @@ class GBApiClient {
               if (activeSearch != null) 'active_search': activeSearch,
             }),
           )
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200) {
         return ApiResponse(

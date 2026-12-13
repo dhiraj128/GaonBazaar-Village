@@ -92,7 +92,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('ProductDetailsScreen enforces stock cap and single-store cart conflict prompt', (tester) async {
+  testWidgets('ProductDetailsScreen enforces stock cap and adds multi-store items without replace prompt', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = CustomerAppState();
     state.currentLocale = 'en';
@@ -143,12 +143,11 @@ void main() {
     await tester.tap(find.text('Add to Cart'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Replace Cart Items?'), findsOneWidget);
-    await tester.tap(find.text('Replace & Add'));
-    await tester.pumpAndSettle();
-
-    expect(state.currentCartStoreId, 'store_b');
+    expect(find.text('Replace Cart Items?'), findsNothing);
+    expect(find.text('Keep Existing'), findsNothing);
+    expect(state.cartStoreIds, ['store_a', 'store_b']);
     expect(state.getItemQuantity('p_b'), 1);
-    expect(state.getItemQuantity('p_a'), 0);
+    expect(state.getItemQuantity('p_a'), 1);
+    expect(state.cartCount, 2);
   });
 }

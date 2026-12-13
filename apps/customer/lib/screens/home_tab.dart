@@ -37,6 +37,7 @@ class _HomeTabState extends State<HomeTab> {
   bool _isLoading = true;
   bool _locationRequired = false;
   bool _networkError = false;
+  DateTime? _lastHomeSyncAt;
   String _selectedCategory = 'All';
   String _selectedSubcategory = 'All';
   bool _isSearchListening = false;
@@ -252,7 +253,7 @@ class _HomeTabState extends State<HomeTab> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadHomeData();
+      if (mounted) _loadHomeData(silent: _stores.isNotEmpty);
     });
   }
 
@@ -260,9 +261,16 @@ class _HomeTabState extends State<HomeTab> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final state = AppStateProvider.of(context);
+    if (_stores.isEmpty && state.hasCurrentBrowseCatalog && state.browseStores.isNotEmpty) {
+      _stores = List<GBStore>.from(state.browseStores);
+      _products = state.browseProductsByStore.values.expand((e) => e).toList();
+      _locationRequired = false;
+      _networkError = false;
+      _isLoading = false;
+    }
     if (_locationRequired && !_isLoading && state.hasConfirmedAddress && _stores.isEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_isLoading) _loadHomeData();
+        if (mounted && !_isLoading) _loadHomeData(force: true);
       });
     }
   }
@@ -295,12 +303,26 @@ class _HomeTabState extends State<HomeTab> {
     super.dispose();
   }
 
-  Future<void> _loadHomeData() async {
-    setState(() {
-      _isLoading = true;
+  Future<void> _loadHomeData({bool silent = false, bool force = false}) async {
+    if (!force &&
+        _stores.isNotEmpty &&
+        _lastHomeSyncAt != null &&
+        DateTime.now().difference(_lastHomeSyncAt!) < const Duration(seconds: 45)) {
+      if (mounted && _isLoading) {
+        setState(() => _isLoading = false);
+      }
+      return;
+    }
+    if (!silent || _stores.isEmpty) {
+      setState(() {
+        _isLoading = true;
+        _locationRequired = false;
+        _networkError = false;
+      });
+    } else {
       _locationRequired = false;
       _networkError = false;
-    });
+    }
     final state = AppStateProvider.of(context);
     double? lat;
     double? lng;
@@ -363,6 +385,7 @@ class _HomeTabState extends State<HomeTab> {
         }
       }
       state.cacheBrowseCatalog(onlineStores, groupedByStore);
+      _lastHomeSyncAt = DateTime.now();
       if (!mounted) return;
       setState(() {
         _stores = onlineStores;
@@ -1354,7 +1377,7 @@ class _HomeTabState extends State<HomeTab> {
             Expanded(
               child: RefreshIndicator(
                 color: green,
-                onRefresh: _loadHomeData,
+                onRefresh: () => _loadHomeData(force: true),
                 child: CustomScrollView(
                   slivers: [
                     // 2 & 3. Delivery Location Row + Search Bar inside Deep-Green Hero Band
@@ -1673,7 +1696,7 @@ class _HomeTabState extends State<HomeTab> {
                         ),
                       )
                     else ...[
-                      if (_isLoading)
+                      if (_isLoading && _stores.isEmpty)
                         const SliverToBoxAdapter(
                           child: Padding(
                             padding: EdgeInsets.all(36),

@@ -33,6 +33,9 @@ class GBProductImage extends StatelessWidget {
     if (trimmed.isEmpty) return '';
     final upper = trimmed.toUpperCase();
     if (upper == 'MISSING' || upper == 'NONE' || upper == 'NULL') return '';
+    if (trimmed.startsWith('assets/')) {
+      return trimmed;
+    }
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
     }
@@ -111,29 +114,38 @@ class GBProductImage extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
-        child: Image.network(
-          resolved,
-          width: width,
-          height: height,
-          fit: fit,
-          cacheWidth: memWidth,
-          loadingBuilder: (ctx, child, progress) {
-            if (progress == null) return child;
-            return Container(
-              width: width,
-              height: height,
-              color: isDark ? GBColors.surfaceDark : const Color(0xFFF8FAFC),
-              child: const Center(
-                child: SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: GBColors.primary),
-                ),
+        child: resolved.startsWith('assets/')
+            ? Image.asset(
+                resolved,
+                width: width,
+                height: height,
+                fit: fit,
+                cacheWidth: memWidth,
+                errorBuilder: (ctx, err, stack) => buildPlaceholder(),
+              )
+            : Image.network(
+                resolved,
+                width: width,
+                height: height,
+                fit: fit,
+                cacheWidth: memWidth,
+                loadingBuilder: (ctx, child, progress) {
+                  if (progress == null) return child;
+                  return Container(
+                    width: width,
+                    height: height,
+                    color: isDark ? GBColors.surfaceDark : const Color(0xFFF8FAFC),
+                    child: const Center(
+                      child: SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: GBColors.primary),
+                      ),
+                    ),
+                  );
+                },
+                errorBuilder: (ctx, err, stack) => buildPlaceholder(),
               ),
-            );
-          },
-          errorBuilder: (ctx, err, stack) => buildPlaceholder(),
-        ),
       ),
     );
   }

@@ -195,33 +195,6 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
       return;
     }
 
-    if (state.hasCartStoreConflict(order.storeId)) {
-      final replace = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(isHi ? 'कार्ट में दूसरी दुकान का सामान है' : 'Replace Cart Items?'),
-          content: Text(
-            isHi
-                ? 'कार्ट में अभी दूसरी दुकान का सामान है। क्या आप इसे बदलकर "${order.storeName}" का यह ऑर्डर जोड़ना चाहते हैं?'
-                : 'Your cart currently has items from another store. Replace it with available items from "${order.storeName}"?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(isHi ? 'रद्द करें' : 'Keep Existing'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(isHi ? 'बदलें व जोड़ें' : 'Replace & Add'),
-            ),
-          ],
-        ),
-      );
-      if (replace != true || !mounted) return;
-      state.clearCart();
-    }
-
     int addedCount = 0;
     for (final entry in eligible) {
       final prod = entry['product'] as GBProduct;
@@ -450,16 +423,16 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
             child: TabBarView(
               controller: _tabController,
               children: [
-                state.isLoadingOrders
+                (state.isLoadingOrders && allOrders.isEmpty)
                     ? const Center(child: GBLoadingState())
                     : _buildOrderList(allOrders, filterType: 'all', loc: loc, isDark: isDark, state: state),
-                state.isLoadingOrders
+                (state.isLoadingOrders && allOrders.isEmpty)
                     ? const Center(child: GBLoadingState())
                     : _buildOrderList(activeOrders, filterType: 'active', loc: loc, isDark: isDark, state: state),
-                state.isLoadingOrders
+                (state.isLoadingOrders && allOrders.isEmpty)
                     ? const Center(child: GBLoadingState())
                     : _buildOrderList(deliveredOrders, filterType: 'delivered', loc: loc, isDark: isDark, state: state),
-                state.isLoadingOrders
+                (state.isLoadingOrders && allOrders.isEmpty)
                     ? const Center(child: GBLoadingState())
                     : _buildOrderList(cancelledOrders, filterType: 'cancelled', loc: loc, isDark: isDark, state: state),
               ],
@@ -504,7 +477,7 @@ class _OrdersTabState extends State<OrdersTab> with SingleTickerProviderStateMix
 
     return RefreshIndicator(
       onRefresh: () async {
-        await state.fetchOrders();
+        await state.fetchOrders(force: true);
         await state.fetchPendingPaymentVerifications();
       },
       color: GBColors.primary,

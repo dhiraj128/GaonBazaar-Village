@@ -60,7 +60,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   List<AssistantSearchMatch> _focusedMatches = const [];
   String? _lastCartTargetKey;
   bool _voiceOutputEnabled = true;
-  int _silentTurns = 0;
   String _voiceErrorHint = '';
   String _selectedLocaleId = 'hi_IN';
   String? _syncedAppLocale;
@@ -281,34 +280,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     );
   }
 
-  Future<bool> _confirmStoreReplaceIfNeeded(
-      BuildContext context, String newStoreName, bool isHi) async {
-    final res = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(isHi ? 'दूसरी दुकान का कार्ट?' : 'Replace Existing Cart?'),
-        content: Text(
-          isHi
-              ? 'आपके कार्ट में पहले से किसी और दुकान का सामान है। क्या आप इसे साफ करके "$newStoreName" का सामान जोड़ना चाहते हैं?'
-              : 'Your cart already has items from another store. Clear your current cart and add items from "$newStoreName"?',
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(isHi ? 'नहीं' : 'Keep Existing')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: GBColors.primary,
-                foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(isHi ? 'कार्ट बदलें' : 'Replace Cart'),
-          ),
-        ],
-      ),
-    );
-    return res == true;
-  }
-
   Future<void> _addSingleProductMap(
       Map<String, dynamic> p, int reqQty, bool isHi) async {
     final state = AppStateProvider.of(context);
@@ -332,12 +303,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     }
 
     final pStoreName = (p['store_name'] ?? 'Nearby Store').toString();
-    if (state.hasCartStoreConflict(pStoreId) && state.cartItems.isNotEmpty) {
-      final replace =
-          await _confirmStoreReplaceIfNeeded(context, pStoreName, isHi);
-      if (!mounted || !replace) return;
-      state.clearCart();
-    }
 
     final prod = GBProduct(
       id: p['id'].toString(),
@@ -654,21 +619,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         }
 
         final pStoreName = (p['store_name'] ?? 'Nearby Store').toString();
-        if (state.hasCartStoreConflict(pStoreId) &&
-            state.cartItems.isNotEmpty) {
-          final replace =
-              await _confirmStoreReplaceIfNeeded(context, pStoreName, isHi);
-          if (!mounted) return;
-          if (!replace) {
-            skippedReasons.add(
-              isHi
-                  ? '$pName (${state.currentCartStoreName ?? "मौजूदा दुकान"} के कार्ट को सुरक्षित रखा गया)'
-                  : '$pName skipped (kept existing store cart)',
-            );
-            continue;
-          }
-          state.clearCart();
-        }
 
         final reqQty =
             ((entry['quantity'] as num?)?.toInt() ?? 1).clamp(1, stockQty);
@@ -952,7 +902,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     _search = AssistantSearch();
     _focusedMatches = const [];
     _voiceHistory.clear();
-    _silentTurns = 0;
     final id = ++_generation;
     setState(() {
       _session = true;
@@ -1224,61 +1173,52 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     _scrollToBottom();
   }
 
+  static bool _isNoiseOrUnrecognizedUtterance(String text) {
+    final cleaned = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\u0900-\u097f\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length < 2) return true;
+    const fillers = {
+      'uh', 'uhh', 'um', 'umm', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'ahh',
+      'er', 'err', 'oh', 'ooh', 'blah', 'shh', 'wait', 'ruko', 'ek minute',
+    };
+    final words = cleaned.split(' ');
+    return words.length <= 2 && words.every((w) => fillers.contains(w));
+  }
+
   Future<void> _speakAndListen(
       int id, String reply, TurnLanguage language) async {
     if (!_current(id)) return;
     if (!_voiceOutputEnabled) {
-      unawaited(_listen(id));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (_current(id)) unawaited(_listen(id));
       return;
     }
 
-    final playback = _assistantChannel.invokeMethod<bool>('speak', {
-      'text': reply,
-      'isHindi': language != TurnLanguage.english,
-    }).timeout(const Duration(seconds: 40));
-    final interruption =
-        _assistantChannel.invokeMapMethod<String, dynamic>('assistantListen', {
-      'locale': _selectedLocaleId.replaceAll('_', '-'),
-      'echo': reply,
-    }).catchError((Object _) => null);
+    // Ensure recognition is stopped before speaking to avoid self-interruption from speaker audio.
+    await _cancelNative();
+    await VoiceService.instance.cancelListening();
+    if (!_current(id)) return;
 
     try {
-      final ok = await playback;
+      final ok = await _assistantChannel.invokeMethod<bool>('speak', {
+        'text': reply,
+        'isHindi': language != TurnLanguage.english,
+      }).timeout(const Duration(seconds: 40));
       if (!_current(id)) return;
-      if (ok == null) {
-        setState(() {
-          _isSpeaking = false;
-          _isListening = true;
-        });
-        final turn = await interruption.timeout(const Duration(seconds: 55));
-        if (!_current(id)) return;
-        if (turn != null) {
-          await _acceptTurn(id, turn);
-        } else {
-          unawaited(_listen(id));
-        }
-        return;
+      if (ok != true && ok != null) {
+        // Non-blocking: even if TTS engine fails once, continue listening seamlessly.
+        debugPrint('Assistant TTS returned non-true ($ok); continuing conversation loop.');
       }
-
-      await _cancelNative();
-      if (!_current(id)) return;
-      if (ok != true) {
-        _endVoice(
-          hint: language == TurnLanguage.hindi
-              ? 'आवाज़ में जवाब नहीं चल पाया। नीचे लिखकर पूछ सकते हैं।'
-              : 'Spoken reply was unavailable. You can type below.',
-        );
-        return;
-      }
-      unawaited(_listen(id));
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      if (_current(id)) unawaited(_listen(id));
     } catch (error) {
       debugPrint('Assistant voice playback failed: $error');
       if (_current(id)) {
-        _endVoice(
-          hint: language == TurnLanguage.hindi
-              ? 'आवाज़ में जवाब नहीं चल पाया। नीचे लिखकर पूछ सकते हैं।'
-              : 'Spoken reply was unavailable. You can type below.',
-        );
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        if (_current(id)) unawaited(_listen(id));
       }
     }
   }
@@ -1300,14 +1240,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       if (!_current(id)) return;
       _stopPulse();
       if (turn == null) {
-        _silentTurns += 1;
-        if (_silentTurns >= 2) {
-          _endVoice(
-              hint: VoiceService.formatFriendlySpeechError('no_match',
-                  isHi: isHi));
-        } else {
-          unawaited(_listen(id));
-        }
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        if (_current(id)) unawaited(_listen(id));
         return;
       }
       await _acceptTurn(id, turn);
@@ -1378,15 +1312,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   Future<void> _acceptTurn(int id, Map<String, dynamic> turn) async {
     final text = (turn['text'] as String? ?? '').trim();
-    _silentTurns = text.isEmpty ? _silentTurns + 1 : 0;
-    if (_silentTurns >= 2) {
-      _endVoice(
-          hint: VoiceService.formatFriendlySpeechError('no_match',
-              isHi: AppStateProvider.of(context).isHindi));
-      return;
-    }
-    if (text.isEmpty) {
-      unawaited(_listen(id));
+    if (text.isEmpty || _isNoiseOrUnrecognizedUtterance(text)) {
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      if (_current(id)) unawaited(_listen(id));
       return;
     }
     final lang = turnLanguage(
@@ -2168,7 +2096,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           if (m.requiresVariantSelection || m.availableStock <= 0) continue;
           final st = storesMap[m.product.storeId];
           final sName = st?.shopName ?? 'Nearby Store';
-          if (state.hasCartStoreConflict(m.product.storeId) && state.cartItems.isNotEmpty) continue;
           final addCount = m.packs.clamp(1, m.availableStock);
           final before = state.getItemQuantity(m.product.id);
           for (int i = 0; i < addCount; i++) {
@@ -2277,27 +2204,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       final stores = {for (final s in state.browseStores) s.id: s};
       final st = stores[m.product.storeId];
       final storeName = st?.shopName ?? 'Nearby Store';
-      if (state.hasCartStoreConflict(m.product.storeId) &&
-          state.cartItems.isNotEmpty) {
-        if (!mounted) return;
-        final replace =
-            await _confirmStoreReplaceIfNeeded(context, storeName, isHi);
-        if (!_current(id)) return;
-        if (!replace) {
-          await _continueVoiceWithReply(
-            id,
-            _localized(
-              lang,
-              'Okay, I kept your existing cart unchanged.',
-              'ठीक है, आपका मौजूदा कार्ट वैसा ही रखा गया है।',
-              'Theek hai, existing cart ko unchanged rakha hai.',
-            ),
-            lang,
-          );
-          return;
-        }
-        state.clearCart();
-      }
 
       final beforeQty = m.variant != null
           ? state.getVariantQuantity(m.product.id, m.variant!.id)
@@ -2567,7 +2473,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     return Container(
       width: double.infinity,
       padding:
-          EdgeInsets.fromLTRB(20, compact ? 12 : 24, 20, compact ? 10 : 18),
+          EdgeInsets.fromLTRB(20, compact ? 12 : 20, 20, compact ? 10 : 18),
       decoration: compact
           ? BoxDecoration(
               color: isDark ? GBColors.cardDark : Colors.white,
@@ -2580,6 +2486,45 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (!compact) ...[
+            Container(
+              key: const Key('bolo_welcome_card'),
+              margin: const EdgeInsets.only(bottom: 18),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: isDark ? GBColors.cardDark : Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: GBColors.primary.withValues(alpha: 0.22),
+                ),
+              ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: GBColors.primary.withValues(alpha: 0.12),
+                    child: const Icon(Icons.record_voice_over,
+                        color: GBColors.primary, size: 19),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      isHi
+                          ? 'नमस्ते! मैं बोलो हूँ। बोलकर या लिखकर खरीदारी शुरू करें।'
+                          : "Hi! I'm Bolo. Tap the mic for a natural shopping conversation.",
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? GBColors.textPrimaryDark
+                            : GBColors.textPrimaryLight,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           Center(
             child: GestureDetector(
               key: const Key('btn_assistant_mic'),
@@ -2656,13 +2601,27 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               color: _isListening ? GBColors.error : GBColors.primary,
             ),
           ),
-          if (_session)
-            TextButton.icon(
+          if (_session) ...[
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
               key: const Key('assistant_end'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: GBColors.error,
+                side: BorderSide(color: GBColors.error.withValues(alpha: 0.5)),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+              ),
               onPressed: _endVoice,
-              icon: const Icon(Icons.call_end),
-              label: Text(isHi ? 'समाप्त करें' : 'End'),
+              icon: const Icon(Icons.call_end, size: 17),
+              label: Text(
+                isHi ? 'कॉल समाप्त करें' : 'End Call',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
             ),
+          ],
           if (!compact && _voiceErrorHint.isEmpty) ...[
             const SizedBox(height: 6),
             Text(

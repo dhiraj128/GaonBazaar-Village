@@ -90,7 +90,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
   }
 
   String _buildIdempotencyKey(CustomerAppState state, String storeId) {
-    final sortedItems = List<GBCartItem>.from(state.cartItems)
+    final sortedItems = List<GBCartItem>.from(state.activeCheckoutItems)
       ..sort((a, b) => a.uniqueKey.compareTo(b.uniqueKey));
     final itemsSig = sortedItems
         .map((i) => '${i.uniqueKey}:${i.quantity}')
@@ -524,7 +524,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
     GBOrder? targetOrder = _pendingOnlineOrder;
 
     if (targetOrder == null) {
-      final itemsPayload = state.cartItems.map((i) => i.toJson()).toList();
+      final itemsPayload = state.activeCheckoutItems.map((i) => i.toJson()).toList();
       final backendMethod = _isOnlinePayment ? _selectedPaymentOption : 'COD';
 
       final response = await state.apiClient.createOrder(
@@ -577,7 +577,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
         _pendingOnlineOrder = null;
         _pendingVerificationFlag = false;
       });
-      state.clearCart();
+      state.clearStoreCart(storeId);
       _showOrderSuccessSheet(targetOrder);
       return;
     }
@@ -673,7 +673,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
         if (!mounted) return;
         _stopPendingStatusPolling();
         state.upsertOrder(finalOrder);
-        state.clearCart();
+        state.clearStoreCart(targetOrder.storeId);
         _attemptSalt = DateTime.now().microsecondsSinceEpoch.toString();
         setState(() {
           _isSubmitting = false;
@@ -698,7 +698,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
         if (!mounted) return;
         _stopPendingStatusPolling();
         state.upsertOrder(confirmedOrder);
-        state.clearCart();
+        state.clearStoreCart(targetOrder.storeId);
         _attemptSalt = DateTime.now().microsecondsSinceEpoch.toString();
         setState(() {
           _isSubmitting = false;
@@ -758,7 +758,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
               status: pending.status == 'PLACED' ? 'CONFIRMED' : pending.status,
             );
       state.upsertOrder(paidOrder);
-      state.clearCart();
+      state.clearStoreCart(pending.storeId);
       _attemptSalt = DateTime.now().microsecondsSinceEpoch.toString();
       setState(() {
         _pendingOnlineOrder = null;
@@ -815,7 +815,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
           ? refreshed.data!
           : pending.copyWith(paymentMethod: 'COD', paymentStatus: 'PENDING');
       state.upsertOrder(codOrder);
-      state.clearCart();
+      state.clearStoreCart(pending.storeId);
       setState(() {
         _isSwitchingToCod = false;
         _pendingOnlineOrder = null;
@@ -832,7 +832,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
 
     if (refreshed.isSuccess && refreshed.data != null && refreshed.data!.paymentStatus == 'PAID') {
       state.upsertOrder(refreshed.data!);
-      state.clearCart();
+      state.clearStoreCart(pending.storeId);
       setState(() {
         _pendingOnlineOrder = null;
       });
@@ -1986,14 +1986,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            isHi
-                                ? 'सामान सूची (${state.cartCount} सामग्री)'
-                                : 'Item Summary (${state.cartCount} items)',
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                          Builder(
+                            builder: (context) {
+                              final checkoutItems = state.activeCheckoutItems;
+                              final itemCount = checkoutItems.fold<int>(0, (s, i) => s + i.quantity);
+                              return Text(
+                                isHi
+                                    ? 'सामान सूची ($itemCount सामग्री)'
+                                    : 'Item Summary ($itemCount items)',
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                              );
+                            },
                           ),
                           const SizedBox(height: 10),
-                          ...state.cartItems.map((item) => Padding(
+                          ...state.activeCheckoutItems.map((item) => Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 5),
                                 child: Row(
                                   children: [

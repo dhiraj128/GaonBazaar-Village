@@ -722,7 +722,7 @@
     {
       "pilot_key": "PILOT_PRD_022",
       "store_role": "kirana_hub",
-      "name_en": "Fortune Kachi Ghani Mustard Oil",
+      "name_en": "Fortune Mustard Oil",
       "name_hi": "फॉर्च्यून कच्ची घानी सरसों तेल",
       "category": "Grocery",
       "subcategory": "Edible Oils",
@@ -1062,7 +1062,7 @@
     {
       "pilot_key": "PILOT_PRD_033",
       "store_role": "fresh_basket",
-      "name_en": "Amul Taaza Toned Milk",
+      "name_en": "Amul Taaza Milk",
       "name_hi": "अमूल ताज़ा टोंड दूध",
       "category": "Dairy",
       "subcategory": "Fresh Milk",
@@ -1106,7 +1106,7 @@
     {
       "pilot_key": "PILOT_PRD_034",
       "store_role": "kirana_hub",
-      "name_en": "Sudha Gold Full Cream Milk",
+      "name_en": "Sudha Gold Milk",
       "name_hi": "सुधा गोल्ड फुल क्रीम दूध",
       "category": "Dairy",
       "subcategory": "Fresh Milk",
@@ -1135,7 +1135,7 @@
     {
       "pilot_key": "PILOT_PRD_035",
       "store_role": "fresh_basket",
-      "name_en": "Bhains Ka Doodh",
+      "name_en": "Buffalo Milk",
       "name_hi": "भैंस का दूध",
       "category": "Dairy",
       "subcategory": "Fresh Milk",
@@ -1146,7 +1146,7 @@
       "mrp": null,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_milk.jpg",
+      "image_url": "https://www.apnagaonbazaar.in/images/products/buffalo_milk.jpg",
       "variants": [],
       "specifications": {
         "description": "Chilled morning collection straight from local dairy co-op.",
@@ -1697,7 +1697,7 @@
     {
       "pilot_key": "PILOT_PRD_050",
       "store_role": "kirana_hub",
-      "name_en": "Britannia Good Day Cashew Cookies",
+      "name_en": "Good Day Cashew Cookies",
       "name_hi": "ब्रिटानिया गुड डे काजू बिस्कुट",
       "category": "Snacks",
       "subcategory": "Biscuits",
@@ -4036,7 +4036,7 @@
     {
       "pilot_key": "PILOT_PRD_121",
       "store_role": "vastralay_fashion",
-      "name_en": "Gillette Mach 3 Razor + Cartridge Set",
+      "name_en": "Gillette Mach 3 Razor",
       "name_hi": "जिलेट मैक 3 शेविंग रेज़र",
       "category": "Beauty",
       "subcategory": "Cosmetics & Grooming",
@@ -4065,7 +4065,7 @@
     {
       "pilot_key": "PILOT_PRD_122",
       "store_role": "kirana_hub",
-      "name_en": "Colgate Strong Teeth Paste",
+      "name_en": "Colgate Toothpaste",
       "name_hi": "कोलगेट स्ट्रॉन्ग टीथ टूथपेस्ट (200g)",
       "category": "PersonalCare",
       "subcategory": "Oral Care",
@@ -4095,7 +4095,7 @@
     {
       "pilot_key": "PILOT_PRD_123",
       "store_role": "kirana_hub",
-      "name_en": "Oral-B Soft Toothbrush (4 Pack)",
+      "name_en": "Oral-B Toothbrush (4 Pack)",
       "name_hi": "ओरल-बी सॉफ्ट टूथब्रश (4 पीस पैक)",
       "category": "PersonalCare",
       "subcategory": "Oral Care",
@@ -4245,7 +4245,7 @@
     {
       "pilot_key": "PILOT_PRD_128",
       "store_role": "kirana_hub",
-      "name_en": "Surf Excel Easy Wash Powder",
+      "name_en": "Surf Excel Detergent",
       "name_hi": "सर्फ एक्सेल ईज़ी वॉश डिटर्जेंट पाउडर",
       "category": "Cleaning",
       "subcategory": "Laundry Detergents",
@@ -4530,7 +4530,7 @@
     {
       "pilot_key": "PILOT_PRD_137",
       "store_role": "kirana_hub",
-      "name_en": "Vim Lemon Dishwash Gel",
+      "name_en": "Vim Dishwash Gel",
       "name_hi": "विम नींबू बर्तन धोने का जेल (750ml)",
       "category": "Kitchen",
       "subcategory": "Dishwash & Kitchen Care",
@@ -4665,7 +4665,7 @@
     {
       "pilot_key": "PILOT_PRD_141",
       "store_role": "kirana_hub",
-      "name_en": "Cello Butterflow Pens (10 Pack)",
+      "name_en": "Cello Pens (10 Pack)",
       "name_hi": "सेलो बटरफ्लो नीला बॉल पेन (10 पैक)",
       "category": "Stationery",
       "subcategory": "Notebooks & Registers",
@@ -5218,7 +5218,7 @@
     {
       "pilot_key": "PILOT_PRD_159",
       "store_role": "kirana_hub",
-      "name_en": "Sunfeast Dark Fantasy Choco Fills",
+      "name_en": "Dark Fantasy Choco Fills",
       "name_hi": "सनफ़ीस्ट डार्क फैंटेसी चोको फ़िल्स",
       "category": "Snacks",
       "subcategory": "Biscuits",
@@ -5752,7 +5752,7 @@
     {
       "pilot_key": "PILOT_PRD_177",
       "store_role": "kirana_hub",
-      "name_en": "Microfiber Cleaning Cloth (4 Pack)",
+      "name_en": "Microfiber Cloth (4 Pack)",
       "name_hi": "माइक्रोफ़ाइबर सफ़ाई कपड़ा (4 पैक)",
       "category": "Household",
       "subcategory": "Brooms & Care",

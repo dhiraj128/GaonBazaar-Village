@@ -388,25 +388,6 @@ class _MonthlyRationScreenState extends State<MonthlyRationScreen> {
     }
 
     final state = AppStateProvider.of(context);
-    if (state.currentCartStoreId != null && state.currentCartStoreId != storeId && state.cartItems.isNotEmpty) {
-      final replace = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(isHi ? 'कार्ट बदलें?' : 'Replace Existing Cart?'),
-          content: Text(
-            isHi
-                ? 'आपके कार्ट में दूसरी दुकान का सामान है। क्या उसे हटाकर $storeName से राशन जोड़ें?'
-                : 'Your cart contains items from another store. Replace it with available items from $storeName?',
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(isHi ? 'नहीं' : 'Keep Existing')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: Text(isHi ? 'बदलें व जोड़ें' : 'Replace & Add')),
-          ],
-        ),
-      );
-      if (replace != true || !mounted) return;
-      state.clearCart();
-    }
 
     final storeLat = (val['store_latitude'] as num?)?.toDouble();
     final storeLng = (val['store_longitude'] as num?)?.toDouble();

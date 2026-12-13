@@ -205,6 +205,23 @@ GREETING_FILLER_WORDS = {
     "ji", "bhai", "bhaiya", "didi", "na", "sir", "madam", "haan", "हां", "हाँ", "जी",
 }
 
+NOISE_OR_FILLER_TOKENS = {
+    "uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mmm", "ah", "ahh", "er", "err",
+    "oh", "ooh", "blah", "shh", "kuch nahi", "nothing", "wait", "ruko", "ek minute",
+    "one second", "hold on", "just a second",
+}
+
+
+def is_noise_or_filler(lowered: str) -> bool:
+    clean = re.sub(r"[^a-z0-9\u0900-\u097f\s]", " ", (lowered or "").lower())
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if len(clean) < 2:
+        return True
+    if clean in NOISE_OR_FILLER_TOKENS:
+        return True
+    words = clean.split()
+    return len(words) <= 2 and all(w in NOISE_OR_FILLER_TOKENS for w in words)
+
 
 def is_greeting_or_chat_only(lowered: str) -> bool:
     clean = re.sub(r"[^a-z0-9\u0900-\u097f\s]", " ", (lowered or "").lower())
@@ -1222,6 +1239,20 @@ def build_deterministic_conversation_response(
             "reply": "",
             "catalog_query": "",
             "target_query": raw,
+            "detected_language": lang,
+        }
+
+    if is_noise_or_filler(low) and not (
+        re.match(r"^(haan|ha|yes)\b", low) and isinstance((active_search or {}).get("shown_items"), list) and len((active_search or {}).get("shown_items", [])) > 0
+    ):
+        return {
+            "action": "conversation",
+            "reply": _msg(
+                "I'm listening — tell me what you'd like to shop for.",
+                "मैं सुन रहा हूँ — बताइए आपको क्या सामान चाहिए?",
+                "Main sun raha hoon — bataiye kya saaman chahiye?",
+            ),
+            "catalog_query": "",
             "detected_language": lang,
         }
 

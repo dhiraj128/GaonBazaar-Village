@@ -104,15 +104,22 @@ class VerifiedProductImages {
   /// Returns a verified display image URL for [product], or `''` when the
   /// underlying catalog asset does not match the product's brand, model, or variant.
   static String resolveImageUrl(GBProduct product) {
-    final status = product.imageStatus.trim().toUpperCase();
-    if (status == 'MISSING_IMAGE' || status == 'BROKEN_IMAGE') {
-      return '';
-    }
     final raw = product.imageUrl.trim();
     if (raw.isEmpty) return '';
 
     final lowerUrl = raw.toLowerCase();
     final filename = lowerUrl.split('?').first.split('/').last;
+    if (filename == 'cow_milk.jpg') {
+      return 'assets/images/products/cow_milk.jpg';
+    }
+    if (filename == 'buffalo_milk.jpg') {
+      return 'assets/images/products/buffalo_milk.jpg';
+    }
+
+    final status = product.imageStatus.trim().toUpperCase();
+    if (status == 'MISSING_IMAGE' || status == 'BROKEN_IMAGE') {
+      return '';
+    }
     if (!filename.startsWith('cat_') || !filename.endsWith('.jpg')) {
       return raw;
     }
@@ -149,8 +156,15 @@ class VerifiedProductImages {
             ? raw
             : '';
       case 'cat_milk.jpg':
-        // Generic milk pitcher fits unbranded local milk, not packaged Sudha pouch
-        return text.contains('sudha') ? '' : raw;
+        // Distinct studio photos for Cow Milk vs Buffalo Milk; keep Sudha unbranded-free
+        if (text.contains('sudha')) return '';
+        if (text.contains('buffalo') || text.contains('bhains')) {
+          return 'assets/images/products/buffalo_milk.jpg';
+        }
+        if (text.contains('cow') || text.contains('gaay')) {
+          return 'assets/images/products/cow_milk.jpg';
+        }
+        return raw;
       case 'cat_food.jpg':
         // Thali photo belongs only to Maharaja Veg Thali, not Dal-Chawal bowl
         return text.contains('thali') ? raw : '';
@@ -174,11 +188,16 @@ class VerifiedProductImages {
             return resolveImageUrl(temp).isNotEmpty;
           }).toList();
 
-    final safeThumb = (product.thumbnailUrl ?? '').trim().isEmpty
-        ? null
-        : (resolveImageUrl(product.copyWith(imageUrl: product.thumbnailUrl!, imageStatus: 'VERIFIED')).isEmpty
-            ? null
-            : product.thumbnailUrl);
+    String? safeThumb;
+    final rawThumb = (product.thumbnailUrl ?? '').trim();
+    if (rawThumb.isNotEmpty) {
+      final resolvedThumb = resolveImageUrl(
+        product.copyWith(imageUrl: rawThumb, imageStatus: 'VERIFIED'),
+      );
+      if (resolvedThumb.isNotEmpty) {
+        safeThumb = resolvedThumb;
+      }
+    }
 
     var variantsChanged = false;
     final safeVariants = product.variants.map((v) {

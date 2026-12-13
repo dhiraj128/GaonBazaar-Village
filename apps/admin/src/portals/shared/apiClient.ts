@@ -59,6 +59,12 @@ export function resolveMediaUrl(rawUrl?: string | null): string {
   ) {
     return '';
   }
+  if (url.includes('/images/products/')) {
+    return `/images/products/${url.split('/images/products/').pop()}`;
+  }
+  if (url.startsWith('/images/')) {
+    return url;
+  }
   if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('http://') || url.startsWith('https://')) {
     return url;
   }
@@ -1369,19 +1375,19 @@ export interface AiConversationResponse {
 }
 
 export async function postAiConversation(payload: {
-  turn_type: 'voice' | 'text';
+  turn_type: 'greeting' | 'user';
   query: string;
   preferred_language: string;
-  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
   cart_items: Array<{ id: string; name: string; unit: string; price: number; quantity: number }>;
   active_search?: {
     query: string;
-    items: Array<{ id: string; name: string; unit: string; price: number; store_name: string }>;
+    shown_items: Array<{ id: string; name_en: string; name_hi?: string; unit: string; price: number; store_name: string }>;
   };
 }): Promise<AiConversationResponse> {
   return apiFetch<AiConversationResponse>('customer', '/ai/conversation', {
     method: 'POST',
-    timeoutMs: 25_000,
+    timeoutMs: 8_000,
     body: JSON.stringify(payload),
   });
 }

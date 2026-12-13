@@ -439,8 +439,8 @@ async def generate_conversational_response(
         system_instruction=system_instruction,
         user_payload=payload,
         response_schema=CONVERSATION_ASSISTANT_SCHEMA,
-        timeout_seconds=10.0,
-        max_total_seconds=12.0,
+        timeout_seconds=4.5,
+        max_total_seconds=5.5,
     )
 
 

@@ -609,7 +609,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Dairy & Milk ---
     {
         "id": "cat_milk",
-        "name_en": "Gaay Ka Doodh",
+        "name_en": "Cow Milk",
         "name_hi": "गाय का दूध",
         "category": "Dairy",
         "subcategory": "Fresh Milk",
@@ -620,12 +620,12 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "default_unit": "1 L",
         "suggested_mrp": 60.0,
         "image_url": _cdn_img("cat_milk.jpg"),
-        "tags": "milk,doodh,dairy",
-        "aliases": "doodh,dudh,gaay ka doodh,cow milk,दूध",
+        "tags": "milk,doodh,dairy,cow milk",
+        "aliases": "doodh,dudh,gaay ka doodh,cow milk,milk,दूध,गाय का दूध",
     },
     {
         "id": "cat_amul_milk",
-        "name_en": "Amul Taaza Doodh",
+        "name_en": "Amul Taaza Milk",
         "name_hi": "अमूल ताज़ा दूध",
         "category": "Dairy",
         "subcategory": "Fresh Milk",
@@ -947,7 +947,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_noodles",
-        "name_en": "Maggi 2-Minute Masala Noodles",
+        "name_en": "Maggi Noodles",
         "name_hi": "मैगी मसाला नूडल्स",
         "category": "Snacks",
         "subcategory": "Instant Noodles",
@@ -1095,7 +1095,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Personal Care ---
     {
         "id": "cat_colgate",
-        "name_en": "Colgate Strong Teeth Toothpaste",
+        "name_en": "Colgate Toothpaste",
         "name_hi": "कोलगेट स्ट्रॉन्ग टीथ टूथपेस्ट",
         "category": "PersonalCare",
         "subcategory": "Oral Care",
@@ -1127,7 +1127,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     },
     {
         "id": "cat_hair_oil",
-        "name_en": "Parachute Pure Coconut Hair Oil",
+        "name_en": "Parachute Coconut Oil",
         "name_hi": "पैराशूट शुद्ध नारियल तेल",
         "category": "PersonalCare",
         "subcategory": "Hair Care",
@@ -1144,7 +1144,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Cleaning Products ---
     {
         "id": "cat_detergent",
-        "name_en": "Surf Excel Easy Wash Detergent Powder",
+        "name_en": "Surf Excel Detergent",
         "name_hi": "सर्फ एक्सेल डिटर्जेंट पाउडर",
         "category": "Cleaning",
         "subcategory": "Laundry Detergents",
@@ -1178,7 +1178,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Home & Kitchen ---
     {
         "id": "cat_dishwash",
-        "name_en": "Vim Lemon Dishwash Liquid Gel",
+        "name_en": "Vim Dishwash Gel",
         "name_hi": "विम नींबू बर्तन धोने का लिक्विड जेल",
         "category": "Kitchen",
         "subcategory": "Dishwash & Kitchen Care",
@@ -1195,7 +1195,7 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Stationery & School Supplies ---
     {
         "id": "cat_notebook",
-        "name_en": "Classmate Ruled School Notebook",
+        "name_en": "Classmate Notebook",
         "name_hi": "क्लासमेट स्कूली कॉपी (120 पेज)",
         "category": "Stationery",
         "subcategory": "Notebooks & Registers",

@@ -15,24 +15,23 @@ class CartTab extends StatefulWidget {
 }
 
 class _CartTabState extends State<CartTab> {
-  String? _resolvedForStoreId;
+  final Set<String> _resolvedStoreIds = {};
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final state = AppStateProvider.of(context);
-    final storeId = state.currentCartStoreId;
-    if (state.cartItems.isNotEmpty &&
-        storeId != null &&
-        storeId.isNotEmpty &&
-        !state.hasValidCartDistance &&
-        _resolvedForStoreId != storeId) {
-      _resolvedForStoreId = storeId;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          state.resolveCartStoreCoordinates();
-        }
-      });
+    for (final storeId in state.cartStoreIds) {
+      if (storeId.isNotEmpty &&
+          !state.hasValidDistanceForStore(storeId) &&
+          !_resolvedStoreIds.contains(storeId)) {
+        _resolvedStoreIds.add(storeId);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            state.resolveCartStoreCoordinates(storeId: storeId);
+          }
+        });
+      }
     }
   }
 
@@ -61,21 +60,36 @@ class _CartTabState extends State<CartTab> {
       );
     }
 
+    final storeIds = state.cartStoreIds;
+    final bool isMultiStore = storeIds.length > 1;
+    final String primaryStoreId = state.activeCheckoutStoreId ?? storeIds.first;
     final bool hasConfirmedAddr = state.hasConfirmedAddress;
     final bool isPricingLoading = hasConfirmedAddr && state.isResolvingStoreLocation;
-    final bool hasFee = hasConfirmedAddr && state.hasValidCartDistance && !state.isResolvingStoreLocation;
-    final double storeMaxRadiusKm = state.activeCartDeliveryRadiusKm;
+    final bool hasPrimaryFee = hasConfirmedAddr &&
+        state.hasValidDistanceForStore(primaryStoreId) &&
+        !state.isResolvingStoreLocation;
+    final bool hasAllFees = hasConfirmedAddr &&
+        state.hasValidCombinedCartDistances &&
+        !state.isResolvingStoreLocation;
+    final double storeMaxRadiusKm = state.deliveryRadiusKmForStore(primaryStoreId);
     final String radiusLabel = storeMaxRadiusKm == storeMaxRadiusKm.roundToDouble()
         ? storeMaxRadiusKm.toStringAsFixed(0)
         : storeMaxRadiusKm.toStringAsFixed(1);
-    final bool isOutOfRange = hasFee && (state.cartDistanceKm ?? 0.0) > storeMaxRadiusKm;
-    final bool canProceed = state.canCheckoutWithCalculatedFee && !isPricingLoading;
+    final bool isPrimaryOutOfRange =
+        hasPrimaryFee && (state.distanceKmForStore(primaryStoreId) ?? 0.0) > storeMaxRadiusKm;
+    final bool canProceed = state.canCheckoutStore(primaryStoreId) && !isPricingLoading;
     final String deliveryFeeText = isPricingLoading
         ? '...'
-        : (hasFee ? '₹${state.cartDeliveryFee.toStringAsFixed(0)}' : '--');
+        : (isMultiStore
+            ? (hasAllFees
+                ? '₹${storeIds.fold<double>(0.0, (s, sid) => s + state.deliveryFeeForStore(sid)).toStringAsFixed(0)}'
+                : '--')
+            : (hasPrimaryFee ? '₹${state.deliveryFeeForStore(primaryStoreId).toStringAsFixed(0)}' : '--'));
     final String totalBillText = isPricingLoading
         ? '...'
-        : (hasFee ? '₹${state.cartTotal.toStringAsFixed(0)}' : '--');
+        : (isMultiStore
+            ? (hasAllFees ? '₹${state.combinedCartTotal.toStringAsFixed(0)}' : '--')
+            : (hasPrimaryFee ? '₹${state.totalForStore(primaryStoreId).toStringAsFixed(0)}' : '--'));
 
     return Scaffold(
       appBar: AppBar(
@@ -102,118 +116,304 @@ class _CartTabState extends State<CartTab> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  // Store banner
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: GBColors.primary.withOpacity(0.08),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: GBColors.primary.withOpacity(0.3)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.storefront, color: GBColors.primary, size: 20),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            state.currentCartStoreName ?? (loc.isHindi ? 'स्थानीय दुकान' : 'Local Store'),
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                          ),
-                        ),
-                        if (state.estimatedCartDeliveryMinutes != null)
-                          Text(
-                            loc.isHindi
-                                ? 'लगभग ${state.estimatedCartDeliveryMinutes} मिनट'
-                                : 'Approx. ${state.estimatedCartDeliveryMinutes} mins',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: GBColors.primary,
-                            ),
-                          )
-                        else if (state.cartDistanceKm != null)
-                          Text(
-                            '${state.cartDistanceKm!.toStringAsFixed(1)} ${loc.isHindi ? "किमी" : "km"}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: GBColors.primary,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Cart item list
-                  ...state.cartItems.map((item) {
-                    final p = item.product;
-                    return Container(
+                  if (isMultiStore) ...[
+                    Container(
                       margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
-                        color: isDark ? GBColors.cardDark : Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: isDark ? GBColors.borderDark : GBColors.borderLight,
-                        ),
+                        color: GBColors.primary.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: GBColors.primary.withOpacity(0.28)),
                       ),
                       child: Row(
                         children: [
-                          GBProductImage(
-                            imageUrl: p.imageUrl,
-                            width: 54,
-                            height: 54,
-                            borderRadius: 8,
-                          ),
-                          const SizedBox(width: 12),
+                          const Icon(Icons.local_shipping_outlined, color: GBColors.primary, size: 18),
+                          const SizedBox(width: 8),
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  p.getLocalizedName(loc.isHindi),
-                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  item.selectedVariant != null
-                                      ? '${p.unit} • ${item.selectedVariant!.label}'
-                                      : p.unit,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-                                  ),
-                                ),
-                                if (item.selectedAddons.isNotEmpty)
-                                  Text(
-                                    '+ ${item.selectedAddons.map((a) => a['name'] ?? '').where((s) => s.toString().isNotEmpty).join(', ')}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                                  ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '₹${item.effectiveUnitPrice.toStringAsFixed(0)}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 14,
-                                    color: GBColors.primary,
-                                  ),
-                                ),
-                              ],
+                            child: Text(
+                              loc.isHindi
+                                  ? 'कार्ट में ${storeIds.length} अलग-अलग दुकानें हैं — हर दुकान से अलग चेकआउट और डिलीवरी होगी।'
+                                  : '${storeIds.length} stores in cart — organized by store with separate delivery.',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                             ),
-                          ),
-                          GBAddToCartButton(
-                            quantity: item.quantity,
-                            onAdd: () => state.incrementItem(item.uniqueKey),
-                            onIncrement: () => state.incrementItem(item.uniqueKey),
-                            onDecrement: () => state.decrementItem(item.uniqueKey),
                           ),
                         ],
                       ),
-                    );
-                  }),
+                    ),
+                  ],
+
+                  // Store Groups (1 store = clean single banner + items; N stores = grouped cards)
+                  for (int groupIdx = 0; groupIdx < storeIds.length; groupIdx++) ...[
+                    Builder(
+                      builder: (context) {
+                        final sid = storeIds[groupIdx];
+                        final groupItems = state.itemsForStore(sid);
+                        final storeName = state.storeNameForStore(sid);
+                        final storeEta = state.estimatedDeliveryMinutesForStore(sid);
+                        final storeDist = state.distanceKmForStore(sid);
+                        final storeRadius = state.deliveryRadiusKmForStore(sid);
+                        final storeRadiusLabel = storeRadius == storeRadius.roundToDouble()
+                            ? storeRadius.toStringAsFixed(0)
+                            : storeRadius.toStringAsFixed(1);
+                        final storeHasFee = hasConfirmedAddr &&
+                            state.hasValidDistanceForStore(sid) &&
+                            !state.isResolvingStoreLocation;
+                        final storeOutOfRange =
+                            storeHasFee && (storeDist ?? 0.0) > storeRadius;
+                        final storeCanCheckout = state.canCheckoutStore(sid) && !isPricingLoading;
+                        final storeSubtotal = state.subtotalForStore(sid);
+                        final storeDelivery = state.deliveryFeeForStore(sid);
+                        final storeTotal = state.totalForStore(sid);
+
+                        Widget buildItemCard(item) {
+                          final p = item.product;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: isDark ? GBColors.cardDark : Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isDark ? GBColors.borderDark : GBColors.borderLight,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                GBProductImage(
+                                  imageUrl: p.imageUrl,
+                                  width: 54,
+                                  height: 54,
+                                  borderRadius: 8,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        p.getLocalizedName(loc.isHindi),
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        item.selectedVariant != null
+                                            ? '${p.unit} • ${item.selectedVariant!.label}'
+                                            : p.unit,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
+                                        ),
+                                      ),
+                                      if (item.selectedAddons.isNotEmpty)
+                                        Text(
+                                          '+ ${item.selectedAddons.map((a) => a['name'] ?? '').where((s) => s.toString().isNotEmpty).join(', ')}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                        ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '₹${item.effectiveUnitPrice.toStringAsFixed(0)}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 14,
+                                          color: GBColors.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                GBAddToCartButton(
+                                  quantity: item.quantity,
+                                  onAdd: () => state.incrementItem(item.uniqueKey),
+                                  onIncrement: () => state.incrementItem(item.uniqueKey),
+                                  onDecrement: () => state.decrementItem(item.uniqueKey),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+
+                        if (!isMultiStore) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: GBColors.primary.withOpacity(0.08),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: GBColors.primary.withOpacity(0.3)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.storefront, color: GBColors.primary, size: 20),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        storeName,
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                      ),
+                                    ),
+                                    if (storeEta != null)
+                                      Text(
+                                        loc.isHindi ? 'लगभग $storeEta मिनट' : 'Approx. $storeEta mins',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: GBColors.primary,
+                                        ),
+                                      )
+                                    else if (storeDist != null)
+                                      Text(
+                                        '${storeDist.toStringAsFixed(1)} ${loc.isHindi ? "किमी" : "km"}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: GBColors.primary,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              ...groupItems.map(buildItemCard),
+                            ],
+                          );
+                        }
+
+                        return Container(
+                          key: Key('cart_store_group_$sid'),
+                          margin: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: isDark ? GBColors.surfaceDark : const Color(0xFFFAFBF9),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: sid == primaryStoreId
+                                  ? GBColors.primary.withOpacity(0.55)
+                                  : (isDark ? GBColors.borderDark : GBColors.borderLight),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.storefront, color: GBColors.primary, size: 19),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      storeName,
+                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                                    ),
+                                  ),
+                                  if (storeEta != null)
+                                    Text(
+                                      loc.isHindi ? '~$storeEta मिनट' : '~$storeEta mins',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: GBColors.primary,
+                                      ),
+                                    ),
+                                  const SizedBox(width: 6),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline, size: 18, color: GBColors.error),
+                                    tooltip: loc.isHindi ? 'यह दुकान हटाएं' : 'Remove store items',
+                                    constraints: const BoxConstraints(),
+                                    padding: const EdgeInsets.all(4),
+                                    onPressed: () => state.clearStoreCart(sid),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              ...groupItems.map(buildItemCard),
+                              const SizedBox(height: 4),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: isDark ? GBColors.cardDark : Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isDark ? GBColors.borderDark : GBColors.borderLight,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    _buildBillRow(
+                                      loc.tr('subtotal'),
+                                      '₹${storeSubtotal.toStringAsFixed(0)}',
+                                    ),
+                                    const SizedBox(height: 4),
+                                    _buildBillRow(
+                                      storeHasFee && storeDist != null
+                                          ? '${loc.tr('delivery_fee')} (${storeDist.toStringAsFixed(1)} km)'
+                                          : loc.tr('delivery_fee'),
+                                      isPricingLoading
+                                          ? '...'
+                                          : (storeHasFee ? '₹${storeDelivery.toStringAsFixed(0)}' : '--'),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    _buildBillRow(
+                                      loc.isHindi ? 'प्लेटफ़ॉर्म चार्ज' : 'Platform Fee',
+                                      '₹3',
+                                    ),
+                                    const Divider(height: 14),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            storeHasFee
+                                                ? '₹${storeTotal.toStringAsFixed(0)}'
+                                                : (storeOutOfRange
+                                                    ? (loc.isHindi
+                                                        ? '$storeRadiusLabel किमी से बाहर'
+                                                        : 'Out of $storeRadiusLabel km range')
+                                                    : '--'),
+                                            style: const TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w900,
+                                              color: GBColors.primary,
+                                            ),
+                                          ),
+                                        ),
+                                        ElevatedButton(
+                                          key: Key('btn_checkout_store_$sid'),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: const Color(0xFF126B40),
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                            textStyle: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          onPressed: storeCanCheckout
+                                              ? () {
+                                                  state.setActiveCheckoutStoreId(sid);
+                                                  Navigator.of(context).push(
+                                                    MaterialPageRoute(builder: (_) => const CheckoutScreen()),
+                                                  );
+                                                }
+                                              : null,
+                                          child: Text(
+                                            storeOutOfRange
+                                                ? (loc.isHindi ? 'क्षेत्र से बाहर' : 'Out of Range')
+                                                : (loc.isHindi ? 'ऑर्डर करें' : 'Checkout Store'),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
 
                   const SizedBox(height: 12),
 
@@ -303,17 +503,22 @@ class _CartTabState extends State<CartTab> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          loc.tr('bill_details'),
+                          isMultiStore
+                              ? (loc.isHindi ? 'सभी दुकानों का कुल बिल (${storeIds.length} दुकानें)' : 'Combined Summary (${storeIds.length} Stores)')
+                              : loc.tr('bill_details'),
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                         ),
                         const SizedBox(height: 12),
-                        _buildBillRow(loc.tr('subtotal'), '₹${state.cartSubtotal.toStringAsFixed(0)}'),
+                        _buildBillRow(
+                          loc.tr('subtotal'),
+                          '₹${(isMultiStore ? state.combinedCartSubtotal : state.cartSubtotal).toStringAsFixed(0)}',
+                        ),
                         const SizedBox(height: 8),
                         _buildBillRow(
                           loc.tr('delivery_fee'),
                           deliveryFeeText,
                         ),
-                        if (hasFee)
+                        if (!isMultiStore && hasPrimaryFee)
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Text(
@@ -337,7 +542,7 @@ class _CartTabState extends State<CartTab> {
                               style: TextStyle(fontSize: 10.5, color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight),
                             ),
                           )
-                        else
+                        else if (!hasAllFees)
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Row(
@@ -356,7 +561,11 @@ class _CartTabState extends State<CartTab> {
                                     minimumSize: Size.zero,
                                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                   ),
-                                  onPressed: () => state.resolveCartStoreCoordinates(forceRefresh: true),
+                                  onPressed: () {
+                                    for (final sid in storeIds) {
+                                      state.resolveCartStoreCoordinates(forceRefresh: true, storeId: sid);
+                                    }
+                                  },
                                   child: Text(
                                     loc.isHindi ? 'दोबारा कोशिश करें' : 'Retry',
                                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
@@ -368,7 +577,7 @@ class _CartTabState extends State<CartTab> {
                         const SizedBox(height: 8),
                         _buildBillRow(
                           loc.isHindi ? 'प्लेटफ़ॉर्म चार्ज' : 'Platform Fee',
-                          '₹${state.cartPlatformFee.toStringAsFixed(0)}', // Strict ₹3.00
+                          '₹${(storeIds.length * 3).toStringAsFixed(0)}',
                         ),
                         const Divider(height: 24),
                         Row(
@@ -431,7 +640,9 @@ class _CartTabState extends State<CartTab> {
                             Text(
                               isPricingLoading
                                   ? (loc.isHindi ? 'गणना हो रही है…' : 'Calculating total...')
-                                  : (loc.isHindi ? 'कुल बिल' : 'Total Bill'),
+                                  : (isMultiStore
+                                      ? (loc.isHindi ? '${storeIds.length} दुकानों का कुल बिल' : 'Total (${storeIds.length} stores)')
+                                      : (loc.isHindi ? 'कुल बिल' : 'Total Bill')),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -464,27 +675,33 @@ class _CartTabState extends State<CartTab> {
                             backgroundColor: const Color(0xFF126B40),
                             label: !hasConfirmedAddr
                                 ? (loc.isHindi ? 'डिलीवरी पता जोड़ें' : 'Add Delivery Address')
-                                : (isOutOfRange
+                                : (isPrimaryOutOfRange
                                     ? (loc.isHindi ? '$radiusLabel किमी से बाहर' : 'Out of $radiusLabel km Area')
                                     : (isPricingLoading
                                         ? (loc.isHindi ? 'गणना जारी...' : 'Calculating Fee...')
-                                        : (!hasFee
+                                        : (!hasPrimaryFee
                                             ? (loc.isHindi ? 'शुल्क अप्राप्त' : 'Fee Unavailable')
-                                            : loc.tr('proceed_to_checkout')))),
+                                            : (isMultiStore
+                                                ? (loc.isHindi ? 'दुकान 1 चेकआउट' : 'Checkout Store 1')
+                                                : loc.tr('proceed_to_checkout'))))),
                             onPressed: !hasConfirmedAddr
                                 ? () async {
                                     await Navigator.of(context).push(
                                       MaterialPageRoute(builder: (_) => const MapPickerScreen()),
                                     );
                                     if (!context.mounted || !state.hasConfirmedAddress) return;
-                                    await state.resolveCartStoreCoordinates(forceRefresh: true);
-                                    if (!context.mounted || !state.canCheckoutWithCalculatedFee) return;
+                                    for (final sid in state.cartStoreIds) {
+                                      await state.resolveCartStoreCoordinates(forceRefresh: true, storeId: sid);
+                                    }
+                                    if (!context.mounted || !state.canCheckoutStore(primaryStoreId)) return;
+                                    state.setActiveCheckoutStoreId(primaryStoreId);
                                     Navigator.of(context).push(
                                       MaterialPageRoute(builder: (_) => const CheckoutScreen()),
                                     );
                                   }
                                 : (canProceed
                                     ? () {
+                                        state.setActiveCheckoutStoreId(primaryStoreId);
                                         Navigator.of(context).push(
                                           MaterialPageRoute(builder: (_) => const CheckoutScreen()),
                                         );

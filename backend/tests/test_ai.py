@@ -711,5 +711,21 @@ def test_simplified_rural_catalog_names_and_hinglish_search():
     assert matches_store_product_query(sample_item, "हरा धनिया")
 
 
+@pytest.mark.asyncio
+async def test_voice_conversation_ignores_noise_and_greetings_without_search():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, "9912345699", "customer")
+        for noise in ["uh", "hmm", "...", "ok", "hello"]:
+            resp = await client.post(
+                "/api/v1/ai/conversation",
+                json={"turn_type": "user", "query": noise, "preferred_language": "en", "history": []},
+                headers=headers,
+            )
+            assert resp.status_code == 200, resp.text
+            data = resp.json()
+            assert data["action"] == "conversation", f"Noise/greeting '{noise}' unexpectedly triggered {data}"
+
+
+
 
 

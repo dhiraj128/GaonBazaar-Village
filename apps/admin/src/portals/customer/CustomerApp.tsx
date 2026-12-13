@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Apple,
@@ -21,6 +21,7 @@ import {
   Minus,
   Navigation,
   Package,
+  PhoneOff,
   Plug,
   Plus,
   RefreshCw,
@@ -110,10 +111,11 @@ interface SpeechRecognitionInstance {
   lang: string;
   interimResults: boolean;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev?: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop?: () => void;
+  abort?: () => void;
 }
 
 const CART_STORAGE_KEY = 'gb_customer_cart_v2';
@@ -247,6 +249,35 @@ function matchesSearchWithHinglish(p: ProductItem, rawQuery: string): boolean {
   return false;
 }
 
+function isNoiseOrFillerSpeech(raw: string): boolean {
+  const clean = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (clean.length < 2) return true;
+  const fillers = new Set([
+    'uh', 'uhh', 'um', 'umm', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'ahh',
+    'er', 'err', 'oh', 'ooh', 'blah', 'shh', 'wait', 'ruko', 'ek minute',
+  ]);
+  const words = clean.split(' ');
+  return words.length <= 2 && words.every((w) => fillers.has(w));
+}
+
+const CATALOG_CACHE_KEY = 'gb_customer_catalog_v1';
+const ORDERS_CACHE_KEY = 'gb_customer_orders_v1';
+
+interface CachedCatalogSnapshot {
+  coordKey: string;
+  categories: CategoryItem[];
+  stores: StoreItem[];
+  productsByStore: Record<string, ProductItem[]>;
+}
+
+function makeCoordKey(lat: number, lng: number): string {
+  return `${lat.toFixed(4)}:${lng.toFixed(4)}`;
+}
+
 export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' }) => {
   const [lang, setLang] = useState<PortalLang>(() => getRoleLang('customer'));
   const [user, setUser] = useState<PortalUser | null>(() =>
@@ -268,17 +299,30 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     const saved = safeReadJson<ActiveLocation>(LOC_STORAGE_KEY, EMPTY_ACTIVE_LOC);
     return saved && saved.lat && saved.lng ? saved : EMPTY_ACTIVE_LOC;
   });
+  const initialCoordKey = activeLoc.lat && activeLoc.lng ? makeCoordKey(activeLoc.lat, activeLoc.lng) : '';
+  const cachedCatalog = useMemo(() => {
+    const snap = safeReadJson<CachedCatalogSnapshot | null>(CATALOG_CACHE_KEY, null);
+    if (snap && initialCoordKey && snap.coordKey === initialCoordKey && Array.isArray(snap.stores)) {
+      return snap;
+    }
+    return null;
+  }, [initialCoordKey]);
   const [addresses, setAddresses] = useState<AddressItem[]>([]);
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [stores, setStores] = useState<StoreItem[]>([]);
-  const [productsByStore, setProductsByStore] = useState<Record<string, ProductItem[]>>({});
+  const [categories, setCategories] = useState<CategoryItem[]>(() => cachedCatalog?.categories || []);
+  const [stores, setStores] = useState<StoreItem[]>(() => cachedCatalog?.stores || []);
+  const [productsByStore, setProductsByStore] = useState<Record<string, ProductItem[]>>(
+    () => cachedCatalog?.productsByStore || {}
+  );
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [listening, setListening] = useState(false);
 
   const [cart, setCart] = useState<CartEntry[]>(() => safeReadJson<CartEntry[]>(CART_STORAGE_KEY, []));
-  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [checkoutStoreId, setCheckoutStoreId] = useState<string | null>(null);
+  const [orders, setOrders] = useState<OrderRecord[]>(() =>
+    hasRoleSession('customer') ? safeReadJson<OrderRecord[]>(ORDERS_CACHE_KEY, []) : []
+  );
   const [pendingVerifications, setPendingVerifications] = useState<PendingVerificationOrder[]>([]);
   const [gatewayStatus, setGatewayStatus] = useState<PaymentGatewayStatus | null>(null);
   const [deliveryConfig, setDeliveryConfig] = useState<DeliveryConfigInfo | null>(null);
@@ -335,14 +379,19 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     pendingOrderPick?: OrderRecord[];
     redirectCheckout?: boolean;
   } | null>(null);
-  const [boloHistory, setBoloHistory] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const [boloHistory, setBoloHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
   const [activeAiSearch, setActiveAiSearch] = useState<{
     query: string;
-    items: Array<{ id: string; name: string; unit: string; price: number; store_name: string }>;
+    shown_items: Array<{ id: string; name_en: string; name_hi?: string; unit: string; price: number; store_name: string }>;
   } | undefined>(undefined);
   const [aiInput, setAiInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const [voiceCallActive, setVoiceCallActive] = useState(false);
+  const voiceCallActiveRef = useRef(false);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const lastCatalogSyncRef = useRef<{ key: string; at: number } | null>(null);
+  const lastUserSyncAtRef = useRef<number>(0);
   const [voiceLocale, setVoiceLocale] = useState<'hi-IN' | 'en-IN'>(() => (lang === 'hi' ? 'hi-IN' : 'en-IN'));
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
 
@@ -430,8 +479,38 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     }
   }, []);
 
-  const loadStoresAndProducts = useCallback(async () => {
-    setLoadingCatalog(true);
+  const loadStoresAndProducts = useCallback(async (opts?: { force?: boolean; silent?: boolean }) => {
+    const force = Boolean(opts?.force);
+    const coordKey = hasConfirmedLocation ? makeCoordKey(activeLoc.lat, activeLoc.lng) : 'none';
+    const now = Date.now();
+    if (
+      !force &&
+      stores.length > 0 &&
+      lastCatalogSyncRef.current &&
+      lastCatalogSyncRef.current.key === coordKey &&
+      now - lastCatalogSyncRef.current.at < 45_000
+    ) {
+      return;
+    }
+
+    const snap = safeReadJson<CachedCatalogSnapshot | null>(CATALOG_CACHE_KEY, null);
+    const hasCachedForLoc = Boolean(
+      hasConfirmedLocation &&
+        snap &&
+        snap.coordKey === coordKey &&
+        Array.isArray(snap.stores) &&
+        snap.stores.length > 0
+    );
+    if (hasCachedForLoc && snap && stores.length === 0) {
+      setCategories(snap.categories || []);
+      setStores(snap.stores || []);
+      setProductsByStore(snap.productsByStore || {});
+    }
+
+    const silent = Boolean(opts?.silent) || hasCachedForLoc || stores.length > 0;
+    if (!silent) {
+      setLoadingCatalog(true);
+    }
     setCatalogError(null);
     try {
       const catsPromise = apiFetch<CategoryItem[]>('customer', '/categories').catch(() => []);
@@ -458,7 +537,8 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         gwPromise,
       ]);
 
-      setCategories(Array.isArray(cats) ? cats : []);
+      const catList = Array.isArray(cats) ? cats : [];
+      setCategories(catList);
       if (gw) setGatewayStatus(gw);
 
       const storeList = (Array.isArray(nearbyStores) ? nearbyStores : []).filter((s) => s.is_approved !== false);
@@ -466,7 +546,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       setLoadingCatalog(false);
 
       if (storeList.length > 0) {
-        setLoadingProducts(true);
+        if (!silent) setLoadingProducts(true);
         const map: Record<string, ProductItem[]> = {};
         for (let i = 0; i < storeList.length; i += 10) {
           const chunk = storeList.slice(i, i + 10);
@@ -486,16 +566,26 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         }
         setProductsByStore(map);
         setLoadingProducts(false);
+        lastCatalogSyncRef.current = { key: coordKey, at: Date.now() };
+        safeWriteJson(CATALOG_CACHE_KEY, {
+          coordKey,
+          categories: catList,
+          stores: storeList,
+          productsByStore: map,
+        } satisfies CachedCatalogSnapshot);
       } else {
         setProductsByStore({});
+        lastCatalogSyncRef.current = { key: coordKey, at: Date.now() };
       }
     } catch (err) {
-      setCatalogError(err instanceof Error ? err.message : 'Could not load nearby village stores.');
+      if (stores.length === 0) {
+        setCatalogError(err instanceof Error ? err.message : 'Could not load nearby village stores.');
+      }
     } finally {
       setLoadingCatalog(false);
       setLoadingProducts(false);
     }
-  }, [hasConfirmedLocation, activeLoc.lat, activeLoc.lng]);
+  }, [hasConfirmedLocation, activeLoc.lat, activeLoc.lng, stores.length]);
 
   useEffect(() => {
     if (stage === 'home') {
@@ -503,13 +593,17 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     }
   }, [stage, user?.id, hasConfirmedLocation, activeLoc.lat, activeLoc.lng, loadStoresAndProducts]);
 
-  const loadAuthenticatedUserData = useCallback(async () => {
+  const loadAuthenticatedUserData = useCallback(async (opts?: { force?: boolean }) => {
     if (!user) {
       setAddresses([]);
       setOrders([]);
       setRationLists([]);
       setPendingVerifications([]);
       setNotifications([]);
+      return;
+    }
+    const now = Date.now();
+    if (!opts?.force && orders.length > 0 && now - lastUserSyncAtRef.current < 15_000) {
       return;
     }
     try {
@@ -536,14 +630,17 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           pin_code: def.pin_code || undefined,
         });
       }
-      setOrders(Array.isArray(ords) ? ords : []);
+      const ordList = Array.isArray(ords) ? ords : [];
+      setOrders(ordList);
+      safeWriteJson(ORDERS_CACHE_KEY, ordList);
+      lastUserSyncAtRef.current = Date.now();
       setRationLists(Array.isArray(rls) ? rls : []);
       setNotifications(Array.isArray(notifs) ? notifs : []);
       setPendingVerifications(Array.isArray(pendingPays) ? pendingPays : []);
     } catch {
       // Non-fatal
     }
-  }, [user, activeLoc.addressId, activeLoc.lat]);
+  }, [user, activeLoc.addressId, activeLoc.lat, orders.length]);
 
   useEffect(() => {
     if (stage === 'home') {
@@ -620,35 +717,6 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     const key = opts?.cartKeyOverride || buildCartKey(prod.id, selVar?.id, addons);
 
     setCart((prev) => {
-      if (prev.length > 0 && prev[0].storeId !== storeId) {
-        const confirmSwitch = window.confirm(
-          isHi
-            ? `आपके कार्ट में पहले से ${prev[0].storeName} का सामान है। क्या इसे बदलकर ${storeName} से जोड़ें?`
-            : `Your cart has items from ${prev[0].storeName}. Replace cart with items from ${storeName}?`
-        );
-        if (!confirmSwitch) return prev;
-        return [
-          {
-            cartKey: key,
-            productId: prod.id,
-            storeId,
-            storeName,
-            nameEn: prod.name_en,
-            nameHi: prod.name_hi,
-            unit: prod.unit,
-            price: unitPrice,
-            imageUrl: selVar?.image_url || prod.image_url,
-            quantity: Math.max(1, qtyDelta),
-            maxStock,
-            variantId: selVar?.id,
-            variantLabel: selVar?.label,
-            selectedSize: selVar?.size || undefined,
-            selectedColour: selVar?.colour || undefined,
-            selectedAddons: addons.length > 0 ? addons : undefined,
-          },
-        ];
-      }
-
       const idx = prev.findIndex((c) => (c.cartKey || c.productId) === key || (key.endsWith('__base__') && c.productId === prod.id && !c.variantId));
       if (idx === -1) {
         if (qtyDelta <= 0) return prev;
@@ -687,6 +755,69 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     });
   };
 
+  const clearStoreFromCart = useCallback((storeId: string) => {
+    setCart((prev) => prev.filter((c) => c.storeId !== storeId));
+    setCheckoutStoreId((curr) => (curr === storeId ? null : curr));
+  }, []);
+
+  const totalCartItems = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
+  const activePlatformFee = deliveryConfig?.platform_fee ?? PLATFORM_FEE_INR;
+
+  const cartStoreGroups = useMemo(() => {
+    const orderIds: string[] = [];
+    const byStore: Record<string, CartEntry[]> = {};
+    for (const item of cart) {
+      if (!byStore[item.storeId]) {
+        byStore[item.storeId] = [];
+        orderIds.push(item.storeId);
+      }
+      byStore[item.storeId].push(item);
+    }
+    return orderIds.map((sid) => {
+      const items = byStore[sid];
+      const store = stores.find((s) => s.id === sid) || null;
+      const storeName = store?.shop_name || items[0]?.storeName || 'GaonBazaar Store';
+      let distKm: number | null = null;
+      if (hasConfirmedLocation && store) {
+        if (store.distance_km != null) distKm = store.distance_km;
+        else if (store.latitude && store.longitude) {
+          distKm = haversineDistanceKm(activeLoc.lat, activeLoc.lng, store.latitude, store.longitude);
+        }
+      }
+      const radiusKm = store?.delivery_radius_km ?? deliveryConfig?.max_delivery_radius_km ?? MAX_DELIVERY_RADIUS_KM;
+      const isServiceable = distKm != null ? distKm <= radiusKm : false;
+      const subtotal = items.reduce((s, c) => s + c.price * c.quantity, 0);
+      const deliveryFee = distKm != null ? calculateDeliveryFeeClient(distKm) : null;
+      const total = deliveryFee != null ? subtotal + deliveryFee + activePlatformFee : null;
+      return {
+        storeId: sid,
+        storeName,
+        store,
+        items,
+        subtotal,
+        distanceKm: distKm,
+        radiusKm,
+        isServiceable,
+        deliveryFee,
+        platformFee: activePlatformFee,
+        total,
+      };
+    });
+  }, [cart, stores, hasConfirmedLocation, activeLoc.lat, activeLoc.lng, deliveryConfig?.max_delivery_radius_km, activePlatformFee]);
+
+  const activeCheckoutStoreId = useMemo(() => {
+    if (cartStoreGroups.length === 0) return null;
+    if (checkoutStoreId && cartStoreGroups.some((g) => g.storeId === checkoutStoreId)) {
+      return checkoutStoreId;
+    }
+    return cartStoreGroups[0].storeId;
+  }, [cartStoreGroups, checkoutStoreId]);
+
+  const cartForCheckout = useMemo(
+    () => (activeCheckoutStoreId ? cart.filter((c) => c.storeId === activeCheckoutStoreId) : cart),
+    [cart, activeCheckoutStoreId]
+  );
+
   const cartQtyMap = useMemo(() => {
     const m: Record<string, number> = {};
     for (const c of cart) {
@@ -696,29 +827,21 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     return m;
   }, [cart]);
 
-  const totalCartItems = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
   const cartSubtotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
-
-  const cartStore = useMemo(() => {
-    if (cart.length === 0) return null;
-    return stores.find((s) => s.id === cart[0].storeId) || null;
-  }, [cart, stores]);
-
-  const cartDistanceKm = useMemo(() => {
-    if (!hasConfirmedLocation || !cartStore) return null;
-    if (cartStore.distance_km != null) return cartStore.distance_km;
-    if (cartStore.latitude && cartStore.longitude) {
-      return haversineDistanceKm(activeLoc.lat, activeLoc.lng, cartStore.latitude, cartStore.longitude);
-    }
-    return null;
-  }, [hasConfirmedLocation, cartStore, activeLoc.lat, activeLoc.lng]);
-
-  const activePlatformFee = deliveryConfig?.platform_fee ?? PLATFORM_FEE_INR;
-  const cartDeliveryFee = useMemo(() => (cartDistanceKm != null ? calculateDeliveryFeeClient(cartDistanceKm) : null), [cartDistanceKm]);
-  const cartTotal = useMemo(
-    () => (cartDeliveryFee != null ? cartSubtotal + cartDeliveryFee + activePlatformFee : null),
-    [cartSubtotal, cartDeliveryFee, activePlatformFee]
+  const combinedDeliveryFee = useMemo(() => {
+    if (cartStoreGroups.length === 0 || cartStoreGroups.some((g) => g.deliveryFee == null)) return null;
+    return cartStoreGroups.reduce((s, g) => s + (g.deliveryFee || 0), 0);
+  }, [cartStoreGroups]);
+  const combinedPlatformFee = useMemo(
+    () => (cartStoreGroups.length > 0 ? cartStoreGroups.length * activePlatformFee : 0),
+    [cartStoreGroups.length, activePlatformFee]
   );
+  const cartTotal = useMemo(
+    () => (combinedDeliveryFee != null ? cartSubtotal + combinedDeliveryFee + combinedPlatformFee : null),
+    [cartSubtotal, combinedDeliveryFee, combinedPlatformFee]
+  );
+  const cartDistanceKm = cartStoreGroups[0]?.distanceKm ?? null;
+  const cartDeliveryFee = combinedDeliveryFee;
 
   // Category resolution matching home_tab.dart & backend Category IDs
   const resolvedCategories = useMemo(() => {
@@ -843,7 +966,123 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     [storeProductSections]
   );
 
-  // Voice Search / Assistant
+  // Voice Search / Continuous Bolo Two-Way Call
+  const detectTurnSpeechLang = (text: string): 'hi-IN' | 'en-IN' => {
+    if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
+    const lower = text.toLowerCase();
+    if (/\b(mujhe|chahiye|dikhao|jodo|jod|kilo|bhaiya|kitna|kahan|mera|hamara|namaste|suno|doodh|chawal|aata)\b/.test(lower)) {
+      return 'hi-IN';
+    }
+    return 'en-IN';
+  };
+
+  const speakBoloReply = (replyText: string, detectedLang?: string | null, onAfterSpeak?: () => void) => {
+    if (!voiceOutputEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      if (onAfterSpeak) window.setTimeout(onAfterSpeak, 160);
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(replyText);
+      utt.lang = detectedLang === 'hi' || /[\u0900-\u097F]/.test(replyText) ? 'hi-IN' : 'en-IN';
+      if (onAfterSpeak) {
+        let called = false;
+        const done = () => {
+          if (called) return;
+          called = true;
+          window.setTimeout(onAfterSpeak, 180);
+        };
+        utt.onend = done;
+        utt.onerror = done;
+      }
+      window.speechSynthesis.speak(utt);
+    } catch {
+      if (onAfterSpeak) window.setTimeout(onAfterSpeak, 160);
+    }
+  };
+
+  const endBoloVoiceCall = useCallback(() => {
+    voiceCallActiveRef.current = false;
+    setVoiceCallActive(false);
+    setListening(false);
+    try {
+      recognitionRef.current?.abort?.();
+      recognitionRef.current?.stop?.();
+    } catch {
+      // ignore
+    }
+    recognitionRef.current = null;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const listenNextBoloTurn = () => {
+    if (!voiceCallActiveRef.current) return;
+    const w = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstance;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+    };
+    const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SR) {
+      setVoiceNotice(
+        isHi
+          ? 'इस ब्राउज़र में माइक्रोफोन वॉइस-टू-टेक्स्ट समर्थित नहीं है; कृपया नीचे टाइप करें।'
+          : 'Browser speech recognition is unavailable here; type your query below or use Chrome/Edge.'
+      );
+      endBoloVoiceCall();
+      return;
+    }
+    try {
+      recognitionRef.current?.abort?.();
+    } catch {
+      // ignore
+    }
+    const rec = new SR();
+    recognitionRef.current = rec;
+    rec.lang = voiceLocale;
+    rec.interimResults = false;
+    let handledTranscript = false;
+    setListening(true);
+    rec.onresult = (ev) => {
+      const transcript = (ev.results?.[0]?.[0]?.transcript || '').trim();
+      setListening(false);
+      if (!voiceCallActiveRef.current) return;
+      if (!transcript || isNoiseOrFillerSpeech(transcript)) {
+        window.setTimeout(() => listenNextBoloTurn(), 160);
+        return;
+      }
+      handledTranscript = true;
+      void sendAiPrompt(transcript, 'voice');
+    };
+    rec.onerror = (ev) => {
+      setListening(false);
+      if (!voiceCallActiveRef.current) return;
+      const errCode = ev?.error || '';
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+        setVoiceNotice(
+          isHi
+            ? 'माइक्रोफोन की अनुमति नहीं मिली। कृपया ब्राउज़र सेटिंग में अनुमति दें।'
+            : 'Microphone permission denied. Allow microphone access or type below.'
+        );
+        endBoloVoiceCall();
+        return;
+      }
+      window.setTimeout(() => listenNextBoloTurn(), 220);
+    };
+    rec.onend = () => {
+      setListening(false);
+      if (!handledTranscript && voiceCallActiveRef.current) {
+        window.setTimeout(() => listenNextBoloTurn(), 200);
+      }
+    };
+    rec.start();
+  };
+
   const startVoiceSearch = (target: 'home' | 'ai' | 'store') => {
     setVoiceNotice(null);
     const w = window as unknown as {
@@ -861,16 +1100,34 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       return;
     }
 
+    if (target === 'ai') {
+      if (voiceCallActiveRef.current) {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
+          window.speechSynthesis.cancel();
+          listenNextBoloTurn();
+          return;
+        }
+        endBoloVoiceCall();
+        return;
+      }
+      voiceCallActiveRef.current = true;
+      setVoiceCallActive(true);
+      const greetText = isHi
+        ? 'नमस्ते! मैं बोलो हूँ। बताइए आज आपको क्या सामान चाहिए?'
+        : 'Hello! I am Bolo. How can I help you shop today?';
+      setBoloSpotlight({ statusText: greetText, candidates: [] });
+      speakBoloReply(greetText, isHi ? 'hi' : 'en', () => listenNextBoloTurn());
+      return;
+    }
+
     const rec = new SR();
-    rec.lang = target === 'ai' ? voiceLocale : isHi ? 'hi-IN' : 'en-IN';
+    rec.lang = isHi ? 'hi-IN' : 'en-IN';
     rec.interimResults = false;
     setListening(true);
     rec.onresult = (ev) => {
-      const transcript = ev.results?.[0]?.[0]?.transcript || '';
-      if (transcript) {
-        if (target === 'ai') {
-          void sendAiPrompt(transcript, 'voice');
-        } else if (target === 'store') {
+      const transcript = (ev.results?.[0]?.[0]?.transcript || '').trim();
+      if (transcript && !isNoiseOrFillerSpeech(transcript)) {
+        if (target === 'store') {
           setDetailStoreQuery(transcript);
         } else {
           setSearchQuery(transcript);
@@ -879,33 +1136,9 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     };
     rec.onerror = () => {
       setListening(false);
-      if (target === 'ai') {
-        setVoiceNotice(isHi ? 'आवाज़ सुनने में समस्या आई, कृपया टाइप करें।' : 'Could not hear clearly, please type below.');
-      }
     };
     rec.onend = () => setListening(false);
     rec.start();
-  };
-
-  const detectTurnSpeechLang = (text: string): 'hi-IN' | 'en-IN' => {
-    if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
-    const lower = text.toLowerCase();
-    if (/\b(mujhe|chahiye|dikhao|jodo|jod|kilo|bhaiya|kitna|kahan|mera|hamara|namaste|suno)\b/.test(lower)) {
-      return 'hi-IN';
-    }
-    return 'en-IN';
-  };
-
-  const speakBoloReply = (replyText: string, detectedLang?: string | null) => {
-    if (!voiceOutputEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utt = new SpeechSynthesisUtterance(replyText);
-      utt.lang = detectedLang === 'hi' || /[\u0900-\u097F]/.test(replyText) ? 'hi-IN' : 'en-IN';
-      window.speechSynthesis.speak(utt);
-    } catch {
-      // ignore speech synthesis restrictions
-    }
   };
 
   const matchCatalogFromStores = (queryText: string, maxBudget?: number | null): AiMatchedProduct[] => {
@@ -985,6 +1218,15 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const sendAiPrompt = async (customText?: string, source: 'voice' | 'text' = 'text') => {
     const q = (customText ?? aiInput).trim();
     if (!q) return;
+    if (source === 'voice' && isNoiseOrFillerSpeech(q)) {
+      if (voiceCallActiveRef.current) listenNextBoloTurn();
+      return;
+    }
+    const resumeCallIfActive = () => {
+      if (source === 'voice' && voiceCallActiveRef.current) {
+        listenNextBoloTurn();
+      }
+    };
     if (source === 'text') {
       setAiMessages((prev) => [...prev, { from: 'user', text: q }]);
       if (!customText) setAiInput('');
@@ -999,7 +1241,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     try {
       if (user) {
         const res = await postAiConversation({
-          turn_type: source,
+          turn_type: 'user',
           query: q,
           preferred_language: turnVoiceLang.startsWith('hi') ? 'hi' : lang,
           history: boloHistory.slice(-8),
@@ -1012,23 +1254,24 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           })),
           active_search: activeAiSearch,
         });
-        const action = (res.action || 'reply').toLowerCase();
+        const action = (res.action || 'conversation').toLowerCase();
         const detLang = res.detected_language || (turnVoiceLang.startsWith('hi') ? 'hi' : 'en');
         setBoloHistory((prev) => [
           ...prev.slice(-10),
-          { role: 'user', content: q },
-          { role: 'assistant', content: res.reply },
+          { role: 'user', text: q },
+          { role: 'assistant', text: res.reply },
         ]);
 
         if (action === 'track_order') {
           handleBoloTrackOrder(source, detLang);
+          resumeCallIfActive();
           return;
         }
         if (action === 'navigate_checkout') {
           const navMsg = res.reply || (detLang === 'hi' ? 'चेकआउट पर ले जा रही हूँ। कृपया पुष्टि करें।' : 'Opening Cart & Checkout for your confirmation.');
           if (source === 'voice') setBoloSpotlight({ statusText: navMsg, candidates: [], redirectCheckout: true });
           else setAiMessages((prev) => [...prev, { from: 'bot', text: navMsg }]);
-          speakBoloReply(navMsg, detLang);
+          speakBoloReply(navMsg, detLang, resumeCallIfActive);
           setTab('cart');
           return;
         }
@@ -1036,31 +1279,43 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           const openStores = stores.slice(0, 6);
           if (source === 'voice') setBoloSpotlight({ statusText: res.reply, candidates: [], stores: openStores });
           else setAiMessages((prev) => [...prev, { from: 'bot', text: res.reply, stores: openStores }]);
-          speakBoloReply(res.reply, detLang);
+          speakBoloReply(res.reply, detLang, resumeCallIfActive);
           return;
         }
-        if (action === 'search_catalog' || action === 'recommend_products') {
+        if (action === 'catalog_search' || action === 'search_catalog' || action === 'recommend_products') {
           const searchTerm = (res.catalog_query || q).trim();
           const matched = matchCatalogFromStores(searchTerm, res.max_budget);
+          const replyText =
+            res.reply ||
+            (matched.length > 0
+              ? detLang === 'hi'
+                ? `${searchTerm} के लिए ${matched.length} विकल्प मिले हैं — ${matched[0].name_hi} ₹${matched[0].price} में उपलब्ध है।`
+                : detLang === 'hinglish'
+                ? `${searchTerm} ke ${matched.length} options mile hain — ${matched[0].name_en} ₹${matched[0].price} mein available hai.`
+                : `Found ${matched.length} options for ${searchTerm}, starting at ₹${matched[0].price}. Would you like to add one?`
+              : detLang === 'hi'
+              ? `माफ़ कीजिए, आसपास की दुकानों में ${searchTerm} अभी उपलब्ध नहीं मिला।`
+              : `Sorry, I couldn't find ${searchTerm} in nearby open stores.`);
           setActiveAiSearch({
             query: searchTerm,
-            items: matched.map((m) => ({
+            shown_items: matched.map((m) => ({
               id: m.id,
-              name: m.name_en,
+              name_en: m.name_en,
+              name_hi: m.name_hi,
               unit: m.unit,
               price: m.price,
               store_name: m.store_name || 'GaonBazaar Store',
             })),
           });
           if (source === 'voice') {
-            setBoloSpotlight({ statusText: res.reply, candidates: matched });
+            setBoloSpotlight({ statusText: replyText, candidates: matched });
           } else {
-            setAiMessages((prev) => [...prev, { from: 'bot', text: res.reply, candidates: matched }]);
+            setAiMessages((prev) => [...prev, { from: 'bot', text: replyText, candidates: matched }]);
           }
-          speakBoloReply(res.reply, detLang);
+          speakBoloReply(replyText, detLang, resumeCallIfActive);
           return;
         }
-        if (action === 'add_to_cart') {
+        if (action === 'cart_add' || action === 'add_to_cart') {
           const targetTerm = (res.target_query || activeAiSearch?.query || q).trim();
           const matched = matchCatalogFromStores(targetTerm, res.max_budget);
           const qty = Math.max(1, res.quantity || 1);
@@ -1080,17 +1335,31 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                 { from: 'bot', text: confirmedText, items: [{ product: first, quantity: qty }] },
               ]);
             }
-            speakBoloReply(confirmedText, detLang);
+            speakBoloReply(confirmedText, detLang, resumeCallIfActive);
             showToast(detLang === 'hi' ? 'सामान कार्ट में जोड़ा गया ✓' : 'Added to cart ✓');
             return;
           }
+        }
+        if (action === 'cart_show') {
+          const summaryMsg =
+            cart.length === 0
+              ? detLang === 'hi'
+                ? 'आपका कार्ट अभी खाली है।'
+                : 'Your cart is currently empty.'
+              : detLang === 'hi'
+              ? `आपके कार्ट में ${totalCartItems} सामान हैं (कुल ${formatInr(cartSubtotal)})।`
+              : `Your cart has ${totalCartItems} items totaling ${formatInr(cartSubtotal)}.`;
+          if (source === 'voice') setBoloSpotlight({ statusText: summaryMsg, candidates: [] });
+          else setAiMessages((prev) => [...prev, { from: 'bot', text: summaryMsg }]);
+          speakBoloReply(summaryMsg, detLang, resumeCallIfActive);
+          return;
         }
         if (source === 'voice') {
           setBoloSpotlight({ statusText: res.reply, candidates: [] });
         } else {
           setAiMessages((prev) => [...prev, { from: 'bot', text: res.reply }]);
         }
-        speakBoloReply(res.reply, detLang);
+        speakBoloReply(res.reply, detLang, resumeCallIfActive);
         return;
       }
 
@@ -1104,7 +1373,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           preferred_language: turnVoiceLang.startsWith('hi') ? 'hi' : lang,
           latitude: locCoords.lat,
           longitude: locCoords.lng,
-          store_id: cart[0]?.storeId || stores[0]?.id || undefined,
+          store_id: activeCheckoutStoreId || stores[0]?.id || undefined,
           cart_items: cart.map((c) => ({ product_id: c.productId, quantity: c.quantity, price: c.price })),
         }),
       });
@@ -1127,19 +1396,25 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           },
         ]);
       }
-      speakBoloReply(text, turnVoiceLang.startsWith('hi') ? 'hi' : 'en');
+      speakBoloReply(text, turnVoiceLang.startsWith('hi') ? 'hi' : 'en', resumeCallIfActive);
     } catch {
-      const localMatches = matchCatalogFromStores(q);
-      const fallbackMsg = localMatches.length > 0
+      const lowerQ = q.toLowerCase();
+      const isPureChat = /^(hi|hello|hey|namaste|suno|thanks|thank you|ok|okay|theek hai)$/.test(lowerQ);
+      const localMatches = isPureChat ? [] : matchCatalogFromStores(q);
+      const fallbackMsg = isPureChat
+        ? isHi
+          ? 'नमस्ते! बताइए आज आपको क्या सामान चाहिए?'
+          : 'Hello! How can I help you shop today?'
+        : localMatches.length > 0
         ? isHi
           ? `${localMatches.length} मिलते-जुलते सामान मिले।`
           : `Found ${localMatches.length} matching products in nearby stores.`
         : isHi
-        ? 'मैं अभी आपकी मदद करने के लिए तैयार हूँ। कृपया सामान का नाम बताएं।'
-        : 'I could not match that yet. Try naming a product, category, or say Track my order.';
+        ? 'मैं सुन रही हूँ — कृपया सामान का नाम बताएं या ऑर्डर ट्रैक करें कहें।'
+        : 'I am listening — ask me about products, nearby stores, or tracking an order.';
       if (source === 'voice') setBoloSpotlight({ statusText: fallbackMsg, candidates: localMatches });
       else setAiMessages((prev) => [...prev, { from: 'bot', text: fallbackMsg, candidates: localMatches }]);
-      speakBoloReply(fallbackMsg);
+      speakBoloReply(fallbackMsg, undefined, resumeCallIfActive);
     } finally {
       setAiBusy(false);
     }
@@ -1991,14 +2266,25 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
             <div className="flex-1 w-full max-w-6xl mx-auto px-4 md:px-0 py-4 md:py-5 md:grid md:grid-cols-12 md:gap-6 items-start space-y-4 md:space-y-0">
               {/* Centered Microphone Hero */}
               <div className="md:col-span-5 bg-white rounded-2xl border border-[#E5E7EB] p-6 text-center space-y-3">
+                <div
+                  data-testid="bolo-welcome-card"
+                  className="p-3 rounded-xl bg-[#F7F5EF] border border-[#0C8346]/15 text-xs sm:text-sm font-semibold text-[#111827]"
+                >
+                  {isHi
+                    ? 'नमस्ते! मैं बोलो हूँ। बोलकर या लिखकर खरीदारी शुरू करें।'
+                    : "Hi! I'm Bolo. Tap the mic to start a conversation or type below."}
+                </div>
                 <button
                   type="button"
+                  data-testid="bolo-mic-btn"
                   onClick={() => startVoiceSearch('ai')}
                   className={`mx-auto w-24 h-24 rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95 ${
                     listening
                       ? 'bg-[#DC2626] animate-pulse ring-8 ring-red-100'
                       : aiBusy
                       ? 'bg-amber-600 animate-pulse ring-8 ring-amber-100'
+                      : voiceCallActive
+                      ? 'bg-[#0C8346] ring-8 ring-emerald-100'
                       : 'bg-[#0C8346] hover:bg-[#065F36] ring-8 ring-[#0C8346]/10'
                   }`}
                   aria-label="Tap to Speak"
@@ -2012,12 +2298,27 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       : 'Listening... Speak now'
                     : aiBusy
                     ? isHi
-                      ? 'दुकानों में खोज रही हूँ...'
-                      : 'Searching nearby stores...'
+                      ? 'जवाब तैयार कर रहे हैं...'
+                      : 'Thinking...'
+                    : voiceCallActive
+                    ? isHi
+                      ? 'बातचीत चालू है · बोलने के लिए माइक टैप करें'
+                      : 'Call active · Tap mic to speak'
                     : isHi
                     ? 'बोलने के लिए माइक पर टैप करें'
                     : 'Tap Mic to Speak'}
                 </div>
+                {voiceCallActive && (
+                  <button
+                    type="button"
+                    data-testid="bolo-end-call"
+                    onClick={endBoloVoiceCall}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border border-red-300 bg-red-50 text-red-700 text-xs font-extrabold hover:bg-red-100 transition"
+                  >
+                    <PhoneOff className="w-3.5 h-3.5" />
+                    {isHi ? 'कॉल समाप्त करें' : 'End Call'}
+                  </button>
+                )}
                 {voiceNotice && (
                   <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
                     {voiceNotice}
@@ -2323,91 +2624,167 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                 </div>
 
                 <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start space-y-4 lg:space-y-0">
-                  {/* Left: Store Banner + Items */}
-                  <div className="lg:col-span-7 xl:col-span-8 space-y-3">
-                    <div className="p-3.5 rounded-2xl bg-[#0C8346]/8 border border-[#0C8346]/30 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Store className="w-5 h-5 text-[#0C8346] shrink-0" />
-                        <span className="text-sm font-bold text-[#111827] truncate">{cart[0].storeName}</span>
-                      </div>
-                      {cartDistanceKm != null && (
-                        <span className="text-xs font-bold text-[#0C8346] shrink-0">
-                          {cartDistanceKm.toFixed(1)} {isHi ? 'किमी' : 'km'}
+                  {/* Left: Multi-store or Single-store Groups */}
+                  <div className="lg:col-span-7 xl:col-span-8 space-y-4">
+                    {cartStoreGroups.length > 1 && (
+                      <div className="p-3 rounded-xl bg-[#0C8346]/8 border border-[#0C8346]/25 text-xs font-bold text-[#111827] flex items-center gap-2">
+                        <Truck className="w-4 h-4 text-[#0C8346] shrink-0" />
+                        <span>
+                          {isHi
+                            ? `कार्ट में ${cartStoreGroups.length} दुकानें हैं — हर दुकान से अलग चेकआउट और डिलीवरी होगी।`
+                            : `${cartStoreGroups.length} stores in cart — organized by store with separate delivery.`}
                         </span>
-                      )}
-                    </div>
+                      </div>
+                    )}
 
-                    <div className="space-y-3">
-                      {cart.map((it) => (
-                        <div
-                          key={it.cartKey || it.productId}
-                          className="bg-white rounded-[12px] border border-[#E5E7EB] p-3.5 flex items-center gap-3.5 shadow-2xs"
-                        >
-                          <ProductThumbnail src={it.imageUrl} alt={it.nameEn} className="w-[54px] h-[54px] rounded-lg shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-bold text-[#111827] truncate">{isHi ? it.nameHi : it.nameEn}</div>
-                            <div className="text-xs text-[#9CA3AF]">
-                              {it.variantLabel ? `${it.unit} • ${it.variantLabel}` : it.unit}
-                            </div>
-                            {it.selectedAddons && it.selectedAddons.length > 0 && (
-                              <div className="text-[11px] text-slate-500 truncate">
-                                + {it.selectedAddons.map((a) => a.name).join(', ')}
-                              </div>
-                            )}
-                            <div className="text-sm font-extrabold text-[#0C8346] mt-0.5">{formatInr(it.price)}</div>
+                    {cartStoreGroups.map((group) => (
+                      <div
+                        key={group.storeId}
+                        data-testid={`cart-store-group-${group.storeId}`}
+                        className={
+                          cartStoreGroups.length > 1
+                            ? 'rounded-2xl bg-[#FAFBF9] border border-[#E5E7EB] p-3.5 space-y-3'
+                            : 'space-y-3'
+                        }
+                      >
+                        <div className="p-3.5 rounded-2xl bg-[#0C8346]/8 border border-[#0C8346]/30 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Store className="w-5 h-5 text-[#0C8346] shrink-0" />
+                            <span className="text-sm font-bold text-[#111827] truncate">{group.storeName}</span>
                           </div>
-                          <div className="flex items-center gap-1.5 bg-[#0C8346] text-white rounded-lg px-2 py-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                addProductToCart(
-                                  {
-                                    id: it.productId,
-                                    store_id: it.storeId,
-                                    name_en: it.nameEn,
-                                    name_hi: it.nameHi,
-                                    unit: it.unit,
-                                    price: it.price,
-                                    stock_quantity: it.maxStock,
-                                    in_stock: true,
-                                  },
-                                  it.storeName,
-                                  -1,
-                                  { cartKeyOverride: it.cartKey || buildCartKey(it.productId, it.variantId, it.selectedAddons) }
-                                )
-                              }
-                              className="w-5 h-5 flex items-center justify-center font-bold"
-                            >
-                              <Minus className="w-3.5 h-3.5" />
-                            </button>
-                            <span className="text-xs font-extrabold min-w-[16px] text-center">{it.quantity}</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                addProductToCart(
-                                  {
-                                    id: it.productId,
-                                    store_id: it.storeId,
-                                    name_en: it.nameEn,
-                                    name_hi: it.nameHi,
-                                    unit: it.unit,
-                                    price: it.price,
-                                    stock_quantity: it.maxStock,
-                                    in_stock: true,
-                                  },
-                                  it.storeName,
-                                  1,
-                                  { cartKeyOverride: it.cartKey || buildCartKey(it.productId, it.variantId, it.selectedAddons) }
-                                )
-                              }
-                              className="w-5 h-5 flex items-center justify-center font-bold"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                            </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {group.distanceKm != null && (
+                              <span className="text-xs font-bold text-[#0C8346]">
+                                {group.distanceKm.toFixed(1)} {isHi ? 'किमी' : 'km'}
+                              </span>
+                            )}
+                            {cartStoreGroups.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => clearStoreFromCart(group.storeId)}
+                                className="text-xs font-bold text-red-600 hover:underline px-1"
+                              >
+                                {isHi ? 'हटाएं' : 'Remove'}
+                              </button>
+                            )}
                           </div>
                         </div>
-                      ))}
-                    </div>
+
+                        <div className="space-y-3">
+                          {group.items.map((it) => (
+                            <div
+                              key={it.cartKey || it.productId}
+                              className="bg-white rounded-[12px] border border-[#E5E7EB] p-3.5 flex items-center gap-3.5 shadow-2xs"
+                            >
+                              <ProductThumbnail src={it.imageUrl} alt={it.nameEn} className="w-[54px] h-[54px] rounded-lg shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-bold text-[#111827] truncate">{isHi ? it.nameHi : it.nameEn}</div>
+                                <div className="text-xs text-[#9CA3AF]">
+                                  {it.variantLabel ? `${it.unit} • ${it.variantLabel}` : it.unit}
+                                </div>
+                                {it.selectedAddons && it.selectedAddons.length > 0 && (
+                                  <div className="text-[11px] text-slate-500 truncate">
+                                    + {it.selectedAddons.map((a) => a.name).join(', ')}
+                                  </div>
+                                )}
+                                <div className="text-sm font-extrabold text-[#0C8346] mt-0.5">{formatInr(it.price)}</div>
+                              </div>
+                              <div className="flex items-center gap-1.5 bg-[#0C8346] text-white rounded-lg px-2 py-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    addProductToCart(
+                                      {
+                                        id: it.productId,
+                                        store_id: it.storeId,
+                                        name_en: it.nameEn,
+                                        name_hi: it.nameHi,
+                                        unit: it.unit,
+                                        price: it.price,
+                                        stock_quantity: it.maxStock,
+                                        in_stock: true,
+                                      },
+                                      it.storeName,
+                                      -1,
+                                      { cartKeyOverride: it.cartKey || buildCartKey(it.productId, it.variantId, it.selectedAddons) }
+                                    )
+                                  }
+                                  className="w-5 h-5 flex items-center justify-center font-bold"
+                                >
+                                  <Minus className="w-3.5 h-3.5" />
+                                </button>
+                                <span className="text-xs font-extrabold min-w-[16px] text-center">{it.quantity}</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    addProductToCart(
+                                      {
+                                        id: it.productId,
+                                        store_id: it.storeId,
+                                        name_en: it.nameEn,
+                                        name_hi: it.nameHi,
+                                        unit: it.unit,
+                                        price: it.price,
+                                        stock_quantity: it.maxStock,
+                                        in_stock: true,
+                                      },
+                                      it.storeName,
+                                      1,
+                                      { cartKeyOverride: it.cartKey || buildCartKey(it.productId, it.variantId, it.selectedAddons) }
+                                    )
+                                  }
+                                  className="w-5 h-5 flex items-center justify-center font-bold"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {cartStoreGroups.length > 1 && (
+                          <div className="bg-white rounded-xl border border-[#E5E7EB] p-3 flex items-center justify-between gap-3">
+                            <div className="text-xs space-y-0.5">
+                              <div className="font-extrabold text-[#111827]">
+                                {isHi ? 'दुकान बिल: ' : 'Store Total: '}
+                                <span className="text-[#0C8346]">
+                                  {group.total != null ? formatInr(group.total) : '--'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[#4B5563]">
+                                {formatInr(group.subtotal)} + {group.deliveryFee != null ? formatInr(group.deliveryFee) : '--'} {isHi ? 'डिलीवरी' : 'del'} + ₹3 {isHi ? 'शुल्क' : 'fee'}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid={`checkout-store-${group.storeId}`}
+                              disabled={Boolean(user?.ordering_restricted) || (hasConfirmedLocation && !group.isServiceable)}
+                              onClick={() => {
+                                if (!user) {
+                                  setStage('login');
+                                  return;
+                                }
+                                if (!hasConfirmedLocation) {
+                                  setLocationModalOpen(true);
+                                  return;
+                                }
+                                setCheckoutStoreId(group.storeId);
+                                setCheckoutOpen(true);
+                              }}
+                              className="px-3.5 py-2 rounded-lg bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold disabled:opacity-50 shrink-0"
+                            >
+                              {hasConfirmedLocation && !group.isServiceable
+                                ? isHi
+                                  ? 'क्षेत्र से बाहर'
+                                  : 'Out of Area'
+                                : isHi
+                                ? 'ऑर्डर करें'
+                                : 'Checkout Store'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
 
                   {/* Right: Address + Bill Details + Checkout CTA */}
@@ -2437,7 +2814,13 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
 
                     <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-2.5 shadow-2xs">
                       <h3 className="text-[15px] font-extrabold text-[#111827]">
-                        {isHi ? 'बिल का हिसाब' : 'Bill Details'}
+                        {cartStoreGroups.length > 1
+                          ? isHi
+                            ? `सभी दुकानों का बिल (${cartStoreGroups.length} दुकानें)`
+                            : `Combined Summary (${cartStoreGroups.length} Stores)`
+                          : isHi
+                          ? 'बिल का हिसाब'
+                          : 'Bill Details'}
                       </h3>
                       <div className="flex justify-between text-xs text-[#4B5563]">
                         <span>{isHi ? 'सामान कुल' : 'Items Subtotal'}</span>
@@ -2446,7 +2829,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       <div className="flex justify-between text-xs text-[#4B5563]">
                         <span>
                           {isHi ? 'डिलीवरी चार्ज' : 'Delivery Fee'}
-                          {cartDistanceKm != null ? ` (${cartDistanceKm.toFixed(1)} km)` : ''}
+                          {cartStoreGroups.length === 1 && cartDistanceKm != null ? ` (${cartDistanceKm.toFixed(1)} km)` : ''}
                         </span>
                         <span className="font-bold text-[#111827]">
                           {cartDeliveryFee != null ? formatInr(cartDeliveryFee) : '--'}
@@ -2454,12 +2837,12 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                       </div>
                       <div className="flex justify-between text-xs text-[#4B5563]">
                         <span>{isHi ? 'प्लेटफ़ॉर्म चार्ज' : 'Platform Fee'}</span>
-                        <span className="font-bold text-[#111827]">{formatInr(activePlatformFee)}</span>
+                        <span className="font-bold text-[#111827]">{formatInr(combinedPlatformFee)}</span>
                       </div>
                       <div className="border-t border-[#E5E7EB] pt-2.5 flex justify-between items-center">
                         <span className="text-base font-extrabold text-[#111827]">{isHi ? 'कुल बिल' : 'Total to Pay'}</span>
                         <span className="text-lg font-black text-[#0C8346]">
-                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + activePlatformFee)}
+                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + combinedPlatformFee)}
                         </span>
                       </div>
                     </div>
@@ -2467,9 +2850,17 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     <div className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 flex items-center justify-between gap-4 shadow-2xs">
                       <div>
                         <div className="text-lg font-black text-[#111827]">
-                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + activePlatformFee)}
+                          {cartTotal != null ? formatInr(cartTotal) : formatInr(cartSubtotal + combinedPlatformFee)}
                         </div>
-                        <div className="text-[11px] text-[#9CA3AF]">{isHi ? 'कुल बिल' : 'Total Bill'}</div>
+                        <div className="text-[11px] text-[#9CA3AF]">
+                          {cartStoreGroups.length > 1
+                            ? isHi
+                              ? `${cartStoreGroups.length} दुकानें`
+                              : `${cartStoreGroups.length} stores`
+                            : isHi
+                            ? 'कुल बिल'
+                            : 'Total Bill'}
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -2499,6 +2890,10 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                           ? isHi
                             ? 'नए ऑर्डर बंद (समीक्षा)'
                             : 'Ordering Restricted'
+                          : cartStoreGroups.length > 1
+                          ? isHi
+                            ? 'दुकान 1 चेकआउट'
+                            : 'Checkout Store 1'
                           : isHi
                           ? 'चेकआउट करें'
                           : 'Proceed to Checkout'}
@@ -3540,7 +3935,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         open={checkoutOpen}
         lang={lang}
         user={user}
-        cart={cart}
+        cart={cartForCheckout}
         addresses={addresses}
         selectedAddressId={activeLoc.addressId}
         gatewayStatus={gatewayStatus}
@@ -3551,11 +3946,15 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         }}
         onOrderSuccess={(created) => {
           setCheckoutOpen(false);
-          setCart([]);
+          if (activeCheckoutStoreId) {
+            clearStoreFromCart(activeCheckoutStoreId);
+          } else {
+            setCart([]);
+          }
           setTab('orders');
           setOrdersSubTab('active');
           setSelectedOrder(created);
-          void loadAuthenticatedUserData();
+          void loadAuthenticatedUserData({ force: true });
           showToast(isHi ? 'ऑर्डर सफलतापूर्वक दर्ज हुआ ✓' : 'Order placed successfully ✓');
         }}
         onRequireLogin={() => {

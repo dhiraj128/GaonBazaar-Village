@@ -26,6 +26,8 @@ from app.schemas.ai import (
 from app.services.ai_service import (
     build_deterministic_conversation_response,
     detect_turn_language,
+    is_greeting_or_chat_only,
+    is_noise_or_filler,
     is_support_or_out_of_scope_query,
     is_voice_checkout_or_payment_attempt,
     parse_ai_shopping_query,
@@ -185,9 +187,25 @@ async def process_ai_conversation(
 
     result: Optional[Dict[str, Any]] = None
     used_provider = "gemini"
-    if settings.RESOLVED_GEMINI_API_KEY:
+    raw_trimmed = data.query.strip()
+    low_trimmed = raw_trimmed.lower()
+    if (
+        data.turn_type == "user"
+        and is_noise_or_filler(low_trimmed)
+        and not (isinstance(data.active_search, dict) and bool(data.active_search.get("shown_items")))
+    ):
+        used_provider = "fallback"
+        result = build_deterministic_conversation_response(
+            query=raw_trimmed,
+            turn_type=data.turn_type,
+            preferred_language=detected_lang,
+            history=history,
+            cart_items=data.cart_items,
+            active_search=data.active_search,
+        )
+    elif settings.RESOLVED_GEMINI_API_KEY:
         result = await generate_conversational_response(
-            query=data.query.strip(),
+            query=raw_trimmed,
             turn_type=data.turn_type,
             preferred_language=detected_lang,
             history=history,
