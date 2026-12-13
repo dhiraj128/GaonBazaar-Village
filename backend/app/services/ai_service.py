@@ -24,12 +24,12 @@ ITEM_DICTIONARY = [
     },
     {
         "id": "cat_milk",
-        "name_en": "Cow Milk",
-        "name_hi": "ताज़ा गाय का दूध",
+        "name_en": "Milk 1 L",
+        "name_hi": "दूध 1 लीटर",
         "unit": "1 L",
         "price": 56.0,
         "image_url": "/product-images/cat_milk.jpg",
-        "keywords": ["milk", "doodh", "dudh", "cow milk", "taaza", "दूध", "गाय का दूध"]
+        "keywords": ["milk", "doodh", "dudh", "fresh milk", "taaza", "दूध", "ताज़ा दूध"]
     },
     {
         "id": "cat_sugar",
@@ -193,13 +193,21 @@ SUPPORT_REDIRECT_KEYWORDS = {
 
 GREETING_ONLY_PHRASES = {
     "hi", "hii", "hello", "hey", "helo", "namaste", "namaskar", "pranam",
-    "good morning", "good afternoon", "good evening", "how are you", "kaise ho",
-    "kaise hain", "kya haal hai", "thanks", "thank you", "ok", "okay", "theek hai",
-    "shukriya", "dhanyawad", "suno", "suniye", "sunno", "sunna", "bolo", "suno na",
-    "hey bolo", "hello bolo", "hi bolo", "सुनो", "सुनिए", "सुनो ना", "बोलो",
-    "नमस्ते", "नमस्कार", "हेलो", "हैलो", "हाय", "प्रणाम", "कैसे हो",
-    "कैसे हैं", "ठीक है", "धन्यवाद", "शुक्रिया",
+    "good morning", "good afternoon", "good evening", "how are you", "how are you today",
+    "how are you doing", "kaise ho", "kaise hain", "kya haal hai", "what can you do",
+    "who are you", "what is your name", "kya kar sakte ho", "aap kaun ho", "thanks",
+    "thank you", "ok", "okay", "theek hai", "shukriya", "dhanyawad", "suno", "suniye",
+    "sunno", "sunna", "bolo", "suno na", "hey bolo", "hello bolo", "hi bolo",
+    "सुनो", "सुनिए", "सुनो ना", "बोलो", "नमस्ते", "नमस्कार", "हेलो", "हैलो",
+    "हाय", "प्रणाम", "कैसे हो", "कैसे हैं", "क्या हाल है", "ठीक है", "धन्यवाद",
+    "शुक्रिया", "आप कौन हैं", "क्या कर सकते हैं",
 }
+
+GENERAL_CHAT_PATTERNS = re.compile(
+    r"\b(how are you|how r u|kaise ho|kaise hain|kya haal|what can you do|who are you|your name|nice to meet|tell me a joke|what time is it)\b|"
+    r"कैसे हो|कैसे हैं|क्या हाल|क्या कर सकते|आप कौन",
+    re.IGNORECASE,
+)
 
 GREETING_FILLER_WORDS = {
     "ji", "bhai", "bhaiya", "didi", "na", "sir", "madam", "haan", "हां", "हाँ", "जी",
@@ -228,7 +236,7 @@ def is_greeting_or_chat_only(lowered: str) -> bool:
     clean = re.sub(r"\s+", " ", clean).strip()
     if not clean:
         return True
-    if clean in GREETING_ONLY_PHRASES:
+    if clean in GREETING_ONLY_PHRASES or GENERAL_CHAT_PATTERNS.search(clean):
         return True
     words = clean.split()
     return (
@@ -1097,13 +1105,21 @@ def build_deterministic_conversation_response(
         return en
 
     if turn_type == "greeting" or is_greeting_or_chat_only(low):
+        if GENERAL_CHAT_PATTERNS.search(low):
+            reply = _msg(
+                "I'm doing great, thank you! Ask me anything or tell me what groceries you'd like today.",
+                "मैं बिल्कुल ठीक हूँ, धन्यवाद! बताइए आज मैं आपकी क्या मदद कर सकता हूँ?",
+                "Main bilkul theek hoon, shukriya! Bataiye aaj aapko kya madad chahiye?",
+            )
+        else:
+            reply = _msg(
+                "Hello! How can I help you today?",
+                "नमस्ते! बताइए आज मैं आपकी क्या मदद कर सकता हूँ?",
+                "Namaste! Bataiye aaj main aapki kya madad kar sakta hoon?",
+            )
         return {
             "action": "conversation",
-            "reply": _msg(
-                "Hello! How can I help you shop today?",
-                "नमस्ते! बताइए आज आपको क्या सामान चाहिए?",
-                "Namaste! Bataiye aaj aapko kya saaman chahiye?",
-            ),
+            "reply": reply,
             "catalog_query": "",
             "detected_language": lang,
         }
@@ -1262,6 +1278,20 @@ def build_deterministic_conversation_response(
         combined_q = f"{active_term} {raw}".strip()[:300]
     else:
         combined_q = raw[:300]
+
+    stripped_target = _strip_search_noise(low)
+    has_budget = _extract_budget_limit(low) is not None
+    if not stripped_target and not has_budget:
+        return {
+            "action": "conversation",
+            "reply": _msg(
+                "I'm here! Feel free to chat or ask me to find any grocery or household item.",
+                "मैं सुन रहा हूँ! आप सामान्य बात कर सकते हैं या कोई भी सामान ढूँढने के लिए कह सकते हैं।",
+                "Main sun raha hoon! Aap baat kar sakte hain ya koi bhi samaan maang sakte hain.",
+            ),
+            "catalog_query": "",
+            "detected_language": lang,
+        }
 
     return {
         "action": "catalog_search",

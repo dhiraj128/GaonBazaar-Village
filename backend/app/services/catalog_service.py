@@ -609,8 +609,8 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
     # --- Dairy & Milk ---
     {
         "id": "cat_milk",
-        "name_en": "Cow Milk",
-        "name_hi": "गाय का दूध",
+        "name_en": "Milk 1 L",
+        "name_hi": "दूध 1 लीटर",
         "category": "Dairy",
         "subcategory": "Fresh Milk",
         "brand": "Local Dairy",
@@ -620,13 +620,13 @@ MASTER_CATALOG_SEED: List[Dict[str, Any]] = [
         "default_unit": "1 L",
         "suggested_mrp": 60.0,
         "image_url": _cdn_img("cat_milk.jpg"),
-        "tags": "milk,doodh,dairy,cow milk",
-        "aliases": "doodh,dudh,gaay ka doodh,cow milk,milk,दूध,गाय का दूध",
+        "tags": "milk,doodh,dairy,fresh milk",
+        "aliases": "doodh,dudh,fresh milk,milk 1 l,milk,दूध,ताज़ा दूध",
     },
     {
         "id": "cat_amul_milk",
-        "name_en": "Amul Taaza Milk",
-        "name_hi": "अमूल ताज़ा दूध",
+        "name_en": "Amul Taaza Milk 500 ml",
+        "name_hi": "अमूल ताज़ा दूध 500 मिली",
         "category": "Dairy",
         "subcategory": "Fresh Milk",
         "brand": "Amul",

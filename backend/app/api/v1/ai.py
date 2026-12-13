@@ -603,6 +603,46 @@ async def process_ai_query(
             ai_provider="deterministic",
         )
 
+    # Pure greetings, conversational questions, or noise should get natural replies without searching products.
+    if is_greeting_or_chat_only(lowered) or is_noise_or_filler(lowered):
+        chat_lang = detect_turn_language(raw_query, "hi" if is_hi else "en")
+        gem_chat = None
+        if settings.RESOLVED_GEMINI_API_KEY and not is_gemini_rate_limited_recently() and not is_noise_or_filler(lowered):
+            gem_chat = await generate_conversational_response(
+                query=raw_query,
+                turn_type="user",
+                preferred_language=chat_lang,
+                history=data.history or [],
+                cart_items=cart_snapshot,
+            )
+        if isinstance(gem_chat, dict) and str(gem_chat.get("reply") or "").strip():
+            chat_reply = str(gem_chat["reply"]).strip()
+            provider_used = "gemini"
+        else:
+            det_chat = build_deterministic_conversation_response(
+                query=raw_query,
+                turn_type="user",
+                preferred_language=chat_lang,
+                history=data.history or [],
+                cart_items=cart_snapshot,
+            )
+            chat_reply = str(det_chat.get("reply") or "Hello! How can I help you today?").strip()
+            provider_used = "deterministic"
+        return AIQueryResponse(
+            intent="GENERAL_HELP",
+            query=raw_query,
+            quantity=0,
+            reply=chat_reply,
+            reply_hi=chat_reply if chat_lang in ("hi", "hinglish") else "नमस्ते! बताइए मैं आपकी क्या मदद कर सकता हूँ?",
+            reply_en=chat_reply if chat_lang == "en" else "Hello! How can I help you today?",
+            confidence=0.98,
+            items=[],
+            candidate_products=[],
+            action_payload={},
+            follow_up_suggestions=[],
+            ai_provider=provider_used,
+        )
+
     # Try Gemini Interactions API when configured (skip if upstream quota was just exhausted to keep deterministic fallback responsive)
     if settings.RESOLVED_GEMINI_API_KEY and not is_gemini_rate_limited_recently():
         gem_res = await generate_structured_shopping_response(

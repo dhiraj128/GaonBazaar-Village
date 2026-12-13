@@ -97,38 +97,66 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
 
   Future<void> _initMotorcycleMarker() async {
     try {
-      const double sz = 88.0;
+      const double sz = 112.0;
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
       final bgPaint = Paint()..color = const Color(0xFF126B40);
       final borderPaint = Paint()
         ..color = Colors.white
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 5;
+        ..strokeWidth = 6.0;
       const center = Offset(sz / 2, sz / 2);
       canvas.drawCircle(center, sz * 0.44, bgPaint);
       canvas.drawCircle(center, sz * 0.44, borderPaint);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: String.fromCharCode(Icons.two_wheeler.codePoint),
-          style: TextStyle(
-            fontSize: 44,
-            fontFamily: Icons.two_wheeler.fontFamily,
-            package: Icons.two_wheeler.fontPackage,
-            color: Colors.white,
-          ),
+
+      final iconPaint = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.6
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      final fillPaint = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.fill;
+
+      // Delivery box behind rider
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(27, 41, 16, 15),
+          const Radius.circular(3),
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
+        fillPaint,
+      );
+      // Rider helmet & head
+      canvas.drawCircle(const Offset(66, 33), 6.5, fillPaint);
+      // Rider torso & arms gripping handlebar
+      final riderPath = Path()
+        ..moveTo(49, 55)
+        ..lineTo(59, 43)
+        ..lineTo(68, 49)
+        ..lineTo(76, 49);
+      canvas.drawPath(riderPath, iconPaint);
+      // Motorcycle frame, seat & front fork
+      final bikePath = Path()
+        ..moveTo(35, 68)
+        ..lineTo(44, 59)
+        ..lineTo(67, 59)
+        ..lineTo(75, 48)
+        ..moveTo(67, 59)
+        ..lineTo(78, 70);
+      canvas.drawPath(bikePath, iconPaint);
+      // Front & rear motorcycle wheels
+      canvas.drawCircle(const Offset(36, 71), 8.5, iconPaint);
+      canvas.drawCircle(const Offset(77, 71), 8.5, iconPaint);
+
       final img = await recorder.endRecording().toImage(sz.toInt(), sz.toInt());
       final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
       if (byteData != null && mounted) {
         setState(() {
           _motorcycleMarkerIcon = gmaps.BitmapDescriptor.bytes(
             byteData.buffer.asUint8List(),
-            width: 38,
-            height: 38,
+            width: 44,
+            height: 44,
           );
         });
       }
@@ -878,20 +906,17 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     if (timestamp == null && ageSeconds == null) {
       return isHi ? 'GPS अपडेट उपलब्ध नहीं' : 'No GPS update yet';
     }
-    final local = timestamp?.toLocal();
-    final timeStr = local != null
-        ? '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}'
-        : '';
-    if (ageSeconds == null) return timeStr;
+    final dateTimeStr = timestamp != null ? _formatLocalDateTime(timestamp, isHi, includeYear: false) : '';
+    if (ageSeconds == null) return dateTimeStr;
     if (ageSeconds < 60) {
       return isHi
-          ? '$timeStr ($ageSeconds सेकंड पहले)'
-          : '$timeStr (${ageSeconds}s ago)';
+          ? '$dateTimeStr ($ageSeconds सेकंड पहले)'
+          : '$dateTimeStr (${ageSeconds}s ago)';
     }
     final mins = (ageSeconds / 60).round();
     return isHi
-        ? '$timeStr ($mins मिनट पहले)'
-        : '$timeStr (${mins}m ago)';
+        ? '$dateTimeStr ($mins मिनट पहले)'
+        : '$dateTimeStr (${mins}m ago)';
   }
 
   Widget _buildDynamicLiveTrackingCard(GBLocalizations loc, bool isDark, bool isOutForDelivery) {
@@ -1056,9 +1081,22 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
               const Icon(Icons.location_searching, color: GBColors.primary, size: 20),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  loc.tr('live_delivery_tracking'),
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      loc.tr('live_delivery_tracking'),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                    Text(
+                      '${isHi ? "ऑर्डर:" : "Order:"} ${_formatLocalDateTime(_order.placedAt, isHi, includeYear: true)}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1167,7 +1205,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     width: 42,
                     height: 42,
                     decoration: const BoxDecoration(color: GBColors.primary, shape: BoxShape.circle),
-                    child: const Icon(Icons.two_wheeler, color: Colors.white, size: 22),
+                    child: const Icon(Icons.delivery_dining, color: Colors.white, size: 24),
                   ),
                   const SizedBox(width: 12),
                   Expanded(

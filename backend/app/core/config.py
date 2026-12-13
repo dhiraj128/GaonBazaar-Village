@@ -208,7 +208,7 @@ class Settings(BaseSettings):
     # Gemini AI (Backend-only; never bundled into mobile APKs)
     GEMINI_API_KEY: str = ""
     GOOGLE_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     AI_CONVERSATION_DAILY_LIMIT: int = 30
 
     @property

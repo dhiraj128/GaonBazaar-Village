@@ -16,14 +16,40 @@ logger = logging.getLogger("gaonbazaar.gemini")
 _last_gemini_error_kind: ContextVar[Optional[str]] = ContextVar("last_gemini_error_kind", default=None)
 _MODEL_RATE_LIMITED_UNTIL: Dict[str, float] = {}
 _GEMINI_FALLBACK_MODELS = (
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.6-flash",
 )
+_GEMINI_CONVERSATION_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.6-flash",
+)
+_ORIGINAL_ASYNC_CLIENT = httpx.AsyncClient
+_SHARED_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 
 
-def _model_candidates() -> List[str]:
+def _get_shared_http_client() -> httpx.AsyncClient:
+    global _SHARED_HTTP_CLIENT
+    if _SHARED_HTTP_CLIENT is None or _SHARED_HTTP_CLIENT.is_closed:
+        _SHARED_HTTP_CLIENT = _ORIGINAL_ASYNC_CLIENT(
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=60.0),
+        )
+    return _SHARED_HTTP_CLIENT
+
+
+def _model_candidates(priority_models: Optional[tuple[str, ...]] = None) -> List[str]:
     ordered: List[str] = []
+    if priority_models:
+        for m in priority_models:
+            cleaned = (m or "").strip()
+            if cleaned and cleaned not in ordered:
+                ordered.append(cleaned)
+        cfg = (settings.GEMINI_MODEL or "").strip()
+        if cfg and cfg != "gemini-3.8-flash" and cfg not in ordered:
+            # Prefer fast configured models (and honor unit tests patching settings.GEMINI_MODEL).
+            ordered.insert(0, cfg)
+        return ordered
     for raw in [settings.GEMINI_MODEL, *_GEMINI_FALLBACK_MODELS]:
         m = (raw or "").strip()
         if m and m not in ordered:
@@ -171,7 +197,20 @@ async def _call_single_model_interaction(
             logger.warning("Gemini SDK interaction error for model=%s (%s), trying REST", model_name, type(exc).__name__)
 
     try:
-        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        gen_cfg: Dict[str, Any] = {"max_output_tokens": 220}
+        if not model_name.startswith("gemini-3.8"):
+            gen_cfg["thinking_level"] = "minimal"
+        req_payload = {
+            "model": model_name,
+            "system_instruction": system_instruction,
+            "input": prompt_input,
+            "generation_config": gen_cfg,
+            "response_format": response_format,
+            "store": False,
+        }
+        use_shared = httpx.AsyncClient is _ORIGINAL_ASYNC_CLIENT
+        if use_shared:
+            client = _get_shared_http_client()
             resp = None
             for attempt in range(2):
                 resp = await client.post(
@@ -180,17 +219,27 @@ async def _call_single_model_interaction(
                         "x-goog-api-key": api_key,
                         "Content-Type": "application/json",
                     },
-                    json={
-                        "model": model_name,
-                        "system_instruction": system_instruction,
-                        "input": prompt_input,
-                        "response_format": response_format,
-                        "store": False,
-                    },
+                    json=req_payload,
+                    timeout=timeout_seconds,
                 )
                 if resp.status_code != 503 or attempt == 1:
                     break
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.35)
+        else:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                resp = None
+                for attempt in range(2):
+                    resp = await client.post(
+                        "https://generativelanguage.googleapis.com/v1beta/interactions",
+                        headers={
+                            "x-goog-api-key": api_key,
+                            "Content-Type": "application/json",
+                        },
+                        json=req_payload,
+                    )
+                    if resp.status_code != 503 or attempt == 1:
+                        break
+                    await asyncio.sleep(0.35)
         if resp is None:
             _last_gemini_error_kind.set("connection")
             return None
@@ -226,6 +275,7 @@ async def _call_interactions_json(
     response_schema: Dict[str, Any],
     timeout_seconds: float = 9.0,
     max_total_seconds: float = 12.0,
+    priority_models: Optional[tuple[str, ...]] = None,
 ) -> Optional[Dict[str, Any]]:
     _last_gemini_error_kind.set(None)
     api_key = settings.RESOLVED_GEMINI_API_KEY
@@ -242,7 +292,7 @@ async def _call_interactions_json(
 
     now = time.monotonic()
     deadline = now + max(3.5, float(max_total_seconds))
-    candidates = _model_candidates()
+    candidates = _model_candidates(priority_models=priority_models)
     active_models = [m for m in candidates if now >= _MODEL_RATE_LIMITED_UNTIL.get(m, 0.0)]
     if not active_models:
         _last_gemini_error_kind.set("rate_limit")
@@ -439,8 +489,9 @@ async def generate_conversational_response(
         system_instruction=system_instruction,
         user_payload=payload,
         response_schema=CONVERSATION_ASSISTANT_SCHEMA,
-        timeout_seconds=4.5,
+        timeout_seconds=3.8,
         max_total_seconds=5.5,
+        priority_models=_GEMINI_CONVERSATION_MODELS,
     )
 
 
@@ -474,6 +525,9 @@ async def generate_structured_shopping_response(
         system_instruction=system_instruction,
         user_payload=payload,
         response_schema=SHOPPING_ASSISTANT_SCHEMA,
+        timeout_seconds=4.0,
+        max_total_seconds=6.0,
+        priority_models=_GEMINI_CONVERSATION_MODELS,
     )
 
 

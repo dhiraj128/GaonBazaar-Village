@@ -78,8 +78,8 @@ GBApiClient _buildInstantMockClient() {
             {
               'id': 'p_milk',
               'store_id': 'str_01',
-              'name_en': 'Cow Milk',
-              'name_hi': 'गाय का दूध',
+              'name_en': 'Milk 1 L',
+              'name_hi': 'दूध 1 लीटर',
               'category': 'Dairy',
               'unit': '1 L',
               'price': 56,
@@ -108,40 +108,36 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('Cow Milk and Buffalo Milk resolve to distinct local studio assets', () {
-    final cow = GBProduct(
-      id: 'p_cow',
+  test('Simplified milk names keep clean product-specific photos without unconfirmed Cow/Buffalo labels', () {
+    final milk = GBProduct(
+      id: 'p_milk_1l',
       storeId: 's_dairy',
-      nameEn: 'Cow Milk',
-      nameHi: 'गाय का दूध',
+      nameEn: 'Milk 1 L',
+      nameHi: 'दूध 1 लीटर',
       category: 'Dairy',
       unit: '1 L',
       price: 56,
       mrp: 60,
-      imageUrl: 'https://www.apnagaonbazaar.in/images/products/cow_milk.jpg',
+      imageUrl: 'https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_milk.jpg',
       inStock: true,
       stockQuantity: 10,
     );
-    final buffalo = GBProduct(
-      id: 'p_buff',
+    final sudha = GBProduct(
+      id: 'p_sudha_milk',
       storeId: 's_dairy',
-      nameEn: 'Buffalo Milk',
-      nameHi: 'भैंस का दूध',
+      nameEn: 'Sudha Milk 500 ml',
+      nameHi: 'सुधा दूध 500 मिली',
       category: 'Dairy',
-      unit: '1 L',
-      price: 68,
-      mrp: 72,
-      imageUrl: 'https://www.apnagaonbazaar.in/images/products/buffalo_milk.jpg',
+      unit: '500 ml',
+      price: 32,
+      mrp: 33,
+      imageUrl: 'https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_milk.jpg',
       inStock: true,
       stockQuantity: 10,
     );
 
-    final cowAsset = VerifiedProductImages.resolveImageUrl(cow);
-    final buffaloAsset = VerifiedProductImages.resolveImageUrl(buffalo);
-
-    expect(cowAsset, 'assets/images/products/cow_milk.jpg');
-    expect(buffaloAsset, 'assets/images/products/buffalo_milk.jpg');
-    expect(cowAsset, isNot(equals(buffaloAsset)));
+    expect(VerifiedProductImages.resolveImageUrl(milk), milk.imageUrl);
+    expect(VerifiedProductImages.resolveImageUrl(sudha), '');
   });
 
   testWidgets('HomeTab renders cached catalog immediately without blocking spinner', (tester) async {
@@ -176,8 +172,8 @@ void main() {
     final milk = GBProduct(
       id: 'p_milk',
       storeId: 'str_01',
-      nameEn: 'Cow Milk',
-      nameHi: 'गाय का दूध',
+      nameEn: 'Milk 1 L',
+      nameHi: 'दूध 1 लीटर',
       category: 'Dairy',
       unit: '1 L',
       price: 56,
@@ -228,8 +224,8 @@ void main() {
     final milk = GBProduct(
       id: 'p_milk',
       storeId: 'str_01',
-      nameEn: 'Cow Milk',
-      nameHi: 'गाय का दूध',
+      nameEn: 'Milk 1 L',
+      nameHi: 'दूध 1 लीटर',
       category: 'Dairy',
       unit: '1 L',
       price: 56,
@@ -243,7 +239,7 @@ void main() {
     await tester.pumpWidget(_wrapCustomer(state, StoreDetailsScreen(store: store)));
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('Cow Milk'), findsOneWidget);
+    expect(find.text('Milk 1 L'), findsOneWidget);
     await tester.pumpAndSettle();
   });
 
@@ -266,8 +262,8 @@ void main() {
     final prodA = GBProduct(
       id: 'p_a',
       storeId: 'store_a',
-      nameEn: 'Cow Milk',
-      nameHi: 'गाय का दूध',
+      nameEn: 'Milk 1 L',
+      nameHi: 'दूध 1 लीटर',
       category: 'Dairy',
       unit: '1 L',
       price: 56,
@@ -353,9 +349,9 @@ void main() {
 
     expect(find.byKey(const Key('bolo_welcome_card')), findsOneWidget);
     await tester.tap(find.byKey(const Key('btn_assistant_mic')));
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 450));
 
     expect(find.byKey(const Key('assistant_end')), findsOneWidget);
     expect(listenCount, greaterThanOrEqualTo(3));

@@ -275,14 +275,25 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
       : null;
   const gpsAgeSec = tracking?.gps_age_seconds ?? null;
   const isGpsStale =
-    tracking?.gps_status === 'STALE' || (gpsAgeSec != null && gpsAgeSec > 120);
+    tracking?.gps_status === 'STALE' || (gpsAgeSec != null && gpsAgeSec > 300);
   const runnerPhone = tracking?.runner_phone || order.runner_phone;
   const formatTimelineTitle = (rawTitle: string) =>
     isHi ? rawTitle : rawTitle.replace(/\s*\([^)]*[\u0900-\u097F]+[^)]*\)/g, '').trim();
+  const formatOrderDateTime = (iso?: string | null) => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleString(isHi ? 'hi-IN' : 'en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+  const orderPlacedLabel = formatOrderDateTime(order.placed_at);
   const lastUpdatedIso = tracking?.last_location_updated_at || tracking?.location_timestamp;
-  const lastUpdatedLabel = lastUpdatedIso
-    ? new Date(lastUpdatedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : null;
+  const lastUpdatedLabel = formatOrderDateTime(lastUpdatedIso);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -301,7 +312,10 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">{order.store_name}</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {order.store_name}
+              {orderPlacedLabel ? ` • ${isHi ? 'ऑर्डर समय:' : 'Placed:'} ${orderPlacedLabel}` : ''}
+            </p>
           </div>
           <div className="flex items-center gap-1">
             <button
@@ -823,7 +837,12 @@ export const CustomerOrderDetailModal: React.FC<Props> = ({
                   </div>
                   {ev.timestamp && (
                     <span className="text-[10px] text-slate-400 shrink-0">
-                      {new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {new Date(ev.timestamp).toLocaleString(isHi ? 'hi-IN' : 'en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
                     </span>
                   )}
                 </div>

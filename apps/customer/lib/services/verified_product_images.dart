@@ -109,11 +109,8 @@ class VerifiedProductImages {
 
     final lowerUrl = raw.toLowerCase();
     final filename = lowerUrl.split('?').first.split('/').last;
-    if (filename == 'cow_milk.jpg') {
-      return 'assets/images/products/cow_milk.jpg';
-    }
-    if (filename == 'buffalo_milk.jpg') {
-      return 'assets/images/products/buffalo_milk.jpg';
+    if (filename == 'cow_milk.jpg' || filename == 'buffalo_milk.jpg') {
+      return raw;
     }
 
     final status = product.imageStatus.trim().toUpperCase();
@@ -156,14 +153,8 @@ class VerifiedProductImages {
             ? raw
             : '';
       case 'cat_milk.jpg':
-        // Distinct studio photos for Cow Milk vs Buffalo Milk; keep Sudha unbranded-free
-        if (text.contains('sudha')) return '';
-        if (text.contains('buffalo') || text.contains('bhains')) {
-          return 'assets/images/products/buffalo_milk.jpg';
-        }
-        if (text.contains('cow') || text.contains('gaay')) {
-          return 'assets/images/products/cow_milk.jpg';
-        }
+        // Unbranded glass milk photo matches generic Fresh Milk / Milk, never branded Sudha pouches
+        if (text.contains('sudha') || text.contains('amul')) return '';
         return raw;
       case 'cat_food.jpg':
         // Thali photo belongs only to Maharaja Veg Thali, not Dal-Chawal bowl

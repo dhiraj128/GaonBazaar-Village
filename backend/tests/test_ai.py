@@ -715,7 +715,7 @@ def test_simplified_rural_catalog_names_and_hinglish_search():
 async def test_voice_conversation_ignores_noise_and_greetings_without_search():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         headers = await issue_and_verify_test_token(client, "9912345699", "customer")
-        for noise in ["uh", "hmm", "...", "ok", "hello"]:
+        for noise in ["uh", "hmm", "...", "ok", "hello", "How are you today?", "Kaise ho?", "कैसे हैं?"]:
             resp = await client.post(
                 "/api/v1/ai/conversation",
                 json={"turn_type": "user", "query": noise, "preferred_language": "en", "history": []},
@@ -724,6 +724,17 @@ async def test_voice_conversation_ignores_noise_and_greetings_without_search():
             assert resp.status_code == 200, resp.text
             data = resp.json()
             assert data["action"] == "conversation", f"Noise/greeting '{noise}' unexpectedly triggered {data}"
+
+        query_chat = await client.post(
+            "/api/v1/ai/query",
+            json={"query": "How are you today?", "preferred_language": "en"},
+            headers=headers,
+        )
+        assert query_chat.status_code == 200, query_chat.text
+        q_data = query_chat.json()
+        assert q_data["intent"] == "GENERAL_HELP"
+        assert q_data["candidate_products"] == []
+        assert settings.GEMINI_MODEL == "gemini-3.5-flash-lite"
 
 
 

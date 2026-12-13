@@ -1062,8 +1062,8 @@
     {
       "pilot_key": "PILOT_PRD_033",
       "store_role": "fresh_basket",
-      "name_en": "Amul Taaza Milk",
-      "name_hi": "अमूल ताज़ा टोंड दूध",
+      "name_en": "Amul Taaza Milk 1 L",
+      "name_hi": "अमूल ताज़ा दूध 1 लीटर",
       "category": "Dairy",
       "subcategory": "Fresh Milk",
       "brand": "Amul",
@@ -1106,8 +1106,8 @@
     {
       "pilot_key": "PILOT_PRD_034",
       "store_role": "kirana_hub",
-      "name_en": "Sudha Gold Milk",
-      "name_hi": "सुधा गोल्ड फुल क्रीम दूध",
+      "name_en": "Sudha Milk 500 ml",
+      "name_hi": "सुधा दूध 500 मिली",
       "category": "Dairy",
       "subcategory": "Fresh Milk",
       "brand": "Sudha",
@@ -1135,8 +1135,8 @@
     {
       "pilot_key": "PILOT_PRD_035",
       "store_role": "fresh_basket",
-      "name_en": "Buffalo Milk",
-      "name_hi": "भैंस का दूध",
+      "name_en": "Fresh Milk 1 L",
+      "name_hi": "ताज़ा दूध 1 लीटर",
       "category": "Dairy",
       "subcategory": "Fresh Milk",
       "brand": "Gaon Dairy",
@@ -1146,7 +1146,7 @@
       "mrp": null,
       "stock_quantity": 25,
       "in_stock": true,
-      "image_url": "https://www.apnagaonbazaar.in/images/products/buffalo_milk.jpg",
+      "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_milk.jpg",
       "variants": [],
       "specifications": {
         "description": "Chilled morning collection straight from local dairy co-op.",

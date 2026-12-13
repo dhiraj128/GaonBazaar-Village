@@ -20,7 +20,7 @@ interface LeafletMapProps {
   className?: string;
 }
 
-const RUNNER_BIKE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6h-5l-3 7h8l3-5h2"/><path d="M12 17.5V14l-3-1"/></svg>`;
+const RUNNER_BIKE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="15" cy="4.5" r="2" fill="white" stroke="none"/><path d="M9.5 11.5L13 8l3 2.5h2.5"/><path d="M5 7h4.2v4H5z" fill="white" stroke="none"/><path d="M7.5 13h9l2 4.5H5.5z"/><circle cx="6.2" cy="18" r="2.6"/><circle cx="18.2" cy="18" r="2.6"/></svg>`;
 
 const KIND_STYLES: Record<MapMarkerPoint['kind'], { bg: string; ring: string; glyph: string }> = {
   store: { bg: '#EA580C', ring: '#FED7AA', glyph: 'S' },
@@ -154,6 +154,12 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
         color: '#0C8346',
         weight: 4,
         opacity: 0.9,
+      }).addTo(group);
+    } else if (latLngs.length >= 2 && !radiusKm) {
+      L.polyline(latLngs, {
+        color: '#0C8346',
+        weight: 3.5,
+        opacity: 0.72,
       }).addTo(group);
     }
 

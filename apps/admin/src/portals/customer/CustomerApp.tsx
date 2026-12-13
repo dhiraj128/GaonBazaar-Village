@@ -2250,7 +2250,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                   {isHi ? 'बोलो' : 'Bolo'}
                 </h2>
                 <p className="text-[11px] text-[#4B5563]">
-                  {isHi ? 'बोलकर या लिखकर सामान ढूँढें' : 'Speak to find products'}
+                  {isHi ? 'हिंदी, इंग्लिश या हिंग्लिश में सहज बातचीत करें' : 'Natural conversation in Hindi, English & Hinglish'}
                 </p>
               </div>
               <button
@@ -2515,7 +2515,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     {aiBusy && (
                       <div className="flex items-center gap-2 text-xs text-[#4B5563] bg-white border border-[#E5E7EB] rounded-xl p-3">
                         <Loader2 className="w-4 h-4 animate-spin text-[#0C8346]" />
-                        {isHi ? 'सामान खोजा जा रहा है...' : 'Searching stores...'}
+                        {isHi ? 'सोच रही हूँ...' : 'Thinking...'}
                       </div>
                     )}
                   </div>

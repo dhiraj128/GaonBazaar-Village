@@ -1240,7 +1240,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       if (!_current(id)) return;
       _stopPulse();
       if (turn == null) {
-        await Future<void>.delayed(const Duration(milliseconds: 160));
+        await Future<void>.delayed(const Duration(milliseconds: 360));
         if (_current(id)) unawaited(_listen(id));
         return;
       }
@@ -1313,7 +1313,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   Future<void> _acceptTurn(int id, Map<String, dynamic> turn) async {
     final text = (turn['text'] as String? ?? '').trim();
     if (text.isEmpty || _isNoiseOrUnrecognizedUtterance(text)) {
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await Future<void>.delayed(const Duration(milliseconds: 360));
       if (_current(id)) unawaited(_listen(id));
       return;
     }
