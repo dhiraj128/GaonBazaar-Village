@@ -1392,6 +1392,79 @@ export async function postAiConversation(payload: {
   });
 }
 
+export async function streamAiConversation(
+  payload: {
+    turn_type: 'greeting' | 'user';
+    query: string;
+    preferred_language: string;
+    history: Array<{ role: 'user' | 'assistant'; text: string }>;
+    cart_items: Array<{ id: string; name: string; unit: string; price: number; quantity: number }>;
+    active_search?: {
+      query: string;
+      shown_items: Array<{ id: string; name_en: string; name_hi?: string; unit: string; price: number; store_name: string }>;
+    };
+  },
+  callbacks: {
+    onDelta?: (delta: string) => void;
+    signal?: AbortSignal;
+  } = {}
+): Promise<AiConversationResponse> {
+  const token = getRoleToken('customer');
+  const url = `${getPortalApiBase()}/ai/conversation/stream`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: callbacks.signal,
+    });
+    if (resp.status === 404 || resp.status === 405 || !resp.body) {
+      return await postAiConversation(payload);
+    }
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalRes: AiConversationResponse | null = null;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const raw = line.slice(5).trim();
+        if (!raw || raw === '[DONE]') continue;
+        try {
+          const ev = JSON.parse(raw) as Record<string, unknown>;
+          if (ev.type === 'delta' && typeof ev.delta === 'string' && ev.delta) {
+            callbacks.onDelta?.(ev.delta);
+          } else if (ev.type === 'final') {
+            finalRes = ev as unknown as AiConversationResponse;
+          }
+        } catch {
+          // ignore malformed partial frame
+        }
+      }
+    }
+    if (finalRes) return finalRes;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+  }
+  return postAiConversation(payload);
+}
+
 export interface ReturnRequestRecord {
   id: string;
   order_id: string;

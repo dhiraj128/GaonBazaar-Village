@@ -203,7 +203,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.text('Bolo'), findsOneWidget);
-    expect(find.text('Speak to find products'), findsOneWidget);
+    expect(find.text('Speak to find products'), findsNothing);
+    expect(find.byKey(const Key('bolo_green_waveform')), findsOneWidget);
     expect(find.text('Tap to Speak'), findsOneWidget);
     expect(find.byIcon(Icons.mic_rounded), findsOneWidget);
     expect(find.textContaining('Where is my order?'), findsNothing);

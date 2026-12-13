@@ -103,17 +103,14 @@ class _MainNavScreenState extends State<MainNavScreen> {
             ),
             if (_boloActive && _currentIndex != 2)
               Material(
-                color: _boloListening
-                    ? GBColors.error.withValues(alpha: isDark ? 0.22 : 0.1)
-                    : CustomerPalette.primaryGreen.withValues(alpha: isDark ? 0.22 : 0.1),
+                color: CustomerPalette.primaryGreen.withValues(alpha: isDark ? 0.22 : 0.1),
                 child: Container(
                   key: const Key('bolo_persistent_voice_bar'),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   decoration: BoxDecoration(
                     border: Border(
                       top: BorderSide(
-                        color: (_boloListening ? GBColors.error : CustomerPalette.primaryGreen)
-                            .withValues(alpha: 0.35),
+                        color: CustomerPalette.primaryGreen.withValues(alpha: 0.35),
                       ),
                     ),
                   ),
@@ -128,13 +125,9 @@ class _MainNavScreenState extends State<MainNavScreen> {
                               Container(
                                 width: 32,
                                 height: 32,
-                                decoration: BoxDecoration(
+                                decoration: const BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: _boloListening
-                                      ? GBColors.error
-                                      : (_boloSpeaking || _boloBusy
-                                          ? CustomerPalette.primaryGreen
-                                          : GBColors.primary),
+                                  color: CustomerPalette.primaryGreen,
                                 ),
                                 child: const Icon(
                                   Icons.mic_rounded,
@@ -157,11 +150,9 @@ class _MainNavScreenState extends State<MainNavScreen> {
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w800,
-                                        color: _boloListening
-                                            ? GBColors.error
-                                            : (isDark
-                                                ? GBColors.primaryLight
-                                                : CustomerPalette.primaryGreen),
+                                        color: isDark
+                                            ? GBColors.primaryLight
+                                            : CustomerPalette.primaryGreen,
                                       ),
                                     ),
                                     Text(

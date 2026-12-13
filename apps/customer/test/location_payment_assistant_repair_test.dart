@@ -558,9 +558,10 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, AiAssistantTab(onTabChange: (_) {})));
       await tester.pumpAndSettle();
 
-      // Top heading & centered mic & Tap to Speak label
+      // Top heading & centered green mic + subtle waveform & Tap to Speak label
       expect(find.text('Bolo'), findsOneWidget);
-      expect(find.text('Speak to find products'), findsOneWidget);
+      expect(find.text('Speak to find products'), findsNothing);
+      expect(find.byKey(const Key('bolo_green_waveform')), findsOneWidget);
       final micFinder = find.byKey(const Key('btn_assistant_mic'));
       final tapSpeakFinder = find.text('Tap to Speak');
       final bottomInputFinder = find.byKey(const Key('assistant_bottom_input_bar'));

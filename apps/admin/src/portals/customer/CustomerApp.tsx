@@ -62,6 +62,7 @@ import {
   MAX_DELIVERY_RADIUS_KM,
   PLATFORM_FEE_INR,
   postAiConversation,
+  streamAiConversation,
   resolveMainCategoryIdForRaw,
   resolveMediaUrl,
   safeReadJson,
@@ -390,6 +391,9 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const [voiceCallActive, setVoiceCallActive] = useState(false);
   const voiceCallActiveRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const boloAbortRef = useRef<AbortController | null>(null);
+  const lastBoloSpokenRef = useRef<{ text: string; endedAt: number }>({ text: '', endedAt: 0 });
+  const isBoloSpeakingRef = useRef(false);
   const lastCatalogSyncRef = useRef<{ key: string; at: number } | null>(null);
   const lastUserSyncAtRef = useRef<number>(0);
   const [voiceLocale, setVoiceLocale] = useState<'hi-IN' | 'en-IN'>(() => (lang === 'hi' ? 'hi-IN' : 'en-IN'));
@@ -976,35 +980,70 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     return 'en-IN';
   };
 
+  const isLikelySelfEchoWeb = (transcript: string): boolean => {
+    const last = lastBoloSpokenRef.current;
+    if (!last.text || Date.now() - last.endedAt > 4200) return false;
+    const tokens = transcript
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0900-\u097F\s]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    if (tokens.length === 0) return true;
+    const shortOk = new Set(['yes', 'yeah', 'ok', 'okay', 'no', 'haan', 'han', 'nahi', 'add', 'hello', 'hi', 'good', 'fine']);
+    if (tokens.length <= 2 && tokens.some((t) => shortOk.has(t))) return false;
+    const echoSet = new Set(
+      last.text
+        .toLowerCase()
+        .replace(/[^a-z0-9\u0900-\u097F\s]/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean)
+    );
+    const hits = tokens.filter((t) => echoSet.has(t)).length;
+    return tokens.length >= 3 && hits / tokens.length >= 0.72;
+  };
+
   const speakBoloReply = (replyText: string, detectedLang?: string | null, onAfterSpeak?: () => void) => {
+    lastBoloSpokenRef.current = { text: replyText, endedAt: Date.now() };
+    try {
+      recognitionRef.current?.abort?.();
+    } catch {
+      // ignore
+    }
     if (!voiceOutputEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      isBoloSpeakingRef.current = false;
       if (onAfterSpeak) window.setTimeout(onAfterSpeak, 160);
       return;
     }
     try {
       window.speechSynthesis.cancel();
+      isBoloSpeakingRef.current = true;
       const utt = new SpeechSynthesisUtterance(replyText);
       utt.lang = detectedLang === 'hi' || /[\u0900-\u097F]/.test(replyText) ? 'hi-IN' : 'en-IN';
-      if (onAfterSpeak) {
-        let called = false;
-        const done = () => {
-          if (called) return;
-          called = true;
-          window.setTimeout(onAfterSpeak, 180);
-        };
-        utt.onend = done;
-        utt.onerror = done;
-      }
+      let called = false;
+      const done = () => {
+        if (called) return;
+        called = true;
+        isBoloSpeakingRef.current = false;
+        lastBoloSpokenRef.current = { text: replyText, endedAt: Date.now() };
+        if (onAfterSpeak) window.setTimeout(onAfterSpeak, 260);
+      };
+      utt.onend = done;
+      utt.onerror = done;
       window.speechSynthesis.speak(utt);
     } catch {
+      isBoloSpeakingRef.current = false;
       if (onAfterSpeak) window.setTimeout(onAfterSpeak, 160);
     }
   };
 
   const endBoloVoiceCall = useCallback(() => {
     voiceCallActiveRef.current = false;
+    isBoloSpeakingRef.current = false;
+    boloAbortRef.current?.abort();
+    boloAbortRef.current = null;
     setVoiceCallActive(false);
     setListening(false);
+    setAiBusy(false);
     try {
       recognitionRef.current?.abort?.();
       recognitionRef.current?.stop?.();
@@ -1022,7 +1061,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   }, []);
 
   const listenNextBoloTurn = () => {
-    if (!voiceCallActiveRef.current) return;
+    if (!voiceCallActiveRef.current || isBoloSpeakingRef.current) return;
     const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstance;
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -1052,8 +1091,8 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       const transcript = (ev.results?.[0]?.[0]?.transcript || '').trim();
       setListening(false);
       if (!voiceCallActiveRef.current) return;
-      if (!transcript || isNoiseOrFillerSpeech(transcript)) {
-        window.setTimeout(() => listenNextBoloTurn(), 160);
+      if (!transcript || isNoiseOrFillerSpeech(transcript) || isLikelySelfEchoWeb(transcript)) {
+        window.setTimeout(() => listenNextBoloTurn(), 180);
         return;
       }
       handledTranscript = true;
@@ -1102,8 +1141,13 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
 
     if (target === 'ai') {
       if (voiceCallActiveRef.current) {
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
-          window.speechSynthesis.cancel();
+        if (aiBusy || isBoloSpeakingRef.current || (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking)) {
+          boloAbortRef.current?.abort();
+          setAiBusy(false);
+          isBoloSpeakingRef.current = false;
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+          }
           listenNextBoloTurn();
           return;
         }
@@ -1113,9 +1157,9 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       voiceCallActiveRef.current = true;
       setVoiceCallActive(true);
       const greetText = isHi
-        ? 'नमस्ते! मैं बोलो हूँ। बताइए आज आपको क्या सामान चाहिए?'
-        : 'Hello! I am Bolo. How can I help you shop today?';
-      setBoloSpotlight({ statusText: greetText, candidates: [] });
+        ? 'नमस्ते! मैं बोलो हूँ। बताइए आज मैं आपकी क्या मदद कर सकता हूँ?'
+        : 'Hello! How can I help you today?';
+      setBoloSpotlight(null);
       speakBoloReply(greetText, isHi ? 'hi' : 'en', () => listenNextBoloTurn());
       return;
     }
@@ -1230,30 +1274,31 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     if (source === 'text') {
       setAiMessages((prev) => [...prev, { from: 'user', text: q }]);
       if (!customText) setAiInput('');
-    } else {
-      setBoloSpotlight((prev) => ({
-        statusText: prev?.statusText || (isHi ? 'समझ रही हूँ...' : 'Thinking...'),
-        candidates: prev?.candidates || [],
-      }));
     }
     setAiBusy(true);
+    boloAbortRef.current?.abort();
+    const abortCtrl = new AbortController();
+    boloAbortRef.current = abortCtrl;
     const turnVoiceLang = detectTurnSpeechLang(q);
     try {
       if (user) {
-        const res = await postAiConversation({
-          turn_type: 'user',
-          query: q,
-          preferred_language: turnVoiceLang.startsWith('hi') ? 'hi' : lang,
-          history: boloHistory.slice(-8),
-          cart_items: cart.map((c) => ({
-            id: c.productId,
-            name: c.nameEn,
-            unit: c.unit,
-            price: c.price,
-            quantity: c.quantity,
-          })),
-          active_search: activeAiSearch,
-        });
+        const res = await streamAiConversation(
+          {
+            turn_type: 'user',
+            query: q,
+            preferred_language: turnVoiceLang.startsWith('hi') ? 'hi' : lang,
+            history: boloHistory.slice(-8),
+            cart_items: cart.map((c) => ({
+              id: c.productId,
+              name: c.nameEn,
+              unit: c.unit,
+              price: c.price,
+              quantity: c.quantity,
+            })),
+            active_search: activeAiSearch,
+          },
+          { signal: abortCtrl.signal }
+        );
         const action = (res.action || 'conversation').toLowerCase();
         const detLang = res.detected_language || (turnVoiceLang.startsWith('hi') ? 'hi' : 'en');
         setBoloHistory((prev) => [
@@ -2271,54 +2316,73 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                   className="p-3 rounded-xl bg-[#F7F5EF] border border-[#0C8346]/15 text-xs sm:text-sm font-semibold text-[#111827]"
                 >
                   {isHi
-                    ? 'नमस्ते! मैं बोलो हूँ। बोलकर या लिखकर खरीदारी शुरू करें।'
-                    : "Hi! I'm Bolo. Tap the mic to start a conversation or type below."}
+                    ? 'नमस्ते! मैं बोलो हूँ। बोलकर या लिखकर बातचीत शुरू करें।'
+                    : "Hi! I'm Bolo. Tap the mic to start talking or type below."}
                 </div>
                 <button
                   type="button"
                   data-testid="bolo-mic-btn"
                   onClick={() => startVoiceSearch('ai')}
-                  className={`mx-auto w-24 h-24 rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95 ${
-                    listening
-                      ? 'bg-[#DC2626] animate-pulse ring-8 ring-red-100'
-                      : aiBusy
-                      ? 'bg-amber-600 animate-pulse ring-8 ring-amber-100'
-                      : voiceCallActive
-                      ? 'bg-[#0C8346] ring-8 ring-emerald-100'
-                      : 'bg-[#0C8346] hover:bg-[#065F36] ring-8 ring-[#0C8346]/10'
+                  className={`mx-auto w-24 h-24 rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95 bg-[#0C8346] hover:bg-[#065F36] ${
+                    listening || aiBusy || voiceCallActive
+                      ? 'ring-8 ring-emerald-100'
+                      : 'ring-8 ring-[#0C8346]/10'
                   }`}
                   aria-label="Tap to Speak"
                 >
-                  {aiBusy ? <Loader2 className="w-10 h-10 animate-spin" /> : <Mic className="w-10 h-10" />}
+                  <Mic className="w-10 h-10" />
                 </button>
-                <div className={`font-extrabold ${listening ? 'text-[#DC2626]' : 'text-[#0C8346]'} text-sm`}>
+                {/* Subtle fixed-height green animated waveform */}
+                <div
+                  data-testid="bolo-green-waveform"
+                  className="h-6 flex items-center justify-center gap-1"
+                  aria-hidden="true"
+                >
+                  {[10, 18, 22, 14, 20, 15, 10].map((h, idx) => (
+                    <span
+                      key={idx}
+                      className={`w-1 rounded-full transition-all duration-200 ${
+                        listening || voiceCallActive
+                          ? 'bg-[#0C8346] animate-pulse'
+                          : 'bg-[#0C8346]/25'
+                      }`}
+                      style={{
+                        height: listening || voiceCallActive ? `${h}px` : '4px',
+                        animationDelay: `${idx * 90}ms`,
+                      }}
+                    />
+                  ))}
+                </div>
+                <div className="h-5 font-extrabold text-[#0C8346] text-sm">
                   {listening
                     ? isHi
-                      ? 'सुन रहा हूँ... बोलें'
-                      : 'Listening... Speak now'
+                      ? 'सुन रहे हैं…'
+                      : 'Listening…'
                     : aiBusy
                     ? isHi
-                      ? 'जवाब तैयार कर रहे हैं...'
-                      : 'Thinking...'
+                      ? 'सोच रहे हैं…'
+                      : 'Thinking…'
                     : voiceCallActive
                     ? isHi
-                      ? 'बातचीत चालू है · बोलने के लिए माइक टैप करें'
-                      : 'Call active · Tap mic to speak'
+                      ? 'बातचीत चालू है'
+                      : 'Listening…'
                     : isHi
                     ? 'बोलने के लिए माइक पर टैप करें'
-                    : 'Tap Mic to Speak'}
+                    : 'Tap to Speak'}
                 </div>
-                {voiceCallActive && (
-                  <button
-                    type="button"
-                    data-testid="bolo-end-call"
-                    onClick={endBoloVoiceCall}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border border-red-300 bg-red-50 text-red-700 text-xs font-extrabold hover:bg-red-100 transition"
-                  >
-                    <PhoneOff className="w-3.5 h-3.5" />
-                    {isHi ? 'कॉल समाप्त करें' : 'End Call'}
-                  </button>
-                )}
+                <div className="h-9 flex items-center justify-center">
+                  {voiceCallActive && (
+                    <button
+                      type="button"
+                      data-testid="bolo-end-call"
+                      onClick={endBoloVoiceCall}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border border-red-300 bg-red-50 text-red-700 text-xs font-extrabold hover:bg-red-100 transition"
+                    >
+                      <PhoneOff className="w-3.5 h-3.5" />
+                      {isHi ? 'कॉल समाप्त करें' : 'End Call'}
+                    </button>
+                  )}
+                </div>
                 {voiceNotice && (
                   <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
                     {voiceNotice}

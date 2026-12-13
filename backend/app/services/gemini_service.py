@@ -27,6 +27,7 @@ _GEMINI_CONVERSATION_MODELS = (
 )
 _ORIGINAL_ASYNC_CLIENT = httpx.AsyncClient
 _SHARED_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+_CACHED_GENAI_CLIENTS: Dict[str, Any] = {}
 
 
 def _get_shared_http_client() -> httpx.AsyncClient:
@@ -36,6 +37,17 @@ def _get_shared_http_client() -> httpx.AsyncClient:
             limits=httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=60.0),
         )
     return _SHARED_HTTP_CLIENT
+
+
+def _get_cached_genai_client(google_genai: Any, api_key: str) -> Any:
+    client = _CACHED_GENAI_CLIENTS.get(api_key)
+    if client is None:
+        client = google_genai.Client(
+            api_key=api_key,
+            http_options={"api_version": "v1beta"},
+        )
+        _CACHED_GENAI_CLIENTS[api_key] = client
+    return client
 
 
 def _model_candidates(priority_models: Optional[tuple[str, ...]] = None) -> List[str]:
@@ -161,10 +173,7 @@ async def _call_single_model_interaction(
     google_genai = _get_google_genai()
     if google_genai is not None:
         try:
-            client = google_genai.Client(
-                api_key=api_key,
-                http_options={"api_version": "v1beta"},
-            )
+            client = _get_cached_genai_client(google_genai, api_key)
             interaction = await client.aio.interactions.create(
                 model=model_name,
                 system_instruction=system_instruction,
@@ -441,6 +450,172 @@ CONVERSATION_ASSISTANT_SCHEMA: Dict[str, Any] = {
 }
 
 
+async def _stream_generate_content_json(
+    *,
+    model_name: str,
+    api_key: str,
+    system_instruction: str,
+    prompt_input: str,
+    response_schema: Dict[str, Any],
+    timeout_seconds: float,
+):
+    """
+    Streams structured JSON over Gemini's low-latency `:streamGenerateContent?alt=sse` endpoint,
+    yielding `{"type": "delta", "delta": "..."}` as the `"reply"` string streams in (when action == conversation)
+    and finishing with `{"type": "final", "data": parsed_dict}`.
+    """
+    # Map lowercase schema fields + enforce propertyOrdering so `reply` streams early
+    def _upper_types(node: Any) -> Any:
+        if isinstance(node, dict):
+            out = {}
+            for k, v in node.items():
+                if k == "type" and isinstance(v, str):
+                    out[k] = v.upper()
+                else:
+                    out[k] = _upper_types(v)
+            return out
+        if isinstance(node, list):
+            return [_upper_types(x) for x in node]
+        return node
+
+    gen_schema = _upper_types(response_schema)
+    if isinstance(gen_schema, dict) and "properties" in gen_schema:
+        gen_schema["propertyOrdering"] = [
+            "detected_language",
+            "action",
+            "reply",
+            "catalog_query",
+            "target_query",
+            "quantity",
+            "pack_size",
+        ]
+
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_instruction}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt_input}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": gen_schema,
+            "maxOutputTokens": 240,
+            "temperature": 0.4,
+        },
+    }
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:streamGenerateContent?alt=sse"
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+
+    full_json = ""
+    reply_marker_pos = -1
+    scan_pos = 0
+    escaped = False
+    unicode_buf = ""
+    reading_unicode = False
+    reply_done = False
+
+    async def _run_stream(client: httpx.AsyncClient):
+        nonlocal full_json, reply_marker_pos, scan_pos, escaped, unicode_buf, reading_unicode, reply_done
+        async with client.stream("POST", url, headers=headers, json=payload, timeout=timeout_seconds) as resp:
+            if resp.status_code == 429:
+                _MODEL_RATE_LIMITED_UNTIL[model_name] = time.monotonic() + 120.0
+                _last_gemini_error_kind.set("rate_limit")
+                return
+            if resp.status_code >= 500:
+                _last_gemini_error_kind.set("unavailable")
+                return
+            if resp.status_code >= 400:
+                _last_gemini_error_kind.set("bad_response")
+                return
+
+            async for line in resp.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                raw_chunk = line[6:].strip()
+                if not raw_chunk or raw_chunk == "[DONE]":
+                    continue
+                try:
+                    obj = json.loads(raw_chunk)
+                except json.JSONDecodeError:
+                    continue
+                parts = obj.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                chunk_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+                if not chunk_text:
+                    continue
+                full_json += chunk_text
+
+                # Stream partial `reply` text only once we know action is conversational/help (never leak raw cart/search plans prematurely)
+                if reply_done:
+                    continue
+                if '"action": "conversation"' not in full_json and '"action":"conversation"' not in full_json:
+                    continue
+                if reply_marker_pos < 0:
+                    m = re.search(r'"reply"\s*:\s*"', full_json)
+                    if not m:
+                        continue
+                    reply_marker_pos = m.end()
+                    scan_pos = reply_marker_pos
+                out_chars: List[str] = []
+                while scan_pos < len(full_json):
+                    ch = full_json[scan_pos]
+                    scan_pos += 1
+                    if reading_unicode:
+                        unicode_buf += ch
+                        if len(unicode_buf) == 4:
+                            try:
+                                out_chars.append(chr(int(unicode_buf, 16)))
+                            except ValueError:
+                                pass
+                            unicode_buf = ""
+                            reading_unicode = False
+                        continue
+                    if escaped:
+                        escaped = False
+                        if ch == "n":
+                            out_chars.append(" ")
+                        elif ch == "t":
+                            out_chars.append(" ")
+                        elif ch == "u":
+                            reading_unicode = True
+                            unicode_buf = ""
+                        elif ch in ('"', "\\", "/"):
+                            out_chars.append(ch)
+                        else:
+                            out_chars.append(ch)
+                        continue
+                    if ch == "\\":
+                        escaped = True
+                        continue
+                    if ch == '"':
+                        reply_done = True
+                        break
+                    out_chars.append(ch)
+                if out_chars:
+                    yield {"type": "delta", "delta": "".join(out_chars)}
+
+    use_shared = httpx.AsyncClient is _ORIGINAL_ASYNC_CLIENT
+    try:
+        if use_shared:
+            client = _get_shared_http_client()
+            async for ev in _run_stream(client):
+                yield ev
+        else:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                async for ev in _run_stream(client):
+                    yield ev
+    except httpx.TimeoutException:
+        _last_gemini_error_kind.set("timeout")
+        return
+    except Exception:
+        _last_gemini_error_kind.set("connection")
+        return
+
+    parsed = _parse_json_response(full_json)
+    if parsed is not None:
+        _MODEL_RATE_LIMITED_UNTIL.pop(model_name, None)
+        _last_gemini_error_kind.set(None)
+        yield {"type": "final", "data": parsed}
+    elif not _last_gemini_error_kind.get():
+        _last_gemini_error_kind.set("bad_response")
+
+
 async def generate_conversational_response(
     *,
     query: str,
@@ -455,26 +630,7 @@ async def generate_conversational_response(
         "hinglish": "natural Hinglish, using the customer's script and phrasing",
         "en": "natural English",
     }.get(preferred_language, "the customer's language")
-    system_instruction = (
-        "You are Bolo, the warm, natural multilingual voice & chat shopping companion for Apna GaonBazaar customers. "
-        "AUTOMATICALLY detect the customer's language from each turn (English, Hindi in Devanagari, or Hinglish) — "
-        "even if they switch languages mid-conversation without restarting. Preserve active_search, quantity, pack_size, and cart context across turns. "
-        "Set `detected_language` to `en`, `hi`, or `hinglish` matching the current turn, and write any `reply` naturally in that detected language (defaulting to "
-        f"{language} on turn_type=='greeting'). "
-        "Choose exactly one action:\n"
-        "1) `conversation`: greetings ('Hello', 'Suno', 'सुनो', 'Namaste', 'Hi', turn_type=='greeting'), chat, acknowledgements, or clarifying questions. "
-        "For 'Suno'/'Hello', reply warmly without searching or saying 'No products found'.\n"
-        "2) `catalog_search`: when the customer asks for products or refines an active search (e.g. 'I need 5 kg rice and 1 L mustard oil', 'Under ₹100', 'Show 2 kg aloo'). "
-        "Carry forward active item/pack/budget from history/active_search. A product mention without an explicit add verb is ALWAYS `catalog_search` (ask confirmation before adding!).\n"
-        "3) `cart_add`: ONLY on explicit add intent ('Yes, add them', 'Add it', 'Add the first one', 'Haan add karo', 'Jod do'). Resolve ordinal references ('first one', 'pehla') or affirmative ('yes', 'haan', 'ok add them') using active_search.shown_items.\n"
-        "4) `cart_update` / `cart_remove` / `cart_show` / `cart_clear`: explicit cart actions.\n"
-        "5) `track_order`: when the customer asks about or wants to track their order ('Track my order', 'Where is my order', 'Mera order kahan hai', 'ऑर्डर कहाँ है').\n"
-        "6) `find_stores`: when asking for nearby stores ('Find nearby stores', 'Paas ki dukaan dikhao').\n"
-        "7) `monthly_ration`: when asking for Monthly Grocery List / Monthly Ration.\n"
-        "8) `recommend_products`: when asking for recommendations or suggestions.\n"
-        "9) `navigate_checkout`: when the customer asks to place an order or checkout ('Place my order', 'Proceed to checkout'). Reply politely that you are opening Checkout for their review & confirmation; NEVER claim the order is already placed.\n"
-        "Never invent prices, stocks, stores, or order statuses."
-    )
+    system_instruction = _build_conversation_system_instruction(language)
     payload: Dict[str, Any] = {
         "turn_type": turn_type,
         "query": query,
@@ -493,6 +649,84 @@ async def generate_conversational_response(
         max_total_seconds=5.5,
         priority_models=_GEMINI_CONVERSATION_MODELS,
     )
+
+
+def _build_conversation_system_instruction(language: str) -> str:
+    return (
+        "You are Bolo, the warm, human-sounding multilingual voice & chat shopping companion for Apna GaonBazaar. "
+        "CONVERSATION FIRST, SHOPPING SECOND:\n"
+        "- Respond naturally like a helpful local shopkeeper on a voice call. Switch effortlessly between English, Hindi (Devanagari), and Hinglish matching the customer's latest turn.\n"
+        "- NEVER run product search on greetings ('Hello', 'Hi', 'Namaste', 'Suno', 'सुनो'), well-being replies ('I'm good', 'I am fine', 'Main theek hoon', 'Sab badhiya'), or small talk. Keep those as `action: \"conversation\"`.\n"
+        "- Keep spoken replies crisp (1-2 short natural sentences).\n"
+        "Set `detected_language` to `en`, `hi`, or `hinglish` matching the current turn (defaulting to "
+        f"{language} on turn_type=='greeting').\n"
+        "Choose exactly one action:\n"
+        "1) `conversation`: greetings, how-are-you, 'I'm good', chat, clarifying questions, or acknowledgements. Example: Customer 'Hello.' -> 'Hello! How are you today?' Customer 'I'm good.' -> 'That's great! How can I help you?'\n"
+        "2) `catalog_search`: ONLY when the customer asks for a product, brand, category, price, or refines an active search (e.g. 'Mujhe apple chahiye', '2 kg rice', 'Under ₹100'). Carry forward active item/pack/budget from history/active_search.\n"
+        "3) `cart_add`: ONLY on explicit add confirmation ('Yes, add them', 'Add it', 'Add 2 kg', 'Haan jod do', 'Pehla add karo'). Set `reply` to empty string `\"\"` so the app speaks the verified price & cart total after saving.\n"
+        "4) `cart_update` / `cart_remove` / `cart_show` / `cart_clear`: explicit cart actions (set `reply` to `\"\"`).\n"
+        "5) `track_order` / `find_stores` / `monthly_ration` / `recommend_products` / `navigate_checkout`: explicit shortcuts (never claim an order is placed).\n"
+        "Never invent prices, stock counts, or store names."
+    )
+
+
+async def stream_conversational_response(
+    *,
+    query: str,
+    turn_type: str,
+    preferred_language: str,
+    history: List[Dict[str, Any]],
+    cart_items: Optional[List[Dict[str, Any]]] = None,
+    active_search: Optional[Dict[str, Any]] = None,
+):
+    _last_gemini_error_kind.set(None)
+    api_key = settings.RESOLVED_GEMINI_API_KEY
+    if not api_key:
+        _last_gemini_error_kind.set("not_configured")
+        return
+
+    language = {
+        "hi": "natural Hindi in Devanagari",
+        "hinglish": "natural Hinglish, using the customer's script and phrasing",
+        "en": "natural English",
+    }.get(preferred_language, "the customer's language")
+    system_instruction = _build_conversation_system_instruction(language)
+    payload: Dict[str, Any] = {
+        "turn_type": turn_type,
+        "query": query,
+        "preferred_language": preferred_language,
+        "conversation_history": history[-8:],
+    }
+    if cart_items:
+        payload["cart_items"] = cart_items[-10:]
+    if active_search:
+        payload["active_search"] = active_search
+    prompt_input = json.dumps(payload, ensure_ascii=False)
+
+    stream_models = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+    now = time.monotonic()
+    active_models = [m for m in stream_models if now >= _MODEL_RATE_LIMITED_UNTIL.get(m, 0.0)]
+    if not active_models:
+        _last_gemini_error_kind.set("rate_limit")
+        return
+
+    for model_name in active_models:
+        got_final = False
+        async for ev in _stream_generate_content_json(
+            model_name=model_name,
+            api_key=api_key,
+            system_instruction=system_instruction,
+            prompt_input=prompt_input,
+            response_schema=CONVERSATION_ASSISTANT_SCHEMA,
+            timeout_seconds=6.0,
+        ):
+            yield ev
+            if ev.get("type") == "final":
+                got_final = True
+        if got_final:
+            return
+        if _last_gemini_error_kind.get() not in ("rate_limit", "unavailable", "timeout", "bad_response"):
+            return
 
 
 async def generate_structured_shopping_response(

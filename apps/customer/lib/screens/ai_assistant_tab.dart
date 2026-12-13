@@ -64,6 +64,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   String _selectedLocaleId = 'hi_IN';
   String? _syncedAppLocale;
   Map<String, dynamic>? _voiceSpotlight;
+  String _lastSpokenReply = '';
+  DateTime _lastSpokenEndedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   final List<Map<String, dynamic>> _messages = [];
   final List<Map<String, dynamic>> _voiceHistory = [];
@@ -889,8 +891,14 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   Future<void> _toggleVoiceRecognition() async {
     final isHi = AppStateProvider.of(context).isHindi;
-    if (_isSpeaking) {
+    if (_session && (_isSpeaking || _isProcessing)) {
+      // Support natural interruption during either speaking or thinking without ending call.
       final id = ++_generation;
+      _lastSpokenEndedAt = DateTime.now();
+      setState(() {
+        _busyState = _AssistantBusyState.idle;
+        _isSpeaking = false;
+      });
       await VoiceService.instance.stopSpeaking();
       if (_current(id)) await _listen(id);
       return;
@@ -930,15 +938,38 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   Future<void> _startVoiceGreeting(int id) async {
     final state = AppStateProvider.of(context);
     final language = state.isHindi ? TurnLanguage.hindi : TurnLanguage.english;
-    final result = await state.apiClient.queryAssistantConversation(
+    Map<String, dynamic>? finalData;
+    String? streamedErr;
+    int? streamedErrCode;
+
+    await for (final ev in state.apiClient.streamAssistantConversation(
       query: '',
       turnType: 'greeting',
       preferredLanguage: _conversationLanguage(language),
       history: const [],
-    );
+    )) {
+      if (!_current(id)) return;
+      if (ev['type'] == 'final') {
+        finalData = ev;
+      } else if (ev['type'] == 'error') {
+        streamedErrCode = (ev['statusCode'] as num?)?.toInt();
+        streamedErr = ev['errorMessage']?.toString();
+      }
+    }
     if (!_current(id)) return;
-    final reply = (result.data?['reply']?.toString().trim().isNotEmpty == true)
-        ? result.data!['reply'].toString().trim()
+    if (finalData == null && streamedErrCode != null && streamedErrCode != 404 && streamedErrCode < 500) {
+      _endVoice(
+        hint: _voiceErrorFor(
+          language,
+          statusCode: streamedErrCode,
+          errorMessage: streamedErr,
+          isGreetingStart: true,
+        ),
+      );
+      return;
+    }
+    final reply = (finalData?['reply']?.toString().trim().isNotEmpty == true)
+        ? finalData!['reply'].toString().trim()
         : _localized(
             language,
             'Hello! How can I help you today?',
@@ -1188,36 +1219,76 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     return words.length <= 2 && words.every((w) => fillers.contains(w));
   }
 
+  static const Set<String> _shortAffirmations = {
+    'yes', 'yeah', 'yep', 'ok', 'okay', 'no', 'haan', 'han', 'ha', 'nahi',
+    'add', 'remove', 'cancel', 'stop', 'hello', 'hi', 'hey', 'good', 'fine',
+    'हाँ', 'नहीं', 'ठीक',
+  };
+
+  bool _isLikelySelfEcho(String candidate) {
+    if (_lastSpokenReply.trim().isEmpty) return false;
+    if (DateTime.now().difference(_lastSpokenEndedAt).inMilliseconds > 4200) {
+      return false;
+    }
+    final candTokens = candidate
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\u0900-\u097f\s]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (candTokens.isEmpty) return true;
+    if (candTokens.length <= 2 && candTokens.any(_shortAffirmations.contains)) {
+      return false;
+    }
+    final echoTokens = _lastSpokenReply
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\u0900-\u097f\s]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toSet();
+    if (echoTokens.isEmpty) return false;
+    final matches = candTokens.where(echoTokens.contains).length;
+    return candTokens.length >= 3 && (matches / candTokens.length) >= 0.72;
+  }
+
   Future<void> _speakAndListen(
-      int id, String reply, TurnLanguage language) async {
+      int id, String reply, TurnLanguage language, {bool alreadySpokenPrefix = false}) async {
     if (!_current(id)) return;
+    if (reply.trim().isNotEmpty) {
+      _lastSpokenReply = reply;
+    }
+    _lastSpokenEndedAt = DateTime.now();
     if (!_voiceOutputEnabled) {
       await Future<void>.delayed(const Duration(milliseconds: 120));
       if (_current(id)) unawaited(_listen(id));
       return;
     }
 
-    // Ensure recognition is stopped before speaking to avoid self-interruption from speaker audio.
+    // Pause recognition before TTS playback so device speaker never triggers self-recognition.
     await _cancelNative();
     await VoiceService.instance.cancelListening();
     if (!_current(id)) return;
 
     try {
-      final ok = await _assistantChannel.invokeMethod<bool>('speak', {
-        'text': reply,
-        'isHindi': language != TurnLanguage.english,
-      }).timeout(const Duration(seconds: 40));
-      if (!_current(id)) return;
-      if (ok != true && ok != null) {
-        // Non-blocking: even if TTS engine fails once, continue listening seamlessly.
-        debugPrint('Assistant TTS returned non-true ($ok); continuing conversation loop.');
+      if (reply.trim().isNotEmpty) {
+        final ok = await _assistantChannel.invokeMethod<bool>('speak', {
+          'text': reply,
+          'isHindi': language != TurnLanguage.english,
+          if (alreadySpokenPrefix) 'queue': true,
+        }).timeout(const Duration(seconds: 40));
+        if (!_current(id)) return;
+        if (ok != true && ok != null) {
+          debugPrint('Assistant TTS returned non-true ($ok); continuing conversation loop.');
+        }
       }
-      await Future<void>.delayed(const Duration(milliseconds: 180));
+      _lastSpokenEndedAt = DateTime.now();
+      await Future<void>.delayed(const Duration(milliseconds: 240));
       if (_current(id)) unawaited(_listen(id));
     } catch (error) {
       debugPrint('Assistant voice playback failed: $error');
+      _lastSpokenEndedAt = DateTime.now();
       if (_current(id)) {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
         if (_current(id)) unawaited(_listen(id));
       }
     }
@@ -1312,8 +1383,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   Future<void> _acceptTurn(int id, Map<String, dynamic> turn) async {
     final text = (turn['text'] as String? ?? '').trim();
-    if (text.isEmpty || _isNoiseOrUnrecognizedUtterance(text)) {
-      await Future<void>.delayed(const Duration(milliseconds: 360));
+    if (text.isEmpty ||
+        _isNoiseOrUnrecognizedUtterance(text) ||
+        _isLikelySelfEcho(text)) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
       if (_current(id)) unawaited(_listen(id));
       return;
     }
@@ -1352,17 +1425,61 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     final cartSnapshot = _cartSnapshotPayload(state, state.isHindi);
     final searchSnapshot = _search.toContextJson(_focusedMatches);
 
-    final result = await state.apiClient.queryAssistantConversation(
+    Map<String, dynamic>? data;
+    int errStatus = 0;
+    String? errMsg;
+    var sentenceBuf = '';
+    var streamedSentences = 0;
+    var lastSpokenLen = 0;
+
+    await for (final ev in state.apiClient.streamAssistantConversation(
       query: text,
       turnType: 'user',
       preferredLanguage: _conversationLanguage(lang),
       history: history,
       cartItems: cartSnapshot.isNotEmpty ? cartSnapshot : null,
       activeSearch: searchSnapshot,
-    );
+    )) {
+      if (!_current(id)) return;
+      final evType = ev['type']?.toString();
+      if (evType == 'delta') {
+        final chunk = ev['delta']?.toString() ?? '';
+        if (chunk.isNotEmpty) {
+          sentenceBuf += chunk;
+          // Speak complete sentences progressively as they arrive over SSE.
+          final splitMatch = RegExp(r'^(.{14,}?[.!?।])\s+(.*)$', dotAll: true).firstMatch(sentenceBuf);
+          if (splitMatch != null && _voiceOutputEnabled) {
+            final toSpeak = splitMatch.group(1)!.trim();
+            sentenceBuf = splitMatch.group(2) ?? '';
+            if (toSpeak.isNotEmpty) {
+              if (streamedSentences == 0 && mounted) {
+                setState(() {
+                  _busyState = _AssistantBusyState.idle;
+                  _isSpeaking = true;
+                });
+                _emitVoiceSessionState();
+              }
+              streamedSentences++;
+              lastSpokenLen += toSpeak.length;
+              unawaited(_assistantChannel.invokeMethod<bool>('speak', {
+                'text': toSpeak,
+                'isHindi': lang != TurnLanguage.english,
+                if (streamedSentences > 1) 'queue': true,
+              }).catchError((_) => false));
+            }
+          }
+        }
+      } else if (evType == 'final') {
+        data = ev;
+      } else if (evType == 'error') {
+        errStatus = (ev['statusCode'] as num?)?.toInt() ?? 500;
+        errMsg = ev['errorMessage']?.toString();
+      }
+    }
     if (!_current(id)) return;
+
     final isServerOrNetworkFallback =
-        !result.isSuccess && (result.statusCode == 0 || result.statusCode >= 500);
+        data == null && (errStatus == 0 || errStatus >= 500);
     if (isServerOrNetworkFallback) {
       _voiceHistory.add({'role': 'user', 'text': text});
       if (_isPureGreetingUtterance(text)) {
@@ -1382,19 +1499,18 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       await _searchAndReply(id, text, lang);
       return;
     }
-    if (!result.isSuccess || result.data == null) {
+    if (data == null) {
       _endVoice(
         hint: _voiceErrorFor(
           lang,
-          statusCode: result.statusCode,
-          errorMessage: result.errorMessage,
+          statusCode: errStatus > 0 ? errStatus : 500,
+          errorMessage: errMsg,
         ),
       );
       return;
     }
     _voiceHistory.add({'role': 'user', 'text': text});
 
-    final data = result.data!;
     final action = data['action']?.toString();
     final backendLangStr = data['detected_language']?.toString();
     final effLang = switch (backendLangStr) {
@@ -1477,7 +1593,24 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         _endVoice(hint: _voiceErrorFor(effLang));
         return;
       }
-      await _continueVoiceWithReply(id, reply, effLang, addBubble: false);
+      if (streamedSentences > 0 && lastSpokenLen > 0) {
+        // Speak remaining tail of streamed reply without repeating prefix, keeping full reply in history.
+        final tail = sentenceBuf.trim().isNotEmpty ? sentenceBuf.trim() : '';
+        setState(() {
+          _voiceHistory.add({'role': 'assistant', 'text': reply});
+          _busyState = _AssistantBusyState.idle;
+          _isSpeaking = _voiceOutputEnabled;
+        });
+        _emitVoiceSessionState();
+        await _speakAndListen(
+          id,
+          tail,
+          effLang,
+          alreadySpokenPrefix: tail.isNotEmpty,
+        );
+      } else {
+        await _continueVoiceWithReply(id, reply, effLang, addBubble: false);
+      }
     } else {
       _endVoice(hint: _voiceErrorFor(effLang));
     }
@@ -2447,28 +2580,65 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     }
   }
 
+  Widget _buildGreenWaveform() {
+    const heights = [0.42, 0.78, 1.0, 0.65, 0.92, 0.55, 0.38];
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (context, _) {
+        final active = _session && (_isListening || _isSpeaking);
+        final phase = _pulseController.value * 6.283185;
+        return SizedBox(
+          key: const Key('bolo_green_waveform'),
+          height: 22,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(heights.length, (i) {
+              final wave = active
+                  ? (0.35 +
+                      0.65 *
+                          ((heights[i] + 0.5 * ((phase + i * 0.9) % 2 - 1).abs())
+                              .clamp(0.25, 1.0)))
+                  : 0.22;
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                width: 4,
+                height: active ? (20.0 * wave).clamp(6.0, 20.0) : 4.0,
+                margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                decoration: BoxDecoration(
+                  color: active
+                      ? GBColors.primary
+                      : GBColors.primary.withValues(alpha: 0.28),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              );
+            }),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildCenteredMicHero(GBLocalizations loc, bool isHi, bool isDark,
       {bool compact = false}) {
     final String statusLabel;
     if (_busyState == _AssistantBusyState.searchingStores) {
-      statusLabel = isHi ? 'दुकानों में खोज रहे हैं...' : 'Searching stores...';
+      statusLabel = isHi ? 'दुकानों में खोज रहे हैं…' : 'Searching stores…';
     } else if (_busyState == _AssistantBusyState.updatingCart) {
-      statusLabel = isHi ? 'कार्ट अपडेट हो रहा है...' : 'Updating cart...';
+      statusLabel = isHi ? 'कार्ट अपडेट हो रहा है…' : 'Updating cart…';
     } else if (_busyState == _AssistantBusyState.thinking) {
-      statusLabel = isHi ? 'सोच रहे हैं…' : 'Thinking...';
+      statusLabel = isHi ? 'सोच रहे हैं…' : 'Thinking…';
     } else if (_isSpeaking) {
-      statusLabel = isHi
-          ? 'बोल रहे हैं · बीच में बोलने के लिए माइक टैप करें'
-          : 'Speaking · Tap mic to interrupt';
+      statusLabel = isHi ? 'बोल रहे हैं…' : 'Speaking…';
     } else if (_isListening) {
-      statusLabel = isHi ? 'सुन रहे हैं…' : 'Listening';
+      statusLabel = isHi ? 'सुन रहे हैं…' : 'Listening…';
     } else {
       statusLabel = loc.tr('tap_to_speak');
     }
 
-    final circleDiameter = compact ? 64.0 : 90.0;
-    final outerBoxSize = compact ? 84.0 : 114.0;
-    final iconSize = compact ? 32.0 : 44.0;
+    final circleDiameter = compact ? 64.0 : 88.0;
+    final outerBoxSize = compact ? 84.0 : 108.0;
+    final iconSize = compact ? 32.0 : 42.0;
 
     return Container(
       width: double.infinity,
@@ -2510,8 +2680,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                   Expanded(
                     child: Text(
                       isHi
-                          ? 'नमस्ते! मैं बोलो हूँ। बोलकर या लिखकर खरीदारी शुरू करें।'
-                          : "Hi! I'm Bolo. Tap the mic for a natural shopping conversation.",
+                          ? 'नमस्ते! मैं बोलो हूँ। बोलकर या लिखकर बातचीत शुरू करें।'
+                          : "Hi! I'm Bolo. Tap the mic to start talking or type below.",
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
@@ -2528,15 +2698,16 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           Center(
             child: GestureDetector(
               key: const Key('btn_assistant_mic'),
-              onTap: _isProcessing ? null : _toggleVoiceRecognition,
+              onTap: _toggleVoiceRecognition,
               child: AnimatedBuilder(
                 animation: _pulseController,
                 builder: (context, child) {
-                  final scale = _isListening
-                      ? 1.0 + (_pulseController.value * 0.16)
+                  final pulseActive = _isListening || _isSpeaking;
+                  final scale = pulseActive
+                      ? 1.0 + (_pulseController.value * 0.14)
                       : 1.0;
-                  final ringAlpha = _isListening
-                      ? (0.32 - (_pulseController.value * 0.16))
+                  final ringAlpha = pulseActive
+                      ? (0.28 - (_pulseController.value * 0.14))
                       : 0.0;
                   return SizedBox(
                     width: outerBoxSize,
@@ -2544,7 +2715,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        if (_isListening)
+                        if (pulseActive)
                           Transform.scale(
                             scale: scale,
                             child: Container(
@@ -2553,7 +2724,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color:
-                                    GBColors.error.withValues(alpha: ringAlpha),
+                                    GBColors.primary.withValues(alpha: ringAlpha),
                               ),
                             ),
                           ),
@@ -2562,24 +2733,17 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                           height: circleDiameter,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: _isListening
-                                ? GBColors.error
-                                : GBColors.primary,
+                            color: GBColors.primary,
                             boxShadow: [
                               BoxShadow(
-                                color: (_isListening
-                                        ? GBColors.error
-                                        : GBColors.primary)
-                                    .withValues(alpha: 0.3),
+                                color: GBColors.primary.withValues(alpha: 0.28),
                                 blurRadius: 16,
                                 offset: const Offset(0, 4),
                               ),
                             ],
                           ),
                           child: Icon(
-                            _isListening
-                                ? Icons.stop_rounded
-                                : Icons.mic_rounded,
+                            Icons.mic_rounded,
                             color: Colors.white,
                             size: iconSize,
                           ),
@@ -2592,50 +2756,48 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            statusLabel,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: compact ? 13 : 15,
-              fontWeight: FontWeight.w800,
-              color: _isListening ? GBColors.error : GBColors.primary,
-            ),
-          ),
-          if (_session) ...[
-            const SizedBox(height: 6),
-            OutlinedButton.icon(
-              key: const Key('assistant_end'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: GBColors.error,
-                side: BorderSide(color: GBColors.error.withValues(alpha: 0.5)),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(24),
+          _buildGreenWaveform(),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 22,
+            child: Center(
+              child: Text(
+                statusLabel,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: compact ? 13 : 15,
+                  fontWeight: FontWeight.w800,
+                  color: GBColors.primary,
                 ),
               ),
-              onPressed: _endVoice,
-              icon: const Icon(Icons.call_end, size: 17),
-              label: Text(
-                isHi ? 'कॉल समाप्त करें' : 'End Call',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
             ),
-          ],
-          if (!compact && _voiceErrorHint.isEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              isHi ? 'बोलकर सामान ढूँढें।' : 'Speak to find products',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                color:
-                    isDark ? GBColors.textMutedDark : GBColors.textMutedLight,
-              ),
-            ),
-          ],
+          ),
+          SizedBox(
+            height: 44,
+            child: _session
+                ? Center(
+                    child: OutlinedButton.icon(
+                      key: const Key('assistant_end'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: GBColors.error,
+                        side: BorderSide(color: GBColors.error.withValues(alpha: 0.55)),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                      ),
+                      onPressed: _endVoice,
+                      icon: const Icon(Icons.call_end, size: 17),
+                      label: Text(
+                        isHi ? 'कॉल समाप्त करें' : 'End Call',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
           if (_voiceErrorHint.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -2977,9 +3139,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       ),
       body: Column(
         children: [
-          // Middle Workspace: Centered Microphone Hero + Spotlight Visual Cards (no continuous voice transcript) + Optional Typed History
+          // Middle Workspace: Stable Centered Green Microphone Hero + Cards/Typed History Only When Needed
           Expanded(
-            child: _messages.isEmpty && _voiceSpotlight == null && !_isProcessing
+            child: _messages.isEmpty && _voiceSpotlight == null
                 ? Center(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(vertical: 16),
@@ -3027,35 +3189,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                                     )
                                   : _buildAssistantBubble(
                                       msg, state, isDark, isHi),
-                            if (_isProcessing)
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 12),
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  color:
-                                      isDark ? GBColors.cardDark : Colors.white,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2)),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      switch (_busyState) {
-                                        _AssistantBusyState.searchingStores =>
-                                          isHi ? 'दुकानों में खोज रहे हैं...' : 'Searching stores...',
-                                        _AssistantBusyState.updatingCart =>
-                                          isHi ? 'कार्ट अपडेट हो रहा है...' : 'Updating cart...',
-                                        _ => isHi ? 'सोच रहे हैं...' : 'Thinking...',
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
                           ],
                         ),
                       ),

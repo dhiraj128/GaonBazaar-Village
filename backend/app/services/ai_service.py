@@ -198,14 +198,20 @@ GREETING_ONLY_PHRASES = {
     "who are you", "what is your name", "kya kar sakte ho", "aap kaun ho", "thanks",
     "thank you", "ok", "okay", "theek hai", "shukriya", "dhanyawad", "suno", "suniye",
     "sunno", "sunna", "bolo", "suno na", "hey bolo", "hello bolo", "hi bolo",
+    "i'm good", "im good", "i am good", "i'm fine", "im fine", "i am fine",
+    "doing good", "doing well", "all good", "sab theek", "sab theek hai",
+    "main theek hoon", "mai theek hu", "theek hoon", "thik hu", "badhiya", "badiya",
     "सुनो", "सुनिए", "सुनो ना", "बोलो", "नमस्ते", "नमस्कार", "हेलो", "हैलो",
-    "हाय", "प्रणाम", "कैसे हो", "कैसे हैं", "क्या हाल है", "ठीक है", "धन्यवाद",
-    "शुक्रिया", "आप कौन हैं", "क्या कर सकते हैं",
+    "हाय", "प्रणाम", "कैसे हो", "कैसे हैं", "क्या हाल है", "ठीक है", "मैं ठीक हूँ",
+    "सब ठीक है", "बढ़िया", "धन्यवाद", "शुक्रिया", "आप कौन हैं", "क्या कर सकते हैं",
 }
 
 GENERAL_CHAT_PATTERNS = re.compile(
-    r"\b(how are you|how r u|kaise ho|kaise hain|kya haal|what can you do|who are you|your name|nice to meet|tell me a joke|what time is it)\b|"
-    r"कैसे हो|कैसे हैं|क्या हाल|क्या कर सकते|आप कौन",
+    r"\b(how are you|how r u|hows it going|how's it going|whats up|what's up|kaise ho|kaise hain|kya haal|"
+    r"i'?m good|im good|i am good|i'?m fine|im fine|i am fine|doing (?:good|well|great)|all good|"
+    r"main theek|mai theek|sab theek|theek hoon|thik hu|badhiya|badiya|"
+    r"what can you do|who are you|your name|nice to meet|tell me a joke|what time is it)\b|"
+    r"कैसे हो|कैसे हैं|क्या हाल|मैं ठीक|सब ठीक|बढ़िया हूँ|क्या कर सकते|आप कौन",
     re.IGNORECASE,
 )
 
@@ -221,7 +227,8 @@ NOISE_OR_FILLER_TOKENS = {
 
 
 def is_noise_or_filler(lowered: str) -> bool:
-    clean = re.sub(r"[^a-z0-9\u0900-\u097f\s]", " ", (lowered or "").lower())
+    raw = re.sub(r"['’]", "", (lowered or "").lower())
+    clean = re.sub(r"[^a-z0-9\u0900-\u097f\s]", " ", raw)
     clean = re.sub(r"\s+", " ", clean).strip()
     if len(clean) < 2:
         return True
@@ -232,7 +239,8 @@ def is_noise_or_filler(lowered: str) -> bool:
 
 
 def is_greeting_or_chat_only(lowered: str) -> bool:
-    clean = re.sub(r"[^a-z0-9\u0900-\u097f\s]", " ", (lowered or "").lower())
+    raw = re.sub(r"['’]", "", (lowered or "").lower())
+    clean = re.sub(r"[^a-z0-9\u0900-\u097f\s]", " ", raw)
     clean = re.sub(r"\s+", " ", clean).strip()
     if not clean:
         return True
@@ -1105,11 +1113,18 @@ def build_deterministic_conversation_response(
         return en
 
     if turn_type == "greeting" or is_greeting_or_chat_only(low):
-        if GENERAL_CHAT_PATTERNS.search(low):
+        no_apos = re.sub(r"['’]", "", low)
+        if re.search(r"\b(im good|i am good|im fine|i am fine|doing (?:good|well|great)|all good|main theek|sab theek|theek hoon|thik hu|badhiya|badiya)\b|मैं ठीक|सब ठीक|बढ़िया", no_apos):
             reply = _msg(
-                "I'm doing great, thank you! Ask me anything or tell me what groceries you'd like today.",
-                "मैं बिल्कुल ठीक हूँ, धन्यवाद! बताइए आज मैं आपकी क्या मदद कर सकता हूँ?",
-                "Main bilkul theek hoon, shukriya! Bataiye aaj aapko kya madad chahiye?",
+                "That's great! How can I help you today?",
+                "बहुत बढ़िया! बताइए आज मैं आपकी क्या मदद कर सकता हूँ?",
+                "That's great! Bataiye aaj main aapki kya madad kar sakta hoon?",
+            )
+        elif GENERAL_CHAT_PATTERNS.search(low):
+            reply = _msg(
+                "I'm doing great, thank you! How are you today?",
+                "मैं बिल्कुल ठीक हूँ, धन्यवाद! बताइए आप कैसे हैं और आज क्या मदद करूँ?",
+                "Main bilkul theek hoon, shukriya! Bataiye aap kaise hain aur aaj kya madad chahiye?",
             )
         else:
             reply = _msg(

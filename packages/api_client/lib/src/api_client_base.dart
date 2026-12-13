@@ -2453,6 +2453,128 @@ class GBApiClient {
     }
   }
 
+  /// Streams SSE events (`type: delta` / `type: final` / `type: error`) from `/ai/conversation/stream`,
+  /// falling back seamlessly to `/ai/conversation` if the stream endpoint is unavailable or mocked.
+  Stream<Map<String, dynamic>> streamAssistantConversation({
+    required String query,
+    required String turnType,
+    required String preferredLanguage,
+    List<Map<String, dynamic>>? history,
+    List<Map<String, dynamic>>? cartItems,
+    Map<String, dynamic>? activeSearch,
+  }) async* {
+    final payload = jsonEncode({
+      'query': query,
+      'turn_type': turnType,
+      'preferred_language': preferredLanguage,
+      if (history != null) 'history': history,
+      if (cartItems != null) 'cart_items': cartItems,
+      if (activeSearch != null) 'active_search': activeSearch,
+    });
+
+    Future<http.StreamedResponse> sendOnce() {
+      final req = http.Request('POST', Uri.parse('$baseUrl${Endpoints.aiConversationStream}'))
+        ..headers.addAll({
+          ..._headers(),
+          'Accept': 'text/event-stream',
+        })
+        ..body = payload;
+      return _httpClient.send(req).timeout(const Duration(seconds: 8));
+    }
+
+    try {
+      var streamed = await sendOnce();
+      if (streamed.statusCode == 401 &&
+          (_authToken ?? '').trim().isNotEmpty &&
+          onUnauthorizedRefresh != null) {
+        await streamed.stream.drain<void>();
+        final refreshed = await _coordinateUnauthorizedRefresh();
+        if (refreshed) {
+          streamed = await sendOnce();
+        }
+      }
+
+      if (streamed.statusCode == 404 || streamed.statusCode == 405) {
+        await streamed.stream.drain<void>();
+        final fallback = await queryAssistantConversation(
+          query: query,
+          turnType: turnType,
+          preferredLanguage: preferredLanguage,
+          history: history,
+          cartItems: cartItems,
+          activeSearch: activeSearch,
+        );
+        if (fallback.isSuccess && fallback.data != null) {
+          yield {'type': 'final', ...fallback.data!};
+        } else {
+          yield {
+            'type': 'error',
+            'statusCode': fallback.statusCode,
+            'errorMessage': fallback.errorMessage ?? 'Request failed',
+          };
+        }
+        return;
+      }
+
+      if (streamed.statusCode != 200) {
+        final bodyBytes = await streamed.stream.toBytes();
+        String msg = 'Request failed';
+        try {
+          final parsed = jsonDecode(utf8.decode(bodyBytes));
+          if (parsed is Map && parsed['detail'] != null) msg = parsed['detail'].toString();
+        } catch (_) {}
+        yield {'type': 'error', 'statusCode': streamed.statusCode, 'errorMessage': msg};
+        return;
+      }
+
+      final ctype = (streamed.headers['content-type'] ?? '').toLowerCase();
+      if (!ctype.contains('text/event-stream')) {
+        final txt = await streamed.stream.bytesToString();
+        final data = jsonDecode(txt) as Map<String, dynamic>;
+        yield {'type': 'final', ...data};
+        return;
+      }
+
+      var sawFinal = false;
+      final lineStream = streamed.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
+      await for (final line in lineStream) {
+        if (!line.startsWith('data:')) continue;
+        final raw = line.substring(5).trim();
+        if (raw.isEmpty || raw == '[DONE]') continue;
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            if (decoded['type'] == 'final') sawFinal = true;
+            yield decoded;
+          }
+        } catch (_) {}
+      }
+      if (!sawFinal) {
+        yield {'type': 'error', 'statusCode': 500, 'errorMessage': 'Incomplete stream'};
+      }
+    } catch (_) {
+      final fallback = await queryAssistantConversation(
+        query: query,
+        turnType: turnType,
+        preferredLanguage: preferredLanguage,
+        history: history,
+        cartItems: cartItems,
+        activeSearch: activeSearch,
+      );
+      if (fallback.isSuccess && fallback.data != null) {
+        yield {'type': 'final', ...fallback.data!};
+      } else {
+        yield {
+          'type': 'error',
+          'statusCode': fallback.statusCode,
+          'errorMessage': fallback.errorMessage ?? 'Connection failed',
+        };
+      }
+    }
+  }
+
   Future<ApiResponse<Map<String, dynamic>>> querySmartAssistant({
     required String query,
     String? storeId,

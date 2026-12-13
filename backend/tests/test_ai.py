@@ -715,7 +715,10 @@ def test_simplified_rural_catalog_names_and_hinglish_search():
 async def test_voice_conversation_ignores_noise_and_greetings_without_search():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         headers = await issue_and_verify_test_token(client, "9912345699", "customer")
-        for noise in ["uh", "hmm", "...", "ok", "hello", "How are you today?", "Kaise ho?", "कैसे हैं?"]:
+        for noise in [
+            "uh", "hmm", "...", "ok", "hello", "How are you today?",
+            "I'm good.", "Main theek hoon", "Kaise ho?", "कैसे हैं?",
+        ]:
             resp = await client.post(
                 "/api/v1/ai/conversation",
                 json={"turn_type": "user", "query": noise, "preferred_language": "en", "history": []},
@@ -727,7 +730,7 @@ async def test_voice_conversation_ignores_noise_and_greetings_without_search():
 
         query_chat = await client.post(
             "/api/v1/ai/query",
-            json={"query": "How are you today?", "preferred_language": "en"},
+            json={"query": "I'm good.", "preferred_language": "en"},
             headers=headers,
         )
         assert query_chat.status_code == 200, query_chat.text
@@ -735,6 +738,45 @@ async def test_voice_conversation_ignores_noise_and_greetings_without_search():
         assert q_data["intent"] == "GENERAL_HELP"
         assert q_data["candidate_products"] == []
         assert settings.GEMINI_MODEL == "gemini-3.5-flash-lite"
+
+
+@pytest.mark.asyncio
+async def test_voice_conversation_stream_sse_chat_and_delta_order(monkeypatch):
+    async def fake_stream(**kwargs):
+        yield {"type": "delta", "delta": "Hello! "}
+        yield {"type": "delta", "delta": "How are you today?"}
+        yield {
+            "type": "final",
+            "data": {
+                "action": "conversation",
+                "reply": "Hello! How are you today?",
+                "catalog_query": "",
+                "detected_language": "en",
+            },
+        }
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-stream-key")
+    monkeypatch.setattr("app.api.v1.ai.stream_conversational_response", fake_stream)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, "9912345698", "customer")
+        greet = await client.post(
+            "/api/v1/ai/conversation/stream",
+            json={"turn_type": "greeting", "query": "", "preferred_language": "en", "history": []},
+            headers=headers,
+        )
+        assert greet.status_code == 200
+        assert "text/event-stream" in greet.headers.get("content-type", "")
+        assert '"type": "final"' in greet.text
+
+        turn = await client.post(
+            "/api/v1/ai/conversation/stream",
+            json={"turn_type": "user", "query": "Hello.", "preferred_language": "en", "history": []},
+            headers=headers,
+        )
+        assert turn.status_code == 200
+        assert '"delta": "Hello! "' in turn.text
+        assert '"reply": "Hello! How are you today?"' in turn.text
 
 
 

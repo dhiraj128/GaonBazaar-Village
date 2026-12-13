@@ -5,6 +5,7 @@ import secrets
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import case, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -39,6 +40,7 @@ from app.services.gemini_service import (
     get_gemini_diagnostic,
     get_last_gemini_error_kind,
     is_gemini_rate_limited_recently,
+    stream_conversational_response,
 )
 from app.services.geo_service import has_valid_coordinates, is_within_service_radius, resolve_store_delivery_radius_km
 from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
@@ -67,16 +69,10 @@ async def gemini_ai_diagnostic(
     return get_gemini_diagnostic()
 
 
-@router.post(
-    "/conversation",
-    response_model=AIConversationResponse,
-    response_model_exclude_none=True,
-)
-async def process_ai_conversation(
-    data: AIConversationRequest,
-    user_payload: dict = Depends(get_current_user_payload),
-    db: AsyncSession = Depends(get_db),
-):
+async def _reserve_ai_quota_and_validate_customer(
+    user_payload: dict,
+    db: AsyncSession,
+) -> str:
     if str(user_payload.get("role") or "").lower() != "customer":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -130,12 +126,22 @@ async def process_ai_conversation(
             detail="Daily voice conversation limit reached. Please try again after 00:00 UTC.",
             headers={"Retry-After": str(retry_after)},
         )
+    return user_id
 
-    detected_lang = (
-        data.preferred_language
-        if data.turn_type == "greeting"
-        else detect_turn_language(data.query, data.preferred_language)
-    )
+
+def _sanitize_conversation_history(items: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    history: List[Dict[str, str]] = []
+    for item in items[-8:]:
+        role = item.get("role")
+        text = item.get("text")
+        if role in ("user", "assistant") and isinstance(text, str):
+            clean_text = text.strip()[:500]
+            if clean_text:
+                history.append({"role": role, "text": clean_text})
+    return history
+
+
+def _fast_path_conversation_shortcut(data: AIConversationRequest, detected_lang: str) -> Optional[AIConversationResponse]:
     if data.turn_type == "user" and is_voice_checkout_or_payment_attempt(data.query.lower()):
         low_cmd = data.query.lower()
         is_direct_pay_cmd = any(
@@ -175,43 +181,17 @@ async def process_ai_conversation(
             else "Checking your order tracking status."
         )
         return AIConversationResponse(action="track_order", reply=track_reply, detected_language=detected_lang)
+    return None
 
-    history: List[Dict[str, str]] = []
-    for item in data.history[-8:]:
-        role = item.get("role")
-        text = item.get("text")
-        if role in ("user", "assistant") and isinstance(text, str):
-            clean_text = text.strip()[:500]
-            if clean_text:
-                history.append({"role": role, "text": clean_text})
 
-    result: Optional[Dict[str, Any]] = None
-    used_provider = "gemini"
-    raw_trimmed = data.query.strip()
-    low_trimmed = raw_trimmed.lower()
-    if (
-        data.turn_type == "user"
-        and is_noise_or_filler(low_trimmed)
-        and not (isinstance(data.active_search, dict) and bool(data.active_search.get("shown_items")))
-    ):
-        used_provider = "fallback"
-        result = build_deterministic_conversation_response(
-            query=raw_trimmed,
-            turn_type=data.turn_type,
-            preferred_language=detected_lang,
-            history=history,
-            cart_items=data.cart_items,
-            active_search=data.active_search,
-        )
-    elif settings.RESOLVED_GEMINI_API_KEY:
-        result = await generate_conversational_response(
-            query=raw_trimmed,
-            turn_type=data.turn_type,
-            preferred_language=detected_lang,
-            history=history,
-            cart_items=data.cart_items,
-            active_search=data.active_search,
-        )
+def _finalize_conversation_response(
+    *,
+    result: Optional[Dict[str, Any]],
+    used_provider: str,
+    data: AIConversationRequest,
+    detected_lang: str,
+    history: List[Dict[str, str]],
+) -> AIConversationResponse:
     if not isinstance(result, dict):
         used_provider = "fallback"
         result = build_deterministic_conversation_response(
@@ -316,6 +296,180 @@ async def process_ai_conversation(
         reply=reply.strip()[:600],
         detected_language=final_lang,
         ai_provider=used_provider,
+    )
+
+
+@router.post(
+    "/conversation",
+    response_model=AIConversationResponse,
+    response_model_exclude_none=True,
+)
+async def process_ai_conversation(
+    data: AIConversationRequest,
+    user_payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    await _reserve_ai_quota_and_validate_customer(user_payload, db)
+
+    detected_lang = (
+        data.preferred_language
+        if data.turn_type == "greeting"
+        else detect_turn_language(data.query, data.preferred_language)
+    )
+    shortcut = _fast_path_conversation_shortcut(data, detected_lang)
+    if shortcut is not None:
+        return shortcut
+
+    history = _sanitize_conversation_history(data.history)
+    result: Optional[Dict[str, Any]] = None
+    used_provider = "gemini"
+    raw_trimmed = data.query.strip()
+    low_trimmed = raw_trimmed.lower()
+    if (
+        data.turn_type == "user"
+        and is_noise_or_filler(low_trimmed)
+        and not (isinstance(data.active_search, dict) and bool(data.active_search.get("shown_items")))
+    ):
+        used_provider = "fallback"
+        result = build_deterministic_conversation_response(
+            query=raw_trimmed,
+            turn_type=data.turn_type,
+            preferred_language=detected_lang,
+            history=history,
+            cart_items=data.cart_items,
+            active_search=data.active_search,
+        )
+    elif settings.RESOLVED_GEMINI_API_KEY:
+        result = await generate_conversational_response(
+            query=raw_trimmed,
+            turn_type=data.turn_type,
+            preferred_language=detected_lang,
+            history=history,
+            cart_items=data.cart_items,
+            active_search=data.active_search,
+        )
+    return _finalize_conversation_response(
+        result=result,
+        used_provider=used_provider,
+        data=data,
+        detected_lang=detected_lang,
+        history=history,
+    )
+
+
+@router.post("/conversation/stream")
+async def stream_ai_conversation(
+    data: AIConversationRequest,
+    user_payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    """Streaming SSE endpoint for low-latency Bolo two-way voice and chat replies."""
+    await _reserve_ai_quota_and_validate_customer(user_payload, db)
+
+    detected_lang = (
+        data.preferred_language
+        if data.turn_type == "greeting"
+        else detect_turn_language(data.query, data.preferred_language)
+    )
+    history = _sanitize_conversation_history(data.history)
+    raw_trimmed = data.query.strip()
+    low_trimmed = raw_trimmed.lower()
+
+    async def event_stream():
+        def _sse(payload: Dict[str, Any]) -> str:
+            return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        # Fast-path opening call greeting in <5 ms so Bolo speaks immediately after 1 mic tap.
+        if data.turn_type == "greeting":
+            greet = build_deterministic_conversation_response(
+                query="",
+                turn_type="greeting",
+                preferred_language=detected_lang,
+                history=history,
+                cart_items=data.cart_items,
+                active_search=data.active_search,
+            )
+            final_resp = _finalize_conversation_response(
+                result=greet,
+                used_provider="fast_greeting",
+                data=data,
+                detected_lang=detected_lang,
+                history=history,
+            )
+            if final_resp.reply:
+                yield _sse({"type": "delta", "delta": final_resp.reply})
+            yield _sse({"type": "final", **final_resp.model_dump(exclude_none=True)})
+            return
+
+        shortcut = _fast_path_conversation_shortcut(data, detected_lang)
+        if shortcut is not None:
+            if shortcut.reply:
+                yield _sse({"type": "delta", "delta": shortcut.reply})
+            yield _sse({"type": "final", **shortcut.model_dump(exclude_none=True)})
+            return
+
+        if (
+            is_noise_or_filler(low_trimmed)
+            and not (isinstance(data.active_search, dict) and bool(data.active_search.get("shown_items")))
+        ):
+            det = build_deterministic_conversation_response(
+                query=raw_trimmed,
+                turn_type=data.turn_type,
+                preferred_language=detected_lang,
+                history=history,
+                cart_items=data.cart_items,
+                active_search=data.active_search,
+            )
+            final_resp = _finalize_conversation_response(
+                result=det,
+                used_provider="fallback",
+                data=data,
+                detected_lang=detected_lang,
+                history=history,
+            )
+            if final_resp.reply:
+                yield _sse({"type": "delta", "delta": final_resp.reply})
+            yield _sse({"type": "final", **final_resp.model_dump(exclude_none=True)})
+            return
+
+        result: Optional[Dict[str, Any]] = None
+        used_provider = "gemini"
+        sent_deltas = False
+        if settings.RESOLVED_GEMINI_API_KEY:
+            async for ev in stream_conversational_response(
+                query=raw_trimmed,
+                turn_type=data.turn_type,
+                preferred_language=detected_lang,
+                history=history,
+                cart_items=data.cart_items,
+                active_search=data.active_search,
+            ):
+                if ev.get("type") == "delta" and ev.get("delta"):
+                    sent_deltas = True
+                    yield _sse({"type": "delta", "delta": ev["delta"]})
+                elif ev.get("type") == "final":
+                    result = ev.get("data")
+
+        if not isinstance(result, dict):
+            used_provider = "fallback"
+        final_resp = _finalize_conversation_response(
+            result=result,
+            used_provider=used_provider,
+            data=data,
+            detected_lang=detected_lang,
+            history=history,
+        )
+        if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
+            yield _sse({"type": "delta", "delta": final_resp.reply})
+        yield _sse({"type": "final", **final_resp.model_dump(exclude_none=True)})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

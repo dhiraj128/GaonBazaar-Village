@@ -691,4 +691,128 @@ void main() {
     await client.probeAndSelectHost();
     expect(client.baseUrl, 'http://127.0.0.1:8765/api/v1');
   });
+
+  testWidgets(
+      'Bolo clean green mic UI, waveform, End Call only red, SSE streaming, self-echo filter, and interruption',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final requests = <Map<String, dynamic>>[];
+
+    final apiClient = GBApiClient(
+      httpClient: MockClient.streaming((request, bodyStream) async {
+        final bodyBytes = await bodyStream.toBytes();
+        final payload = jsonDecode(utf8.decode(bodyBytes)) as Map<String, dynamic>;
+        requests.add(payload);
+        final query = payload['query']?.toString() ?? '';
+        final turnType = payload['turn_type']?.toString();
+        final sse = StringBuffer();
+        if (turnType == 'greeting') {
+          sse.writeln('data: ${jsonEncode({'type': 'delta', 'delta': 'Hello! How are you today?'})}');
+          sse.writeln('data: ${jsonEncode({'type': 'final', 'action': 'conversation', 'reply': 'Hello! How are you today?', 'detected_language': 'en'})}');
+        } else if (query == "I'm good.") {
+          sse.writeln('data: ${jsonEncode({'type': 'delta', 'delta': "That's great! "})}');
+          sse.writeln('data: ${jsonEncode({'type': 'delta', 'delta': 'How can I help you?'})}');
+          sse.writeln('data: ${jsonEncode({'type': 'final', 'action': 'conversation', 'reply': "That's great! How can I help you?", 'detected_language': 'en'})}');
+        } else {
+          sse.writeln('data: ${jsonEncode({'type': 'final', 'action': 'conversation', 'reply': 'Okay!', 'detected_language': 'en'})}');
+        }
+        return http.StreamedResponse(
+          Stream.fromIterable([utf8.encode(sse.toString())]),
+          200,
+          headers: {'content-type': 'text/event-stream; charset=utf-8'},
+        );
+      }),
+    );
+
+    final state = CustomerAppState(apiClient: apiClient)
+      ..currentLocale = 'en'
+      ..authToken = 'test-cust-jwt'
+      ..currentUser = GBUser(id: 'cust-1', phone: '9912345678', role: 'customer');
+
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('plugin.csdcorp.com/speech_to_text'),
+        (call) async => true);
+
+    Completer<Map<String, dynamic>?>? activeListen;
+    final speeches = <Completer<bool?>>[];
+    final spoken = <Map>[];
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('com.gaonbazaar.customer/tts'), (call) async {
+      switch (call.method) {
+        case 'assistantListen':
+          final c = Completer<Map<String, dynamic>?>();
+          activeListen = c;
+          return c.future;
+        case 'assistantCancel':
+          if (activeListen != null && !activeListen!.isCompleted) {
+            activeListen!.complete(null);
+          }
+          return null;
+        case 'speak':
+          spoken.add(call.arguments as Map);
+          final c = Completer<bool?>();
+          speeches.add(c);
+          return c.future;
+        case 'stop':
+          if (speeches.isNotEmpty && !speeches.last.isCompleted) {
+            speeches.last.complete(false);
+          }
+          return true;
+      }
+      return null;
+    });
+
+    await tester.pumpWidget(
+      AppStateProvider(
+        notifier: state,
+        child: MaterialApp(
+          localizationsDelegates: const [GBLocalizations.delegate],
+          home: AiAssistantTab(onTabChange: (_) {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Speak to find products'), findsNothing);
+    expect(find.textContaining('Tap mic to interrupt'), findsNothing);
+    expect(find.textContaining('Tap to Interrupt'), findsNothing);
+    expect(find.byKey(const Key('bolo_green_waveform')), findsOneWidget);
+
+    Future<void> waitFor(bool Function() cond) async {
+      for (var i = 0; i < 100; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        if (cond()) return;
+      }
+      fail('Timed out waiting for voice state: spoken=${spoken.length} reqs=${requests.length} endBtn=${find.byKey(const Key('assistant_end')).evaluate().length} err=${find.textContaining('Could not').evaluate().length}');
+    }
+
+    // Start conversation -> speaks greeting -> resumes listening with green mic (never red stop icon)
+    await tester.tap(find.byKey(const Key('btn_assistant_mic')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await waitFor(() => spoken.length == 1);
+    expect(find.byIcon(Icons.stop_rounded), findsNothing);
+    expect(find.byKey(const Key('assistant_end')), findsOneWidget);
+
+    // Tap mic while Speaking -> interrupts TTS and resumes listening without ending call
+    await tester.tap(find.byKey(const Key('btn_assistant_mic')));
+    await waitFor(() => activeListen != null);
+    expect(find.byKey(const Key('assistant_end')), findsOneWidget);
+
+    // Self-echo equal to Bolo's last spoken greeting must be ignored without hitting backend
+    final reqsBeforeEcho = requests.length;
+    final prevListen = activeListen;
+    activeListen!.complete({'text': 'Hello How are you today'});
+    await waitFor(() => activeListen != null && activeListen != prevListen);
+    expect(requests.length, reqsBeforeEcho);
+
+    // Real customer follow-up "I'm good." streams multi-sentence reply -> speaks sentence 1 progressively!
+    activeListen!.complete({'text': "I'm good."});
+    await waitFor(() => spoken.length >= 2);
+    expect(spoken[1]['text'], contains("That's great!"));
+
+    await tester.tap(find.byKey(const Key('assistant_end')));
+    await tester.pumpAndSettle();
+  });
 }
