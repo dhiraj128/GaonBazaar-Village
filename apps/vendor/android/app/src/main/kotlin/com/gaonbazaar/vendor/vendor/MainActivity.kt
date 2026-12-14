@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -17,6 +18,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val VOICE_CHANNEL = "com.gaonbazaar.vendor/voice"
+        private const val APP_INFO_CHANNEL = "com.gaonbazaar.vendor/app_info"
         private const val REQ_RECORD_AUDIO = 4102
         private const val REQ_SPEECH_INTENT = 4103
     }
@@ -28,6 +30,35 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_INFO_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getAppVersion" -> {
+                    try {
+                        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageManager.getPackageInfo(packageName, 0)
+                        }
+                        val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            pkgInfo.longVersionCode
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pkgInfo.versionCode.toLong()
+                        }
+                        result.success(
+                            mapOf(
+                                "versionName" to (pkgInfo.versionName ?: "1.0.6"),
+                                "versionCode" to vCode.toInt()
+                            )
+                        )
+                    } catch (_: Exception) {
+                        result.success(mapOf("versionName" to "1.0.6", "versionCode" to 9006))
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOICE_CHANNEL)
         voiceChannel = channel
         channel.setMethodCallHandler { call, result ->
@@ -97,10 +128,16 @@ class MainActivity : FlutterActivity() {
             speechRecognizer?.destroy()
             val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
             speechRecognizer = recognizer
+            var speechStarted = false
+            var peakRmsDb = -10.0f
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBeginningOfSpeech() {
+                    speechStarted = true
+                }
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (rmsdB > peakRmsDb) peakRmsDb = rmsdB
+                }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onError(error: Int) {
@@ -119,7 +156,21 @@ class MainActivity : FlutterActivity() {
                 override fun onResults(results: Bundle?) {
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val top = matches?.firstOrNull()?.trim() ?: ""
-                    completePendingSuccess(mapOf("text" to top, "alternatives" to (matches ?: emptyList<String>())))
+                    val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                    val topConfidence = if (scores != null && scores.isNotEmpty()) scores[0].toDouble() else 1.0
+                    val hasVoiceActivity = speechStarted || peakRmsDb > 1.5f
+                    if (top.isEmpty() || (!hasVoiceActivity && topConfidence in 0.0..0.25 && top.length < 2)) {
+                        completePendingSuccess(mapOf("error" to "NO_MATCH", "text" to ""))
+                        return
+                    }
+                    completePendingSuccess(
+                        mapOf(
+                            "text" to top,
+                            "alternatives" to (matches ?: emptyList<String>()),
+                            "confidence" to topConfidence,
+                            "speechDetected" to hasVoiceActivity
+                        )
+                    )
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {

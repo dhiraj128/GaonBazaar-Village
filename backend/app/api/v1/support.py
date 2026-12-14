@@ -216,7 +216,7 @@ async def get_support_evidence(
             select(SupportTicket).where(SupportTicket.attachment_url.contains(filename))
         )
         for t in t_res.scalars().all():
-            if t.customer_id == user_id:
+            if t.user_id == user_id:
                 is_authorized = True
                 break
         if not is_authorized:

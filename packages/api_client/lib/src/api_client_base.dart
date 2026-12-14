@@ -2252,18 +2252,22 @@ class GBApiClient {
 
   Future<ApiResponse<Map<String, dynamic>>> updateStoreBank({
     required String accountHolderName,
-    required String accountNumber,
-    required String ifscCode,
+    String accountNumber = '',
+    String ifscCode = '',
     required String otp,
+    String payoutMethod = 'bank',
+    String? upiId,
   }) async {
     try {
       final response = await _authedHttp.post(
         Uri.parse("$baseUrl/stores/update-bank"),
         headers: _headers(),
         body: jsonEncode({
+          'payout_method': payoutMethod,
           'account_holder_name': accountHolderName,
           'account_number': accountNumber,
           'ifsc_code': ifscCode,
+          if (upiId != null && upiId.trim().isNotEmpty) 'upi_id': upiId.trim().toLowerCase(),
           'otp': otp,
         }),
       ).timeout(const Duration(seconds: 25));

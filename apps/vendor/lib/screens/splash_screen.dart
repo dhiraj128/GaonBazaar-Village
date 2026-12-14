@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../theme/vendor_theme.dart';
+import '../widgets/vendor_branding.dart';
 import '../state/vendor_state.dart';
 import 'vendor_auth_screen.dart';
 import 'vendor_dashboard_screen.dart';
@@ -38,7 +40,7 @@ class VendorSplashScreen extends StatefulWidget {
 }
 
 class _VendorSplashScreenState extends State<VendorSplashScreen> {
-  static const Color _vendorSplashColor = Color(0xFFB45309); // Deep Terracotta Amber (Gaon Dukaan)
+  static const Color _vendorSplashColor = VendorPalette.forestDeep; // Gaon Dukaan Forest Green
   static const Duration _minSplashDuration = Duration(milliseconds: 2500);
   static const int _maxInitWaitMs = 5000;
   late final Future<void> _minDelay;
@@ -102,11 +104,7 @@ class _VendorSplashScreenState extends State<VendorSplashScreen> {
                   ),
                 ],
               ),
-              child: const Icon(
-                Icons.storefront_rounded,
-                size: 60,
-                color: _vendorSplashColor,
-              ),
+              child: const VendorShopEmblem(size: 86),
             ),
             const SizedBox(height: 24),
             const Text(

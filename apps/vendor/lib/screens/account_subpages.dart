@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../state/vendor_state.dart';
+import '../theme/vendor_theme.dart';
+import '../widgets/vendor_branding.dart';
 import '../widgets/vendor_media_tools.dart';
 import 'store_location_picker_screen.dart';
 import 'vendor_auth_screen.dart';
@@ -142,6 +143,16 @@ class VendorMyStoreScreen extends StatefulWidget {
 }
 
 class _VendorMyStoreScreenState extends State<VendorMyStoreScreen> {
+  static const List<Map<String, String>> _days = [
+    {'id': 'Mon', 'en': 'Mon', 'hi': 'सोम'},
+    {'id': 'Tue', 'en': 'Tue', 'hi': 'मंगल'},
+    {'id': 'Wed', 'en': 'Wed', 'hi': 'बुध'},
+    {'id': 'Thu', 'en': 'Thu', 'hi': 'गुरु'},
+    {'id': 'Fri', 'en': 'Fri', 'hi': 'शुक्र'},
+    {'id': 'Sat', 'en': 'Sat', 'hi': 'शनि'},
+    {'id': 'Sun', 'en': 'Sun', 'hi': 'रवि'},
+  ];
+
   final ImagePicker _picker = ImagePicker();
   final _shopNameCtrl = TextEditingController();
   final _prepMinutesCtrl = TextEditingController(text: '20');
@@ -149,6 +160,9 @@ class _VendorMyStoreScreenState extends State<VendorMyStoreScreen> {
   late String _category;
   String _bannerUrl = '';
   bool _supportsPreparedFood = false;
+  String _openingTime = '07:00 AM';
+  String _closingTime = '09:00 PM';
+  Set<String> _weeklyHolidays = {};
   bool _isUploadingBanner = false;
   bool _isSaving = false;
   bool _initialized = false;
@@ -165,6 +179,23 @@ class _VendorMyStoreScreenState extends State<VendorMyStoreScreen> {
     _supportsPreparedFood = state.myStore?.supportsPreparedFood ?? (_category.toLowerCase() == 'food');
     _prepMinutesCtrl.text = (state.myStore?.defaultPrepMinutes ?? 20).toString();
     _fssaiCtrl.text = state.myStore?.fssaiLicense ?? '';
+    if ((state.myStore?.openTime ?? '').isNotEmpty) _openingTime = state.myStore!.openTime!;
+    if ((state.myStore?.closeTime ?? '').isNotEmpty) _closingTime = state.myStore!.closeTime!;
+    _weeklyHolidays = (state.myStore?.weeklyHolidays ?? const <String>[]).toSet();
+  }
+
+  Future<void> _pickTime(bool isOpen) async {
+    final initial = isOpen ? const TimeOfDay(hour: 7, minute: 0) : const TimeOfDay(hour: 21, minute: 0);
+    final picked = await showTimePicker(context: context, initialTime: initial);
+    if (picked == null || !mounted) return;
+    final formatted = picked.format(context);
+    setState(() {
+      if (isOpen) {
+        _openingTime = formatted;
+      } else {
+        _closingTime = formatted;
+      }
+    });
   }
 
   @override
@@ -376,6 +407,67 @@ class _VendorMyStoreScreenState extends State<VendorMyStoreScreen> {
           ],
           const SizedBox(height: 14),
           ListTile(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: VendorPalette.border(context))),
+            leading: Icon(Icons.wb_sunny_outlined, color: VendorPalette.goldAccent),
+            title: Text(isHi ? 'दुकान खुलने का समय' : 'Opening Time'),
+            trailing: Text(_openingTime, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: VendorPalette.primaryAction(context))),
+            onTap: () => _pickTime(true),
+          ),
+          const SizedBox(height: 10),
+          ListTile(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: VendorPalette.border(context))),
+            leading: const Icon(Icons.nightlight_outlined, color: Colors.indigo),
+            title: Text(isHi ? 'दुकान बंद होने का समय' : 'Closing Time'),
+            trailing: Text(_closingTime, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: VendorPalette.primaryAction(context))),
+            onTap: () => _pickTime(false),
+          ),
+          const SizedBox(height: 14),
+          Text(isHi ? 'साप्ताहिक छुट्टी के दिन (वैकल्पिक)' : 'Weekly Closed Days (Optional)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: _days.map((d) {
+              final id = d['id']!;
+              final sel = _weeklyHolidays.contains(id);
+              return FilterChip(
+                label: Text(isHi ? d['hi']! : d['en']!),
+                selected: sel,
+                onSelected: (v) => setState(() {
+                  if (v) {
+                    _weeklyHolidays.add(id);
+                  } else {
+                    _weeklyHolidays.remove(id);
+                  }
+                }),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: VendorPalette.mintBg(context),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: VendorPalette.border(context)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.storefront_outlined, size: 18, color: VendorPalette.primaryAction(context)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isHi
+                        ? 'अस्थायी रूप से दुकान खोलने/बंद करने के लिए ऑर्डर स्क्रीन के ऊपर दाईं ओर दिए Open/Closed टॉगल का उपयोग करें।'
+                        : 'Use the Open/Closed toggle on the top-right of the Orders dashboard to pause or reopen orders instantly.',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          ListTile(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
             leading: const Icon(Icons.location_on_outlined, color: GBColors.primary),
             title: Text(isHi ? 'दुकान का पता व लोकेशन बदलें' : 'Edit Store Location & Pin'),
@@ -385,7 +477,7 @@ class _VendorMyStoreScreenState extends State<VendorMyStoreScreen> {
           ),
           const SizedBox(height: 24),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+            style: ElevatedButton.styleFrom(backgroundColor: VendorPalette.primaryAction(context), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
             onPressed: _isSaving || _isUploadingBanner
                 ? null
                 : () async {
@@ -403,6 +495,9 @@ class _VendorMyStoreScreenState extends State<VendorMyStoreScreen> {
                       'category': _category,
                       'supports_prepared_food': _supportsPreparedFood,
                       'default_prep_minutes': prepMins.clamp(5, 180),
+                      'open_time': _openingTime,
+                      'close_time': _closingTime,
+                      'weekly_holidays': _weeklyHolidays.toList(),
                       if (_fssaiCtrl.text.trim().isNotEmpty) 'fssai_license': _fssaiCtrl.text.trim(),
                       if (_bannerUrl.trim().isNotEmpty) 'banner_url': _bannerUrl.trim(),
                     });
@@ -937,6 +1032,9 @@ class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
   final _confirmAccountNoCtrl = TextEditingController();
   final _ifscCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
+  bool _isSendingOtp = false;
+  bool _otpSent = false;
   bool _isSaving = false;
   bool _isLookingUpIfsc = false;
   String? _resolvedBank;
@@ -963,6 +1061,7 @@ class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
     _confirmAccountNoCtrl.dispose();
     _ifscCtrl.dispose();
     _upiCtrl.dispose();
+    _otpCtrl.dispose();
     super.dispose();
   }
 
@@ -1085,16 +1184,131 @@ class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
               }
             },
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+          if (hasPayout) ...[
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: VendorPalette.mintBg(context),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: VendorPalette.border(context)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isHi ? 'SMS OTP सुरक्षा सत्यापन (48 घंटे कूलडाउन नियम)' : 'SMS OTP Verification (48h Security Cooldown)',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    isHi
+                        ? 'मौजूदा बैंक/UPI बदलने से पहले पंजीकृत मोबाइल पर भेजे गए 6-अंकीय OTP की पुष्टि आवश्यक है।'
+                        : 'Changing existing Bank or UPI details requires a 6-digit SMS OTP sent to your registered mobile and activates a 48-hour payout security hold.',
+                    style: TextStyle(fontSize: 11.5, color: VendorPalette.textSecondary(context)),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _otpCtrl,
+                          keyboardType: TextInputType.number,
+                          maxLength: 6,
+                          decoration: InputDecoration(
+                            labelText: isHi ? '6-अंकीय SMS OTP' : '6-digit SMS OTP',
+                            counterText: '',
+                            isDense: true,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _isSendingOtp
+                            ? null
+                            : () async {
+                                setState(() => _isSendingOtp = true);
+                                final otpRes = await state.sendPayoutVerificationOtp();
+                                if (!mounted) return;
+                                setState(() {
+                                  _isSendingOtp = false;
+                                  if (otpRes['success'] == true) _otpSent = true;
+                                });
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(otpRes['success'] == true
+                                        ? (isHi ? 'पंजीकृत मोबाइल पर सुरक्षा OTP भेजा गया' : 'Security OTP sent to your registered mobile')
+                                        : (otpRes['error']?.toString() ?? 'Failed to send OTP')),
+                                    backgroundColor: otpRes['success'] == true ? GBColors.success : GBColors.error,
+                                  ),
+                                );
+                              },
+                        icon: const Icon(Icons.sms_outlined, size: 16),
+                        label: Text(_isSendingOtp ? '...' : (_otpSent ? (isHi ? 'पुनः भेजें' : 'Resend') : (isHi ? 'OTP भेजें' : 'Send OTP'))),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+          ],
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: GBColors.primary,
+              backgroundColor: VendorPalette.primaryAction(context),
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             onPressed: _isSaving
                 ? null
                 : () async {
+                    if (hasPayout) {
+                      final otp = _otpCtrl.text.trim();
+                      if (otp.length != 6) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(isHi ? 'कृपया 6-अंकीय SMS OTP दर्ज करें' : 'Please enter the 6-digit SMS OTP first'),
+                            backgroundColor: GBColors.error,
+                          ),
+                        );
+                        return;
+                      }
+                      if (!_isUpiMode && _accountNoCtrl.text.trim() != _confirmAccountNoCtrl.text.trim()) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(isHi ? 'खाता संख्या दोनों जगह एक जैसी होनी चाहिए' : 'Account numbers do not match'),
+                            backgroundColor: GBColors.error,
+                          ),
+                        );
+                        return;
+                      }
+                      setState(() => _isSaving = true);
+                      final res = await state.updateStorePayoutWithOtp(
+                        payoutMethod: _isUpiMode ? 'upi' : 'bank',
+                        accountHolderName: _holderCtrl.text.trim(),
+                        accountNumber: _isUpiMode ? '' : _accountNoCtrl.text.trim(),
+                        ifscCode: _isUpiMode ? '' : _ifscCtrl.text.trim().toUpperCase(),
+                        upiId: _isUpiMode ? _upiCtrl.text.trim() : null,
+                        otp: otp,
+                      );
+                      if (!mounted) return;
+                      setState(() => _isSaving = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            res['success'] == true
+                                ? (res['message']?.toString() ?? (isHi ? 'पेआउट जानकारी OTP के साथ अपडेट हो गई (48h कूलडाउन सक्रिय)' : 'Payout details updated (48h security cooldown active)'))
+                                : (res['error']?.toString() ?? 'Failed to update payout details'),
+                          ),
+                          backgroundColor: res['success'] == true ? GBColors.success : GBColors.error,
+                        ),
+                      );
+                      if (res['success'] == true) {
+                        Navigator.of(context).pop();
+                      }
+                      return;
+                    }
                     setState(() => _isSaving = true);
                     final res = await state.setupPayout(
                       payoutMethod: _isUpiMode ? 'upi' : 'bank',
@@ -1121,7 +1335,9 @@ class _VendorBankPayoutScreenState extends State<VendorBankPayoutScreen> {
                     }
                   },
             child: Text(
-              isHi ? 'पेआउट विवरण सहेजें' : 'Save Payout Details',
+              hasPayout
+                  ? (isHi ? 'OTP सत्यापित कर पेआउट बदलें' : 'Verify OTP & Update Payout')
+                  : (isHi ? 'पेआउट विवरण सहेजें' : 'Save Payout Details'),
               style: const TextStyle(fontWeight: FontWeight.w800),
             ),
           ),
@@ -1155,8 +1371,6 @@ class _VendorOperatingHoursScreenState extends State<VendorOperatingHoursScreen>
   String _openingTime = '07:00 AM';
   String _closingTime = '09:00 PM';
   Set<String> _weeklyHolidays = {};
-  bool _temporaryClosed = false;
-  final _closedReasonCtrl = TextEditingController();
   bool _isSaving = false;
   bool _initialized = false;
 
@@ -1170,15 +1384,7 @@ class _VendorOperatingHoursScreenState extends State<VendorOperatingHoursScreen>
       if ((store.openTime ?? '').isNotEmpty) _openingTime = store.openTime!;
       if ((store.closeTime ?? '').isNotEmpty) _closingTime = store.closeTime!;
       _weeklyHolidays = store.weeklyHolidays.toSet();
-      _temporaryClosed = store.temporaryClosed;
-      _closedReasonCtrl.text = store.temporaryClosedReason ?? '';
     }
-  }
-
-  @override
-  void dispose() {
-    _closedReasonCtrl.dispose();
-    super.dispose();
   }
 
   Future<void> _pickTime(bool isOpen) async {
@@ -1247,28 +1453,23 @@ class _VendorOperatingHoursScreenState extends State<VendorOperatingHoursScreen>
             }).toList(),
           ),
           const SizedBox(height: 18),
-          SwitchListTile(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
-            title: Text(isHi ? 'अस्थायी रूप से दुकान बंद रखें' : 'Temporary Shop Closure', style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(isHi ? 'छुट्टी या त्योहार पर अस्थायी अवकाश' : 'Pause incoming orders during leave/festival'),
-            value: _temporaryClosed,
-            activeThumbColor: GBColors.error,
-            onChanged: (v) => setState(() => _temporaryClosed = v),
-          ),
-          if (_temporaryClosed) ...[
-            const SizedBox(height: 10),
-            TextField(
-              controller: _closedReasonCtrl,
-              decoration: InputDecoration(
-                labelText: isHi ? 'बंद रखने का कारण (वैकल्पिक)' : 'Closure Note (Optional)',
-                hintText: isHi ? 'जैसे: पारिवारिक कार्यक्रम, कल खुलेगी' : 'e.g. Closed today, opens tomorrow',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              ),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: VendorPalette.mintBg(context),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: VendorPalette.border(context)),
             ),
-          ],
+            child: Text(
+              isHi
+                  ? 'अस्थायी रूप से दुकान खोलने/बंद करने के लिए ऑर्डर स्क्रीन के ऊपर Open/Closed टॉगल का उपयोग करें।'
+                  : 'To pause or reopen orders immediately, use the Open/Closed toggle on the Orders screen.',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
           const SizedBox(height: 24),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+            style: ElevatedButton.styleFrom(backgroundColor: VendorPalette.primaryAction(context), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
             onPressed: _isSaving
                 ? null
                 : () async {
@@ -1277,8 +1478,6 @@ class _VendorOperatingHoursScreenState extends State<VendorOperatingHoursScreen>
                       'open_time': _openingTime,
                       'close_time': _closingTime,
                       'weekly_holidays': _weeklyHolidays.toList(),
-                      'temporary_closed': _temporaryClosed,
-                      'temporary_closed_reason': _closedReasonCtrl.text.trim(),
                     });
                     if (!mounted) return;
                     setState(() => _isSaving = false);
@@ -1311,78 +1510,410 @@ class VendorNotificationSettingsScreen extends StatefulWidget {
 }
 
 class _VendorNotificationSettingsScreenState extends State<VendorNotificationSettingsScreen> {
-  bool _orderAlerts = true;
-  bool _lowStockAlerts = true;
-  bool _payoutAlerts = true;
-  bool _soundEnabled = true;
+  @override
+  Widget build(BuildContext context) {
+    final state = VendorStateProvider.of(context);
+    final isHi = state.isHindi;
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: VendorPalette.forestHeader,
+        foregroundColor: Colors.white,
+        flexibleSpace: const VendorRuralHeaderBackdrop(),
+        title: Text(isHi ? 'नोटिफिकेशन सेटिंग्स' : 'Notification Settings'),
+      ),
+      body: VendorLedgerBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: _buildVendorNotificationToggles(context, state, isHi),
+        ),
+      ),
+    );
+  }
+}
+
+List<Widget> _buildVendorNotificationToggles(BuildContext context, VendorAppState state, bool isHi) {
+  final items = <({String key, String en, String hi, String subEn, String subHi})>[
+    (
+      key: 'newOrders',
+      en: 'New Orders',
+      hi: 'नए ऑर्डर सूचना',
+      subEn: 'Instant alert whenever a customer places a new order',
+      subHi: 'ग्राहक के नया ऑर्डर करने पर तुरंत अलर्ट',
+    ),
+    (
+      key: 'cancellations',
+      en: 'Order Cancellations',
+      hi: 'ऑर्डर रद्द अलर्ट',
+      subEn: 'Notify immediately if a customer cancels within 120s',
+      subHi: '120 सेकंड के भीतर ऑर्डर रद्द होने पर सूचना',
+    ),
+    (
+      key: 'returns',
+      en: 'Returns & Exchanges',
+      hi: 'रिटर्न और बदलाव अलर्ट',
+      subEn: 'Alert when a return/dispute request arrives',
+      subHi: 'रिटर्न या बदलाव अनुरोध आने पर सूचना',
+    ),
+    (
+      key: 'handover',
+      en: 'Runner Handover Alerts',
+      hi: 'डिलीवरी साथी हैंडओवर सूचना',
+      subEn: 'Notify when Runner is assigned for parcel pickup',
+      subHi: 'पार्सल लेने के लिए रनर आने की सूचना',
+    ),
+    (
+      key: 'settlements',
+      en: 'Settlement & Payouts',
+      hi: 'पेआउट और सेटलमेंट अपडेट',
+      subEn: 'Updates when payouts settle to your Bank/UPI',
+      subHi: 'बैंक या UPI में पैसे भेजे जाने की सूचना',
+    ),
+    (
+      key: 'sound',
+      en: 'Alert Sound',
+      hi: 'अलर्ट आवाज़ (Sound)',
+      subEn: 'Play audible ring for new store notifications',
+      subHi: 'नए ऑर्डर और अलर्ट पर घंटी बजाएँ',
+    ),
+    (
+      key: 'vibration',
+      en: 'Alert Vibration',
+      hi: 'वाइब्रेशन (Vibration)',
+      subEn: 'Vibrate phone on incoming order alerts',
+      subHi: 'नए ऑर्डर पर फ़ोन वाइब्रेट करें',
+    ),
+  ];
+
+  return [
+    Card(
+      color: VendorPalette.panelBg(context),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: VendorPalette.border(context)),
+      ),
+      child: Column(
+        children: [
+          for (int i = 0; i < items.length; i++) ...[
+            if (i > 0) const Divider(height: 1),
+            SwitchListTile(
+              title: Text(isHi ? items[i].hi : items[i].en, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              subtitle: Text(isHi ? items[i].subHi : items[i].subEn, style: const TextStyle(fontSize: 11.5)),
+              value: state.getNotificationPref(items[i].key),
+              activeThumbColor: VendorPalette.primaryAction(context),
+              onChanged: (v) => state.setNotificationPref(items[i].key, v),
+            ),
+          ],
+        ],
+      ),
+    ),
+  ];
+}
+
+// ============================================================================
+// DEDICATED KYC & PAYOUTS, APP PREFERENCES & LEGAL SCREENS
+// ============================================================================
+class VendorKycPayoutsScreen extends StatelessWidget {
+  const VendorKycPayoutsScreen({super.key});
 
   @override
-  void initState() {
-    super.initState();
-    SharedPreferences.getInstance().then((prefs) {
-      if (!mounted) return;
-      setState(() {
-        _orderAlerts = prefs.getBool('gb_v_notif_orders') ?? true;
-        _lowStockAlerts = prefs.getBool('gb_v_notif_stock') ?? true;
-        _payoutAlerts = prefs.getBool('gb_v_notif_payout') ?? true;
-        _soundEnabled = prefs.getBool('gb_v_notif_sound') ?? true;
-      });
-    });
-  }
+  Widget build(BuildContext context) {
+    final state = VendorStateProvider.of(context);
+    final isHi = state.isHindi;
+    final hasPayout = state.hasPayoutConfigured;
+    final isPayoutApproved = (state.myStore?.isPayoutVerified ?? false) ||
+        state.payoutVerificationStatus.toUpperCase() == 'VERIFIED' ||
+        state.payoutVerificationStatus.toUpperCase() == 'APPROVED';
 
-  Future<void> _savePref(String key, bool val) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(key, val);
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: VendorPalette.forestHeader,
+        foregroundColor: Colors.white,
+        flexibleSpace: const VendorRuralHeaderBackdrop(),
+        title: Text(isHi ? 'केवाईसी और पेआउट' : 'KYC & Payouts'),
+      ),
+      body: VendorLedgerBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              color: VendorPalette.panelBg(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: VendorPalette.border(context)),
+              ),
+              child: ListTile(
+                leading: Icon(Icons.verified_user_outlined, color: state.isAadhaarVerified ? VendorPalette.stockAvailable : VendorPalette.primaryAction(context)),
+                title: Text(isHi ? 'आधार, दुकान व GST सत्यापन' : 'Aadhaar, Store & Optional GST KYC', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                subtitle: Text(
+                  state.isAadhaarVerified
+                      ? '${state.verifiedIdentityName ?? (isHi ? "आधार सत्यापित" : "Aadhaar Verified")} • ${state.isStoreApproved ? (isHi ? "दुकान मंज़ूर" : "Store Approved") : (isHi ? "समीक्षाधीन" : "Review Pending")}'
+                      : (isHi ? 'आधार QR सत्यापन व वैकल्पिक GST की जाँच करें' : 'View Aadhaar QR KYC, store approval & optional GST'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const VendorBusinessVerificationScreen()),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              color: VendorPalette.panelBg(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: VendorPalette.border(context)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.account_balance_outlined, color: VendorPalette.primaryAction(context)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isHi ? 'लिंक्ड बैंक / UPI पेआउट खाता' : 'Linked Bank / UPI Payout Account',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: isPayoutApproved ? VendorPalette.stockAvailableBg : VendorPalette.stockLowBg,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            !hasPayout
+                                ? (isHi ? 'सेट नहीं' : 'Not Added')
+                                : (isPayoutApproved ? (isHi ? 'सत्यापित' : 'Verified') : (isHi ? 'समीक्षाधीन' : 'Pending')),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: isPayoutApproved ? VendorPalette.stockAvailable : VendorPalette.stockLow,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      hasPayout
+                          ? '${state.myStore?.payoutMethod == "upi" ? "UPI" : "Bank"}: ${state.payoutSummaryText}'
+                          : (isHi ? 'अभी कोई बैंक खाता या UPI ID नहीं जोड़ी गई है।' : 'No Bank account or UPI ID configured yet.'),
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      isHi
+                          ? 'बैंक या UPI विवरण बदलने के लिए आपके पंजीकृत मोबाइल नंबर पर SMS OTP सत्यापन व 48 घंटे की सुरक्षा प्रतीक्षा लागू होगी।'
+                          : 'Updating Bank or UPI payout details uses SMS OTP verification on your registered mobile and triggers a 48-hour payout security cooldown.',
+                      style: TextStyle(fontSize: 11.5, color: VendorPalette.textSecondary(context)),
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: VendorPalette.primaryAction(context),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: Text(
+                          hasPayout
+                              ? (isHi ? 'बैंक या UPI बदलें (SMS OTP द्वारा)' : 'Add / Change Bank or UPI (OTP Protected)')
+                              : (isHi ? 'बैंक या UPI खाता जोड़ें' : 'Add Bank Account or UPI ID'),
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const VendorBankPayoutScreen()),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
+}
+
+class VendorAppPreferencesScreen extends StatelessWidget {
+  const VendorAppPreferencesScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = VendorStateProvider.of(context);
+    final isHi = state.isHindi;
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: VendorPalette.forestHeader,
+        foregroundColor: Colors.white,
+        flexibleSpace: const VendorRuralHeaderBackdrop(),
+        title: Text(isHi ? 'ऐप प्राथमिकताएँ' : 'App Preferences'),
+      ),
+      body: VendorLedgerBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              isHi ? 'भाषा (Language)' : 'Language',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: VendorPalette.textSecondary(context)),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              color: VendorPalette.panelBg(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: VendorPalette.border(context)),
+              ),
+              child: RadioGroup<String>(
+                groupValue: state.currentLocale,
+                onChanged: (v) {
+                  if (v != null) state.setLocale(v);
+                },
+                child: Column(
+                  children: [
+                    RadioListTile<String>(
+                      value: 'en',
+                      title: const Text('English', style: TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text('All store controls & orders in English'),
+                      activeColor: VendorPalette.primaryAction(context),
+                    ),
+                    const Divider(height: 1),
+                    RadioListTile<String>(
+                      value: 'hi',
+                      title: const Text('हिंदी (आसान बोलचाल)', style: TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text('सभी मेन्यू और ऑर्डर सरल हिंदी में'),
+                      activeColor: VendorPalette.primaryAction(context),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              isHi ? 'दिखावट / थीम (Appearance)' : 'Appearance',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: VendorPalette.textSecondary(context)),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              color: VendorPalette.panelBg(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: VendorPalette.border(context)),
+              ),
+              child: RadioGroup<ThemeMode>(
+                groupValue: state.themeMode,
+                onChanged: (v) {
+                  if (v != null) state.setTheme(v);
+                },
+                child: Column(
+                  children: [
+                    RadioListTile<ThemeMode>(
+                      value: ThemeMode.light,
+                      title: Text(isHi ? 'लाइट मोड (Wheat Ledger)' : 'Light Mode', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      activeColor: VendorPalette.primaryAction(context),
+                    ),
+                    const Divider(height: 1),
+                    RadioListTile<ThemeMode>(
+                      value: ThemeMode.dark,
+                      title: Text(isHi ? 'डार्क मोड' : 'Dark Mode', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      activeColor: VendorPalette.primaryAction(context),
+                    ),
+                    const Divider(height: 1),
+                    RadioListTile<ThemeMode>(
+                      value: ThemeMode.system,
+                      title: Text(isHi ? 'सिस्टम डिफ़ॉल्ट (Auto)' : 'System Default', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      activeColor: VendorPalette.primaryAction(context),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              isHi ? 'नोटिफिकेशन प्राथमिकताएँ (Notifications)' : 'Notifications',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: VendorPalette.textSecondary(context)),
+            ),
+            const SizedBox(height: 8),
+            ..._buildVendorNotificationToggles(context, state, isHi),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class VendorLegalPoliciesScreen extends StatelessWidget {
+  const VendorLegalPoliciesScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final isHi = VendorStateProvider.of(context).isHindi;
     return Scaffold(
-      appBar: AppBar(title: Text(isHi ? 'नोटिफिकेशन सेटिंग्स' : 'Notification Settings')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          SwitchListTile(
-            title: Text(isHi ? 'नए ऑर्डर की सूचना' : 'New Order Alerts', style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(isHi ? 'नया ऑर्डर आने पर तुरंत अलर्ट पाएं' : 'Instant alert whenever customer places an order'),
-            value: _orderAlerts,
-            activeThumbColor: GBColors.primary,
-            onChanged: (v) {
-              setState(() => _orderAlerts = v);
-              _savePref('gb_v_notif_orders', v);
-            },
-          ),
-          SwitchListTile(
-            title: Text(isHi ? 'कम स्टॉक चेतावनी' : 'Low Stock Alerts', style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(isHi ? 'सामान कम होने पर रिमाइंडर पाएं' : 'Remind when item count drops to 5 or below'),
-            value: _lowStockAlerts,
-            activeThumbColor: GBColors.primary,
-            onChanged: (v) {
-              setState(() => _lowStockAlerts = v);
-              _savePref('gb_v_notif_stock', v);
-            },
-          ),
-          SwitchListTile(
-            title: Text(isHi ? 'पेआउट व सेटलमेंट सूचना' : 'Settlement & Payout Updates', style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(isHi ? 'बैंक में पैसे भेजे जाने पर सूचना' : 'Notify when settlement payout is recorded'),
-            value: _payoutAlerts,
-            activeThumbColor: GBColors.primary,
-            onChanged: (v) {
-              setState(() => _payoutAlerts = v);
-              _savePref('gb_v_notif_payout', v);
-            },
-          ),
-          SwitchListTile(
-            title: Text(isHi ? 'अलर्ट आवाज़' : 'Order Bell Sound', style: const TextStyle(fontWeight: FontWeight.w700)),
-            value: _soundEnabled,
-            activeThumbColor: GBColors.primary,
-            onChanged: (v) {
-              setState(() => _soundEnabled = v);
-              _savePref('gb_v_notif_sound', v);
-            },
-          ),
-        ],
+      appBar: AppBar(
+        backgroundColor: VendorPalette.forestHeader,
+        foregroundColor: Colors.white,
+        flexibleSpace: const VendorRuralHeaderBackdrop(),
+        title: Text(isHi ? 'नियम एवं नीतियाँ' : 'Legal & Policies'),
+      ),
+      body: VendorLedgerBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            GBLegalLinksCard(
+              isHindi: isHi,
+              onOpenUrl: (url) async {
+                final uri = Uri.parse(url);
+                if (await canLaunchUrl(uri)) {
+                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                }
+              },
+            ),
+            const SizedBox(height: 14),
+            Card(
+              color: VendorPalette.panelBg(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: VendorPalette.border(context)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isHi ? 'दुकानदार साझेदार के प्रमुख नियम' : 'Key Seller Agreement Summary',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      isHi
+                          ? '• 0% विक्रेता कमीशन: आपकी वस्तुओं के बिक्री मूल्य पर कोई कमीशन नहीं काटा जाता।\n'
+                            '• 120-सेकंड ग्राहक रद्दीकरण: ऑर्डर देने के 120 सेकंड तक ग्राहक निःशुल्क रद्द कर सकता है।\n'
+                            '• ऑनलाइन भुगतान और COD: COD बिक्री पर ₹0 शुल्क; केवल ऑनलाइन गेटवे लेनदेन पर वास्तविक गेटवे + 18% GST कटौती लागू होती है।\n'
+                            '• आधार एवं KYC डेटा सुरक्षा: आधार संवेदनशील विवरण केवल क्रिप्टोग्राफ़िक सत्यापन के लिए उपयोग किए जाते हैं; कच्चा आधार नंबर संग्रहीत नहीं होता।\n'
+                            '• सहायता एवं शिकायत निवारण: contact@apnagaonbazaar.in पर संपर्क करें।'
+                          : '• 0% Vendor Commission: Zero seller commission is deducted on your merchandise value.\n'
+                            '• 120-Second Cancellation Window: Customers may cancel freely within 120 seconds of placing an order.\n'
+                            '• COD & Online Settlement: ₹0 deduction on COD sales; actual payment-gateway fee + 18% GST applies only to online prepaid orders.\n'
+                            '• Aadhaar Privacy & Data Security: Cryptographic UIDAI Secure QR verification protects merchant identity without storing raw Aadhaar numbers.\n'
+                            '• Grievance & Support: Reach our partner desk anytime at contact@apnagaonbazaar.in.',
+                      style: const TextStyle(fontSize: 12.5, height: 1.5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1687,10 +2218,10 @@ class _VendorSupportScreenState extends State<VendorSupportScreen> {
                 child: Icon(Icons.mail_outline, color: Colors.white),
               ),
               title: Text(isHi ? 'मदद टीम ईमेल' : 'Vendor Support Email', style: const TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: const Text('support@apnagaonbazaar.in'),
+              subtitle: const Text('contact@apnagaonbazaar.in'),
               trailing: const Icon(Icons.open_in_new, color: GBColors.primary),
               onTap: () async {
-                final uri = Uri.parse('mailto:support@apnagaonbazaar.in?subject=GaonDukaan%20Vendor%20Support');
+                final uri = Uri.parse('mailto:contact@apnagaonbazaar.in?subject=GaonDukaan%20Vendor%20Support');
                 if (await canLaunchUrl(uri)) await launchUrl(uri);
               },
             ),
@@ -1759,19 +2290,51 @@ class VendorAccountSettingsScreen extends StatelessWidget {
     final hasActive = _hasActiveOrders(state);
 
     return Scaffold(
-      appBar: AppBar(title: Text(isHi ? 'खाता सेटिंग्स' : 'Account Settings')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            child: ListTile(
-              leading: const Icon(Icons.phone_android, color: GBColors.primary),
-              title: Text(isHi ? 'लॉगिन मोबाइल नंबर' : 'Login Phone Number', style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(state.currentUser?.phone ?? ''),
+      appBar: AppBar(
+        backgroundColor: VendorPalette.forestHeader,
+        foregroundColor: Colors.white,
+        flexibleSpace: const VendorRuralHeaderBackdrop(),
+        title: Text(isHi ? 'खाता सेटिंग्स' : 'Account Settings'),
+      ),
+      body: VendorLedgerBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Card(
+              color: VendorPalette.panelBg(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: VendorPalette.border(context)),
+              ),
+              child: ListTile(
+                leading: Icon(Icons.phone_android, color: VendorPalette.primaryAction(context)),
+                title: Text(isHi ? 'लॉगिन मोबाइल नंबर' : 'Registered Mobile Number', style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  '${state.currentUser?.phone ?? ""}\n${isHi ? "नंबर बदलने के लिए contact@apnagaonbazaar.in पर संपर्क करें" : "To change registered mobile number, contact contact@apnagaonbazaar.in"}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                isThreeLine: true,
+              ),
             ),
-          ),
-          const SizedBox(height: 18),
+            const SizedBox(height: 10),
+            Card(
+              color: VendorPalette.panelBg(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: VendorPalette.border(context)),
+              ),
+              child: ListTile(
+                leading: Icon(Icons.shield_outlined, color: VendorPalette.primaryAction(context)),
+                title: Text(isHi ? 'सुरक्षा एवं डेटा गोपनीयता' : 'Security & Data Privacy', style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  isHi
+                      ? 'सभी बैंक/UPI बदलाव SMS OTP और 48 घंटे की सुरक्षा प्रतीक्षा से सुरक्षित हैं। अस्थायी बंद के लिए Orders टैब का Open/Closed टॉगल उपयोग करें।'
+                      : 'All Bank/UPI updates are gated by SMS OTP & 48h cooldown. Use Orders Open/Closed toggle for temporary shop closure.',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red.shade700,
@@ -1874,6 +2437,7 @@ class VendorAccountSettingsScreen extends StatelessWidget {
           ),
         ],
       ),
+      ),
     );
   }
 }
@@ -1884,51 +2448,237 @@ class VendorAccountSettingsScreen extends StatelessWidget {
 class VendorAboutScreen extends StatelessWidget {
   const VendorAboutScreen({super.key});
 
+  static const List<Map<String, String>> _topics = [
+    {
+      'titleEn': '1. Purpose of Gaon Dukaan',
+      'bodyEn': 'Empowering village and local town shopkeepers to sell groceries, produce, food, fashion, and electronics online with zero platform commission.',
+      'titleHi': '1. गाँव दुकान का उद्देश्य',
+      'bodyHi': 'गाँव और कस्बों के दुकानदारों को 0% कमीशन के साथ किराना, सब्ज़ी, खाना, कपड़े और इलेक्ट्रॉनिक्स ऑनलाइन बेचने में सक्षम बनाना।',
+    },
+    {
+      'titleEn': '2. Seller Registration & Approval',
+      'bodyEn': 'Verified onboarding includes Aadhaar Secure QR KYC, accurate shop pin location, and Super Admin verification before going live.',
+      'titleHi': '2. दुकानदार पंजीकरण और मंज़ूरी',
+      'bodyHi': 'लाइव होने से पहले आधार सिक्योर QR केवाईसी, सही दुकान लोकेशन और सुपर एडमिन की मंज़ूरी आवश्यक है।',
+    },
+    {
+      'titleEn': '3. 0% Vendor Commission Policy',
+      'bodyEn': 'Vendors receive 100% of their selling price without platform commission; customers contribute a flat ₹3 platform fee per order.',
+      'titleHi': '3. 0% विक्रेता कमीशन नियम',
+      'bodyHi': 'दुकानदार से कोई कमीशन नहीं लिया जाता; ग्राहक प्रति ऑर्डर केवल ₹3 प्लेटफ़ॉर्म शुल्क देते हैं।',
+    },
+    {
+      'titleEn': '4. Live Stock Status Indicators',
+      'bodyEn': 'Green (>5 units) marks Available items, Amber (1–5 units) flags Low Stock, and Red (0 or paused) indicates Out of Stock.',
+      'titleHi': '4. लाइव स्टॉक संकेतक',
+      'bodyHi': 'हरा (>5) उपलब्ध, पीला (1–5) कम स्टॉक और लाल (0/बंद) स्टॉक खत्म दिखाता है।',
+    },
+    {
+      'titleEn': '5. Seven Quick Ways to Add Products',
+      'bodyEn': 'Add inventory via Catalog Search, Barcode Scanner, Camera Photo, Gallery Upload, Voice Search, Manual Entry (no mandatory MRP), or Recently Added.',
+      'titleHi': '5. उत्पाद जोड़ने के 7 आसान तरीके',
+      'bodyHi': 'कैटलॉग खोज, बारकोड स्कैन, कैमरा फोटो, गैलरी, बोलकर खोज, मैनुअल एंट्री (MRP वैकल्पिक) व हाल के उत्पाद से सामान जोड़ें।',
+    },
+    {
+      'titleEn': '6. Transparent Pricing & Markups',
+      'bodyEn': 'Set your exact Vendor Price; any category logistics markup calculation is shown transparently before publishing.',
+      'titleHi': '6. पारदर्शी मूल्य और मार्कअप नियम',
+      'bodyHi': 'अपना विक्रेता मूल्य दर्ज करें; लागू श्रेणी मार्कअप नियम और ग्राहक मूल्य तुरंत दिखाई देते हैं।',
+    },
+    {
+      'titleEn': '7. Prepared Food & Kitchen Flow',
+      'bodyEn': 'Food partners can configure prep time, optional FSSAI details, and mark Kitchen Food Ready prior to dispatch.',
+      'titleHi': '7. ताज़ा भोजन और रसोई संचालन',
+      'bodyHi': 'भोजन दुकानदार तैयारी समय, वैकल्पिक FSSAI विवरण और Kitchen Food Ready स्थिति अपडेट कर सकते हैं।',
+    },
+    {
+      'titleEn': '8. Open/Closed Store Control',
+      'bodyEn': 'Toggle Open/Closed directly on the Orders header to pause incoming orders instantly without navigating away.',
+      'titleHi': '8. दुकान खुली/बंद नियंत्रण',
+      'bodyHi': 'ऑर्डर स्क्रीन के ऊपर Open/Closed टॉगल से तुरंत ऑर्डर लेना चालू या बंद करें।',
+    },
+    {
+      'titleEn': '9. Order Stages & Double-Tap Guard',
+      'bodyEn': 'Orders move cleanly from New → Preparing → Ready → Runner Handover with action locks preventing duplicate submissions.',
+      'titleHi': '9. ऑर्डर चरण और सुरक्षा लॉक',
+      'bodyHi': 'नया → पैकिंग → तैयार → रनर हैंडओवर के हर चरण पर डबल-टैप सुरक्षा लागू है।',
+    },
+    {
+      'titleEn': '10. Serial / IMEI Tracking',
+      'bodyEn': 'Mobiles, laptops, appliances, and electronics prompt for optional IMEI/serial capture on packing for warranty & dispute safety.',
+      'titleHi': '10. सीरियल / IMEI रिकॉर्डिंग',
+      'bodyHi': 'मोबाइल, लैपटॉप व इलेक्ट्रॉनिक सामान की पैकिंग पर IMEI/सीरियल नंबर दर्ज करने की सुविधा है।',
+    },
+    {
+      'titleEn': '11. 4-Digit Runner Handover PIN',
+      'bodyEn': 'Enter the 4-digit PIN displayed on the Runner\'s phone before handing over any packed parcel.',
+      'titleHi': '11. 4-अंकीय रनर हैंडओवर पिन',
+      'bodyHi': 'सामान सौंपने से पहले डिलीवरी साथी के फ़ोन का 4-अंकीय पिन दर्ज करना अनिवार्य है।',
+    },
+    {
+      'titleEn': '12. 120-Second Customer Cancellation Rule',
+      'bodyEn': 'Customers may cancel free of charge within 120 seconds; packing is finalized safely after acceptance.',
+      'titleHi': '12. 120-सेकंड ग्राहक रद्दीकरण नियम',
+      'bodyHi': 'ग्राहक ऑर्डर देने के 120 सेकंड के भीतर ऑर्डर रद्द कर सकते हैं।',
+    },
+    {
+      'titleEn': '13. Return & Exchange Arbitration',
+      'bodyEn': 'Inspect buyer evidence photos inside Returns, approve valid returns, or Flag disputes for Super Admin review.',
+      'titleHi': '13. रिटर्न और विवाद समाधान',
+      'bodyHi': 'ग्राहक की फ़ोटो देखकर रिटर्न मंज़ूर करें या किसी विवाद को एडमिन जाँच (Flag) के लिए भेजें।',
+    },
+    {
+      'titleEn': '14. Ledger & COD Reconciliation',
+      'bodyEn': 'COD sales incur ₹0 gateway deduction. Prepaid online orders deduct only actual payment gateway fee plus 18% GST.',
+      'titleHi': '14. बहीखाता और COD हिसाब',
+      'bodyHi': 'COD बिक्री पर ₹0 शुल्क है; केवल ऑनलाइन पेमेंट पर वास्तविक गेटवे फीस + 18% GST कटता है।',
+    },
+    {
+      'titleEn': '15. Clearing (<48h) & Dispute Holds',
+      'bodyEn': 'Recently delivered funds mature over 48 hours; amounts under active return review are shown clearly as Held until resolved.',
+      'titleHi': '15. 48 घंटे क्लियरिंग और होल्ड राशि',
+      'bodyHi': 'डिलीवर हुए ऑर्डर 48 घंटे में क्लियर होते हैं और विवादित रिटर्न की राशि फैसला आने तक होल्ड दिखती है।',
+    },
+    {
+      'titleEn': '16. Payout Account Security & Cooldown',
+      'bodyEn': 'Bank and UPI edits live exclusively in Profile → KYC & Payouts, protected by SMS OTP and a 48-hour payout cooldown.',
+      'titleHi': '16. बैंक और UPI बदलाव नियम',
+      'bodyHi': 'बैंक/UPI बदलाव केवल प्रोफ़ाइल के KYC व पेआउट अनुभाग से SMS OTP और 48h कूलडाउन के साथ होता है।',
+    },
+    {
+      'titleEn': '17. Optional GSTIN Verification',
+      'bodyEn': 'Small rural merchants do not require GSTIN; optional GSTINs entered are queued securely for verification.',
+      'titleHi': '17. वैकल्पिक GSTIN नियम',
+      'bodyHi': 'छोटे ग्रामीण दुकानदारों के लिए GST अनिवार्य नहीं है; दर्ज करने पर उसका अलग से सत्यापन होता है।',
+    },
+    {
+      'titleEn': '18. Aadhaar Privacy Protection',
+      'bodyEn': 'Only signed demographic identity status is verified cryptographically via UIDAI certificates—raw Aadhaar numbers are never stored.',
+      'titleHi': '18. आधार गोपनीयता सुरक्षा',
+      'bodyHi': 'UIDAI प्रमाणपत्र से केवल पहचान सत्यापित होती है; आपका पूरा आधार नंबर कभी सेव नहीं किया जाता।',
+    },
+    {
+      'titleEn': '19. 8 km Rural Delivery Radius',
+      'bodyEn': 'Customers within 8 km of your pinned shop coordinates discover your live catalog and distance-based delivery.',
+      'titleHi': '19. 8 किमी डिलीवरी दायरा',
+      'bodyHi': 'आपकी दुकान के 8 किमी दायरे के ग्राहकों को आपकी लाइव सूची और दूरी आधारित डिलीवरी दिखती है।',
+    },
+    {
+      'titleEn': '20. Granular Alert Controls',
+      'bodyEn': 'Customize New Order, Cancellation, Return, Handover, Payout, Sound, and Vibration preferences per account in App Preferences.',
+      'titleHi': '20. नोटिफिकेशन नियंत्रण',
+      'bodyHi': 'ऐप प्राथमिकताओं में ऑर्डर, रद्दीकरण, रिटर्न, हैंडओवर, पेआउट, आवाज़ व वाइब्रेशन को अलग-अलग नियंत्रित करें।',
+    },
+    {
+      'titleEn': '21. Bilingual EN/HI & Theme Modes',
+      'bodyEn': 'Switch smoothly between English and Hindi, and choose Light Mode, Dark Mode, or System Default.',
+      'titleHi': '21. हिंदी/अंग्रेज़ी व थीम विकल्प',
+      'bodyHi': 'सरल हिंदी और अंग्रेज़ी भाषा के साथ लाइट, डार्क या सिस्टम डिफ़ॉल्ट थीम चुनें।',
+    },
+    {
+      'titleEn': '22. Support Tickets with Proof',
+      'bodyEn': 'Raise order, payout, or catalog tickets with image evidence directly from Help & Support.',
+      'titleHi': '22. फोटो प्रमाण के साथ हेल्प टिकट',
+      'bodyHi': 'मदद अनुभाग से फ़ोटो संलग्न करके ऑर्डर, पेआउट या कैटलॉग से जुड़ा टिकट दर्ज करें।',
+    },
+    {
+      'titleEn': '23. Mobile Number & Account Deletion',
+      'bodyEn': 'View registered contact security, update details via contact@apnagaonbazaar.in, log out, or request permanent account deletion when no orders are active.',
+      'titleHi': '23. खाता सुरक्षा और अकाउंट डिलीट',
+      'bodyHi': 'पंजीकृत मोबाइल सुरक्षा देखें, contact@apnagaonbazaar.in से बदलाव कराएं, या ऑर्डर न होने पर खाता हटाएँ।',
+    },
+    {
+      'titleEn': '24. Web Portal Sync (Gaon Dukaan Web)',
+      'bodyEn': 'Orders, inventory, ledger, and profile stay synchronized seamlessly with dukaan.apnagaonbazaar.in.',
+      'titleHi': '24. वेबसाइट और ऐप सिंक',
+      'bodyHi': 'सभी ऑर्डर, स्टॉक, बहीखाता और प्रोफ़ाइल dukaan.apnagaonbazaar.in के साथ लाइव सिंक रहते हैं।',
+    },
+    {
+      'titleEn': '25. Official Contact & Grievances',
+      'bodyEn': 'Email: contact@apnagaonbazaar.in • Portal: https://dukaan.apnagaonbazaar.in • © 2026 Apna GaonBazaar.',
+      'titleHi': '25. आधिकारिक संपर्क व शिकायत',
+      'bodyHi': 'ईमेल: contact@apnagaonbazaar.in • पोर्टल: https://dukaan.apnagaonbazaar.in • © 2026 अपना गाँवबाज़ार।',
+    },
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final isHi = VendorStateProvider.of(context).isHindi;
+    final state = VendorStateProvider.of(context);
+    final isHi = state.isHindi;
     return Scaffold(
-      appBar: AppBar(title: Text(isHi ? 'ऐप के बारे में' : 'About Application')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const Center(
-            child: CircleAvatar(
-              radius: 36,
-              backgroundColor: GBColors.primary,
-              child: Icon(Icons.storefront_rounded, color: Colors.white, size: 38),
+      appBar: AppBar(
+        backgroundColor: VendorPalette.forestHeader,
+        foregroundColor: Colors.white,
+        flexibleSpace: const VendorRuralHeaderBackdrop(),
+        title: Text(isHi ? 'ऐप के बारे में' : 'About Application'),
+      ),
+      body: VendorLedgerBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              color: VendorPalette.panelBg(context),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: VendorPalette.border(context)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  children: [
+                    const VendorShopEmblem(size: 72),
+                    const SizedBox(height: 12),
+                    Text(
+                      isHi ? 'गाँव दुकान — दुकानदार ऐप' : 'Gaon Dukaan — Vendor App',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Version ${state.appVersion} (Build ${state.appBuildNumber})',
+                      style: TextStyle(color: VendorPalette.textSecondary(context), fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '© 2026 Apna GaonBazaar • contact@apnagaonbazaar.in',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: VendorPalette.primaryAction(context), fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Center(
-            child: Text(
-              isHi ? 'गाँव दुकान — दुकानदार ऐप' : 'Gaon Dukaan — Vendor App',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-            ),
-          ),
-          const Center(child: Text('Version 2.1.0 • Apna GaonBazaar', style: TextStyle(color: Colors.grey, fontSize: 12.5))),
-          const SizedBox(height: 20),
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
-            leading: const Icon(Icons.verified_outlined, color: Colors.green),
-            title: Text(isHi ? '0% कमीशन नियम' : '0% Vendor Commission Policy'),
-            subtitle: Text(isHi ? 'आपकी कमाई पर कोई प्लेटफ़ॉर्म कमीशन नहीं लिया जाता' : 'Customers pay only ₹3/order platform fee; ₹0 commission on vendor items'),
-          ),
-          const SizedBox(height: 10),
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
-            leading: const Icon(Icons.email_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'मदद के लिए ईमेल' : 'Official Support Email'),
-            subtitle: const Text('support@apnagaonbazaar.in'),
-          ),
-          const SizedBox(height: 10),
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade300)),
-            leading: const Icon(Icons.public, color: GBColors.primary),
-            title: Text(isHi ? 'दुकानदार वेबसाइट' : 'Vendor Website'),
-            subtitle: const Text('https://dukaan.apnagaonbazaar.in'),
-          ),
-        ],
+            const SizedBox(height: 14),
+            for (final topic in _topics) ...[
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                color: VendorPalette.panelBg(context),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: VendorPalette.border(context)),
+                ),
+                child: ExpansionTile(
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                  iconColor: VendorPalette.primaryAction(context),
+                  title: Text(
+                    isHi ? topic['titleHi']! : topic['titleEn']!,
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        isHi ? topic['bodyHi']! : topic['bodyEn']!,
+                        style: TextStyle(fontSize: 12.5, height: 1.4, color: VendorPalette.textSecondary(context)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

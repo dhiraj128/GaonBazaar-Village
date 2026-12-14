@@ -526,6 +526,15 @@ async def update_store_status(
     if not st.is_approved and data.is_online:
         raise HTTPException(status_code=400, detail="Store must be approved by admin before going online")
     st.is_online = data.is_online
+    if data.is_online and getattr(st, "operating_hours_json", None):
+        try:
+            hours_cfg = json.loads(st.operating_hours_json) if isinstance(st.operating_hours_json, str) else {}
+            if isinstance(hours_cfg, dict) and hours_cfg.get("temporary_closed"):
+                hours_cfg["temporary_closed"] = False
+                hours_cfg["temporary_closed_reason"] = ""
+                st.operating_hours_json = json.dumps(hours_cfg)
+        except Exception:
+            pass
     await db.commit()
     return {"message": f"Store is now {'online' if st.is_online else 'offline'}", "is_online": st.is_online}
 
@@ -1360,9 +1369,11 @@ from pydantic import BaseModel
 
 class StoreUpdateBankRequest(BaseModel):
     account_holder_name: str
-    account_number: str
-    ifsc_code: str
+    account_number: str = ""
+    ifsc_code: str = ""
     otp: str
+    payout_method: str = "bank"
+    upi_id: Optional[str] = None
 
 @router.post("/stores/update-bank")
 async def update_store_bank(
@@ -1385,6 +1396,7 @@ async def update_store_bank(
     from app.api.v1.auth import verify_active_phone_otp_challenge
     from app.services.sms import normalize_indian_phone
     from datetime import timedelta
+    import re
 
     if not owner_user:
         raise HTTPException(status_code=404, detail="Owner user not found")
@@ -1393,41 +1405,69 @@ async def update_store_bank(
     clean_phone = normalize_indian_phone(owner_user.phone)
     await verify_active_phone_otp_challenge(db=db, clean_phone=clean_phone, otp=req.otp.strip())
 
-    holder, acct, ifsc = validate_and_normalize_bank(
-        req.account_holder_name,
-        req.account_number,
-        req.ifsc_code,
-    )
-    await ensure_no_duplicate_payout(db, owner_id, account_number=acct, ifsc_code=ifsc)
-    ifsc_meta = await lookup_ifsc_directory(ifsc)
-
     cooldown_until = now_utc + timedelta(hours=48)
-    store.bank_account_info = json.dumps({
-        "account_holder_name": holder,
-        "account_number": acct,
-        "ifsc_code": ifsc,
-        "bank_name": ifsc_meta.get("bank"),
-        "branch_name": ifsc_meta.get("branch"),
-        "cooldown_until": cooldown_until.isoformat(),
-        "updated_at": now_utc.isoformat()
-    })
-    store.upi_id = None
-    owner_user.payout_account_verified = False
-    await upsert_partner_payout_account(
-        db,
-        user_id=owner_id,
-        role="vendor",
-        method="bank",
-        account_holder_name=holder,
-        shop_name=store.shop_name,
-        account_number=acct,
-        ifsc_code=ifsc,
-        bank_name=ifsc_meta.get("bank"),
-        branch_name=ifsc_meta.get("branch"),
-    )
+    method = (req.payout_method or "bank").strip().lower()
+    if method == "upi":
+        holder = (req.account_holder_name or "").strip()
+        if len(holder) < 2:
+            raise HTTPException(status_code=400, detail="Account holder name is required")
+        vpa = (req.upi_id or "").strip().lower()
+        if not re.match(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$", vpa):
+            raise HTTPException(status_code=400, detail="Invalid UPI ID format (e.g. name@okaxis)")
+        await ensure_no_duplicate_payout(db, owner_id, upi_id=vpa)
+        store.upi_id = vpa
+        store.bank_account_info = json.dumps({
+            "account_holder_name": holder,
+            "upi_id": vpa,
+            "cooldown_until": cooldown_until.isoformat(),
+            "updated_at": now_utc.isoformat(),
+        })
+        owner_user.payout_account_verified = False
+        await upsert_partner_payout_account(
+            db,
+            user_id=owner_id,
+            role="vendor",
+            method="upi",
+            account_holder_name=holder,
+            shop_name=store.shop_name,
+            upi_id=vpa,
+        )
+    else:
+        holder, acct, ifsc = validate_and_normalize_bank(
+            req.account_holder_name,
+            req.account_number,
+            req.ifsc_code,
+        )
+        await ensure_no_duplicate_payout(db, owner_id, account_number=acct, ifsc_code=ifsc)
+        ifsc_meta = await lookup_ifsc_directory(ifsc)
+
+        store.bank_account_info = json.dumps({
+            "account_holder_name": holder,
+            "account_number": acct,
+            "ifsc_code": ifsc,
+            "bank_name": ifsc_meta.get("bank"),
+            "branch_name": ifsc_meta.get("branch"),
+            "cooldown_until": cooldown_until.isoformat(),
+            "updated_at": now_utc.isoformat()
+        })
+        store.upi_id = None
+        owner_user.payout_account_verified = False
+        await upsert_partner_payout_account(
+            db,
+            user_id=owner_id,
+            role="vendor",
+            method="bank",
+            account_holder_name=holder,
+            shop_name=store.shop_name,
+            account_number=acct,
+            ifsc_code=ifsc,
+            bank_name=ifsc_meta.get("bank"),
+            branch_name=ifsc_meta.get("branch"),
+        )
     await db.commit()
     return {
         "success": True,
+        "payout_method": method,
         "verification_status": "PENDING_VERIFICATION",
         "message": "Details Saved. Pending Verification. 48-hour security cooldown active before payouts resume.",
         "cooldown_hours": 48,

@@ -173,8 +173,10 @@ export const VendorVoiceSearchModal: React.FC<VoiceProps> = ({ open, lang, onClo
       setNote('');
       recog.onresult = (ev: any) => {
         const text = String(ev?.results?.[0]?.[0]?.transcript || '').trim();
+        const compact = text.toLowerCase().replace(/[\s.,!?]+/g, '');
+        const noise = new Set(['uh', 'um', 'hmm', 'hm', 'mm', 'ok', 'ah', 'haan', 'हम्', 'हूँ']);
         setListening(false);
-        if (text) {
+        if (text.length >= 2 && compact.length >= 2 && !noise.has(compact)) {
           onResult(parseSpokenProductQueryWeb(text));
           onClose();
         } else {
@@ -396,7 +398,18 @@ export const VendorBarcodeScannerModal: React.FC<BarcodeProps> = ({ open, lang, 
               </p>
             </div>
           ) : (
-            <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
+            <>
+              <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
+              {/* Rectangular barcode scan window overlay with corner guides */}
+              <div className="pointer-events-none absolute inset-0 bg-black/50 flex items-center justify-center">
+                <div className="relative w-64 h-28 rounded-xl border border-white/60 bg-transparent shadow-[0_0_0_999px_rgba(0,0,0,0.45)]">
+                  <span className="absolute -top-0.5 -left-0.5 w-5 h-5 border-t-4 border-l-4 border-[#D49A1A] rounded-tl-lg" />
+                  <span className="absolute -top-0.5 -right-0.5 w-5 h-5 border-t-4 border-r-4 border-[#D49A1A] rounded-tr-lg" />
+                  <span className="absolute -bottom-0.5 -left-0.5 w-5 h-5 border-b-4 border-l-4 border-[#D49A1A] rounded-bl-lg" />
+                  <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 border-b-4 border-r-4 border-[#D49A1A] rounded-br-lg" />
+                </div>
+              </div>
+            </>
           )}
         </div>
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
@@ -30,6 +31,81 @@ class VendorAppState extends ChangeNotifier {
   bool _lastRefreshTerminallyRejected = false;
   String currentLocale = 'hi';
   ThemeMode themeMode = ThemeMode.light;
+  static const MethodChannel _appInfoChannel = MethodChannel('com.gaonbazaar.vendor/app_info');
+  String appVersion = '1.0.6';
+  int appBuildNumber = 9006;
+  final List<String> _recentAddedProductIds = <String>[];
+
+  List<GBProduct> get recentAddedProducts {
+    final byId = {for (final p in myProducts) p.id: p};
+    final out = <GBProduct>[];
+    for (final id in _recentAddedProductIds) {
+      final p = byId[id];
+      if (p != null && !out.any((e) => e.id == p.id)) out.add(p);
+      if (out.length >= 5) break;
+    }
+    if (out.length < 5) {
+      for (final p in myProducts.reversed) {
+        if (!out.any((e) => e.id == p.id)) out.add(p);
+        if (out.length >= 5) break;
+      }
+    }
+    return out;
+  }
+
+  final Map<String, bool> _notificationPrefs = <String, bool>{
+    'newOrders': true,
+    'cancellations': true,
+    'returns': true,
+    'handover': true,
+    'settlements': true,
+    'sound': true,
+    'vibration': true,
+  };
+
+  bool getNotificationPref(String key) => _notificationPrefs[key] ?? true;
+
+  String get _notifScopeId {
+    final uid = currentUser?.id.trim();
+    if (uid != null && uid.isNotEmpty) return uid;
+    final phone = currentUser?.phone.trim();
+    if (phone != null && phone.isNotEmpty) return phone;
+    return 'default';
+  }
+
+  Future<void> _loadNotificationPrefs(SharedPreferences prefs) async {
+    final scope = _notifScopeId;
+    for (final key in _notificationPrefs.keys.toList()) {
+      final saved = prefs.getBool('gb_vendor_notif_${scope}_$key');
+      if (saved != null) {
+        _notificationPrefs[key] = saved;
+      }
+    }
+  }
+
+  Future<void> setNotificationPref(String key, bool value) async {
+    _notificationPrefs[key] = value;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('gb_vendor_notif_${_notifScopeId}_$key', value);
+    } catch (_) {}
+  }
+
+  Future<void> loadAppVersionInfo() async {
+    try {
+      final res = await _appInfoChannel.invokeMapMethod<String, dynamic>('getAppVersion');
+      if (res != null) {
+        final vName = (res['versionName'] ?? '').toString().trim();
+        final vCode = int.tryParse((res['versionCode'] ?? '').toString());
+        if (vName.isNotEmpty) appVersion = vName;
+        if (vCode != null && vCode > 0) appBuildNumber = vCode;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Fallback to pubspec defaults in widget tests / non-Android hosts
+    }
+  }
 
   bool isStoreOnline = false;
   bool isStoreApproved = false;
@@ -314,7 +390,15 @@ class VendorAppState extends ChangeNotifier {
       apiClient.setLanguage(currentLocale);
 
       final savedTheme = prefs.getString('gb_vendor_theme');
-      themeMode = (savedTheme == 'dark') ? ThemeMode.dark : ThemeMode.light;
+      if (savedTheme == 'dark') {
+        themeMode = ThemeMode.dark;
+      } else if (savedTheme == 'system') {
+        themeMode = ThemeMode.system;
+      } else {
+        themeMode = ThemeMode.light;
+      }
+      await _loadNotificationPrefs(prefs);
+      unawaited(loadAppVersionInfo());
 
       final tokens = await sessionStore.readTokens();
       final token = tokens.accessToken;
@@ -396,7 +480,12 @@ class VendorAppState extends ChangeNotifier {
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('gb_vendor_theme', mode == ThemeMode.dark ? 'dark' : 'light');
+      final serialized = switch (mode) {
+        ThemeMode.dark => 'dark',
+        ThemeMode.system => 'system',
+        ThemeMode.light => 'light',
+      };
+      await prefs.setString('gb_vendor_theme', serialized);
     } catch (_) {}
   }
 
@@ -1117,6 +1206,11 @@ class VendorAppState extends ChangeNotifier {
   Future<Map<String, dynamic>> addCustomProduct(Map<String, dynamic> productData) async {
     final res = await apiClient.createVendorProduct(productData);
     if (res.isSuccess) {
+      final createdId = res.data?.id;
+      if (createdId != null && createdId.isNotEmpty) {
+        _recentAddedProductIds.remove(createdId);
+        _recentAddedProductIds.insert(0, createdId);
+      }
       await fetchProducts();
       return {'success': true};
     }
@@ -1169,23 +1263,54 @@ class VendorAppState extends ChangeNotifier {
     return {'success': false, 'error': res.errorMessage ?? 'Verification failed'};
   }
 
-  Future<Map<String, dynamic>> updateBankDetails({
+  Future<Map<String, dynamic>> sendPayoutVerificationOtp() async {
+    final phone = (currentUser?.phone ?? '').trim();
+    if (phone.isEmpty) {
+      return {'success': false, 'error': isHindi ? 'पंजीकृत मोबाइल नंबर उपलब्ध नहीं है' : 'Registered mobile number not available'};
+    }
+    final res = await apiClient.sendOtp(phone: phone, role: 'vendor');
+    if (res.isSuccess) {
+      return {'success': true, 'message': res.data?['message']};
+    }
+    return {'success': false, 'error': res.errorMessage ?? 'Failed to send OTP'};
+  }
+
+  Future<Map<String, dynamic>> updateStorePayoutWithOtp({
+    required String payoutMethod,
     required String accountHolderName,
-    required String accountNumber,
-    required String ifscCode,
+    String accountNumber = '',
+    String ifscCode = '',
+    String? upiId,
     required String otp,
   }) async {
     final res = await apiClient.updateStoreBank(
+      payoutMethod: payoutMethod,
       accountHolderName: accountHolderName,
       accountNumber: accountNumber,
       ifscCode: ifscCode,
+      upiId: upiId,
       otp: otp,
     );
     if (res.isSuccess) {
       await fetchStoreProfile();
       return {'success': true, 'message': res.data?['message'], 'cooldown_hours': res.data?['cooldown_hours']};
     }
-    return {'success': false, 'error': res.errorMessage ?? 'Bank update failed'};
+    return {'success': false, 'error': res.errorMessage ?? 'Payout update failed'};
+  }
+
+  Future<Map<String, dynamic>> updateBankDetails({
+    required String accountHolderName,
+    required String accountNumber,
+    required String ifscCode,
+    required String otp,
+  }) async {
+    return updateStorePayoutWithOtp(
+      payoutMethod: 'bank',
+      accountHolderName: accountHolderName,
+      accountNumber: accountNumber,
+      ifscCode: ifscCode,
+      otp: otp,
+    );
   }
 
   Future<Map<String, dynamic>> handoffOrder(String orderId, String handoverCode) async {

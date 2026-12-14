@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../state/vendor_state.dart';
+import '../theme/vendor_theme.dart';
 
 class VendorPricingCalculation {
   final double vendorPrice;
@@ -317,11 +318,12 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
       }
       if (raw['cancelled'] == true) return;
       final spoken = (raw['text'] ?? '').toString().trim();
-      if (spoken.isNotEmpty) {
+      final speechDetected = raw['speechDetected'] != false;
+      if (_isValidSpokenProductQuery(spoken, speechDetected: speechDetected)) {
         Navigator.of(context).pop(parseSpokenProductQuery(spoken));
         return;
       }
-      final err = (raw['error'] ?? '').toString();
+      final err = (raw['error'] ?? (spoken.isNotEmpty ? 'NO_MATCH' : '')).toString();
       setState(() {
         _statusNote = err == 'NO_MATCH' || err == 'TIMEOUT'
             ? (widget.isHindi ? 'आवाज़ साफ़ नहीं सुनाई दी। फिर से बोलें या नीचे टाइप करें।' : 'Did not catch that clearly. Tap Retry or type below.')
@@ -453,6 +455,135 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
   }
 }
 
+bool _isValidSpokenProductQuery(String spoken, {bool speechDetected = true}) {
+  final clean = spoken.trim();
+  if (clean.length < 2) return false;
+  final compact = clean.toLowerCase().replaceAll(RegExp(r'[\s.,!?]+'), '');
+  if (compact.length < 2) return false;
+  const noiseFillers = {'uh', 'um', 'hmm', 'hm', 'mm', 'ok', 'ah', 'haan', 'हम्', 'हूँ', 'उम्'};
+  if (noiseFillers.contains(compact)) return false;
+  if (!speechDetected && clean.length < 3) return false;
+  return true;
+}
+
+class VendorScannerOverlay extends StatelessWidget {
+  final Size cutoutSize;
+  final double borderRadius;
+  final double verticalOffset;
+  final Color accentColor;
+  final Color backdropColor;
+
+  const VendorScannerOverlay({
+    super.key,
+    required this.cutoutSize,
+    this.borderRadius = 16,
+    this.verticalOffset = -28,
+    this.accentColor = VendorPalette.goldAccent,
+    this.backdropColor = const Color(0x9E000000),
+  });
+
+  static Rect computeCutoutRect(Size viewport, Size requestedSize, {double verticalOffset = -28}) {
+    final w = math.min(requestedSize.width, math.max(120.0, viewport.width - 40.0));
+    final h = math.min(requestedSize.height, math.max(100.0, viewport.height - 140.0));
+    final left = (viewport.width - w) / 2.0;
+    final double top = ((viewport.height - h) / 2.0 + verticalOffset)
+        .clamp(24.0, math.max(24.0, viewport.height - h - 24.0))
+        .toDouble();
+    return Rect.fromLTWH(left, top, w, h);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final size = Size(constraints.maxWidth, constraints.maxHeight);
+          final rect = computeCutoutRect(size, cutoutSize, verticalOffset: verticalOffset);
+          return CustomPaint(
+            size: size,
+            painter: VendorScanOverlayPainter(
+              cutoutRect: rect,
+              borderRadius: borderRadius,
+              accentColor: accentColor,
+              backdropColor: backdropColor,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class VendorScanOverlayPainter extends CustomPainter {
+  final Rect cutoutRect;
+  final double borderRadius;
+  final Color accentColor;
+  final Color backdropColor;
+
+  const VendorScanOverlayPainter({
+    required this.cutoutRect,
+    required this.borderRadius,
+    required this.accentColor,
+    required this.backdropColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final full = Path()..addRect(Offset.zero & size);
+    final holeRRect = RRect.fromRectAndRadius(cutoutRect, Radius.circular(borderRadius));
+    final hole = Path()..addRRect(holeRRect);
+    final dimmed = Path.combine(PathOperation.difference, full, hole);
+    canvas.drawPath(dimmed, Paint()..color = backdropColor);
+
+    final borderPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.45)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    canvas.drawRRect(holeRRect, borderPaint);
+
+    // Bold corner L-guides
+    const cornerLen = 24.0;
+    final cornerPaint = Paint()
+      ..color = accentColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.0
+      ..strokeCap = StrokeCap.round;
+
+    final l = cutoutRect.left;
+    final t = cutoutRect.top;
+    final r = cutoutRect.right;
+    final b = cutoutRect.bottom;
+
+    // Top-left
+    canvas.drawLine(Offset(l, t + cornerLen), Offset(l, t), cornerPaint);
+    canvas.drawLine(Offset(l, t), Offset(l + cornerLen, t), cornerPaint);
+    // Top-right
+    canvas.drawLine(Offset(r - cornerLen, t), Offset(r, t), cornerPaint);
+    canvas.drawLine(Offset(r, t), Offset(r, t + cornerLen), cornerPaint);
+    // Bottom-left
+    canvas.drawLine(Offset(l, b - cornerLen), Offset(l, b), cornerPaint);
+    canvas.drawLine(Offset(l, b), Offset(l + cornerLen, b), cornerPaint);
+    // Bottom-right
+    canvas.drawLine(Offset(r - cornerLen, b), Offset(r, b), cornerPaint);
+    canvas.drawLine(Offset(r, b - cornerLen), Offset(r, b), cornerPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant VendorScanOverlayPainter oldDelegate) =>
+      oldDelegate.cutoutRect != cutoutRect ||
+      oldDelegate.accentColor != accentColor ||
+      oldDelegate.backdropColor != backdropColor;
+}
+
+Future<bool> toggleVendorCameraTorch(MobileScannerController controller, bool currentState) async {
+  try {
+    await controller.toggleTorch();
+    return !currentState;
+  } catch (_) {
+    return currentState;
+  }
+}
+
 class VendorBarcodeScannerScreen extends StatefulWidget {
   final bool isHindi;
   const VendorBarcodeScannerScreen({super.key, required this.isHindi});
@@ -461,7 +592,7 @@ class VendorBarcodeScannerScreen extends StatefulWidget {
   State<VendorBarcodeScannerScreen> createState() => _VendorBarcodeScannerScreenState();
 }
 
-class _VendorBarcodeScannerScreenState extends State<VendorBarcodeScannerScreen> {
+class _VendorBarcodeScannerScreenState extends State<VendorBarcodeScannerScreen> with WidgetsBindingObserver {
   final MobileScannerController _controller = MobileScannerController(
     formats: const [
       BarcodeFormat.ean13,
@@ -476,9 +607,30 @@ class _VendorBarcodeScannerScreenState extends State<VendorBarcodeScannerScreen>
   );
   bool _handled = false;
   bool _torchOn = false;
+  String? _lastScannedValue;
+  DateTime? _lastScannedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_handled) return;
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _controller.stop().catchError((_) {});
+    } else if (state == AppLifecycleState.resumed) {
+      _controller.start().catchError((_) {});
+    }
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -486,31 +638,36 @@ class _VendorBarcodeScannerScreenState extends State<VendorBarcodeScannerScreen>
   Future<void> _enterManually() async {
     final isHi = widget.isHindi;
     final ctrl = TextEditingController();
-    final manual = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(isHi ? 'बारकोड नंबर लिखें' : 'Enter Barcode Manually'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: TextInputType.text,
-          decoration: InputDecoration(
-            hintText: 'EAN-13 / UPC / SKU (e.g. 8901314010012)',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+    String? manual;
+    try {
+      manual = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(isHi ? 'बारकोड नंबर लिखें' : 'Enter Barcode Manually'),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            keyboardType: TextInputType.text,
+            decoration: InputDecoration(
+              hintText: 'EAN-13 / UPC / SKU (e.g. 8901314010012)',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                final v = ctrl.text.trim();
+                if (v.isNotEmpty) Navigator.of(ctx).pop(v);
+              },
+              child: Text(isHi ? 'खोजें' : 'Look Up'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),
-          ElevatedButton(
-            onPressed: () {
-              final v = ctrl.text.trim();
-              if (v.isNotEmpty) Navigator.of(ctx).pop(v);
-            },
-            child: Text(isHi ? 'खोजें' : 'Look Up'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      ctrl.dispose();
+    }
     if (manual != null && manual.isNotEmpty && mounted && !_handled) {
       _handled = true;
       Navigator.of(context).pop(manual);
@@ -523,96 +680,118 @@ class _VendorBarcodeScannerScreenState extends State<VendorBarcodeScannerScreen>
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: VendorPalette.forestDeep,
         foregroundColor: Colors.white,
         title: Text(isHi ? 'प्रोडक्ट बारकोड स्कैन करें' : 'Scan Product Barcode'),
         actions: [
           IconButton(
             icon: Icon(_torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded),
+            tooltip: isHi ? 'फ़्लैशलाइट' : 'Flashlight',
             onPressed: () async {
-              await _controller.toggleTorch();
-              if (mounted) setState(() => _torchOn = !_torchOn);
+              final next = await toggleVendorCameraTorch(_controller, _torchOn);
+              if (mounted) setState(() => _torchOn = next);
             },
           ),
         ],
       ),
-      body: Stack(
-        children: [
-          MobileScanner(
-            controller: _controller,
-            onDetect: (capture) {
-              if (_handled) return;
-              for (final b in capture.barcodes) {
-                final val = (b.rawValue ?? '').trim();
-                if (val.isNotEmpty) {
-                  _handled = true;
-                  Navigator.of(context).pop(val);
-                  return;
-                }
-              }
-            },
-            errorBuilder: (ctx, err) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.qr_code_scanner, size: 52, color: Colors.white70),
-                    const SizedBox(height: 12),
-                    Text(
-                      isHi ? 'कैमरा उपलब्ध नहीं है। बारकोड हाथ से लिखें।' : 'Camera unavailable. Enter barcode number manually.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                    const SizedBox(height: 14),
-                    ElevatedButton(
-                      onPressed: _enterManually,
-                      child: Text(isHi ? 'बारकोड लिखें' : 'Enter Barcode Manually'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: SafeArea(
-              child: Container(
-                margin: const EdgeInsets.all(16),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.78),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      isHi
-                          ? 'पैकेट के पीछे छपे बारकोड को कैमरे के सामने रखें'
-                          : 'Point camera at EAN-13, EAN-8, UPC, or Code-128 barcode on the pack',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white, fontSize: 12),
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Colors.white54),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final viewport = Size(constraints.maxWidth, constraints.maxHeight);
+          const cutoutSize = Size(310, 170);
+          final scanRect = VendorScannerOverlay.computeCutoutRect(viewport, cutoutSize, verticalOffset: -36);
+          return Stack(
+            children: [
+              MobileScanner(
+                controller: _controller,
+                scanWindow: scanRect,
+                onDetect: (capture) {
+                  if (_handled) return;
+                  final now = DateTime.now();
+                  for (final b in capture.barcodes) {
+                    final val = (b.rawValue ?? '').trim();
+                    if (val.isEmpty) continue;
+                    if (_lastScannedValue == val &&
+                        _lastScannedAt != null &&
+                        now.difference(_lastScannedAt!) < const Duration(milliseconds: 1500)) {
+                      continue;
+                    }
+                    _lastScannedValue = val;
+                    _lastScannedAt = now;
+                    _handled = true;
+                    Navigator.of(context).pop(val);
+                    return;
+                  }
+                },
+                errorBuilder: (ctx, err) => Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.qr_code_scanner, size: 52, color: Colors.white70),
+                        const SizedBox(height: 12),
+                        Text(
+                          isHi ? 'कैमरा उपलब्ध नहीं है। बारकोड हाथ से लिखें।' : 'Camera unavailable. Enter barcode number manually.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white),
                         ),
-                        onPressed: _enterManually,
-                        icon: const Icon(Icons.keyboard_alt_outlined, size: 18),
-                        label: Text(isHi ? 'हाथ से बारकोड लिखें' : 'Enter Barcode Manually'),
-                      ),
+                        const SizedBox(height: 14),
+                        ElevatedButton(
+                          onPressed: _enterManually,
+                          child: Text(isHi ? 'बारकोड लिखें' : 'Enter Barcode Manually'),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
-        ],
+              const VendorScannerOverlay(
+                cutoutSize: cutoutSize,
+                borderRadius: 14,
+                verticalOffset: -36,
+              ),
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: SafeArea(
+                  child: Container(
+                    margin: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: VendorPalette.forestDeep.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: VendorPalette.goldAccent.withValues(alpha: 0.55)),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          isHi
+                              ? 'पैकेट के पीछे छपे बारकोड को आयताकार फ्रेम के अंदर रखें'
+                              : 'Align the product barcode inside the rectangular frame',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: Colors.white54),
+                            ),
+                            onPressed: _enterManually,
+                            icon: const Icon(Icons.keyboard_alt_outlined, size: 18),
+                            label: Text(isHi ? 'हाथ से बारकोड लिखें' : 'Enter Barcode Manually'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

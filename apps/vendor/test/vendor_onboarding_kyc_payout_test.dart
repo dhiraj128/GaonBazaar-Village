@@ -444,23 +444,16 @@ void main() {
 
     expect(errors, isEmpty, reason: 'Small-screen layout errors: $errors');
 
-    // Verify Settings -> Choose Language popup switches EN -> HI cleanly
+    // Verify Profile -> App Preferences inline language switches EN -> HI cleanly
     await state.setLocale('en');
     await tester.pumpWidget(_wrapVendor(state, const VendorDashboardScreen()));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('8. Language Settings'),
-      180,
-      scrollable: find.byType(Scrollable).last,
-    );
-    await tester.tap(find.text('8. Language Settings'));
+    await tester.tap(find.text('App Preferences'));
     await tester.pumpAndSettle();
-    expect(find.text('Choose Language'), findsOneWidget);
-    await tester.tap(find.text('हिंदी (Hindi)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('सहेजें और जारी रखें'));
+    expect(find.text('Language'), findsOneWidget);
+    await tester.tap(find.text('हिंदी (आसान बोलचाल)'));
     await tester.pumpAndSettle();
     expect(state.currentLocale, equals('hi'));
   });

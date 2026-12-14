@@ -4,8 +4,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../state/vendor_state.dart';
+import '../theme/vendor_theme.dart';
+import '../widgets/vendor_branding.dart';
 import '../widgets/vendor_media_tools.dart';
 import 'account_subpages.dart';
 import 'add_product_sheet.dart';
@@ -21,6 +22,7 @@ class VendorDashboardScreen extends StatefulWidget {
 class _VendorDashboardScreenState extends State<VendorDashboardScreen> with SingleTickerProviderStateMixin {
   int _navIndex = 0;
   bool _isActing = false;
+  final Set<String> _actingOrderIds = <String>{};
 
   // Sub-tabs for Tab 1: Orders (Home)
   late TabController _ordersTabController;
@@ -62,6 +64,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   }
 
   Future<void> _handlePackWithOptionalSerials(VendorAppState state, GBOrder order, bool isHi) async {
+    if (_isActing || _actingOrderIds.contains(order.id)) return;
     const serialCats = {
       'mobiles',
       'laptops',
@@ -71,8 +74,14 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
       'homeappliances',
       'electrical',
     };
+    final trackedProductIds = {
+      for (final p in state.myProducts)
+        if (p.requiresSerialTracking) p.id,
+    };
     final serialItems = order.items
-        .where((it) => serialCats.contains((it.category ?? '').trim().toLowerCase()))
+        .where((it) =>
+            trackedProductIds.contains(it.productId) ||
+            serialCats.contains((it.category ?? '').trim().toLowerCase()))
         .toList();
     if (serialItems.isEmpty) {
       await _handleAction(state, order.id, 'PACKED');
@@ -139,46 +148,68 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
       c.dispose();
     }
     if (result == null || !mounted) return;
-    setState(() => _isActing = true);
-    final success = await state.handleOrderAction(
-      order.id,
-      'PACKED',
-      itemSerials: result.isNotEmpty ? result : null,
-    );
-    if (!mounted) return;
-    setState(() => _isActing = false);
-    final loc = GBLocalizations.of(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(success
-            ? (loc.isHindi ? 'ऑर्डर पिकअप हेतु तैयार चिह्नित हो गया' : 'Order marked Ready for Pickup')
-            : (loc.isHindi ? 'कार्रवाई विफल रही' : 'Action failed')),
-        backgroundColor: success ? GBColors.success : GBColors.error,
-      ),
-    );
+    setState(() {
+      _isActing = true;
+      _actingOrderIds.add(order.id);
+    });
+    try {
+      final success = await state.handleOrderAction(
+        order.id,
+        'PACKED',
+        itemSerials: result.isNotEmpty ? result : null,
+      );
+      if (!mounted) return;
+      final loc = GBLocalizations.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success
+              ? (loc.isHindi ? 'ऑर्डर पिकअप हेतु तैयार चिह्नित हो गया' : 'Order marked Ready for Pickup')
+              : (loc.isHindi ? 'कार्रवाई विफल रही' : 'Action failed')),
+          backgroundColor: success ? GBColors.success : GBColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isActing = false;
+          _actingOrderIds.remove(order.id);
+        });
+      }
+    }
   }
 
   Future<void> _handleAction(VendorAppState state, String orderId, String action) async {
-    setState(() => _isActing = true);
-    final success = await state.handleOrderAction(orderId, action);
-    if (!mounted) return;
-    setState(() => _isActing = false);
-
-    final loc = GBLocalizations.of(context);
-    if (success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(loc.isHindi ? 'ऑर्डर की स्थिति सफलतापूर्वक अपडेट हो गई' : 'Order status updated successfully'),
-          backgroundColor: GBColors.success,
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(loc.isHindi ? 'कार्रवाई विफल रही' : 'Action failed'),
-          backgroundColor: GBColors.error,
-        ),
-      );
+    if (_isActing || _actingOrderIds.contains(orderId)) return;
+    setState(() {
+      _isActing = true;
+      _actingOrderIds.add(orderId);
+    });
+    try {
+      final success = await state.handleOrderAction(orderId, action);
+      if (!mounted) return;
+      final loc = GBLocalizations.of(context);
+      if (success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(loc.isHindi ? 'ऑर्डर की स्थिति सफलतापूर्वक अपडेट हो गई' : 'Order status updated successfully'),
+            backgroundColor: GBColors.success,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(loc.isHindi ? 'कार्रवाई विफल रही' : 'Action failed'),
+            backgroundColor: GBColors.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isActing = false;
+          _actingOrderIds.remove(orderId);
+        });
+      }
     }
   }
 
@@ -275,226 +306,6 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
     );
   }
 
-  void _showBankUpdateModal(VendorAppState state, bool isHi) {
-    final otpCtrl = TextEditingController();
-    final holderCtrl = TextEditingController(text: state.currentUser?.name ?? state.myStore?.ownerName ?? '');
-    final acctCtrl = TextEditingController();
-    final ifscCtrl = TextEditingController();
-    int modalStep = 1; // 1: OTP gate, 2: Bank details + Penny drop, 3: Success with 48h cooldown
-    bool isLoading = false;
-    String? errorMsg;
-    String? cooldownMessage;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          return Padding(
-            padding: EdgeInsets.only(
-              left: 20,
-              right: 20,
-              top: 20,
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      isHi ? 'बैंक विवरण अपडेट' : 'Update Bank Details',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                    IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
-                  ],
-                ),
-                const Divider(),
-                if (errorMsg != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(8)),
-                    child: Text(errorMsg!, style: TextStyle(color: Colors.red.shade900, fontSize: 12)),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-
-                if (modalStep == 1) ...[
-                  Text(
-                    isHi ? 'सुरक्षा हेतु पंजीकृत मोबाइल पर भेजे गए 6-अंकीय ओटीपी को दर्ज करें:' : 'Send and enter the 6-digit OTP on your registered mobile:',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.sms_outlined, size: 18),
-                      label: Text(isHi ? 'एसएमएस ओटीपी भेजें' : 'Send Security OTP'),
-                      onPressed: isLoading || (state.currentUser?.phone ?? '').trim().isEmpty
-                          ? null
-                          : () async {
-                              setModalState(() {
-                                isLoading = true;
-                                errorMsg = null;
-                              });
-                              final res = await state.apiClient.sendOtp(
-                                phone: state.currentUser!.phone.trim(),
-                                role: 'vendor',
-                              );
-                              if (!mounted) return;
-                              setModalState(() {
-                                isLoading = false;
-                                if (!res.isSuccess) {
-                                  errorMsg = res.errorMessage ?? (isHi ? 'ओटीपी भेजने में विफल' : 'Failed to send OTP');
-                                }
-                              });
-                            },
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: otpCtrl,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    decoration: InputDecoration(
-                      labelText: isHi ? 'सुरक्षा ओटीपी' : 'Security OTP',
-                      hintText: '------',
-                      prefixIcon: const Icon(Icons.lock_clock_outlined),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-                      onPressed: () {
-                        final enteredOtp = otpCtrl.text.trim();
-                        if (enteredOtp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(enteredOtp)) {
-                          setModalState(() => errorMsg = isHi ? 'मान्य 6-अंकीय ओटीपी दर्ज करें' : 'Enter valid 6-digit OTP');
-                          return;
-                        }
-                        setModalState(() {
-                          errorMsg = null;
-                          modalStep = 2;
-                        });
-                      },
-                      child: Text(isHi ? 'ओटीपी सत्यापित करें' : 'Verify OTP & Proceed'),
-                    ),
-                  ),
-                ] else if (modalStep == 2) ...[
-                  TextField(
-                    controller: holderCtrl,
-                    decoration: InputDecoration(
-                      labelText: isHi ? 'खाताधारक का नाम' : 'Account Holder Name',
-                      prefixIcon: const Icon(Icons.person_outline),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: acctCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: isHi ? 'नया बैंक खाता संख्या' : 'New Bank Account Number',
-                      prefixIcon: const Icon(Icons.account_balance_outlined),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: ifscCtrl,
-                    textCapitalization: TextCapitalization.characters,
-                    decoration: InputDecoration(
-                      labelText: 'IFSC Code',
-                      hintText: 'e.g. SBIN0001234',
-                      prefixIcon: const Icon(Icons.domain_outlined),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-                      onPressed: isLoading
-                          ? null
-                          : () async {
-                              final acct = acctCtrl.text.trim();
-                              final ifsc = ifscCtrl.text.trim().toUpperCase();
-                              if (acct.length < 9) {
-                                setModalState(() => errorMsg = isHi ? 'गलत बैंक खाता नंबर' : 'Invalid account number');
-                                return;
-                              }
-                              if (ifsc.length != 11) {
-                                setModalState(() => errorMsg = isHi ? 'गलत IFSC कोड' : 'Invalid IFSC code');
-                                return;
-                              }
-                              setModalState(() {
-                                isLoading = true;
-                                errorMsg = null;
-                              });
-
-                              // Update bank details (pending Admin verification + 48h cooldown)
-                              final updateRes = await state.updateBankDetails(
-                                accountHolderName: holderCtrl.text.trim(),
-                                accountNumber: acct,
-                                ifscCode: ifsc,
-                                otp: otpCtrl.text.trim(),
-                              );
-                              if (!mounted) return;
-                              setModalState(() => isLoading = false);
-                              if (updateRes['success'] == true) {
-                                setModalState(() {
-                                  cooldownMessage = updateRes['message'] as String? ??
-                                      'Bank details updated. 48-hour security cooldown active before payouts resume.';
-                                  modalStep = 3;
-                                });
-                              } else {
-                                setModalState(() => errorMsg = updateRes['error'] as String?);
-                              }
-                            },
-                      child: isLoading
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : Text(isHi
-                              ? 'बैंक खाता सेव करें (जाँच बाकी)'
-                              : 'Save Bank Details (Pending Verification)'),
-                    ),
-                  ),
-                ] else if (modalStep == 3) ...[
-                  const Icon(Icons.security_update_good, color: GBColors.primary, size: 48),
-                  const SizedBox(height: 10),
-                  Text(
-                    isHi ? 'सुरक्षा के लिए 48 घंटे की रोक चालू है' : '48-Hour Security Cooldown Active',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    cooldownMessage ?? (isHi ? 'बैंक खाता सेव हो गया है। सुरक्षा के लिए 48 घंटे बाद पैसे निकल सकेंगे।' : 'Updated. 48hr cooldown applied.'),
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.of(ctx).pop(),
-                      child: Text(isHi ? 'ठीक है' : 'Done'),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = VendorStateProvider.of(context);
@@ -513,24 +324,41 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          backgroundColor: VendorPalette.forestHeader,
+          foregroundColor: Colors.white,
+          flexibleSpace: const VendorRuralHeaderBackdrop(),
+          titleSpacing: 14,
+          title: Row(
             children: [
-              Text(
-                state.myStore?.shopName ?? (isHi ? 'गाँव दुकान — विक्रेता' : 'Gaon Dukaan Vendor'),
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-              ),
-              Text(
-                '${state.myStore?.village ?? ""}${state.myStore?.block != null ? ", ${state.myStore!.block}" : ""}',
-                style: TextStyle(fontSize: 11, color: isDark ? Colors.white60 : Colors.black54),
+              const VendorShopEmblem(size: 36),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      state.myStore?.shopName ?? (isHi ? 'गाँव दुकान — विक्रेता' : 'Gaon Dukaan Vendor'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: Colors.white),
+                    ),
+                    Text(
+                      '${state.myStore?.village ?? ""}${state.myStore?.block != null && state.myStore!.block.isNotEmpty ? ", ${state.myStore!.block}" : ""}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: Colors.white70),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
           actions: [
-            // Notification Bell & Store Open/Closed toggle visible ONLY on Home/Orders tab
+            // Notification Bell & Store Open/Closed toggle permanently accessible on Orders tab
             if (_navIndex == 0) ...[
               GBNotificationBell(
                 unreadCount: state.unreadNotificationCount,
+                iconColor: Colors.white,
                 onTap: () {
                   showGBNotificationSheet(
                     context,
@@ -560,69 +388,94 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
               ),
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: Row(
-                  children: [
-                    Text(
-                      state.isStoreOnline ? (isHi ? 'दुकान खुली' : 'Open') : (isHi ? 'दुकान बंद' : 'Closed'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: state.isStoreOnline ? GBColors.success : GBColors.error,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: state.isStoreOnline
+                          ? const Color(0xFF86EFAC).withValues(alpha: 0.7)
+                          : const Color(0xFFFCA5A5).withValues(alpha: 0.7),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        state.isStoreOnline ? (isHi ? 'खुली' : 'Open') : (isHi ? 'बंद' : 'Closed'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: state.isStoreOnline ? const Color(0xFF86EFAC) : const Color(0xFFFCA5A5),
+                        ),
                       ),
-                    ),
-                    Switch(
-                      value: state.isStoreOnline,
-                      activeThumbColor: GBColors.success,
-                      onChanged: (v) async {
-                        final err = await state.toggleStoreOnline();
-                        if (err != null && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(err), backgroundColor: GBColors.error),
-                          );
-                        }
-                      },
-                    ),
-                  ],
+                      const SizedBox(width: 4),
+                      SizedBox(
+                        height: 28,
+                        child: Switch(
+                          value: state.isStoreOnline,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          activeThumbColor: const Color(0xFF16A34A),
+                          activeTrackColor: const Color(0xFF86EFAC),
+                          inactiveThumbColor: const Color(0xFFDC2626),
+                          inactiveTrackColor: const Color(0xFFFECACA),
+                          onChanged: (v) async {
+                            final err = await state.toggleStoreOnline();
+                            if (err != null && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(err), backgroundColor: GBColors.error),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
           ],
         ),
 
-        // EXACTLY 4 TABS AS SPECIFIED IN PDF PAGE 2
-        body: IndexedStack(
-          index: _navIndex,
-          children: [
-            _buildTab1Orders(state, isHi, isDark),
-            _buildTab2Inventory(state, isHi, isDark),
-            _buildTab3Ledger(state, isHi, isDark),
-            _buildTab4ProfileSettings(state, isHi, isDark),
-          ],
+        // 4 MAIN TABS: Orders | Inventory | Ledger | Profile
+        body: VendorLedgerBackground(
+          child: IndexedStack(
+            index: _navIndex,
+            children: [
+              _buildTab1Orders(state, isHi, isDark),
+              _buildTab2Inventory(state, isHi, isDark),
+              _buildTab3Ledger(state, isHi, isDark),
+              _buildTab4ProfileSettings(state, isHi, isDark),
+            ],
+          ),
         ),
 
-        // EXACTLY 4 BOTTOM NAVIGATION TABS AS SPECIFIED IN PDF PAGE 2
+        // BOTTOM NAVIGATION: Orders | Inventory | Ledger | Profile with golden selected accent
         bottomNavigationBar: NavigationBar(
           selectedIndex: _navIndex,
+          backgroundColor: VendorPalette.panelBg(context),
+          indicatorColor: VendorPalette.goldAccent.withValues(alpha: isDark ? 0.28 : 0.22),
           onDestinationSelected: (idx) => setState(() => _navIndex = idx),
           destinations: [
             NavigationDestination(
               icon: const Icon(Icons.receipt_long_outlined),
-              selectedIcon: const Icon(Icons.receipt_long),
+              selectedIcon: Icon(Icons.receipt_long, color: isDark ? VendorPalette.goldAccent : VendorPalette.forestHeader),
               label: isHi ? 'ऑर्डर' : 'Orders',
             ),
             NavigationDestination(
               icon: const Icon(Icons.inventory_2_outlined),
-              selectedIcon: const Icon(Icons.inventory_2),
+              selectedIcon: Icon(Icons.inventory_2, color: isDark ? VendorPalette.goldAccent : VendorPalette.forestHeader),
               label: isHi ? 'इन्वेंट्री' : 'Inventory',
             ),
             NavigationDestination(
               icon: const Icon(Icons.account_balance_wallet_outlined),
-              selectedIcon: const Icon(Icons.account_balance_wallet),
+              selectedIcon: Icon(Icons.account_balance_wallet, color: isDark ? VendorPalette.goldAccent : VendorPalette.forestHeader),
               label: isHi ? 'बहीखाता' : 'Ledger',
             ),
             NavigationDestination(
               icon: const Icon(Icons.person_outline),
-              selectedIcon: const Icon(Icons.person),
+              selectedIcon: Icon(Icons.person, color: isDark ? VendorPalette.goldAccent : VendorPalette.forestHeader),
               label: isHi ? 'प्रोफ़ाइल' : 'Profile',
             ),
           ],
@@ -645,19 +498,101 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         .where((o) => o.status == 'PACKED' || o.status == 'READY_FOR_PICKUP' || o.status == 'RUNNER_ASSIGNED')
         .toList();
     final openReturns = state.vendorReturns;
+    final todayEarnings = (state.finances?['today_sales'] as num?)?.toDouble() ?? 0.0;
+    final completedOrdersCount = (state.finances?['completed_orders'] as num?)?.toInt() ??
+        (state.finances?['total_delivered_orders'] as num?)?.toInt() ??
+        0;
 
     return Column(
       children: [
-        // Sub-tabs: New Orders, Preparing, Ready for Pickup, Returns
+        // Today's Shop Snapshot KPI bar (Orders dashboard)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            decoration: BoxDecoration(
+              color: VendorPalette.mintBg(context),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: VendorPalette.border(context)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isHi ? 'आज की शुद्ध कमाई' : 'Today\'s Net Earnings',
+                        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: VendorPalette.textSecondary(context)),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '₹${todayEarnings.toStringAsFixed(0)}',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, color: VendorPalette.primaryAction(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(width: 1, height: 28, color: VendorPalette.border(context)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isHi ? 'पूरे हुए ऑर्डर' : 'Completed Orders',
+                        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: VendorPalette.textSecondary(context)),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$completedOrdersCount',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, color: VendorPalette.textPrimary(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(width: 1, height: 28, color: VendorPalette.border(context)),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      isHi ? 'दुकान स्थिति' : 'Store Status',
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: VendorPalette.textSecondary(context)),
+                    ),
+                    const SizedBox(height: 2),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: state.isStoreOnline ? VendorPalette.stockAvailableBg : VendorPalette.stockOutBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        state.isStoreOnline ? (isHi ? 'खुली है' : 'Open') : (isHi ? 'बंद है' : 'Closed'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: state.isStoreOnline ? VendorPalette.stockAvailable : VendorPalette.stockOut,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        // Sub-tabs: New, Preparing, Ready, Returns
         Container(
-          color: Theme.of(context).cardColor,
+          color: VendorPalette.panelBg(context),
           child: TabBar(
             controller: _ordersTabController,
             isScrollable: true,
             tabAlignment: TabAlignment.start,
-            labelColor: GBColors.primary,
-            unselectedLabelColor: Colors.grey,
-            indicatorColor: GBColors.primary,
+            labelColor: VendorPalette.primaryAction(context),
+            unselectedLabelColor: VendorPalette.textSecondary(context),
+            indicatorColor: VendorPalette.goldAccent,
+            indicatorWeight: 3,
             tabs: [
               Tab(
                 text: isHi ? 'नए ऑर्डर (${newOrders.length})' : 'New (${newOrders.length})',
@@ -902,6 +837,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
     );
   }
 
+  String _formatOrderTime(DateTime dt, bool isHi) {
+    final l = dt.toLocal();
+    final hh = l.hour.toString().padLeft(2, '0');
+    final mm = l.minute.toString().padLeft(2, '0');
+    final dd = l.day.toString().padLeft(2, '0');
+    final mo = l.month.toString().padLeft(2, '0');
+    return '$dd/$mo • $hh:$mm';
+  }
+
   Widget _buildOrderList(List<GBOrder> orders, String type, VendorAppState state, bool isHi, bool isDark) {
     if (orders.isEmpty) {
       return Center(
@@ -923,31 +867,57 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       itemCount: orders.length,
       itemBuilder: (ctx, i) {
         final order = orders[i];
         final displayId = order.id.length > 8 ? order.id.substring(0, 8) : order.id;
         final isFoodOrder = (order.foodPrepStatus ?? '').isNotEmpty ||
             order.items.any((it) => (it.category ?? '').toLowerCase() == 'food');
+        final isActingThis = _isActing || _actingOrderIds.contains(order.id);
+        final isCod = order.paymentMethod.toUpperCase() == 'COD';
+        final payStatusUpper = order.paymentStatus.toUpperCase();
 
         return Card(
-          margin: const EdgeInsets.only(bottom: 14),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          margin: const EdgeInsets.only(bottom: 12),
+          color: VendorPalette.panelBg(context),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: VendorPalette.border(context)),
+          ),
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
                       child: Wrap(
                         spacing: 6,
+                        runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text('#$displayId', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: isCod ? VendorPalette.stockLowBg : VendorPalette.stockAvailableBg,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              isCod
+                                  ? (isHi ? 'COD • $payStatusUpper' : 'COD • $payStatusUpper')
+                                  : (isHi ? 'ऑनलाइन • $payStatusUpper' : 'ONLINE • $payStatusUpper'),
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: isCod ? VendorPalette.stockLow : VendorPalette.stockAvailable,
+                              ),
+                            ),
+                          ),
                           if ((order.foodPrepStatus ?? '').isNotEmpty)
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -963,61 +933,93 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                         ],
                       ),
                     ),
-                    Text(
-                      '₹${order.totalAmount.toStringAsFixed(0)}',
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: GBColors.primary),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '₹${order.totalAmount.toStringAsFixed(0)}',
+                          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: VendorPalette.primaryAction(context)),
+                        ),
+                        Text(
+                          _formatOrderTime(order.placedAt, isHi),
+                          style: TextStyle(fontSize: 10.5, color: VendorPalette.textSecondary(context)),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
                   '${isHi ? "ग्राहक पता" : "Customer Address"}: ${order.deliveryAddress.isNotEmpty ? order.deliveryAddress : "Gram Panchayat Area"}',
-                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  style: TextStyle(fontSize: 12, color: VendorPalette.textSecondary(context)),
                 ),
-                const Divider(height: 20),
+                const Divider(height: 18),
 
-                // Order Items Checklist
+                // Order Items Checklist with Product Thumbnails, Variants & Unit Prices
                 Text(
                   isHi ? 'सामान की सूची:' : 'Order Items:',
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 ...order.items.map((item) {
-                      final varText = (item.selectedVariantLabel ?? '').isNotEmpty
-                          ? ' [${item.selectedVariantLabel}]'
-                          : '';
-                      final addonsText = item.selectedAddons.isNotEmpty
-                          ? ' + ${item.selectedAddons.map((a) => (a['name'] ?? '').toString()).where((s) => s.isNotEmpty).join(", ")}'
-                          : '';
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '• ${item.nameHi.isNotEmpty ? (isHi ? item.nameHi : item.nameEn) : item.nameEn}$varText$addonsText x${item.quantity}',
+                  final rawVariant = (item.selectedVariantLabel ?? '').trim().isNotEmpty
+                      ? item.selectedVariantLabel!.trim()
+                      : [
+                          if ((item.selectedSize ?? '').trim().isNotEmpty) item.selectedSize!.trim(),
+                          if ((item.selectedColour ?? '').trim().isNotEmpty) item.selectedColour!.trim(),
+                        ].join(' • ');
+                  final addonsText = item.selectedAddons.isNotEmpty
+                      ? item.selectedAddons.map((a) => (a['name'] ?? '').toString()).where((s) => s.isNotEmpty).join(', ')
+                      : '';
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        GBProductImage(
+                          imageUrl: item.imageUrl,
+                          width: 40,
+                          height: 40,
+                          borderRadius: 8,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.nameHi.isNotEmpty ? (isHi ? item.nameHi : item.nameEn) : item.nameEn,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text('₹${item.totalPrice.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                          ],
+                              Text(
+                                '${item.unit}${rawVariant.isNotEmpty ? " • $rawVariant" : ""} • ₹${item.unitPrice.toStringAsFixed(0)} × ${item.quantity}',
+                                style: TextStyle(fontSize: 11.5, color: VendorPalette.textSecondary(context)),
+                              ),
+                              if (addonsText.isNotEmpty)
+                                Text(
+                                  '+ $addonsText',
+                                  style: const TextStyle(fontSize: 11, color: Colors.deepOrange, fontWeight: FontWeight.w600),
+                                ),
+                            ],
+                          ),
                         ),
-                      );
-                    }),
-                const SizedBox(height: 16),
+                        const SizedBox(width: 8),
+                        Text('₹${item.totalPrice.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                      ],
+                    ),
+                  );
+                }),
+                const SizedBox(height: 12),
 
-                // Action Buttons per PDF Flow:
-                // Accept order -> Check items -> Mark as Ready -> Enter Runner's 4-digit code to Handover
+                // Action Buttons per Vendor Workflow with Double-Tap Guard
                 if (type == 'NEW') ...[
                   Row(
                     children: [
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: _isActing ? null : () => _handleAction(state, order.id, 'REJECT'),
+                          onPressed: isActingThis ? null : () => _handleAction(state, order.id, 'REJECT'),
                           child: Text(
                             isHi ? 'अस्वीकार' : 'Reject',
                             maxLines: 1,
@@ -1028,8 +1030,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                       const SizedBox(width: 10),
                       Expanded(
                         child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-                          onPressed: _isActing ? null : () => _handleAction(state, order.id, 'ACCEPT'),
+                          style: ElevatedButton.styleFrom(backgroundColor: VendorPalette.primaryAction(context), foregroundColor: Colors.white),
+                          onPressed: isActingThis ? null : () => _handleAction(state, order.id, 'ACCEPT'),
                           child: Text(
                             isHi ? 'स्वीकार करें' : 'Accept',
                             maxLines: 1,
@@ -1050,16 +1052,27 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                         ),
                         icon: const Icon(Icons.restaurant_outlined, size: 17),
                         label: Text(isHi ? 'खाना तैयार चिह्नित करें' : 'Mark Kitchen Food Ready'),
-                        onPressed: _isActing
+                        onPressed: isActingThis
                             ? null
                             : () async {
-                                setState(() => _isActing = true);
-                                await state.handleOrderAction(
-                                  order.id,
-                                  'FOOD_READY',
-                                  foodPrepStatus: 'READY_FOR_PICKUP',
-                                );
-                                if (mounted) setState(() => _isActing = false);
+                                setState(() {
+                                  _isActing = true;
+                                  _actingOrderIds.add(order.id);
+                                });
+                                try {
+                                  await state.handleOrderAction(
+                                    order.id,
+                                    'FOOD_READY',
+                                    foodPrepStatus: 'READY_FOR_PICKUP',
+                                  );
+                                } finally {
+                                  if (mounted) {
+                                    setState(() {
+                                      _isActing = false;
+                                      _actingOrderIds.remove(order.id);
+                                    });
+                                  }
+                                }
                               },
                       ),
                     ),
@@ -1068,10 +1081,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade700),
+                      style: ElevatedButton.styleFrom(backgroundColor: VendorPalette.primaryAction(context), foregroundColor: Colors.white),
                       icon: const Icon(Icons.check_circle_outline),
                       label: Text(isHi ? 'पिकअप हेतु तैयार चिह्नित करें' : 'Mark Ready for Pickup'),
-                      onPressed: _isActing ? null : () => _handlePackWithOptionalSerials(state, order, isHi),
+                      onPressed: isActingThis ? null : () => _handlePackWithOptionalSerials(state, order, isHi),
                     ),
                   ),
                 ] else if (type == 'READY') ...[
@@ -1079,10 +1092,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(backgroundColor: GBColors.primaryDark),
+                        style: ElevatedButton.styleFrom(backgroundColor: VendorPalette.primaryAction(context), foregroundColor: Colors.white),
                         icon: const Icon(Icons.handshake_outlined),
                         label: Text(isHi ? 'रनर को हैंडओवर करें' : 'Handover to Runner'),
-                        onPressed: () => _showHandoverDialog(state, order, isHi),
+                        onPressed: isActingThis ? null : () => _showHandoverDialog(state, order, isHi),
                       ),
                     )
                   else
@@ -1179,7 +1192,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
               ),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: GBColors.primary,
+                  backgroundColor: VendorPalette.primaryAction(context),
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1302,10 +1315,24 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                   itemCount: baseList.length,
                   itemBuilder: (ctx, i) {
                     final p = baseList[i];
-                    final lowStock = p.inStock && p.stockQuantity > 0 && p.stockQuantity <= 5;
+                    final isOutOfStock = !p.inStock || p.stockQuantity <= 0;
+                    final lowStock = !isOutOfStock && p.stockQuantity <= 5;
+                    final stockStatusLabel = isOutOfStock
+                        ? (isHi ? 'स्टॉक खत्म' : 'Out of Stock')
+                        : (lowStock ? (isHi ? 'कम स्टॉक' : 'Low Stock') : (isHi ? 'उपलब्ध' : 'Available'));
+                    final stockStatusFg = isOutOfStock
+                        ? VendorPalette.stockOut
+                        : (lowStock ? VendorPalette.stockLow : VendorPalette.stockAvailable);
+                    final stockStatusBg = isOutOfStock
+                        ? VendorPalette.stockOutBg
+                        : (lowStock ? VendorPalette.stockLowBg : VendorPalette.stockAvailableBg);
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      color: VendorPalette.panelBg(context),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: VendorPalette.border(context)),
+                      ),
                       child: Padding(
                         padding: const EdgeInsets.all(12),
                         child: Column(
@@ -1354,7 +1381,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                                         children: [
                                           Text(
                                             '₹${p.price.toStringAsFixed(0)}',
-                                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5, color: GBColors.primary),
+                                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5, color: VendorPalette.primaryAction(context)),
                                           ),
                                           if (p.mrp != null && p.mrp! > p.price) ...[
                                             const SizedBox(width: 6),
@@ -1368,17 +1395,46 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                                             ),
                                           ],
                                           const SizedBox(width: 6),
-                                          Text('• ${p.unit}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                                          Expanded(
+                                            child: Text(
+                                              '• ${p.unit}${(p.brand ?? '').trim().isNotEmpty ? " • ${p.brand!.trim()}" : ""}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                            ),
+                                          ),
                                         ],
                                       ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        '${isHi ? "स्टॉक" : "Stock"}: ${p.stockQuantity}${lowStock ? (isHi ? " (कम स्टॉक)" : " (Low)") : ""}',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: lowStock ? Colors.orange.shade800 : Colors.grey.shade700,
-                                        ),
+                                      const SizedBox(height: 5),
+                                      Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: stockStatusBg,
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Container(
+                                                  width: 7,
+                                                  height: 7,
+                                                  decoration: BoxDecoration(color: stockStatusFg, shape: BoxShape.circle),
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  '$stockStatusLabel (${p.stockQuantity})',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: stockStatusFg,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
@@ -1502,6 +1558,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         (finances?['held_vendor_amount'] as num?)?.toDouble() ??
         0.0;
     final maturingAmount = (finances?['maturing_amount'] as num?)?.toDouble() ?? 0.0;
+    final recoveryPendingAmount = (finances?['recovery_pending_amount'] as num?)?.toDouble() ?? 0.0;
+    final adjustmentsNet = (finances?['adjustments_net'] as num?)?.toDouble() ?? 0.0;
     final commissionDeductions = (finances?['commission_deducted'] as num?)?.toDouble() ?? 0.0;
     final totalEligible = (finances?['total_eligible_earnings'] as num?)?.toDouble() ?? 0.0;
     final settledAmount = (finances?['total_paid'] as num?)?.toDouble() ?? 0.0;
@@ -1537,11 +1595,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                 ),
               ),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: VendorPalette.primaryAction(context),
+                  side: BorderSide(color: VendorPalette.primaryAction(context)),
+                ),
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const VendorSettlementsScreen()),
                 ),
                 icon: const Icon(Icons.open_in_new, size: 15),
-                label: Text(isHi ? 'पूरा हिसाब' : 'Full View', style: const TextStyle(fontSize: 11.5)),
+                label: Text(isHi ? 'विवरण देखें' : 'View Details', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
               ),
             ],
           ),
@@ -1628,9 +1690,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: isDark ? GBColors.cardDark : Colors.amber.withValues(alpha: 0.07),
+              color: VendorPalette.panelBg(context),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+              border: Border.all(color: VendorPalette.border(context)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1654,6 +1716,24 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                   '- ₹${refundAdjustments.toStringAsFixed(2)}',
                   valueColor: refundAdjustments > 0 ? Colors.red.shade700 : null,
                 ),
+                if (recoveryPendingAmount > 0)
+                  _ledgerRow(
+                    isHi ? 'बाकी रिफंड समायोजन:' : 'Recovery Offset Due:',
+                    '₹${recoveryPendingAmount.toStringAsFixed(2)}',
+                    valueColor: Colors.orange.shade800,
+                  ),
+                if (adjustmentsNet != 0)
+                  _ledgerRow(
+                    isHi ? 'अन्य बहीखाता समायोजन:' : 'Ledger Adjustments:',
+                    '${adjustmentsNet >= 0 ? "+" : ""}₹${adjustmentsNet.toStringAsFixed(2)}',
+                    valueColor: adjustmentsNet >= 0 ? VendorPalette.stockAvailable : Colors.red.shade700,
+                  ),
+                if (maturingAmount > 0)
+                  _ledgerRow(
+                    isHi ? '48 घंटे में तैयार (Clearing):' : 'Clearing (<48h Maturing):',
+                    '₹${maturingAmount.toStringAsFixed(2)}',
+                    valueColor: Colors.amber.shade800,
+                  ),
                 if (heldAmount > 0)
                   _ledgerRow(
                     isHi ? 'रिटर्न / शिकायत जाँच में रुका पैसा:' : 'Held under Open Return/Dispute Review:',
@@ -1662,73 +1742,61 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                   ),
                 const Divider(height: 12),
                 _ledgerRow(isHi ? 'शुद्ध पक्की कमाई:' : 'Net Eligible Earnings:', '₹${totalEligible.toStringAsFixed(2)}', bold: true),
-                _ledgerRow(isHi ? 'बैंक में मिला (Settled):' : 'Settled Amount:', '₹${settledAmount.toStringAsFixed(2)}', valueColor: Colors.green.shade800),
+                _ledgerRow(isHi ? 'बैंक में मिला (Settled):' : 'Settled Amount:', '₹${settledAmount.toStringAsFixed(2)}', valueColor: VendorPalette.stockAvailable),
               ],
             ),
           ),
           const SizedBox(height: 12),
 
-          // Net Pending Bank Payout Hero
+          // Net Pending Bank Payout Hero (Bank/UPI management lives exclusively under Profile -> KYC & Payouts)
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [Color(0xFF1B5E20), Color(0xFF2E7D32)]),
+              gradient: const LinearGradient(colors: [VendorPalette.forestDeep, VendorPalette.forestMid]),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isHi ? 'बैंक में निकालने लायक पैसा:' : 'Available for Bank Payout:',
-                        style: const TextStyle(color: Colors.white70, fontSize: 12),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '₹${availableForPayout.toStringAsFixed(2)}',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 24),
-                      ),
-                      if (heldAmount > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 3),
-                          child: Text(
-                            isHi
-                                ? 'कुल बकाया: ₹${pendingPayout.toStringAsFixed(0)} • होल्ड: ₹${heldAmount.toStringAsFixed(0)}'
-                                : 'Total Pending: ₹${pendingPayout.toStringAsFixed(0)} • Held: ₹${heldAmount.toStringAsFixed(0)}',
-                            style: const TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                    ],
+                Text(
+                  isHi ? 'बैंक में निकालने लायक पैसा:' : 'Available for Bank Payout:',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '₹${availableForPayout.toStringAsFixed(2)}',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 24),
+                ),
+                if (heldAmount > 0 || maturingAmount > 0 || pendingPayout != availableForPayout)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      isHi
+                          ? 'कुल बकाया: ₹${pendingPayout.toStringAsFixed(2)}${maturingAmount > 0 ? " • 48h में: ₹${maturingAmount.toStringAsFixed(2)}" : ""}${heldAmount > 0 ? " • होल्ड: ₹${heldAmount.toStringAsFixed(2)}" : ""}'
+                          : 'Total Pending: ₹${pendingPayout.toStringAsFixed(2)}${maturingAmount > 0 ? " • Clearing: ₹${maturingAmount.toStringAsFixed(2)}" : ""}${heldAmount > 0 ? " • Held: ₹${heldAmount.toStringAsFixed(2)}" : ""}',
+                      style: const TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: GBColors.primary),
-                  onPressed: () => _showBankUpdateModal(state, isHi),
-                  child: Text(isHi ? 'बैंक खाता बदलें' : 'Bank OTP'),
-                ),
               ],
             ),
           ),
           const SizedBox(height: 20),
 
           Text(
-            isHi ? 'बैंक में भेजे गए पेआउट' : 'Manual Settlement Transfers',
+            isHi ? 'भुगतान इतिहास' : 'Payment History',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 10),
 
           if (payoutHistory.isEmpty)
             Card(
+              color: VendorPalette.panelBg(context),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
                   isHi
-                      ? 'अभी तक एडमिन द्वारा कोई मैनुअल बैंक पेआउट दर्ज नहीं किया गया है।'
-                      : 'No manual admin payouts recorded yet.',
+                      ? 'अभी तक एडमिन द्वारा कोई भुगतान इतिहास दर्ज नहीं किया गया है।'
+                      : 'No payment disbursements recorded yet.',
                   style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
               ),
@@ -1742,11 +1810,12 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
               final method = (h['payment_method'] as String?) ?? 'UPI';
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
+                color: VendorPalette.panelBg(context),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 child: ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: Color(0xFFE8F5E9),
-                    child: Icon(Icons.account_balance, color: GBColors.primary, size: 20),
+                  leading: CircleAvatar(
+                    backgroundColor: VendorPalette.mintBg(context),
+                    child: Icon(Icons.account_balance, color: VendorPalette.primaryAction(context), size: 20),
                   ),
                   title: Text('₹${amt.toStringAsFixed(2)} ($method)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                   subtitle: Text('$date • Ref: $ref'),
@@ -1764,7 +1833,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
 
           const SizedBox(height: 18),
           Text(
-            isHi ? 'ऑर्डर-वार हिसाब-किताब' : 'Per-Order Settlement Status',
+            isHi ? 'ऑर्डर-वार कमाई' : 'Order-wise Earnings',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
@@ -1879,8 +1948,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   }
 
   // =========================================================================
-  // TAB 4: PROFILE & SETTINGS — 13 Clean Organized Sections
-  // (Logout & Delete live inside Account Settings; contact@apnagaonbazaar.in everywhere)
+  // TAB 4: PROFILE — Clean Unnumbered 8-Option Navigation
   // =========================================================================
   Widget _buildTab4ProfileSettings(VendorAppState state, bool isHi, bool isDark) {
     final hasPayout = state.hasPayoutConfigured;
@@ -1889,309 +1957,173 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
         payoutStatusUpper == 'VERIFIED' ||
         payoutStatusUpper == 'APPROVED';
 
+    final menuItems = <({
+      IconData icon,
+      String titleEn,
+      String titleHi,
+      String subtitle,
+      VoidCallback onTap,
+    })>[
+      (
+        icon: Icons.person_outline,
+        titleEn: 'My Profile',
+        titleHi: 'मेरी प्रोफ़ाइल',
+        subtitle: state.currentUser?.name ?? (isHi ? 'नाम और संपर्क जानकारी' : 'Owner name & contact'),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorPersonalProfileScreen())),
+      ),
+      (
+        icon: Icons.storefront_outlined,
+        titleEn: 'Store Details',
+        titleHi: 'दुकान का विवरण',
+        subtitle: '${state.myStore?.shopName ?? ""} • ${state.myStore?.openTime ?? "07:00 AM"} – ${state.myStore?.closeTime ?? "09:00 PM"}',
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorMyStoreScreen())),
+      ),
+      (
+        icon: Icons.verified_user_outlined,
+        titleEn: 'KYC & Payouts',
+        titleHi: 'केवाईसी और पेआउट',
+        subtitle: hasPayout
+            ? '${state.payoutSummaryText} • ${isPayoutApproved ? (isHi ? "सत्यापित" : "Verified") : PartnerPayoutMethodSection.formatHonestStatus(state.payoutVerificationStatus, isHindi: isHi)}'
+            : (isHi ? 'आधार, GST व बैंक/UPI जोड़ें' : 'Aadhaar, GST & Bank/UPI payout settings'),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorKycPayoutsScreen())),
+      ),
+      (
+        icon: Icons.tune_rounded,
+        titleEn: 'App Preferences',
+        titleHi: 'ऐप प्राथमिकताएँ',
+        subtitle: isHi
+            ? 'भाषा (${state.currentLocale == "hi" ? "हिंदी" : "EN"}), थीम व नोटिफिकेशन'
+            : 'Language (${state.currentLocale == "hi" ? "HI" : "EN"}), Appearance & Notifications',
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorAppPreferencesScreen())),
+      ),
+      (
+        icon: Icons.headset_mic_outlined,
+        titleEn: 'Help & Support',
+        titleHi: 'मदद और सहायता',
+        subtitle: 'contact@apnagaonbazaar.in',
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorSupportScreen())),
+      ),
+      (
+        icon: Icons.policy_outlined,
+        titleEn: 'Legal & Policies',
+        titleHi: 'नियम एवं नीतियाँ',
+        subtitle: isHi ? 'प्राइवेसी पॉलिसी और विक्रेता शर्तें' : 'Privacy Policy & Seller Terms',
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorLegalPoliciesScreen())),
+      ),
+      (
+        icon: Icons.manage_accounts_outlined,
+        titleEn: 'Account Settings',
+        titleHi: 'खाता सेटिंग्स',
+        subtitle: isHi ? 'सुरक्षा, मोबाइल नंबर, लॉगआउट व डिलीट' : 'Security, phone info, Logout & Delete',
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorAccountSettingsScreen())),
+      ),
+      (
+        icon: Icons.info_outline,
+        titleEn: 'About Application',
+        titleHi: 'ऐप के बारे में',
+        subtitle: 'Gaon Dukaan v${state.appVersion} • contact@apnagaonbazaar.in',
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorAboutScreen())),
+      ),
+    ];
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Store & Owner Header
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                if ((state.myStore?.bannerUrl ?? '').isNotEmpty)
-                  GBProductImage(imageUrl: state.myStore!.bannerUrl!, width: 56, height: 56, borderRadius: 28)
-                else
-                  const CircleAvatar(
-                    radius: 28,
-                    backgroundColor: GBColors.primary,
-                    child: Icon(Icons.storefront, color: Colors.white, size: 30),
-                  ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        state.myStore?.shopName ?? (isHi ? 'गाँव दुकान स्टोर' : 'Gaon Dukaan Store'),
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        state.currentUser?.name ?? state.myStore?.ownerName ?? (isHi ? 'दुकानदार' : 'Shopkeeper'),
-                        style: const TextStyle(color: Colors.grey, fontSize: 13),
-                      ),
-                      Text(
-                        state.currentUser?.phone ?? '',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                      ),
-                    ],
+        // Store & Owner Header with Gaon Dukaan Rural Emblem
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: VendorPalette.panelBg(context),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: VendorPalette.border(context)),
+          ),
+          child: Row(
+            children: [
+              if ((state.myStore?.bannerUrl ?? '').isNotEmpty)
+                GBProductImage(imageUrl: state.myStore!.bannerUrl!, width: 56, height: 56, borderRadius: 28)
+              else
+                const VendorShopEmblem(size: 56),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      state.myStore?.shopName ?? (isHi ? 'गाँव दुकान स्टोर' : 'Gaon Dukaan Store'),
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      state.currentUser?.name ?? state.myStore?.ownerName ?? (isHi ? 'दुकानदार' : 'Shopkeeper'),
+                      style: TextStyle(color: VendorPalette.textSecondary(context), fontSize: 13),
+                    ),
+                    Text(
+                      state.currentUser?.phone ?? '',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: state.isStoreApproved ? VendorPalette.stockAvailableBg : VendorPalette.stockLowBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: state.isStoreApproved ? VendorPalette.stockAvailable : VendorPalette.stockLow,
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: state.isStoreApproved ? Colors.green.shade50 : Colors.amber.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: state.isStoreApproved ? Colors.green : Colors.amber.shade700,
-                    ),
+                child: Text(
+                  state.isStoreApproved
+                      ? (isHi ? 'मंज़ूर (Approved)' : 'Approved')
+                      : (isHi ? 'जाँच बाकी' : 'Pending Review'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: state.isStoreApproved ? VendorPalette.stockAvailable : VendorPalette.stockLow,
                   ),
-                  child: Text(
-                    state.isStoreApproved
-                        ? (isHi ? 'मंज़ूर (Approved)' : 'Approved')
-                        : (isHi ? 'जाँच बाकी' : 'Pending Review'),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: state.isStoreApproved ? Colors.green.shade800 : Colors.amber.shade900,
-                    ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          color: VendorPalette.panelBg(context),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: VendorPalette.border(context)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (int i = 0; i < menuItems.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                ListTile(
+                  leading: CircleAvatar(
+                    radius: 18,
+                    backgroundColor: VendorPalette.mintBg(context),
+                    child: Icon(menuItems[i].icon, color: VendorPalette.primaryAction(context), size: 20),
                   ),
+                  title: Text(
+                    isHi ? menuItems[i].titleHi : menuItems[i].titleEn,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    menuItems[i].subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: VendorPalette.textSecondary(context)),
+                  ),
+                  trailing: Icon(Icons.chevron_right, color: VendorPalette.textSecondary(context)),
+                  onTap: menuItems[i].onTap,
                 ),
               ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // 1-3: Profile, Store & Business Group
-        _settingsSectionHeader(isHi ? 'मेरी प्रोफ़ाइल और दुकान' : 'Profile & Business'),
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.person_outline, color: GBColors.primary),
-                title: Text(isHi ? '1. मेरी प्रोफ़ाइल' : '1. My Profile', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(state.currentUser?.name ?? (isHi ? 'नाम और नंबर बदलें' : 'Owner name & contact'), style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorPersonalProfileScreen())),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.store_outlined, color: GBColors.primary),
-                title: Text(isHi ? '2. दुकान की जानकारी' : '2. Store Details', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(
-                  '${state.myStore?.shopName ?? ""} • ${state.myStore?.village ?? ""}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorMyStoreScreen())),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.schedule_outlined, color: GBColors.primary),
-                title: Text(isHi ? '3. दुकान खुलने का समय और नियम' : '3. Business Settings', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(
-                  '${state.myStore?.openTime ?? "07:00 AM"} – ${state.myStore?.closeTime ?? "09:00 PM"}${(state.myStore?.temporaryClosed ?? false) ? (isHi ? " • अभी बंद है" : " • Temp Closed") : ""}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorOperatingHoursScreen())),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // 4-6: Verification & Payouts Group
-        _settingsSectionHeader(isHi ? 'KYC, बैंक और पेआउट' : 'KYC, Bank & Settlements'),
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.account_balance_outlined, color: GBColors.primary),
-                title: Text(isHi ? '4. बैंक और UPI' : '4. Bank & UPI', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(
-                  hasPayout
-                      ? '${state.payoutSummaryText} • ${isPayoutApproved ? (isHi ? "मंज़ूर" : "Approved") : PartnerPayoutMethodSection.formatHonestStatus(state.payoutVerificationStatus, isHindi: isHi)}'
-                      : (isHi ? 'बैंक या UPI जोड़ें' : 'Add Bank Account or UPI ID'),
-                  style: TextStyle(fontSize: 12, color: isPayoutApproved ? Colors.green.shade700 : Colors.grey),
-                ),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorBankPayoutScreen())),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.verified_user_outlined, color: GBColors.primary),
-                title: Text(isHi ? '5. KYC और पहचान जाँच' : '5. KYC & Verification', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(
-                  state.isAadhaarVerified && state.isStoreApproved
-                      ? (isHi ? 'आधार और दुकान मंज़ूर (Approved)' : 'Aadhaar & Store Approved')
-                      : (isHi ? 'आधार, बैंक और वैकल्पिक GST की स्थिति' : 'Aadhaar, Payout & optional GST status'),
-                  style: TextStyle(fontSize: 12, color: (state.isAadhaarVerified && state.isStoreApproved) ? Colors.green.shade700 : Colors.grey),
-                ),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorBusinessVerificationScreen())),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.payments_outlined, color: GBColors.primary),
-                title: Text(isHi ? '6. कमाई और बैंक में पैसे' : '6. Payments & Settlements', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(isHi ? 'बिक्री की कमाई और बैंक ट्रांसफर का हिसाब' : 'Earnings breakdown & transfer history', style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorSettlementsScreen())),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // 7-9: App Preferences Group (Modal Language Picker, Appearance, Notifications)
-        _settingsSectionHeader(isHi ? 'ऐप और भाषा सेटिंग्स' : 'App Preferences'),
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.notifications_active_outlined, color: GBColors.primary),
-                title: Text(isHi ? '7. नोटिफिकेशन सेटिंग्स' : '7. Notification Settings', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(isHi ? 'ऑर्डर, कम स्टॉक व पेआउट अलर्ट' : 'Order alerts, low stock & settlement reminders', style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorNotificationSettingsScreen())),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.language_outlined, color: GBColors.primary),
-                title: Text(isHi ? '8. भाषा चुनें' : '8. Language Settings', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(isHi ? 'चुनी गई भाषा: हिंदी (आसान बोलचाल)' : 'Selected: English (Switch to Hindi / English)', style: const TextStyle(fontSize: 12)),
-                trailing: Chip(
-                  label: Text(isHi ? 'हिंदी' : 'EN', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
-                  backgroundColor: GBColors.primary.withValues(alpha: 0.12),
-                ),
-                onTap: () => showVendorLanguagePopup(context, state),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: Icon(isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined, color: GBColors.primary),
-                title: Text(isHi ? '9. दिखावट (Appearance)' : '9. Appearance', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(isDark ? (isHi ? 'डार्क मोड' : 'Dark Mode') : (isHi ? 'लाइट मोड' : 'Light Mode'), style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => _showAppearanceDialog(state, isHi),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // 10-13: Help, Legal, Account Settings & About
-        _settingsSectionHeader(isHi ? 'सहायता, नियम और खाता' : 'Support, Policies & Account'),
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.headset_mic_outlined, color: GBColors.primary),
-                title: Text(isHi ? '10. मदद और हेल्पडेस्क' : '10. Help & Support', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: const Text('support@apnagaonbazaar.in', style: TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorSupportScreen())),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.policy_outlined, color: GBColors.primary),
-                title: Text(isHi ? '11. नियम और प्राइवेसी' : '11. Legal & Policies', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(isHi ? 'प्राइवेसी पॉलिसी और नियम-शर्तें' : 'Privacy Policy & Terms of Service', style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => showModalBottomSheet<void>(
-                  context: context,
-                  builder: (_) => SafeArea(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: GBLegalLinksCard(
-                        isHindi: isHi,
-                        onOpenUrl: (url) async {
-                          final uri = Uri.parse(url);
-                          if (await canLaunchUrl(uri)) {
-                            await launchUrl(uri, mode: LaunchMode.externalApplication);
-                          }
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.manage_accounts_outlined, color: GBColors.primary),
-                title: Text(isHi ? '12. खाता सेटिंग्स (Account Settings)' : '12. Account Settings', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: Text(isHi ? 'लॉगआउट व अकाउंट डिलीट विकल्प' : 'Logout & Delete Vendor Account options', style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorAccountSettingsScreen())),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.info_outline, color: GBColors.primary),
-                title: Text(isHi ? '13. ऐप के बारे में (About Application)' : '13. About Application', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                subtitle: const Text('Gaon Dukaan v1.0.4 • support@apnagaonbazaar.in', style: TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VendorAboutScreen())),
-              ),
             ],
           ),
         ),
         const SizedBox(height: 20),
       ],
-    );
-  }
-
-  Widget _settingsSectionHeader(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 6),
-      child: Text(
-        title,
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.grey),
-      ),
-    );
-  }
-
-  void _showAppearanceDialog(VendorAppState state, bool isHi) {
-    ThemeMode chosen = state.themeMode;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDlg) => AlertDialog(
-          title: Text(isHi ? 'ऐप थीम चुनें' : 'Choose Appearance', style: const TextStyle(fontWeight: FontWeight.w800)),
-          content: RadioGroup<ThemeMode>(
-            groupValue: chosen,
-            onChanged: (v) {
-              if (v != null) setDlg(() => chosen = v);
-            },
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                RadioListTile<ThemeMode>(
-                  value: ThemeMode.light,
-                  title: Text(isHi ? 'लाइट मोड (साफ़ रोशनी)' : 'Light Mode'),
-                  activeColor: GBColors.primary,
-                ),
-                RadioListTile<ThemeMode>(
-                  value: ThemeMode.dark,
-                  title: Text(isHi ? 'डार्क मोड' : 'Dark Mode'),
-                  activeColor: GBColors.primary,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                state.setTheme(chosen);
-              },
-              child: Text(isHi ? 'सहेजें' : 'Save'),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

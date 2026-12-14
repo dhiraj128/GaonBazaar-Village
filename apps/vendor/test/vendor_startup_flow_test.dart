@@ -15,6 +15,8 @@ import 'package:vendor/screens/vendor_language_selection_screen.dart';
 import 'package:vendor/screens/vendor_onboarding_wizard.dart';
 import 'package:vendor/screens/vendor_pending_approval_screen.dart';
 import 'package:vendor/state/vendor_state.dart';
+import 'package:vendor/theme/vendor_theme.dart';
+import 'package:vendor/widgets/vendor_branding.dart';
 
 class _FakeVendorApiClient extends GBApiClient {
   final ApiResponse<GBUser> Function()? onGetCurrentUser;
@@ -137,7 +139,7 @@ void main() {
   });
 
   testWidgets(
-      'Vendor splash branding uses terracotta-amber color, Gaon Dukaan title, centered logo, and >=2.5s duration',
+      'Vendor splash branding uses Gaon Dukaan forest-green color, Gaon Dukaan title, centered emblem, and >=2.5s duration',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final state = VendorAppState(apiClient: _FakeVendorApiClient(), skipHostProbe: true);
@@ -145,11 +147,11 @@ void main() {
 
     await tester.pumpWidget(_buildVendorHarness(state, const VendorSplashScreen()));
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
-    expect(scaffold.backgroundColor, equals(const Color(0xFFB45309)));
+    expect(scaffold.backgroundColor, equals(VendorPalette.forestDeep));
     expect(scaffold.backgroundColor, isNot(equals(GBColors.primary)));
     expect(find.text('गाँव दुकान'), findsOneWidget);
     expect(find.text('Gaon Dukaan'), findsOneWidget);
-    expect(find.byIcon(Icons.storefront_rounded), findsOneWidget);
+    expect(find.byType(VendorShopEmblem), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 2400));
     expect(find.byType(VendorSplashScreen), findsOneWidget);

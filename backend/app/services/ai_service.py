@@ -835,7 +835,14 @@ def parse_ai_shopping_query(
                             break
 
     # Check if explicit add/remove had no product target and no context
-    if (is_add_cmd or is_remove) and effective_query == raw_text and not has_explicit_product_match:
+    stripped_target = _strip_search_noise(lowered).strip()
+    ambiguous_pronouns = {"it", "that", "this", "one", "them", "item", "product", "use", "ise", "isko", "usko", "ye", "wo", "इसे", "उसे", "वो", "यह"}
+    if (
+        (is_add_cmd or is_remove)
+        and effective_query == raw_text
+        and not has_explicit_product_match
+        and (not stripped_target or stripped_target in ambiguous_pronouns)
+    ):
         return {
             "intent": "NEEDS_CLARIFICATION",
             "query": raw_text,

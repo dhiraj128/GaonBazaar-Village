@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'theme/vendor_theme.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
@@ -53,8 +54,8 @@ class _GaonBazaarVendorAppState extends State<GaonBazaarVendorApp> with WidgetsB
           return MaterialApp(
             title: 'GaonBazaar Vendor Partner',
             debugShowCheckedModeBanner: false,
-            theme: GBTheme.lightTheme,
-            darkTheme: GBTheme.darkTheme,
+            theme: VendorTheme.lightTheme,
+            darkTheme: VendorTheme.darkTheme,
             themeMode: _vendorState.themeMode,
             locale: Locale(_vendorState.currentLocale),
             supportedLocales: const [

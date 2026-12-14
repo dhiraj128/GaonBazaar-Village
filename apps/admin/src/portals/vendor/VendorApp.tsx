@@ -247,12 +247,9 @@ export const VendorApp: React.FC = () => {
   const [storePrepMins, setStorePrepMins] = useState('20');
   const [storeFssai, setStoreFssai] = useState('');
 
-  const [businessHoursOpen, setBusinessHoursOpen] = useState(false);
   const [openTimeInput, setOpenTimeInput] = useState('07:00');
   const [closeTimeInput, setCloseTimeInput] = useState('21:00');
   const [weeklyHolidaysInput, setWeeklyHolidaysInput] = useState<string[]>([]);
-  const [tempClosedInput, setTempClosedInput] = useState(false);
-  const [tempClosedReasonInput, setTempClosedReasonInput] = useState('');
 
   const [kycModalOpen, setKycModalOpen] = useState(false);
   const [gstInput, setGstInput] = useState('');
@@ -260,27 +257,56 @@ export const VendorApp: React.FC = () => {
 
   const [bankModalOpen, setBankModalOpen] = useState(false);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
-  const [notifSettingsOpen, setNotifSettingsOpen] = useState(false);
   const [langModalOpen, setLangModalOpen] = useState(false);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [supportModalOpen, setSupportModalOpen] = useState(false);
+  const [appPrefsOpen, setAppPrefsOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [actingOrderIds, setActingOrderIds] = useState<string[]>([]);
+  const categoriesRef = useRef<CategoryItem[]>([]);
 
   // Notification & Appearance local preferences
   const [notifPrefs, setNotifPrefs] = useState(() => {
     try {
       const raw = window.localStorage.getItem('gb_v_web_notif_prefs');
-      if (raw) return JSON.parse(raw) as { orders: boolean; stock: boolean; payout: boolean };
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, boolean>;
+        return {
+          newOrders: parsed.newOrders ?? parsed.orders ?? true,
+          cancellations: parsed.cancellations ?? true,
+          returns: parsed.returns ?? true,
+          handover: parsed.handover ?? true,
+          settlements: parsed.settlements ?? parsed.payout ?? true,
+          sound: parsed.sound ?? true,
+          vibration: parsed.vibration ?? true,
+        };
+      }
     } catch {
       // ignore
     }
-    return { orders: true, stock: true, payout: true };
+    return {
+      newOrders: true,
+      cancellations: true,
+      returns: true,
+      handover: true,
+      settlements: true,
+      sound: true,
+      vibration: true,
+    };
   });
-  const [highContrastMode, setHighContrastMode] = useState(() => window.localStorage.getItem('gb_v_web_contrast') === 'high');
+  const [appearanceMode, setAppearanceMode] = useState<'light' | 'dark' | 'system'>(() => {
+    const saved = window.localStorage.getItem('gb_v_web_appearance');
+    if (saved === 'dark' || saved === 'light' || saved === 'system') return saved;
+    return 'light';
+  });
+  const isDarkTheme =
+    appearanceMode === 'dark' ||
+    (appearanceMode === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-color-scheme: dark)')?.matches);
 
   // Support Tickets State
   const [ticketCategory, setTicketCategory] = useState('Order Issue');
@@ -380,12 +406,16 @@ export const VendorApp: React.FC = () => {
     try {
       const [me, cats, notifs] = await Promise.all([
         apiFetch<PortalUser>('vendor', '/auth/me'),
-        apiFetch<CategoryItem[]>('vendor', '/categories', { auth: false }).catch(() => []),
+        silent && categoriesRef.current.length > 0
+          ? Promise.resolve(categoriesRef.current)
+          : apiFetch<CategoryItem[]>('vendor', '/categories', { auth: false }).catch(() => []),
         apiFetch<NotificationItemData[]>('vendor', '/notifications').catch(() => []),
       ]);
       setUser(me);
       updateRoleUserCache('vendor', me);
-      setCategories(Array.isArray(cats) ? cats : []);
+      const nextCats = Array.isArray(cats) ? cats : [];
+      categoriesRef.current = nextCats;
+      setCategories(nextCats);
       setNotifications(Array.isArray(notifs) ? notifs : []);
 
       try {
@@ -486,6 +516,8 @@ export const VendorApp: React.FC = () => {
     code?: string,
     extra?: { food_prep_status?: string; item_serials?: Record<string, string> }
   ) => {
+    if (actingOrderIds.includes(orderId)) return;
+    setActingOrderIds((prev) => [...prev, orderId]);
     try {
       await apiFetch('vendor', `/vendor/orders/${orderId}/action`, {
         method: 'POST',
@@ -504,6 +536,8 @@ export const VendorApp: React.FC = () => {
       void refreshVendorState(true);
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Order action failed');
+    } finally {
+      setActingOrderIds((prev) => prev.filter((id) => id !== orderId));
     }
   };
 
@@ -1222,8 +1256,13 @@ export const VendorApp: React.FC = () => {
 
   return (
     <div
-      style={{ backgroundColor: highContrastMode ? '#FFFFFF' : GB_BG_LIGHT }}
-      className="min-h-screen text-[#111827] flex flex-col md:flex-row pb-16 md:pb-0"
+      style={{
+        backgroundColor: isDarkTheme ? '#0A1712' : '#F6EFE0',
+        backgroundImage: isDarkTheme
+          ? 'repeating-linear-gradient(to bottom, transparent 0 31px, rgba(255,255,255,0.03) 31px 32px)'
+          : 'repeating-linear-gradient(to bottom, transparent 0 31px, rgba(123,107,70,0.055) 31px 32px)',
+      }}
+      className={`min-h-screen flex flex-col md:flex-row pb-16 md:pb-0 ${isDarkTheme ? 'text-[#F4EFE4]' : 'text-[#13241C]'}`}
     >
       {/* Hidden file inputs for Camera & Gallery */}
       <input
@@ -1261,9 +1300,16 @@ export const VendorApp: React.FC = () => {
       />
 
       {/* Persistent Desktop / Tablet Sidebar */}
-      <aside className="hidden md:flex md:flex-col md:w-64 lg:w-72 shrink-0 bg-white border-r border-[#E5E7EB] sticky top-0 h-screen">
-        <div className="p-5 border-b border-[#E5E7EB] flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-[#B45309] text-white flex items-center justify-center shadow-xs shrink-0 overflow-hidden">
+      <aside
+        className={`hidden md:flex md:flex-col md:w-64 lg:w-72 shrink-0 border-r sticky top-0 h-screen ${
+          isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'
+        }`}
+      >
+        <div
+          style={{ background: 'linear-gradient(135deg, #0D3829 0%, #134B37 65%, #1D654B 100%)' }}
+          className="p-5 flex items-center gap-3 text-white relative overflow-hidden"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-[#0D3829] border border-[#D49A1A]/70 text-[#D49A1A] flex items-center justify-center shadow-xs shrink-0 overflow-hidden">
             {store.banner_url ? (
               <ProductThumbnail src={store.banner_url} alt={store.shop_name} className="w-11 h-11" />
             ) : (
@@ -1271,10 +1317,10 @@ export const VendorApp: React.FC = () => {
             )}
           </div>
           <div className="min-w-0">
-            <div className="text-[15px] font-black text-[#111827] truncate">
+            <div className="text-[15px] font-black text-white truncate">
               {store.shop_name || (isHi ? 'गाँव दुकान' : 'Gaon Dukaan')}
             </div>
-            <div className="text-[11px] font-semibold text-[#4B5563] truncate">
+            <div className="text-[11px] font-semibold text-white/75 truncate">
               {store.village}
               {store.block ? `, ${store.block}` : ''}
             </div>
@@ -1283,10 +1329,10 @@ export const VendorApp: React.FC = () => {
 
         <nav className="flex-1 p-3.5 space-y-1.5">
           {[
-            { id: 'orders' as const, label: isHi ? 'ऑर्डर (होम)' : 'Orders (Home)', Icon: ClipboardList, badge: newOrders.length },
-            { id: 'inventory' as const, label: isHi ? 'उत्पाद व स्टॉक' : 'Inventory', Icon: Boxes, badge: products.length },
-            { id: 'ledger' as const, label: isHi ? 'बहीखाता व पेआउट' : 'Ledger & Payouts', Icon: Wallet },
-            { id: 'profile' as const, label: isHi ? 'प्रोफ़ाइल व सेटिंग्स' : 'Profile & Settings', Icon: User },
+            { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList, badge: newOrders.length },
+            { id: 'inventory' as const, label: isHi ? 'इन्वेंट्री' : 'Inventory', Icon: Boxes, badge: products.length },
+            { id: 'ledger' as const, label: isHi ? 'बहीखाता' : 'Ledger', Icon: Wallet },
+            { id: 'profile' as const, label: isHi ? 'प्रोफ़ाइल' : 'Profile', Icon: User },
           ].map((item) => {
             const active = tab === item.id;
             return (
@@ -1294,16 +1340,22 @@ export const VendorApp: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => switchTab(item.id)}
-                className={`w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-left ${
-                  active ? 'bg-[#0C8346]/10 text-[#0C8346] font-extrabold' : 'text-[#4B5563] hover:bg-slate-50 hover:text-[#111827] font-bold'
+                className={`w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-left transition ${
+                  active
+                    ? isDarkTheme
+                      ? 'bg-[#D49A1A]/20 text-[#FCD34D] border border-[#D49A1A]/40 font-extrabold'
+                      : 'bg-[#E6F3EB] text-[#0E5A52] border border-[#D49A1A]/60 font-extrabold'
+                    : isDarkTheme
+                    ? 'text-[#B3C3B9] hover:bg-white/5 font-bold'
+                    : 'text-[#52635A] hover:bg-[#E6F3EB]/50 hover:text-[#13241C] font-bold'
                 }`}
               >
                 <span className="flex items-center gap-2.5 text-sm truncate">
-                  <item.Icon className="w-4 h-4 shrink-0" />
+                  <item.Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#D49A1A]' : ''}`} />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge != null && item.badge > 0 && (
-                  <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold ${active ? 'bg-[#0C8346] text-white' : 'bg-[#F3F4F6] text-[#111827]'}`}>
+                  <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold ${active ? 'bg-[#0E5A52] text-white' : isDarkTheme ? 'bg-[#193227] text-[#F4EFE4]' : 'bg-[#FAF0D4] text-[#13241C]'}`}>
                     {item.badge}
                   </span>
                 )}
@@ -1312,31 +1364,34 @@ export const VendorApp: React.FC = () => {
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#E5E7EB] space-y-3 bg-[#F8F9FA]">
-          <div className="p-3 rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-between gap-2">
+        <div className={`p-4 border-t space-y-3 ${isDarkTheme ? 'border-[#284B3C] bg-[#0A1712]/60' : 'border-[#E0D5BC] bg-[#F6EFE0]/70'}`}>
+          <div className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
             <div>
-              <div className="text-[11px] font-bold text-[#4B5563]">{isHi ? 'कमीशन नियम' : 'Commission'}</div>
-              <div className="text-xs font-black text-[#0C8346]">{isHi ? '0% दुकानदार कमीशन' : '0% Rural Policy'}</div>
+              <div className={`text-[11px] font-bold ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{isHi ? 'कमीशन नियम' : 'Commission'}</div>
+              <div className="text-xs font-black text-[#15803D]">{isHi ? '0% दुकानदार कमीशन' : '0% Rural Policy'}</div>
             </div>
-            <ShieldCheck className="w-5 h-5 text-[#16A34A] shrink-0" />
+            <ShieldCheck className="w-5 h-5 text-[#15803D] shrink-0" />
           </div>
           <button
             type="button"
-            onClick={() => setLangModalOpen(true)}
-            className="w-full py-2 px-3 rounded-xl border border-[#E5E7EB] bg-white hover:bg-slate-50 text-xs font-bold text-[#111827] flex items-center justify-center gap-1.5"
+            onClick={() => setAppPrefsOpen(true)}
+            className={`w-full py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C] text-[#F4EFE4]' : 'bg-[#FFFCF5] border-[#E0D5BC] text-[#13241C] hover:bg-[#E6F3EB]'}`}
           >
-            <Globe className="w-3.5 h-3.5 text-[#0C8346]" />
-            {isHi ? 'भाषा बदलें (हिंदी / EN)' : 'Choose Language (EN / HI)'}
+            <Globe className="w-3.5 h-3.5 text-[#0E5A52]" />
+            {isHi ? 'भाषा और थीम (हिंदी / EN)' : 'Language & Theme (EN / HI)'}
           </button>
         </div>
       </aside>
 
       {/* Main Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Desktop Header — Notification Bell & Store Switch ONLY on Orders (Home) tab */}
-        <header className="hidden md:flex sticky top-0 z-30 bg-white border-b border-[#E5E7EB] h-16 px-6 lg:px-8 items-center justify-between gap-4">
+        {/* Desktop Header — Deep Forest Green + Notification Bell & Store Switch ONLY on Orders tab */}
+        <header
+          style={{ background: 'linear-gradient(90deg, #0D3829 0%, #134B37 60%, #1D654B 100%)' }}
+          className="hidden md:flex sticky top-0 z-30 border-b border-[#0D3829] h-16 px-6 lg:px-8 items-center justify-between gap-4 text-white"
+        >
           <div className="min-w-0">
-            <h1 className="text-lg font-black text-[#111827] truncate">
+            <h1 className="text-lg font-black text-white truncate">
               {tab === 'orders'
                 ? isHi
                   ? 'ऑर्डर डैशबोर्ड'
@@ -1347,7 +1402,7 @@ export const VendorApp: React.FC = () => {
                   : 'Store Inventory'
                 : tab === 'ledger'
                 ? isHi
-                  ? 'दुकानदार का हिसाब और पेआउट'
+                  ? 'दुकानदार बहीखाता व पेआउट'
                   : 'Shopkeeper Ledger & Payouts'
                 : isHi
                 ? 'प्रोफ़ाइल और सेटिंग्स'
@@ -1359,24 +1414,24 @@ export const VendorApp: React.FC = () => {
             <button
               type="button"
               onClick={() => void refreshVendorState(false)}
-              className="px-3 py-1.5 rounded-xl border border-[#E5E7EB] hover:bg-slate-50 text-xs font-bold text-[#111827] flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-bold text-white flex items-center gap-1.5"
             >
-              <RefreshCw className="w-3.5 h-3.5 text-[#0C8346]" />
+              <RefreshCw className="w-3.5 h-3.5 text-[#FCD34D]" />
               {isHi ? 'रीफ्रेश' : 'Refresh'}
             </button>
 
             {tab === 'orders' && (
               <>
-                <NotificationBellButton unreadCount={unreadCount} onClick={() => setNotifOpen(true)} />
+                <NotificationBellButton unreadCount={unreadCount} onClick={() => setNotifOpen(true)} className="text-white hover:bg-white/15" />
                 <button
                   type="button"
                   onClick={() => void handleToggleStoreOnline()}
-                  className="flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-full border border-[#E5E7EB] bg-white hover:bg-slate-50"
+                  className="flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-full border border-white/25 bg-black/20 hover:bg-black/30"
                 >
-                  <span className="text-xs font-bold" style={{ color: store.is_online ? '#16A34A' : '#DC2626' }}>
-                    {store.is_online ? (isHi ? 'दुकान खुली' : 'Store Open') : isHi ? 'दुकान बंद' : 'Store Closed'}
+                  <span className="text-xs font-bold" style={{ color: store.is_online ? '#86EFAC' : '#FCA5A5' }}>
+                    {store.is_online ? (isHi ? 'दुकान खुली' : 'Open') : isHi ? 'दुकान बंद' : 'Closed'}
                   </span>
-                  <span className={`w-9 h-5 rounded-full relative transition ${store.is_online ? 'bg-[#16A34A]' : 'bg-slate-300'}`}>
+                  <span className={`w-9 h-5 rounded-full relative transition ${store.is_online ? 'bg-[#16A34A]' : 'bg-[#DC2626]'}`}>
                     <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition ${store.is_online ? 'right-0.5' : 'left-0.5'}`} />
                   </span>
                 </button>
@@ -1385,31 +1440,39 @@ export const VendorApp: React.FC = () => {
           </div>
         </header>
 
-        {/* Mobile AppBar — Notification Bell & Store Switch ONLY on Orders (Home) tab */}
-        <header className="md:hidden sticky top-0 z-30 bg-white border-b border-[#E5E7EB]">
+        {/* Mobile AppBar — Deep Forest Green + Bell & Open/Closed Switch ONLY on Orders tab */}
+        <header
+          style={{ background: 'linear-gradient(135deg, #0D3829 0%, #134B37 65%, #1D654B 100%)' }}
+          className="md:hidden sticky top-0 z-30 border-b border-[#0D3829] text-white"
+        >
           <div className="max-w-5xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2.5">
-            <div className="min-w-0">
-              <h1 className="text-[16px] font-extrabold text-[#111827] truncate">
-                {store.shop_name || (isHi ? 'गाँव दुकान — दुकानदार' : 'Gaon Dukaan Vendor')}
-              </h1>
-              <p className="text-[11px] text-[#4B5563] truncate">
-                {store.village}
-                {store.block ? `, ${store.block}` : ''}
-              </p>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#0D3829] border border-[#D49A1A]/75 text-[#D49A1A] flex items-center justify-center shrink-0">
+                <Store className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-[15.5px] font-extrabold text-white truncate">
+                  {store.shop_name || (isHi ? 'गाँव दुकान — दुकानदार' : 'Gaon Dukaan Vendor')}
+                </h1>
+                <p className="text-[11px] text-white/75 truncate">
+                  {store.village}
+                  {store.block ? `, ${store.block}` : ''}
+                </p>
+              </div>
             </div>
 
             {tab === 'orders' && (
               <div className="flex items-center gap-2 shrink-0">
-                <NotificationBellButton unreadCount={unreadCount} onClick={() => setNotifOpen(true)} />
+                <NotificationBellButton unreadCount={unreadCount} onClick={() => setNotifOpen(true)} className="text-white hover:bg-white/15" />
                 <button
                   type="button"
                   onClick={() => void handleToggleStoreOnline()}
-                  className="flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full border border-[#E5E7EB] bg-white hover:bg-slate-50"
+                  className="flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full border border-white/25 bg-black/25"
                 >
-                  <span className="text-xs font-bold" style={{ color: store.is_online ? '#16A34A' : '#DC2626' }}>
-                    {store.is_online ? (isHi ? 'दुकान खुली' : 'Open') : isHi ? 'दुकान बंद' : 'Closed'}
+                  <span className="text-xs font-bold" style={{ color: store.is_online ? '#86EFAC' : '#FCA5A5' }}>
+                    {store.is_online ? (isHi ? 'खुली' : 'Open') : isHi ? 'बंद' : 'Closed'}
                   </span>
-                  <span className={`w-9 h-5 rounded-full relative transition ${store.is_online ? 'bg-[#16A34A]' : 'bg-slate-300'}`}>
+                  <span className={`w-9 h-5 rounded-full relative transition ${store.is_online ? 'bg-[#16A34A]' : 'bg-[#DC2626]'}`}>
                     <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition ${store.is_online ? 'right-0.5' : 'left-0.5'}`} />
                   </span>
                 </button>
@@ -1431,29 +1494,34 @@ export const VendorApp: React.FC = () => {
           {/* TAB 1: ORDERS (HOME) */}
           {tab === 'orders' && (
             <div className="flex flex-col space-y-3 md:space-y-5">
-              <div className="hidden md:grid md:grid-cols-4 gap-3.5">
-                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
-                  <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'नए ऑर्डर' : 'New Orders'}</div>
-                  <div className="text-2xl font-black text-[#B45309] mt-1">{newOrders.length}</div>
+              {/* Mobile + Desktop Shop KPI Strip */}
+              <div className="px-3 pt-2.5 md:px-0 md:pt-0 grid grid-cols-3 md:grid-cols-4 gap-2 md:gap-3.5">
+                <div className={`rounded-2xl border p-3 md:p-4 shadow-2xs ${isDarkTheme ? 'bg-[#193227] border-[#284B3C]' : 'bg-[#E6F3EB] border-[#E0D5BC]'}`}>
+                  <div className={`text-[10.5px] md:text-xs font-bold ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{isHi ? 'आज की शुद्ध कमाई' : "Today's Net Earnings"}</div>
+                  <div className="text-base md:text-2xl font-black text-[#0E5A52] dark:text-[#6EE7B7] mt-0.5">{formatInr(finances?.today_sales)}</div>
                 </div>
-                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
-                  <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'तैयार हो रहे' : 'Preparing'}</div>
-                  <div className="text-2xl font-black text-indigo-700 mt-1">{prepOrders.length}</div>
+                <div className={`rounded-2xl border p-3 md:p-4 shadow-2xs ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
+                  <div className={`text-[10.5px] md:text-xs font-bold ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{isHi ? 'पूरे ऑर्डर' : 'Completed Orders'}</div>
+                  <div className="text-base md:text-2xl font-black mt-0.5">{finances?.completed_orders ?? finances?.total_delivered_orders ?? 0}</div>
                 </div>
-                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
-                  <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'पिकअप तैयार' : 'Ready for Pickup'}</div>
-                  <div className="text-2xl font-black text-[#0C8346] mt-1">{readyOrders.length}</div>
+                <div className={`rounded-2xl border p-3 md:p-4 shadow-2xs ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
+                  <div className={`text-[10.5px] md:text-xs font-bold ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{isHi ? 'दुकान स्थिति' : 'Store Status'}</div>
+                  <div className="mt-1">
+                    <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-extrabold ${store.is_online ? 'bg-[#DCFCE7] text-[#15803D]' : 'bg-[#FEE2E2] text-[#B91C1C]'}`}>
+                      {store.is_online ? (isHi ? 'खुली है' : 'Open') : (isHi ? 'बंद है' : 'Closed')}
+                    </span>
+                  </div>
                 </div>
-                <div className="bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
-                  <div className="text-xs font-bold text-[#4B5563]">{isHi ? 'आज की बिक्री' : "Today's Sales"}</div>
-                  <div className="text-2xl font-black text-[#111827] mt-1">{formatInr(finances?.today_sales)}</div>
+                <div className={`hidden md:block rounded-2xl border p-4 shadow-2xs ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
+                  <div className={`text-xs font-bold ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{isHi ? 'नए • पैकिंग • तैयार' : 'New • Prep • Ready'}</div>
+                  <div className="text-xl font-black text-[#B45309] mt-0.5">{newOrders.length} • {prepOrders.length} • {readyOrders.length}</div>
                 </div>
               </div>
 
-              <div className="bg-white border-b md:border md:rounded-2xl border-[#E5E7EB]">
+              <div className={`border-b md:border md:rounded-2xl ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
                 <div className="grid grid-cols-3 md:max-w-2xl">
                   {[
-                    { id: 'NEW' as const, label: isHi ? `नए ऑर्डर (${newOrders.length})` : `New Orders (${newOrders.length})` },
+                    { id: 'NEW' as const, label: isHi ? `नए ऑर्डर (${newOrders.length})` : `New (${newOrders.length})` },
                     { id: 'PREPARING' as const, label: isHi ? `पैकिंग (${prepOrders.length})` : `Preparing (${prepOrders.length})` },
                     { id: 'READY' as const, label: isHi ? `तैयार (${readyOrders.length})` : `Ready (${readyOrders.length})` },
                   ].map((s) => (
@@ -1462,7 +1530,11 @@ export const VendorApp: React.FC = () => {
                       type="button"
                       onClick={() => setOrderTab(s.id)}
                       className={`py-3 px-2 text-xs font-extrabold border-b-2 transition truncate ${
-                        orderTab === s.id ? 'border-[#0C8346] text-[#0C8346]' : 'border-transparent text-[#4B5563]'
+                        orderTab === s.id
+                          ? 'border-[#D49A1A] text-[#0E5A52]'
+                          : isDarkTheme
+                          ? 'border-transparent text-[#B3C3B9]'
+                          : 'border-transparent text-[#52635A]'
                       }`}
                     >
                       {s.label}
@@ -1596,41 +1668,66 @@ export const VendorApp: React.FC = () => {
                         );
                       });
                       return (
-                        <div key={ord.id} className="bg-white rounded-[12px] border border-[#E5E7EB] p-4 space-y-3 shadow-2xs">
+                        <div
+                          key={ord.id}
+                          className={`rounded-[14px] border p-4 space-y-3 shadow-2xs ${
+                            isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'
+                          }`}
+                        >
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <div className="text-sm font-extrabold text-[#111827] flex items-center gap-1.5 flex-wrap">
+                              <div className="text-sm font-extrabold flex items-center gap-1.5 flex-wrap">
                                 <span>#{ord.order_id || ord.id.slice(0, 8)} • {ord.customer_name || 'Customer'}</span>
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                                    ord.payment_method === 'COD' ? 'bg-[#FEF3C7] text-[#B45309]' : 'bg-[#DCFCE7] text-[#15803D]'
+                                  }`}
+                                >
+                                  {ord.payment_method} • {ord.payment_status}
+                                </span>
                                 {ord.food_prep_status && (
                                   <span className="px-2 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200 text-[10px] font-bold">
                                     Kitchen: {ord.food_prep_status}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-xs text-[#4B5563] mt-0.5">
-                                {ord.delivery_village || ord.delivery_address} • {ord.payment_method} ({ord.payment_status})
+                              <div className={`text-xs mt-0.5 ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>
+                                {ord.delivery_village || ord.delivery_address}
+                                {ord.placed_at ? ` • ${new Date(ord.placed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
                               </div>
                             </div>
                             <StatusBadge status={ord.status} />
                           </div>
 
-                          <div className="p-3 rounded-xl bg-[#F8F9FA] border border-[#E5E7EB] space-y-1 text-xs">
+                          <div className={`p-3 rounded-xl border space-y-2 text-xs ${isDarkTheme ? 'bg-[#0A1712] border-[#284B3C]' : 'bg-[#E6F3EB]/45 border-[#E0D5BC]'}`}>
                             {(ord.items || []).map((it) => (
-                              <div key={it.id} className="flex justify-between gap-2">
-                                <span>
-                                  {isHi ? it.name_hi : it.name_en} × {it.quantity} ({it.unit})
-                                  {it.selected_variant_label ? ` [${it.selected_variant_label}]` : ''}
-                                  {it.selected_addons && it.selected_addons.length > 0
-                                    ? ` + ${it.selected_addons.map((a) => a.name).join(', ')}`
-                                    : ''}
-                                  {it.device_serial_masked ? ` • SN: ${it.device_serial_masked}` : ''}
-                                </span>
+                              <div key={it.id} className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <ProductThumbnail
+                                    src={it.image_url}
+                                    alt={isHi ? it.name_hi : it.name_en}
+                                    className="w-9 h-9 rounded-lg shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="font-bold truncate">
+                                      {isHi ? it.name_hi : it.name_en}
+                                      {it.selected_variant_label ? ` [${it.selected_variant_label}]` : ''}
+                                    </div>
+                                    <div className={`text-[11px] ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>
+                                      {it.unit} • ₹{Math.round(Number(it.unit_price || 0))} × {it.quantity}
+                                      {it.selected_addons && it.selected_addons.length > 0
+                                        ? ` + ${it.selected_addons.map((a) => a.name).join(', ')}`
+                                        : ''}
+                                      {it.device_serial_masked ? ` • SN: ${it.device_serial_masked}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
                                 <span className="font-bold shrink-0">{formatInr(it.total_price)}</span>
                               </div>
                             ))}
-                            <div className="border-t border-[#E5E7EB] pt-1.5 flex justify-between font-extrabold text-[#111827]">
+                            <div className={`border-t pt-1.5 flex justify-between font-extrabold ${isDarkTheme ? 'border-[#284B3C]' : 'border-[#E0D5BC]'}`}>
                               <span>{isHi ? 'कुल ऑर्डर राशि' : 'Order Total'}</span>
-                              <span className="text-[#0C8346]">{formatInr(ord.total_amount)}</span>
+                              <span className="text-[#0E5A52]">{formatInr(ord.total_amount)}</span>
                             </div>
                           </div>
 
@@ -1639,19 +1736,21 @@ export const VendorApp: React.FC = () => {
                               <>
                                 <button
                                   type="button"
+                                  disabled={actingOrderIds.includes(ord.id)}
                                   onClick={() => void handleOrderAction(ord.id, 'ACCEPT')}
-                                  className="flex-1 py-2 px-3 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white text-xs font-bold"
+                                  className="flex-1 py-2 px-3 rounded-[10px] bg-[#0E5A52] hover:bg-[#0D3829] disabled:opacity-50 text-white text-xs font-bold"
                                 >
                                   {isHi ? 'स्वीकार करें' : 'Accept Order'}
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={actingOrderIds.includes(ord.id)}
                                   onClick={() => {
                                     if (window.confirm(isHi ? 'क्या आप यह ऑर्डर अस्वीकार करना चाहते हैं?' : 'Reject this order?')) {
                                       void handleOrderAction(ord.id, 'REJECT');
                                     }
                                   }}
-                                  className="py-2 px-3 rounded-[10px] border border-red-200 text-[#DC2626] hover:bg-red-50 text-xs font-bold"
+                                  className="py-2 px-3 rounded-[10px] border border-red-200 text-[#DC2626] hover:bg-red-50 disabled:opacity-50 text-xs font-bold"
                                 >
                                   {isHi ? 'अस्वीकार' : 'Reject'}
                                 </button>
@@ -1771,7 +1870,7 @@ export const VendorApp: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void openAddProductModal()}
-                    className="px-4 py-2.5 rounded-[10px] bg-[#0C8346] hover:bg-[#065F36] text-white flex items-center gap-1.5 text-xs font-extrabold shadow-xs"
+                    className="px-4 py-2.5 rounded-[10px] bg-[#0E5A52] hover:bg-[#0D3829] text-white flex items-center gap-1.5 text-xs font-extrabold shadow-xs"
                   >
                     <Plus className="w-4 h-4" />
                     {isHi ? '+ प्रोडक्ट जोड़ें' : 'Add Product'}
@@ -1819,9 +1918,26 @@ export const VendorApp: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                   {filteredProducts.map((p) => {
-                    const lowStock = p.in_stock && p.stock_quantity > 0 && p.stock_quantity <= 5;
+                    const outOfStock = !p.in_stock || p.stock_quantity <= 0;
+                    const lowStock = !outOfStock && p.stock_quantity <= 5;
+                    const stockLabel = outOfStock
+                      ? isHi ? 'खत्म' : 'Out of Stock'
+                      : lowStock
+                      ? isHi ? 'कम स्टॉक' : 'Low Stock'
+                      : isHi ? 'उपलब्ध' : 'Available';
+                    const stockPillClass = outOfStock
+                      ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                      : lowStock
+                      ? 'bg-[#FEF3C7] text-[#B45309]'
+                      : 'bg-[#DCFCE7] text-[#15803D]';
+                    const stockDotClass = outOfStock ? 'bg-[#B91C1C]' : lowStock ? 'bg-[#B45309]' : 'bg-[#15803D]';
                     return (
-                      <div key={p.id} className="bg-white rounded-[12px] border border-[#E5E7EB] p-3.5 flex flex-col gap-3 shadow-2xs">
+                      <div
+                        key={p.id}
+                        className={`rounded-[12px] border p-3.5 flex flex-col gap-3 shadow-2xs ${
+                          isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'
+                        }`}
+                      >
                         <div className="flex items-start gap-3">
                           <ProductThumbnail
                             src={p.thumbnail_url || p.image_url}
@@ -1830,7 +1946,7 @@ export const VendorApp: React.FC = () => {
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
-                              <span className="text-sm font-extrabold text-[#111827] truncate">
+                              <span className="text-sm font-extrabold truncate">
                                 {isHi ? p.name_hi : p.name_en}
                               </span>
                               {p.approval_status && p.approval_status !== 'APPROVED' && (
@@ -1840,15 +1956,17 @@ export const VendorApp: React.FC = () => {
                               )}
                             </div>
                             <div className="flex items-center gap-2 mt-0.5 text-xs">
-                              <span className="font-black text-[#0C8346]">{formatInr(p.vendor_price ?? p.price)}</span>
+                              <span className="font-black text-[#0E5A52]">{formatInr(p.vendor_price ?? p.price)}</span>
                               {p.mrp != null && p.mrp > (p.vendor_price ?? p.price) && (
                                 <span className="line-through text-[#9CA3AF]">MRP ₹{p.mrp}</span>
                               )}
-                              <span className="text-[#4B5563]">• {p.unit}</span>
+                              <span className={isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}>• {p.unit}</span>
                             </div>
-                            <div className={`text-[11.5px] font-bold mt-0.5 ${lowStock ? 'text-amber-700' : 'text-[#4B5563]'}`}>
-                              {isHi ? 'स्टॉक' : 'Stock'}: {p.stock_quantity}
-                              {lowStock ? (isHi ? ' (कम स्टॉक)' : ' (Low Stock)') : ''}
+                            <div className="mt-1">
+                              <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-extrabold ${stockPillClass}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${stockDotClass}`} />
+                                {stockLabel} ({p.stock_quantity})
+                              </span>
                             </div>
                           </div>
 
@@ -2004,8 +2122,8 @@ export const VendorApp: React.FC = () => {
                   </div>
 
                   <div
-                    style={{ background: 'linear-gradient(135deg, #1B5E20 0%, #2E7D32 100%)' }}
-                    className="rounded-[14px] p-4 text-white flex items-center justify-between gap-3 shadow-xs"
+                    style={{ background: 'linear-gradient(135deg, #0D3829 0%, #1D654B 100%)' }}
+                    className="rounded-[14px] p-4 text-white shadow-xs"
                   >
                     <div>
                       <div className="text-xs text-white/75">{isHi ? 'उपलब्ध बैंक पेआउट (Available Payout):' : 'Available for Bank Payout:'}</div>
@@ -2030,40 +2148,35 @@ export const VendorApp: React.FC = () => {
                         </div>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setBankModalOpen(true)}
-                      className="px-3.5 py-2 rounded-lg bg-white text-[#0C8346] text-xs font-extrabold"
-                    >
-                      {isHi ? 'बैंक सेटिंग्स' : 'Bank Settings'}
-                    </button>
                   </div>
                 </div>
 
                 <div className="lg:col-span-6 space-y-4">
-                  {/* Manual Payout Transfers */}
-                  <div className="bg-white rounded-[14px] border border-[#E5E7EB] p-4 space-y-2.5 shadow-2xs">
-                    <h3 className="text-sm font-extrabold text-[#111827]">{isHi ? 'बैंक में भेजे गए पेआउट' : 'Settlement Transfer History'}</h3>
+                  {/* Payment History */}
+                  <div className={`rounded-[14px] border p-4 space-y-2.5 shadow-2xs ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
+                    <h3 className="text-sm font-extrabold">{isHi ? 'भुगतान इतिहास' : 'Payment History'}</h3>
                     {(finances?.payout_history || []).length === 0 ? (
-                      <p className="text-xs text-[#4B5563] py-4 text-center">{isHi ? 'अभी तक कोई मैनुअल बैंक पेआउट दर्ज नहीं हुआ।' : 'No manual transfers recorded yet.'}</p>
+                      <p className={`text-xs py-4 text-center ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>
+                        {isHi ? 'अभी तक कोई भुगतान इतिहास दर्ज नहीं हुआ।' : 'No payment disbursements recorded yet.'}
+                      </p>
                     ) : (
                       <div className="divide-y divide-[#E5E7EB]">
                         {finances!.payout_history.map((h) => (
                           <div key={h.id} className="py-2 flex items-center justify-between text-xs">
                             <div>
-                              <div className="font-bold text-[#111827]">{formatInr(h.amount)} ({h.payment_method || 'UPI'})</div>
-                              <div className="text-[11px] text-[#4B5563]">{h.payment_date?.split('T')[0] || 'Recent'} • Ref: {h.transaction_reference || 'UTR'}</div>
+                              <div className="font-bold">{formatInr(h.amount)} ({h.payment_method || 'UPI'})</div>
+                              <div className={`text-[11px] ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{h.payment_date?.split('T')[0] || 'Recent'} • Ref: {h.transaction_reference || 'UTR'}</div>
                             </div>
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-[#0C8346] font-bold">SETTLED</span>
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-[#15803D] font-bold">SETTLED</span>
                           </div>
                         ))}
                       </div>
                     )}
                   </div>
 
-                  {/* Per-Order Settlement Status */}
-                  <div className="bg-white rounded-[14px] border border-[#E5E7EB] p-4 space-y-2.5 shadow-2xs">
-                    <h3 className="text-sm font-extrabold text-[#111827]">{isHi ? 'ऑर्डर-वार हिसाब' : 'Per-Order Settlement Status'}</h3>
+                  {/* Order-wise Earnings */}
+                  <div className={`rounded-[14px] border p-4 space-y-2.5 shadow-2xs ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
+                    <h3 className="text-sm font-extrabold">{isHi ? 'ऑर्डर-वार कमाई' : 'Order-wise Earnings'}</h3>
                     {(finances?.recent_settlements || []).length === 0 ? (
                       <p className="text-xs text-[#4B5563] py-4 text-center">{isHi ? 'डिलीवर किए गए ऑर्डर यहाँ दिखेंगे।' : 'Delivered orders will appear here.'}</p>
                     ) : (
@@ -2085,12 +2198,12 @@ export const VendorApp: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 4: PROFILE & SETTINGS — 13 Clean Organized Sections */}
+          {/* TAB 4: PROFILE — Clean Unnumbered 8-Option Navigation */}
           {tab === 'profile' && (
             <div className="max-w-5xl mx-auto p-4 md:p-0 space-y-5">
               {/* Store Profile Summary Header (NO inline Logout/Delete here!) */}
-              <div className="bg-white rounded-[14px] border border-[#E5E7EB] p-4 flex items-center gap-3.5 shadow-2xs">
-                <div className="w-14 h-14 rounded-full bg-[#0C8346] text-white flex items-center justify-center shrink-0 overflow-hidden">
+              <div className={`rounded-[14px] border p-4 flex items-center gap-3.5 shadow-2xs ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
+                <div className="w-14 h-14 rounded-full bg-[#0D3829] border-2 border-[#D49A1A]/75 text-[#D49A1A] flex items-center justify-center shrink-0 overflow-hidden">
                   {store.banner_url ? (
                     <ProductThumbnail src={store.banner_url} alt={store.shop_name} className="w-14 h-14" />
                   ) : (
@@ -2098,271 +2211,161 @@ export const VendorApp: React.FC = () => {
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-base font-black text-[#111827] truncate">{store.shop_name}</div>
-                  <div className="text-xs text-[#4B5563] truncate">{store.owner_name || user.name || 'Shopkeeper'}</div>
-                  <div className="text-xs font-bold text-[#111827]">+91 {user.phone}</div>
+                  <div className="text-base font-black truncate">{store.shop_name}</div>
+                  <div className={`text-xs truncate ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{store.owner_name || user.name || 'Shopkeeper'}</div>
+                  <div className="text-xs font-bold">+91 {user.phone}</div>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-[#0C8346]/40 text-[#0C8346] text-[11px] font-bold shrink-0">
+                <span className="px-2.5 py-1 rounded-lg bg-[#DCFCE7] border border-[#15803D]/30 text-[#15803D] text-[11px] font-bold shrink-0">
                   {store.is_approved ? (isHi ? 'मंज़ूर (Approved)' : 'Approved') : isHi ? 'समीक्षाधीन' : 'Pending Review'}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Group 1: Profile & Business */}
-                <div className="space-y-3">
-                  <div className="text-xs font-black uppercase tracking-wide text-[#4B5563] px-1">
-                    {isHi ? 'प्रोफ़ाइल और दुकान प्रबंधन' : 'Profile & Business'}
-                  </div>
-                  <div className="bg-white rounded-[12px] border border-[#E5E7EB] divide-y divide-[#E5E7EB] overflow-hidden shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOwnerNameInput(store.owner_name || user.name || '');
-                        setOwnerEmailInput(user.email || '');
-                        setProfileEditOpen(true);
-                      }}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <User className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">1. {isHi ? 'मेरी प्रोफ़ाइल' : 'My Profile'}</div>
-                          <div className="text-xs text-[#4B5563]">{store.owner_name || user.name}</div>
-                        </div>
+                <div className={`rounded-[14px] border divide-y overflow-hidden shadow-2xs ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C] divide-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC] divide-[#E0D5BC]'}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOwnerNameInput(store.owner_name || user.name || '');
+                      setOwnerEmailInput(user.email || '');
+                      setProfileEditOpen(true);
+                    }}
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <User className="w-5 h-5 text-[#0E5A52]" />
+                      <div>
+                        <div className="text-sm font-bold">{isHi ? 'मेरी प्रोफ़ाइल' : 'My Profile'}</div>
+                        <div className={`text-xs ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{store.owner_name || user.name}</div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShopNameInput(store.shop_name || '');
-                        setShopCatInput(store.category || 'Grocery');
-                        setShopBannerInput(store.banner_url || '');
-                        setStoreSupportsFood(Boolean(store.supports_prepared_food || (store.category || '').toLowerCase() === 'food'));
-                        setStorePrepMins(String(store.default_prep_minutes || 20));
-                        setStoreFssai(store.fssai_license || '');
-                        setStoreEditOpen(true);
-                      }}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Store className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">2. {isHi ? 'दुकान की जानकारी' : 'Store Details'}</div>
-                          <div className="text-xs text-[#4B5563]">{store.shop_name} • {store.category}</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShopNameInput(store.shop_name || '');
+                      setShopCatInput(store.category || 'Grocery');
+                      setShopBannerInput(store.banner_url || '');
+                      setStoreSupportsFood(Boolean(store.supports_prepared_food || (store.category || '').toLowerCase() === 'food'));
+                      setStorePrepMins(String(store.default_prep_minutes || 20));
+                      setStoreFssai(store.fssai_license || '');
+                      setOpenTimeInput(store.open_time || '07:00');
+                      setCloseTimeInput(store.close_time || '21:00');
+                      setWeeklyHolidaysInput(store.weekly_holidays || []);
+                      setStoreEditOpen(true);
+                    }}
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Store className="w-5 h-5 text-[#0E5A52]" />
+                      <div>
+                        <div className="text-sm font-bold">{isHi ? 'दुकान का विवरण' : 'Store Details'}</div>
+                        <div className={`text-xs ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>
+                          {store.shop_name} • {store.open_time || '07:00'}–{store.close_time || '21:00'}
                         </div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenTimeInput(store.open_time || '07:00');
-                        setCloseTimeInput(store.close_time || '21:00');
-                        setWeeklyHolidaysInput(store.weekly_holidays || []);
-                        setTempClosedInput(Boolean(store.temporary_closed));
-                        setTempClosedReasonInput(store.temporary_closed_reason || '');
-                        setBusinessHoursOpen(true);
-                      }}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Clock className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">3. {isHi ? 'व्यापार सेटिंग्स व समय' : 'Business Settings'}</div>
-                          <div className="text-xs text-[#4B5563]">
-                            {store.open_time || '07:00'} – {store.close_time || '21:00'} • {store.village}
-                          </div>
+                  <button
+                    type="button"
+                    onClick={() => setKycModalOpen(true)}
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/5"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ShieldCheck className="w-5 h-5 text-[#0E5A52] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold">{isHi ? 'केवाईसी और पेआउट' : 'KYC & Payouts'}</div>
+                        <div className={`text-xs truncate font-semibold ${isPayoutApproved ? 'text-[#15803D]' : isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>
+                          {hasPayoutConfigured
+                            ? `${store.payout_account_summary || store.upi_id} • ${isPayoutApproved ? (isHi ? 'मंज़ूर' : 'Approved') : isHi ? 'जाँच बाकी' : 'Pending Verification'}`
+                            : isHi ? 'आधार, GST व बैंक/UPI जोड़ें' : 'Aadhaar, GST & Bank/UPI Payout'}
                         </div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
-                  </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
+                  </button>
 
-                  {/* Group 2: Verification & Settlements */}
-                  <div className="text-xs font-black uppercase tracking-wide text-[#4B5563] px-1 pt-2">
-                    {isHi ? 'KYC, बैंक और पेआउट' : 'KYC, Bank & Settlements'}
-                  </div>
-                  <div className="bg-white rounded-[12px] border border-[#E5E7EB] divide-y divide-[#E5E7EB] overflow-hidden shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => setBankModalOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <Landmark className="w-5 h-5 text-[#0C8346] shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold">4. {isHi ? 'बैंक और UPI' : 'Bank & UPI'}</div>
-                          <div className={`text-xs truncate font-semibold ${isPayoutApproved ? 'text-[#16A34A]' : 'text-[#4B5563]'}`}>
-                            {hasPayoutConfigured
-                              ? `${store.payout_account_summary || store.upi_id} • ${isPayoutApproved ? (isHi ? 'मंज़ूर' : 'Approved') : isHi ? 'जाँच बाकी' : 'Pending Verification'}`
-                              : isHi
-                              ? 'बैंक या UPI जोड़ें'
-                              : 'Add Bank Account or UPI ID'}
-                          </div>
+                  <button
+                    type="button"
+                    onClick={() => setAppPrefsOpen(true)}
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Palette className="w-5 h-5 text-[#0E5A52]" />
+                      <div>
+                        <div className="text-sm font-bold">{isHi ? 'ऐप प्राथमिकताएँ' : 'App Preferences'}</div>
+                        <div className={`text-xs ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>
+                          {isHi ? 'भाषा, थीम व नोटिफिकेशन' : 'Language, Appearance & Notifications'}
                         </div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setKycModalOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <ShieldCheck className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">5. {isHi ? 'KYC और पहचान जाँच' : 'KYC & Verification'}</div>
-                          <div className="text-xs text-[#4B5563]">
-                            {isHi ? 'आधार, बैंक और वैकल्पिक GST की स्थिति' : 'Aadhaar, Payout & optional GST status'}
-                          </div>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => switchTab('ledger')}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Wallet className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">6. {isHi ? 'कमाई और बैंक पेमेंट' : 'Payments & Settlements'}</div>
-                          <div className="text-xs text-[#4B5563]">{isHi ? 'हिसाब-किताब और बैंक पेआउट देखें' : 'View ledger & payout transfers'}</div>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
-                  </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                  </button>
                 </div>
 
-                {/* Group 3 & 4: Preferences, Support & Account */}
-                <div className="space-y-3">
-                  <div className="text-xs font-black uppercase tracking-wide text-[#4B5563] px-1">
-                    {isHi ? 'ऐप और भाषा सेटिंग्स' : 'App Preferences'}
-                  </div>
-                  <div className="bg-white rounded-[12px] border border-[#E5E7EB] divide-y divide-[#E5E7EB] overflow-hidden shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => setNotifSettingsOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Bell className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">7. {isHi ? 'नोटिफिकेशन सेटिंग्स' : 'Notification Settings'}</div>
-                          <div className="text-xs text-[#4B5563]">{isHi ? 'ऑर्डर व कम स्टॉक अलर्ट' : 'Order, low-stock & payout alerts'}</div>
-                        </div>
+                <div className={`rounded-[14px] border divide-y overflow-hidden shadow-2xs ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C] divide-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC] divide-[#E0D5BC]'}`}>
+                  <button
+                    type="button"
+                    onClick={() => setSupportModalOpen(true)}
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Headphones className="w-5 h-5 text-[#0E5A52]" />
+                      <div>
+                        <div className="text-sm font-bold">{isHi ? 'मदद और सहायता' : 'Help & Support'}</div>
+                        <div className={`text-xs ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>contact@apnagaonbazaar.in</div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setLangModalOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Globe className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">8. {isHi ? 'भाषा चुनें (Language Settings)' : 'Language Settings'}</div>
-                          <div className="text-xs text-[#4B5563]">
-                            {isHi ? 'चुनी गई भाषा: हिंदी (आसान बोलचाल)' : 'Selected: English (Hindi / English)'}
-                          </div>
-                        </div>
+                  <button
+                    type="button"
+                    onClick={() => setLegalModalOpen(true)}
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <ShieldCheck className="w-5 h-5 text-[#0E5A52]" />
+                      <div>
+                        <div className="text-sm font-bold">{isHi ? 'नियम एवं नीतियाँ' : 'Legal & Policies'}</div>
+                        <div className={`text-xs ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{isHi ? 'प्राइवेसी पॉलिसी और विक्रेता शर्तें' : 'Privacy Policy & Seller Terms'}</div>
                       </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-[#0C8346]/10 text-[#0C8346] text-xs font-extrabold">
-                        {isHi ? 'हिंदी' : 'EN'}
-                      </span>
-                    </button>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setAppearanceOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Palette className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">9. {isHi ? 'दिखावट (Appearance)' : 'Appearance'}</div>
-                          <div className="text-xs text-[#4B5563]">
-                            {highContrastMode ? (isHi ? 'हाई-कंट्रास्ट' : 'High Contrast') : isHi ? 'डिफ़ॉल्ट साफ़ थीम' : 'Standard Light Theme'}
-                          </div>
-                        </div>
+                  <button
+                    type="button"
+                    onClick={() => setAccountSettingsOpen(true)}
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <UserCog className="w-5 h-5 text-[#0E5A52]" />
+                      <div>
+                        <div className="text-sm font-bold">{isHi ? 'खाता सेटिंग्स' : 'Account Settings'}</div>
+                        <div className={`text-xs ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>{isHi ? 'सुरक्षा, लॉगआउट और अकाउंट डिलीट' : 'Security, Logout & Delete Account'}</div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
-                  </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                  </button>
 
-                  <div className="text-xs font-black uppercase tracking-wide text-[#4B5563] px-1 pt-2">
-                    {isHi ? 'सहायता, नियम और खाता' : 'Support, Policies & Account'}
-                  </div>
-                  <div className="bg-white rounded-[12px] border border-[#E5E7EB] divide-y divide-[#E5E7EB] overflow-hidden shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => setSupportModalOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Headphones className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">10. {isHi ? 'मदद और सहायता' : 'Help & Support'}</div>
-                          <div className="text-xs text-[#4B5563]">support@apnagaonbazaar.in</div>
-                        </div>
+                  <button
+                    type="button"
+                    onClick={() => setAboutModalOpen(true)}
+                    className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Info className="w-5 h-5 text-[#0E5A52]" />
+                      <div>
+                        <div className="text-sm font-bold">{isHi ? 'ऐप के बारे में' : 'About Application'}</div>
+                        <div className={`text-xs ${isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'}`}>Gaon Dukaan v1.0.6 • contact@apnagaonbazaar.in</div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setLegalModalOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <ShieldCheck className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">11. {isHi ? 'नियम और प्राइवेसी' : 'Legal & Policies'}</div>
-                          <div className="text-xs text-[#4B5563]">{isHi ? 'प्राइवेसी पॉलिसी और नियम-शर्तें' : 'Privacy Policy & Terms'}</div>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setAccountSettingsOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <UserCog className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">12. {isHi ? 'अकाउंट सेटिंग्स' : 'Account Settings'}</div>
-                          <div className="text-xs text-[#4B5563]">{isHi ? 'लॉगआउट और अकाउंट डिलीट विकल्प' : 'Logout & Delete Account options'}</div>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setAboutModalOpen(true)}
-                      className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Info className="w-5 h-5 text-[#0C8346]" />
-                        <div>
-                          <div className="text-sm font-bold">13. {isHi ? 'ऐप के बारे में' : 'About Application'}</div>
-                          <div className="text-xs text-[#4B5563]">Gaon Dukaan v2.1.0 • support@apnagaonbazaar.in</div>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                    </button>
-                  </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                  </button>
                 </div>
               </div>
             </div>
@@ -2370,7 +2373,7 @@ export const VendorApp: React.FC = () => {
         </main>
 
         {/* Mobile Bottom Navigation Bar */}
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E7EB] h-16">
+        <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t h-16 ${isDarkTheme ? 'bg-[#12241C] border-[#284B3C]' : 'bg-[#FFFCF5] border-[#E0D5BC]'}`}>
           <div className="max-w-5xl mx-auto h-full grid grid-cols-4">
             {[
               { id: 'orders' as const, label: isHi ? 'ऑर्डर' : 'Orders', Icon: ClipboardList },
@@ -2384,9 +2387,15 @@ export const VendorApp: React.FC = () => {
                   key={item.id}
                   type="button"
                   onClick={() => switchTab(item.id)}
-                  className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${active ? 'text-[#0C8346]' : 'text-[#4B5563]'}`}
+                  className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
+                    active
+                      ? isDarkTheme ? 'text-[#D49A1A]' : 'text-[#0D3829]'
+                      : isDarkTheme ? 'text-[#B3C3B9]' : 'text-[#52635A]'
+                  }`}
                 >
-                  <item.Icon className="w-[22px] h-[22px]" />
+                  <span className={`px-3 py-0.5 rounded-full ${active ? 'bg-[#D49A1A]/20' : ''}`}>
+                    <item.Icon className="w-[20px] h-[20px]" />
+                  </span>
                   <span>{item.label}</span>
                 </button>
               );
@@ -2500,7 +2509,7 @@ export const VendorApp: React.FC = () => {
             {showRecentQuick && !editingProduct && products.length > 0 && (
               <div className="p-3 rounded-xl bg-slate-50 border border-[#E5E7EB] space-y-1.5">
                 <div className="text-[11px] font-bold text-[#4B5563]">{isHi ? 'हाल के प्रोडक्ट (टैप करके बदलें)' : 'Recent Store Products (Click to Edit)'}</div>
-                {products.slice(0, 5).map((p) => (
+                {[...products].reverse().slice(0, 5).map((p) => (
                   <button
                     key={p.id}
                     type="button"
@@ -3323,46 +3332,7 @@ export const VendorApp: React.FC = () => {
                 />
               </div>
             )}
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  const prepVal = Math.min(180, Math.max(5, Math.floor(Number(storePrepMins) || 20)));
-                  const updated = await apiFetch<StoreItem>('vendor', '/stores/me/profile', {
-                    method: 'PATCH',
-                    body: JSON.stringify({
-                      shop_name: shopNameInput.trim(),
-                      category: shopCatInput,
-                      supports_prepared_food: storeSupportsFood,
-                      default_prep_minutes: prepVal,
-                      ...(storeFssai.trim() ? { fssai_license: storeFssai.trim() } : {}),
-                      banner_url: shopBannerInput || undefined,
-                    }),
-                  });
-                  setStore(updated);
-                  setStoreEditOpen(false);
-                  showToast(isHi ? 'दुकान विवरण अपडेट हुआ ✓' : 'Store details updated ✓');
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : 'Save failed');
-                }
-              }}
-              className="w-full py-2.5 rounded-xl bg-[#0C8346] text-white text-xs font-extrabold"
-            >
-              {isHi ? 'सहेजें' : 'Save Store Details'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 3. Business Settings & Location Modal */}
-      {businessHoursOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center border-b pb-2">
-              <h3 className="font-extrabold text-sm">{isHi ? 'व्यापार सेटिंग्स व समय' : 'Business Settings & Hours'}</h3>
-              <button type="button" onClick={() => setBusinessHoursOpen(false)}><X className="w-5 h-5" /></button>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 pt-1">
               <div>
                 <label className="text-[11px] font-bold block mb-1">{isHi ? 'खुलने का समय' : 'Opening Time'}</label>
                 <input type="text" value={openTimeInput} onChange={(e) => setOpenTimeInput(e.target.value)} className="w-full px-3 py-2 rounded-xl border text-xs font-semibold" />
@@ -3384,7 +3354,7 @@ export const VendorApp: React.FC = () => {
                       onClick={() =>
                         setWeeklyHolidaysInput((prev) => (sel ? prev.filter((x) => x !== d.id) : [...prev, d.id]))
                       }
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${sel ? 'bg-[#0C8346] text-white border-[#0C8346]' : 'bg-white border-[#E5E7EB]'}`}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${sel ? 'bg-[#0E5A52] text-white border-[#0E5A52]' : 'bg-white border-[#E5E7EB]'}`}
                     >
                       {isHi ? d.hi : d.en}
                     </button>
@@ -3392,20 +3362,13 @@ export const VendorApp: React.FC = () => {
                 })}
               </div>
             </div>
-            <label className="flex items-center justify-between p-2.5 rounded-xl border text-xs font-bold cursor-pointer">
-              <span>{isHi ? 'अस्थायी रूप से दुकान बंद रखें' : 'Temporary Shop Closure'}</span>
-              <input type="checkbox" checked={tempClosedInput} onChange={(e) => setTempClosedInput(e.target.checked)} className="accent-[#DC2626]" />
-            </label>
-            {tempClosedInput && (
-              <input type="text" value={tempClosedReasonInput} onChange={(e) => setTempClosedReasonInput(e.target.value)} placeholder={isHi ? 'बंद रखने का कारण...' : 'Closure reason...'} className="w-full px-3 py-2 rounded-xl border text-xs" />
-            )}
             <button
               type="button"
               onClick={() => {
-                setBusinessHoursOpen(false);
+                setStoreEditOpen(false);
                 setLocationModalOpen(true);
               }}
-              className="w-full py-2 rounded-xl border border-[#0C8346]/40 text-[#0C8346] text-xs font-bold flex items-center justify-center gap-1.5"
+              className="w-full py-2 rounded-xl border border-[#0E5A52]/40 text-[#0E5A52] text-xs font-bold flex items-center justify-center gap-1.5"
             >
               <MapPin className="w-4 h-4" />
               {isHi ? 'दुकान का नक्शा व लोकेशन पिन बदलें' : 'Update Store Pin Location'}
@@ -3414,32 +3377,37 @@ export const VendorApp: React.FC = () => {
               type="button"
               onClick={async () => {
                 try {
+                  const prepVal = Math.min(180, Math.max(5, Math.floor(Number(storePrepMins) || 20)));
                   const updated = await apiFetch<StoreItem>('vendor', '/stores/me/profile', {
                     method: 'PATCH',
                     body: JSON.stringify({
+                      shop_name: shopNameInput.trim(),
+                      category: shopCatInput,
+                      supports_prepared_food: storeSupportsFood,
+                      default_prep_minutes: prepVal,
                       open_time: openTimeInput.trim(),
                       close_time: closeTimeInput.trim(),
                       weekly_holidays: weeklyHolidaysInput,
-                      temporary_closed: tempClosedInput,
-                      temporary_closed_reason: tempClosedReasonInput.trim(),
+                      ...(storeFssai.trim() ? { fssai_license: storeFssai.trim() } : {}),
+                      banner_url: shopBannerInput || undefined,
                     }),
                   });
                   setStore(updated);
-                  setBusinessHoursOpen(false);
-                  showToast(isHi ? 'व्यापार सेटिंग्स सहेजी गईं ✓' : 'Business settings saved ✓');
+                  setStoreEditOpen(false);
+                  showToast(isHi ? 'दुकान विवरण अपडेट हुआ ✓' : 'Store details updated ✓');
                 } catch (err) {
                   showToast(err instanceof Error ? err.message : 'Save failed');
                 }
               }}
-              className="w-full py-2.5 rounded-xl bg-[#0C8346] text-white text-xs font-extrabold"
+              className="w-full py-2.5 rounded-xl bg-[#0E5A52] text-white text-xs font-extrabold"
             >
-              {isHi ? 'समय व सेटिंग्स सहेजें' : 'Save Business Settings'}
+              {isHi ? 'सहेजें' : 'Save Store Details'}
             </button>
           </div>
         </div>
       )}
 
-      {/* 5. KYC & Optional GSTIN Modal */}
+      {/* KYC & Payouts Modal */}
       {kycModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 max-h-[90vh] overflow-y-auto">
@@ -3475,30 +3443,48 @@ export const VendorApp: React.FC = () => {
                 </div>
                 <div className="flex gap-2">
                   <input type="text" value={gstInput} onChange={(e) => setGstInput(e.target.value.toUpperCase())} placeholder="22AAAAA0000A1Z5" className="flex-1 px-2.5 py-1.5 rounded-lg border text-xs font-mono" />
+                    <button
+                      type="button"
+                      disabled={savingGst}
+                      onClick={async () => {
+                        setSavingGst(true);
+                        try {
+                          const updated = await apiFetch<StoreItem>('vendor', '/stores/me/profile', {
+                            method: 'PATCH',
+                            body: JSON.stringify({ gst_number: gstInput.trim() }),
+                          });
+                          setStore(updated);
+                          showToast(gstInput.trim() ? (isHi ? 'GST सेव हो गया (जाँच बाकी)' : 'GST submitted for verification ✓') : (isHi ? 'GST हटाया गया' : 'Optional GST cleared ✓'));
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : 'Save failed');
+                        } finally {
+                          setSavingGst(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#0E5A52] text-white text-xs font-bold"
+                    >
+                      {savingGst ? '...' : isHi ? 'सेव करें' : 'Save'}
+                    </button>
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl border space-y-2">
+                  <div className="font-bold">{isHi ? 'बैंक और UPI पेआउट' : 'Bank & UPI Payout Management'}</div>
+                  <div className="text-[11px] text-[#4B5563]">
+                    {hasPayoutConfigured
+                      ? `${store.payout_account_summary || store.upi_id} • ${isHi ? 'SMS OTP व 48h कूलडाउन सुरक्षा' : 'Protected by SMS OTP & 48h cooldown'}`
+                      : isHi ? 'पेआउट पाने के लिए बैंक या UPI जोड़ें' : 'Add Bank Account or UPI ID to receive payouts'}
+                  </div>
                   <button
                     type="button"
-                    disabled={savingGst}
-                    onClick={async () => {
-                      setSavingGst(true);
-                      try {
-                        const updated = await apiFetch<StoreItem>('vendor', '/stores/me/profile', {
-                          method: 'PATCH',
-                          body: JSON.stringify({ gst_number: gstInput.trim() }),
-                        });
-                        setStore(updated);
-                        showToast(gstInput.trim() ? (isHi ? 'GST सेव हो गया (जाँच बाकी)' : 'GST submitted for verification ✓') : (isHi ? 'GST हटाया गया' : 'Optional GST cleared ✓'));
-                      } catch (err) {
-                        showToast(err instanceof Error ? err.message : 'Save failed');
-                      } finally {
-                        setSavingGst(false);
-                      }
+                    onClick={() => {
+                      setKycModalOpen(false);
+                      setBankModalOpen(true);
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-[#0C8346] text-white text-xs font-bold"
+                    className="w-full py-2 rounded-xl bg-[#0E5A52] text-white text-xs font-extrabold"
                   >
-                    {savingGst ? '...' : isHi ? 'सेव करें' : 'Save'}
+                    {hasPayoutConfigured ? (isHi ? 'बैंक / UPI बदलें' : 'Add / Change Bank or UPI') : (isHi ? 'बैंक / UPI जोड़ें' : 'Add Bank or UPI')}
                   </button>
                 </div>
-              </div>
             </div>
           </div>
         </div>
@@ -3573,75 +3559,97 @@ export const VendorApp: React.FC = () => {
         </div>
       )}
 
-      {/* 7. Notification Settings Modal */}
-      {notifSettingsOpen && (
+      {/* App Preferences Modal (Language + Appearance + Functional Notifications) */}
+      {appPrefsOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3">
+          <div className="bg-white text-[#13241C] rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b pb-2">
-              <h3 className="font-extrabold text-sm">{isHi ? 'नोटिफिकेशन सेटिंग्स' : 'Notification Settings'}</h3>
-              <button type="button" onClick={() => setNotifSettingsOpen(false)}><X className="w-5 h-5" /></button>
+              <h3 className="font-extrabold text-sm">{isHi ? 'ऐप प्राथमिकताएँ' : 'App Preferences'}</h3>
+              <button type="button" onClick={() => setAppPrefsOpen(false)}><X className="w-5 h-5" /></button>
             </div>
-            {[
-              { key: 'orders' as const, label: isHi ? 'नए ऑर्डर अलर्ट' : 'New Order Alerts' },
-              { key: 'stock' as const, label: isHi ? 'कम स्टॉक चेतावनी' : 'Low Stock Alerts' },
-              { key: 'payout' as const, label: isHi ? 'पेआउट अपडेट' : 'Settlement Updates' },
-            ].map((item) => (
-              <label key={item.key} className="flex items-center justify-between p-2.5 rounded-xl border text-xs font-bold cursor-pointer">
-                <span>{item.label}</span>
-                <input
-                  type="checkbox"
-                  checked={notifPrefs[item.key]}
-                  onChange={(e) => {
-                    const next = { ...notifPrefs, [item.key]: e.target.checked };
-                    setNotifPrefs(next);
-                    window.localStorage.setItem('gb_v_web_notif_prefs', JSON.stringify(next));
-                  }}
-                  className="accent-[#0C8346]"
-                />
-              </label>
-            ))}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-black uppercase text-[#52635A]">{isHi ? 'भाषा (Language)' : 'Language'}</div>
+              <div className="grid grid-cols-2 gap-2">
+                {(['en', 'hi'] as const).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => {
+                      setLang(code);
+                      setRoleLang('vendor', code);
+                    }}
+                    className={`p-2.5 rounded-xl border text-xs font-bold ${
+                      lang === code ? 'border-[#0E5A52] bg-[#E6F3EB] text-[#0E5A52]' : 'border-[#E5E7EB]'
+                    }`}
+                  >
+                    {code === 'en' ? 'English' : 'हिंदी (सरल)'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-black uppercase text-[#52635A]">{isHi ? 'दिखावट (Appearance)' : 'Appearance'}</div>
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { id: 'light' as const, label: isHi ? 'लाइट' : 'Light' },
+                  { id: 'dark' as const, label: isHi ? 'डार्क' : 'Dark' },
+                  { id: 'system' as const, label: isHi ? 'सिस्टम' : 'System' },
+                ]).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setAppearanceMode(opt.id);
+                      window.localStorage.setItem('gb_v_web_appearance', opt.id);
+                    }}
+                    className={`p-2 rounded-xl border text-xs font-bold ${
+                      appearanceMode === opt.id ? 'border-[#0E5A52] bg-[#E6F3EB] text-[#0E5A52]' : 'border-[#E5E7EB]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-black uppercase text-[#52635A]">{isHi ? 'नोटिफिकेशन' : 'Notifications'}</div>
+              {([
+                { key: 'newOrders' as const, label: isHi ? 'नए ऑर्डर सूचना' : 'New Orders' },
+                { key: 'cancellations' as const, label: isHi ? 'ऑर्डर रद्दीकरण अलर्ट' : 'Order Cancellations' },
+                { key: 'returns' as const, label: isHi ? 'रिटर्न व बदलाव अलर्ट' : 'Returns & Exchanges' },
+                { key: 'handover' as const, label: isHi ? 'डिलीवरी साथी हैंडओवर अलर्ट' : 'Runner Handover Alerts' },
+                { key: 'settlements' as const, label: isHi ? 'पेआउट व सेटलमेंट अपडेट' : 'Settlement & Payouts' },
+                { key: 'sound' as const, label: isHi ? 'अलर्ट आवाज़ (Sound)' : 'Alert Sound' },
+                { key: 'vibration' as const, label: isHi ? 'वाइब्रेशन (Vibration)' : 'Alert Vibration' },
+              ]).map((item) => (
+                <label key={item.key} className="flex items-center justify-between p-2 rounded-xl border text-xs font-bold cursor-pointer">
+                  <span>{item.label}</span>
+                  <input
+                    type="checkbox"
+                    checked={notifPrefs[item.key]}
+                    onChange={(e) => {
+                      const next = { ...notifPrefs, [item.key]: e.target.checked };
+                      setNotifPrefs(next);
+                      window.localStorage.setItem('gb_v_web_notif_prefs', JSON.stringify(next));
+                    }}
+                    className="accent-[#0E5A52]"
+                  />
+                </label>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* 9. Appearance Modal */}
-      {appearanceOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3">
-            <div className="flex justify-between items-center border-b pb-2">
-              <h3 className="font-extrabold text-sm">{isHi ? 'दिखावट (Appearance)' : 'Appearance'}</h3>
-              <button type="button" onClick={() => setAppearanceOpen(false)}><X className="w-5 h-5" /></button>
-            </div>
-            {[
-              { id: false, title: isHi ? 'स्टैंडर्ड साफ़ थीम' : 'Standard Clean Theme' },
-              { id: true, title: isHi ? 'सफ़ेद हाई-कंट्रास्ट' : 'Pure White High-Contrast' },
-            ].map((opt) => (
-              <button
-                key={String(opt.id)}
-                type="button"
-                onClick={() => {
-                  setHighContrastMode(opt.id);
-                  window.localStorage.setItem('gb_v_web_contrast', opt.id ? 'high' : 'normal');
-                  setAppearanceOpen(false);
-                }}
-                className={`w-full p-3 rounded-xl border text-left text-xs font-bold ${highContrastMode === opt.id ? 'border-[#0C8346] bg-[#0C8346]/8 text-[#0C8346]' : 'border-[#E5E7EB]'}`}
-              >
-                {opt.title}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 10. Help & Support Ticket Modal (support@apnagaonbazaar.in) */}
+      {/* Help & Support Ticket Modal (contact@apnagaonbazaar.in) */}
       {supportModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
               <div>
                 <h3 className="text-base font-extrabold text-[#111827]">{isHi ? 'मदद और सहायता टिकट' : 'Help & Support Desk'}</h3>
-                <a href="mailto:support@apnagaonbazaar.in" className="text-xs font-bold text-[#0C8346] underline">
-                  support@apnagaonbazaar.in
+                <a href="mailto:contact@apnagaonbazaar.in" className="text-xs font-bold text-[#0E5A52] underline">
+                  contact@apnagaonbazaar.in
                 </a>
               </div>
               <button type="button" onClick={() => setSupportModalOpen(false)} className="p-1 text-[#4B5563]"><X className="w-5 h-5" /></button>
@@ -3806,9 +3814,19 @@ export const VendorApp: React.FC = () => {
               <h3 className="font-extrabold text-sm">{isHi ? 'अकाउंट सेटिंग्स' : 'Account Settings'}</h3>
               <button type="button" onClick={() => setAccountSettingsOpen(false)}><X className="w-5 h-5" /></button>
             </div>
-            <div className="p-3 rounded-xl bg-slate-50 border text-xs">
-              <div className="text-[#4B5563]">{isHi ? 'लॉगिन नंबर:' : 'Login Mobile:'}</div>
+            <div className="p-3 rounded-xl bg-slate-50 border text-xs space-y-1">
+              <div className="text-[#4B5563]">{isHi ? 'पंजीकृत मोबाइल नंबर:' : 'Registered Mobile Number:'}</div>
               <div className="font-bold">+91 {user.phone}</div>
+              <div className="text-[11px] text-[#52635A]">
+                {isHi
+                  ? 'मोबाइल नंबर बदलने या सुरक्षा सहायता के लिए contact@apnagaonbazaar.in पर लिखें।'
+                  : 'Contact contact@apnagaonbazaar.in to request registered phone changes or account recovery.'}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-[#E6F3EB]/60 border border-[#E0D5BC] text-[11px] text-[#13241C]">
+              {isHi
+                ? 'सुरक्षा एवं गोपनीयता: बैंक/UPI बदलाव SMS OTP और 48h कूलडाउन से सुरक्षित हैं।'
+                : 'Security & Data Privacy: Payout edits are verified via SMS OTP with a 48h cooldown.'}
             </div>
             <button
               type="button"
@@ -3839,17 +3857,32 @@ export const VendorApp: React.FC = () => {
         </div>
       )}
 
-      {/* 13. About Application Modal */}
+      {/* About Application Modal */}
       {aboutModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3 text-center">
+          <div className="bg-white text-[#13241C] rounded-2xl max-w-md w-full p-5 space-y-3 max-h-[88vh] overflow-y-auto">
             <div className="flex justify-end"><button type="button" onClick={() => setAboutModalOpen(false)}><X className="w-5 h-5" /></button></div>
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#0C8346] text-white flex items-center justify-center">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#0D3829] border border-[#D49A1A] text-[#D49A1A] flex items-center justify-center">
               <Store className="w-7 h-7" />
             </div>
-            <div className="text-base font-black">{isHi ? 'गाँव दुकान — दुकानदार पोर्टल' : 'Gaon Dukaan — Vendor Portal'}</div>
-            <div className="text-xs text-[#4B5563]">Version 1.0.4 • 0% Commission Rural Commerce</div>
-            <div className="text-xs font-bold text-[#0C8346]">support@apnagaonbazaar.in</div>
+            <div className="text-center">
+              <div className="text-base font-black">{isHi ? 'गाँव दुकान — दुकानदार पोर्टल' : 'Gaon Dukaan — Vendor Portal'}</div>
+              <div className="text-xs text-[#52635A] font-semibold">Version 1.0.6 (Build 9006) • 0% Seller Commission</div>
+              <div className="text-xs font-bold text-[#0E5A52] mt-0.5">© 2026 Apna GaonBazaar • contact@apnagaonbazaar.in</div>
+            </div>
+            <div className="space-y-1.5 text-left text-xs">
+              {[
+                { enTitle: '0% Commission & Pricing', enBody: 'Keep 100% of vendor selling price; ₹3/order customer platform fee applies separately.', hiTitle: '0% विक्रेता कमीशन', hiBody: 'आपकी कमाई पर कोई कमीशन नहीं; ₹3/ऑर्डर प्लेटफ़ॉर्म शुल्क ग्राहक के बिल पर लगता है।' },
+                { enTitle: 'Orders, Serial/IMEI & Handover PIN', enBody: 'Accept orders cleanly, optionally record IMEI/serials on electronics, and verify Runner 4-digit PIN on handover.', hiTitle: 'ऑर्डर व 4-अंकीय हैंडओवर पिन', hiBody: 'नए ऑर्डर स्वीकार करें और रनर के 4-अंकीय पिन की पुष्टि करके सामान सौंपें।' },
+                { enTitle: 'Ledger, Clearing & 48h Payout Cooldown', enBody: '₹0 gateway deduction on COD; prepaid fee+GST deducted transparently. Bank/UPI changes via OTP enforce 48h cooldown.', hiTitle: 'बहीखाता व OTP सुरक्षा', hiBody: 'COD बिक्री पर ₹0 शुल्क; बैंक/UPI बदलाव के बाद 48 घंटे का सुरक्षा कूलडाउन रहता है।' },
+                { enTitle: 'Aadhaar KYC & Support', enBody: 'Cryptographic UIDAI QR verification never stores raw Aadhaar numbers. Helpdesk: contact@apnagaonbazaar.in.', hiTitle: 'आधार सुरक्षा व मदद', hiBody: 'कच्चा आधार नंबर सेव नहीं होता। सहायता ईमेल: contact@apnagaonbazaar.in' },
+              ].map((t) => (
+                <details key={t.enTitle} className="rounded-xl border border-[#E0D5BC] bg-[#FFFCF5] p-2.5">
+                  <summary className="font-bold cursor-pointer">{isHi ? t.hiTitle : t.enTitle}</summary>
+                  <p className="mt-1 text-[11px] text-[#52635A]">{isHi ? t.hiBody : t.enBody}</p>
+                </details>
+              ))}
+            </div>
           </div>
         </div>
       )}

@@ -72,7 +72,100 @@ class _VendorPickingPackingScreenState extends State<VendorPickingPackingScreen>
     return _pickedItems.values.where((p) => p).length;
   }
 
+  Future<void> _showHandoverPinDialog(VendorAppState state, bool isHi) async {
+    final codeCtrl = TextEditingController();
+    String? errorText;
+    bool submitting = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text(
+            isHi ? 'डिलीवरी साथी हैंडओवर पिन' : 'Runner Handover PIN',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isHi
+                    ? 'डिलीवरी साथी के ऐप पर दिख रहा 4-अंकीय पिन दर्ज करें:'
+                    : 'Enter the 4-digit handover PIN shown on the Runner\'s screen:',
+                style: const TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: codeCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: 8),
+                decoration: InputDecoration(
+                  hintText: '••••',
+                  errorText: errorText,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+              child: Text(isHi ? 'रद्द करें' : 'Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final code = codeCtrl.text.trim();
+                      if (code.length != 4) {
+                        setDlgState(() => errorText = isHi ? '4 अंकों का पिन डालें' : 'Enter 4-digit PIN');
+                        return;
+                      }
+                      setDlgState(() {
+                        submitting = true;
+                        errorText = null;
+                      });
+                      final res = await state.handoffOrder(widget.order.id, code);
+                      if (!ctx.mounted) return;
+                      if (res['success'] == true) {
+                        Navigator.of(ctx).pop(true);
+                      } else {
+                        setDlgState(() {
+                          submitting = false;
+                          errorText = res['error']?.toString() ?? (isHi ? 'अमान्य पिन' : 'Invalid PIN');
+                        });
+                      }
+                    },
+              child: submitting
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : Text(isHi ? 'सत्यापित कर सौंपें' : 'Verify & Handover'),
+            ),
+          ],
+        ),
+      ),
+    );
+    codeCtrl.dispose();
+    if (ok == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isHi ? 'हैंडओवर सफल! ऑर्डर डिलीवरी साथी को सौंपा गया।' : 'Handover verified! Order handed over to Runner.'),
+          backgroundColor: GBColors.success,
+        ),
+      );
+      Navigator.of(context).pop();
+    }
+  }
+
   Future<void> _handleAction(VendorAppState state, String action) async {
+    if (action == 'HANDOFF') {
+      final loc = GBLocalizations.of(context);
+      await _showHandoverPinDialog(state, loc.isHindi);
+      return;
+    }
     setState(() => _isActing = true);
     final serials = <String, String>{};
     for (final entry in _serialControllers.entries) {

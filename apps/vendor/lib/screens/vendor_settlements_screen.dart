@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import '../state/vendor_state.dart';
+import '../theme/vendor_theme.dart';
+import '../widgets/vendor_branding.dart';
 
 class VendorSettlementsScreen extends StatefulWidget {
   final bool isTab;
@@ -82,6 +84,9 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
 
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: VendorPalette.forestHeader,
+        foregroundColor: Colors.white,
+        flexibleSpace: const VendorRuralHeaderBackdrop(),
         automaticallyImplyLeading: !widget.isTab,
         leading: widget.isTab
             ? null
@@ -95,7 +100,8 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
       ),
-      body: SafeArea(
+      body: VendorLedgerBackground(
+        child: SafeArea(
         child: RefreshIndicator(
           onRefresh: () => state.fetchFinances(),
           child: ListView(
@@ -106,7 +112,7 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
-                    colors: [GBColors.primary, GBColors.primaryDark],
+                    colors: [VendorPalette.forestDeep, VendorPalette.forestMid],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
@@ -384,13 +390,13 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
                   tabs: [
                     Tab(
                       text: isHi
-                          ? 'एडमिन भुगतान (${payoutHistory.length})'
-                          : 'Disbursements (${payoutHistory.length})',
+                          ? 'भुगतान इतिहास (${payoutHistory.length})'
+                          : 'Payment History (${payoutHistory.length})',
                     ),
                     Tab(
                       text: isHi
-                          ? 'पूर्ण ऑर्डर्स (${recentSettlements.length})'
-                          : 'Orders (${recentSettlements.length})',
+                          ? 'ऑर्डर-वार कमाई (${recentSettlements.length})'
+                          : 'Order-wise Earnings (${recentSettlements.length})',
                     ),
                   ],
                 ),
@@ -597,6 +603,7 @@ class _VendorSettlementsScreenState extends State<VendorSettlementsScreen> with 
             ],
           ),
         ),
+      ),
       ),
     );
   }

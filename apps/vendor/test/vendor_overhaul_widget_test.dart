@@ -163,46 +163,137 @@ void main() {
     expect(en.suggestedUnit, '500 g');
   });
 
-  testWidgets('Home-only bell & open switch, 13-section Settings, contact email, and honest KYC badges',
+  testWidgets('Home-only bell & open switch, 8-option unnumbered Profile, contact@ email, Inventory badges & Ledger',
       (tester) async {
     SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
-    final state = _buildVerifiedState();
+    final state = _buildVerifiedState()
+      ..finances = {
+        'today_sales': 450.0,
+        'weekly_sales': 1950.0,
+        'completed_orders': 4,
+        'gross_sales': 2100.0,
+        'cod_gross_sales': 1100.0,
+        'online_gross_sales': 1000.0,
+        'online_processing_deduction': 20.0,
+        'online_processing_gst': 3.6,
+        'refund_adjustments': 0.0,
+        'held_amount': 0.0,
+        'maturing_amount': 120.0,
+        'recovery_pending_amount': 0.0,
+        'adjustments_net': 0.0,
+        'commission_deducted': 0.0,
+        'total_eligible_earnings': 2076.4,
+        'total_paid': 1500.0,
+        'unpaid_balance': 576.4,
+        'available_for_payout': 456.4,
+        'payout_history': [],
+        'recent_settlements': [],
+      };
 
     await tester.pumpWidget(_wrapVendorApp(state, const VendorDashboardScreen()));
     await tester.pumpAndSettle();
 
-    // Home tab (Orders) shows Notification bell and Store Open switch
+    // Home tab (Orders) shows Notification bell, Store Open switch & Today's Shop Snapshot
     expect(find.byType(GBNotificationBell), findsOneWidget);
-    expect(find.text('Open'), findsOneWidget);
+    expect(find.byType(Switch), findsOneWidget);
+    expect(find.text("Today's Net Earnings"), findsOneWidget);
 
-    // Switch to Inventory -> bell & Open switch hidden!
+    // Switch to Inventory -> bell & AppBar Open switch hidden, Green Available badge visible
     await tester.tap(find.text('Inventory'));
     await tester.pumpAndSettle();
     expect(find.byType(GBNotificationBell), findsNothing);
-    expect(find.text('Open'), findsNothing);
-    expect(find.text('Stock: 12'), findsOneWidget);
+    expect(find.text('Available (12)'), findsOneWidget);
 
-    // Switch to Profile -> bell & Open switch still hidden, support@apnagaonbazaar.in used, no inline Logout button
+    // Switch to Ledger -> Bank OTP removed, View Details / Payment History / Order-wise Earnings shown
+    await tester.tap(find.text('Ledger'));
+    await tester.pumpAndSettle();
+    expect(find.text('View Details'), findsOneWidget);
+    expect(find.text('Bank OTP'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Payment History'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Payment History'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Order-wise Earnings'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Order-wise Earnings'), findsOneWidget);
+
+    // Switch to Profile -> exact 8 unnumbered options, contact@apnagaonbazaar.in, no numbered items or support@
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
     expect(find.byType(GBNotificationBell), findsNothing);
-    expect(find.text('1. My Profile'), findsOneWidget);
+    expect(find.text('My Profile'), findsOneWidget);
+    expect(find.text('Store Details'), findsOneWidget);
+    expect(find.text('KYC & Payouts'), findsOneWidget);
+    expect(find.text('App Preferences'), findsOneWidget);
     expect(find.text('Logout'), findsNothing);
-    expect(find.textContaining('contact@apnagaonbazaar.in'), findsNothing);
+    expect(find.textContaining('1. My Profile'), findsNothing);
+    expect(find.textContaining('support@apnagaonbazaar.in'), findsNothing);
 
     await tester.scrollUntilVisible(
-      find.text('10. Help & Support'),
+      find.text('About Application'),
       200,
       scrollable: find.byType(Scrollable).last,
     );
-    expect(find.text('support@apnagaonbazaar.in'), findsOneWidget);
+    expect(find.text('Help & Support'), findsOneWidget);
+    expect(find.text('Legal & Policies'), findsOneWidget);
+    expect(find.text('Account Settings'), findsOneWidget);
+    expect(find.text('About Application'), findsOneWidget);
+    expect(find.text('contact@apnagaonbazaar.in'), findsOneWidget);
+  });
+
+  testWidgets('VendorAppPreferencesScreen supports ThemeMode.system & functional notification toggles',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
+    final state = _buildVerifiedState();
+
+    await tester.pumpWidget(_wrapVendorApp(state, const VendorAppPreferencesScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('System Default'), findsOneWidget);
+    await tester.tap(find.text('System Default'));
+    await tester.pumpAndSettle();
+    expect(state.themeMode, ThemeMode.system);
+
     await tester.scrollUntilVisible(
-      find.text('13. About Application'),
+      find.text('New Orders'),
       200,
       scrollable: find.byType(Scrollable).last,
     );
-    expect(find.text('12. Account Settings'), findsOneWidget);
-    expect(find.text('13. About Application'), findsOneWidget);
+    expect(state.getNotificationPref('newOrders'), isTrue);
+    await tester.tap(find.text('New Orders'));
+    await tester.pumpAndSettle();
+    expect(state.getNotificationPref('newOrders'), isFalse);
+  });
+
+  testWidgets('VendorAboutScreen shows dynamic version, contact@ email, and all 25 topics', (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
+    final state = _buildVerifiedState();
+
+    await tester.pumpWidget(_wrapVendorApp(state, const VendorAboutScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Version ${state.appVersion} (Build ${state.appBuildNumber})'), findsOneWidget);
+    expect(find.textContaining('contact@apnagaonbazaar.in'), findsAtLeastNWidgets(1));
+    expect(find.text('1. Purpose of Gaon Dukaan'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('25. Official Contact & Grievances'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('25. Official Contact & Grievances'), findsOneWidget);
+  });
+
+  test('VendorScannerOverlay computes distinct rectangular barcode and square QR scan cutouts', () {
+    const viewport = Size(390, 720);
+    final barcodeRect = VendorScannerOverlay.computeCutoutRect(viewport, const Size(310, 170));
+    final qrRect = VendorScannerOverlay.computeCutoutRect(viewport, const Size(250, 250));
+    expect(barcodeRect.width, greaterThan(barcodeRect.height));
+    expect(qrRect.width, equals(qrRect.height));
   });
 
   testWidgets('VendorBusinessVerificationScreen shows Approved for Aadhaar/Bank and Optional for empty GST',

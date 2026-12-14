@@ -1627,7 +1627,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       markupPct: activeCatRule?.markupPct,
       maxMarkupAmount: activeCatRule?.maxMarkupAmount,
     );
-    final recentProducts = widget.state.myProducts.take(5).toList();
+    final recentProducts = widget.state.recentAddedProducts;
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),

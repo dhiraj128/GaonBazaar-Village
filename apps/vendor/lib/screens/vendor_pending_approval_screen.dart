@@ -236,8 +236,8 @@ class _VendorPendingApprovalScreenState extends State<VendorPendingApprovalScree
                   ),
                   child: Text(
                     isHi
-                        ? 'मदद के लिए ईमेल: support@apnagaonbazaar.in'
-                        : 'Support Email: support@apnagaonbazaar.in',
+                        ? 'मदद के लिए ईमेल: contact@apnagaonbazaar.in'
+                        : 'Support Email: contact@apnagaonbazaar.in',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                   ),
