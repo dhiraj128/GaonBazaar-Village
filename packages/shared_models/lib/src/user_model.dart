@@ -39,6 +39,7 @@ class GBUser {
   final String? email;
   final String role; // customer, vendor, runner, admin
   final String preferredLanguage;
+  final String preferredVoice;
   final String? avatarUrl;
   final String? primaryVillage;
   final String? primaryPanchayat;
@@ -73,6 +74,7 @@ class GBUser {
     this.email,
     required this.role,
     this.preferredLanguage = 'hi',
+    this.preferredVoice = 'female',
     this.avatarUrl,
     this.primaryVillage,
     this.primaryPanchayat,
@@ -119,6 +121,7 @@ class GBUser {
       email: json['email'] as String?,
       role: json['role'] as String? ?? 'customer',
       preferredLanguage: json['preferred_language'] as String? ?? 'hi',
+      preferredVoice: (json['preferred_voice'] as String?) == 'male' ? 'male' : 'female',
       avatarUrl: json['avatar_url'] as String?,
       primaryVillage: json['primary_village'] as String?,
       primaryPanchayat: json['primary_panchayat'] as String?,
@@ -160,6 +163,7 @@ class GBUser {
       'email': email,
       'role': role,
       'preferred_language': preferredLanguage,
+      'preferred_voice': preferredVoice,
       'avatar_url': avatarUrl,
       'primary_village': primaryVillage,
       'primary_panchayat': primaryPanchayat,
@@ -193,6 +197,7 @@ class GBUser {
     String? name,
     String? email,
     String? preferredLanguage,
+    String? preferredVoice,
     String? avatarUrl,
     String? primaryVillage,
     String? primaryPanchayat,
@@ -230,6 +235,7 @@ class GBUser {
       email: email ?? this.email,
       role: role,
       preferredLanguage: preferredLanguage ?? this.preferredLanguage,
+      preferredVoice: preferredVoice ?? this.preferredVoice,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       primaryVillage: primaryVillage ?? this.primaryVillage,
       primaryPanchayat: primaryPanchayat ?? this.primaryPanchayat,

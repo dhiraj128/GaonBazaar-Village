@@ -75,6 +75,7 @@ class UserInfo(BaseModel):
     email: Optional[str] = None
     role: str
     preferred_language: str
+    preferred_voice: str = "female"
     avatar_url: Optional[str] = None
     primary_village: Optional[str] = None
     primary_panchayat: Optional[str] = None
@@ -106,6 +107,7 @@ class UpdateProfileRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)
     email: Optional[str] = None
     preferred_language: Optional[str] = None
+    preferred_voice: Optional[str] = None
     avatar_url: Optional[str] = None
     primary_village: Optional[str] = None
     primary_panchayat: Optional[str] = None

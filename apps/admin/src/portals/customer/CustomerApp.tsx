@@ -63,6 +63,11 @@ import {
   PLATFORM_FEE_INR,
   postAiConversation,
   streamAiConversation,
+  getAiUsage,
+  updateAiVoicePreference,
+  fetchAiVoicePreview,
+  createAiLiveTicket,
+  buildAiLiveWsUrl,
   resolveMainCategoryIdForRaw,
   resolveMediaUrl,
   safeReadJson,
@@ -226,6 +231,15 @@ interface PendingVerificationOrder {
   amount?: number;
 }
 
+function _hayMatchesAlias(hay: string, hayWords: Set<string>, term: string): boolean {
+  const clean = term.trim().toLowerCase();
+  if (!clean) return false;
+  if (clean.length <= 5 && /^[a-z0-9]+$/.test(clean)) {
+    return hayWords.has(clean);
+  }
+  return hay.includes(clean);
+}
+
 function matchesSearchWithHinglish(p: ProductItem, rawQuery: string): boolean {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return true;
@@ -234,17 +248,18 @@ function matchesSearchWithHinglish(p: ProductItem, rawQuery: string): boolean {
     .join(' ');
   const tagsText = Array.isArray(p.tags) ? p.tags.join(' ') : (p.tags || '');
   const hay = `${p.name_en} ${p.name_hi} ${p.category} ${p.subcategory || ''} ${p.brand || ''} ${p.unit} ${(p.aliases || []).join(' ')} ${tagsText} ${variantText}`.toLowerCase();
-  if (hay.includes(q)) return true;
+  const hayWords = new Set(hay.split(/[^a-z0-9\u0900-\u097f]+/).filter(Boolean));
+  if (_hayMatchesAlias(hay, hayWords, q)) return true;
 
   const noise = new Set(['add', 'search', 'buy', 'show', 'kg', 'kilo', 'g', 'gm', 'gram', 'l', 'litre', 'liter', 'pack', 'packet', 'pcs', 'piece', 'karo', 'chahiye', 'do', 'ek', '1', '2', '3', '4', '5']);
   const tokens = q.split(/\s+/).filter((t) => t && !noise.has(t));
   if (tokens.length === 0) return hay.includes(q);
 
   for (const tok of tokens) {
-    if (hay.includes(tok)) return true;
+    if (_hayMatchesAlias(hay, hayWords, tok)) return true;
     for (const group of HINGLISH_SYNONYMS) {
-      const inGroup = group.some((alias) => alias === tok || tok.includes(alias) || alias.includes(tok));
-      if (inGroup && group.some((alias) => hay.includes(alias))) return true;
+      const inGroup = group.some((alias) => alias === tok || (alias.length >= 3 && tok.length >= 3 && (tok.includes(alias) || alias.includes(tok))));
+      if (inGroup && group.some((alias) => _hayMatchesAlias(hay, hayWords, alias))) return true;
     }
   }
   return false;
@@ -370,7 +385,16 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
 
   // Bolo AI state (unified voice + typed assistant, no preset chips, spoken turns stay spotlighted instead of continuous transcript)
   const [aiMessages, setAiMessages] = useState<
-    Array<{ from: 'user' | 'bot'; text: string; items?: Array<{ product: AiMatchedProduct; quantity: number }>; candidates?: AiMatchedProduct[]; stores?: StoreItem[]; redirectSupport?: boolean }>
+    Array<{
+      from: 'user' | 'bot';
+      text: string;
+      items?: Array<{ product: AiMatchedProduct; quantity: number }>;
+      candidates?: AiMatchedProduct[];
+      stores?: StoreItem[];
+      orders?: OrderRecord[];
+      showCartCard?: boolean;
+      redirectSupport?: boolean;
+    }>
   >([]);
   const [boloSpotlight, setBoloSpotlight] = useState<{
     statusText: string;
@@ -378,6 +402,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     stores?: StoreItem[];
     confirmedItems?: Array<{ product: AiMatchedProduct; quantity: number }>;
     pendingOrderPick?: OrderRecord[];
+    showCartCard?: boolean;
     redirectCheckout?: boolean;
   } | null>(null);
   const [boloHistory, setBoloHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
@@ -388,12 +413,30 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const [aiInput, setAiInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const [preferredVoice, setPreferredVoice] = useState<'female' | 'male'>(() => {
+    try {
+      return localStorage.getItem('gb_bolo_voice') === 'male' ? 'male' : 'female';
+    } catch {
+      return 'female';
+    }
+  });
+  const [previewingVoice, setPreviewingVoice] = useState<'female' | 'male' | null>(null);
+  const [voiceUsageWarning, setVoiceUsageWarning] = useState<string | null>(null);
   const [voiceCallActive, setVoiceCallActive] = useState(false);
   const voiceCallActiveRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const boloAbortRef = useRef<AbortController | null>(null);
   const lastBoloSpokenRef = useRef<{ text: string; endedAt: number }>({ text: '', endedAt: 0 });
   const isBoloSpeakingRef = useRef(false);
+  const liveWsRef = useRef<WebSocket | null>(null);
+  const liveAudioCtxRef = useRef<AudioContext | null>(null);
+  const liveMicStreamRef = useRef<MediaStream | null>(null);
+  const liveProcRef = useRef<ScriptProcessorNode | null>(null);
+  const liveNextPlayRef = useRef<number>(0);
+  const liveSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const liveActiveRef = useRef(false);
+  const liveUserBufRef = useRef('');
+  const liveBotBufRef = useRef('');
   const lastCatalogSyncRef = useRef<{ key: string; at: number } | null>(null);
   const lastUserSyncAtRef = useRef<number>(0);
   const [voiceLocale, setVoiceLocale] = useState<'hi-IN' | 'en-IN'>(() => (lang === 'hi' ? 'hi-IN' : 'en-IN'));
@@ -1002,6 +1045,213 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     return tokens.length >= 3 && hits / tokens.length >= 0.72;
   };
 
+  const selectVoiceGenderWeb = async (voice: 'female' | 'male') => {
+    setPreferredVoice(voice);
+    try {
+      localStorage.setItem('gb_bolo_voice', voice);
+    } catch {
+      // ignore
+    }
+    if (user) {
+      try {
+        await updateAiVoicePreference(voice);
+      } catch {
+        // ignore offline pref sync failure
+      }
+    }
+  };
+
+  const applyWebSpeechVoiceGender = (utt: SpeechSynthesisUtterance, voiceGender: 'female' | 'male') => {
+    try {
+      const voices = window.speechSynthesis.getVoices() || [];
+      const langBase = utt.lang.toLowerCase().startsWith('hi') ? 'hi' : 'en';
+      const inLang = voices.filter((v) => v.lang.toLowerCase().startsWith(langBase));
+      const pool = inLang.length > 0 ? inLang : voices;
+      const wantMale = voiceGender === 'male';
+      const maleHints = ['male', 'ravi', 'prabhat', 'madhur', 'hemant', 'george', 'daniel', 'david', 'mark'];
+      const femaleHints = ['female', 'heera', 'swara', 'kalpana', 'aditi', 'neerja', 'raveena', 'priya', 'zira', 'hazel'];
+      const hints = wantMale ? maleHints : femaleHints;
+      const picked = pool.find((v) => hints.some((h) => v.name.toLowerCase().includes(h)));
+      if (picked) {
+        utt.voice = picked;
+        utt.pitch = 1.0;
+      } else {
+        utt.pitch = wantMale ? 0.88 : 1.08;
+      }
+    } catch {
+      utt.pitch = voiceGender === 'male' ? 0.88 : 1.08;
+    }
+  };
+
+  const previewVoiceGenderWeb = async (voice: 'female' | 'male') => {
+    await selectVoiceGenderWeb(voice);
+    setPreviewingVoice(voice);
+    const sample = isHi
+      ? voice === 'female'
+        ? 'नमस्ते, मैं बोलो हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?'
+        : 'नमस्ते, मैं बोलो हूँ। बताइए आज मैं आपकी क्या मदद कर सकता हूँ?'
+      : "Hi! I'm Bolo, and I'm ready to chat and help you shop.";
+    try {
+      if (user) {
+        const prev = await fetchAiVoicePreview(voice, lang);
+        if (prev.available && prev.blobUrl) {
+          const audio = new Audio(prev.blobUrl);
+          audio.onended = () => {
+            URL.revokeObjectURL(prev.blobUrl!);
+            setPreviewingVoice(null);
+          };
+          audio.onerror = () => setPreviewingVoice(null);
+          await audio.play();
+          return;
+        }
+      }
+    } catch {
+      // fallback to browser speech synthesis below
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(sample);
+        utt.lang = isHi ? 'hi-IN' : 'en-IN';
+        applyWebSpeechVoiceGender(utt, voice);
+        utt.onend = () => setPreviewingVoice(null);
+        utt.onerror = () => setPreviewingVoice(null);
+        window.speechSynthesis.speak(utt);
+        return;
+      } catch {
+        // ignore
+      }
+    }
+    setPreviewingVoice(null);
+  };
+
+  const clearLivePlaybackWeb = () => {
+    for (const src of liveSourcesRef.current) {
+      try {
+        src.stop();
+      } catch {
+        // ignore
+      }
+    }
+    liveSourcesRef.current = [];
+    if (liveAudioCtxRef.current) {
+      liveNextPlayRef.current = liveAudioCtxRef.current.currentTime;
+    }
+  };
+
+  const closeLiveAudioWeb = useCallback(() => {
+    liveActiveRef.current = false;
+    clearLivePlaybackWeb();
+    try {
+      liveWsRef.current?.send(JSON.stringify({ type: 'end' }));
+      liveWsRef.current?.close();
+    } catch {
+      // ignore
+    }
+    liveWsRef.current = null;
+    try {
+      liveProcRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    liveProcRef.current = null;
+    try {
+      liveMicStreamRef.current?.getTracks().forEach((t) => t.stop());
+    } catch {
+      // ignore
+    }
+    liveMicStreamRef.current = null;
+    try {
+      void liveAudioCtxRef.current?.close();
+    } catch {
+      // ignore
+    }
+    liveAudioCtxRef.current = null;
+  }, []);
+
+  const playPcm24kChunkWeb = (b64: string) => {
+    const ctx = liveAudioCtxRef.current;
+    if (!ctx || !b64) return;
+    const bin = atob(b64);
+    const sampleCount = Math.floor(bin.length / 2);
+    if (sampleCount <= 0) return;
+    const floatData = new Float32Array(sampleCount);
+    for (let i = 0; i < sampleCount; i++) {
+      const lo = bin.charCodeAt(i * 2);
+      const hi = bin.charCodeAt(i * 2 + 1);
+      const val = (hi << 8) | lo;
+      const signed = val >= 0x8000 ? val - 0x10000 : val;
+      floatData[i] = signed / 32768.0;
+    }
+    const buf = ctx.createBuffer(1, sampleCount, 24000);
+    buf.getChannelData(0).set(floatData);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    const now = ctx.currentTime;
+    if (liveNextPlayRef.current < now) liveNextPlayRef.current = now + 0.02;
+    src.start(liveNextPlayRef.current);
+    liveNextPlayRef.current += buf.duration;
+    liveSourcesRef.current.push(src);
+    src.onended = () => {
+      liveSourcesRef.current = liveSourcesRef.current.filter((s) => s !== src);
+    };
+  };
+
+  const applyBoloUiEventsWeb = (events: Array<Record<string, unknown>> | undefined, targetSource: 'voice' | 'text', textFallback?: string) => {
+    if (!Array.isArray(events) || events.length === 0) return false;
+    let updated = false;
+    for (const ev of events) {
+      const et = String(ev.type || '');
+      if (et === 'product_cards' && Array.isArray(ev.products)) {
+        const prods = ev.products as AiMatchedProduct[];
+        if (targetSource === 'voice') {
+          setBoloSpotlight({ statusText: textFallback || (isHi ? 'उपलब्ध उत्पाद:' : 'Available products:'), candidates: prods });
+        } else {
+          setAiMessages((prev) => [...prev, { from: 'bot', text: textFallback || (isHi ? 'उपलब्ध उत्पाद:' : 'Here are matching products:'), candidates: prods }]);
+        }
+        updated = true;
+      } else if (et === 'cart_mutation') {
+        const op = String(ev.operation || '');
+        if (op === 'add' && ev.product) {
+          const p = ev.product as AiMatchedProduct;
+          const q = Number(ev.quantity || 1);
+          addProductToCart(p, p.store_name || storeNameMap[p.store_id || ''] || 'GaonBazaar Store', q);
+        } else if (op === 'update' && ev.product_id) {
+          const pid = String(ev.product_id);
+          const nextQ = Number(ev.quantity || 1);
+          setCart((prev) => prev.map((c) => (c.productId === pid ? { ...c, quantity: Math.max(1, nextQ) } : c)));
+        } else if (op === 'remove' && ev.product_id) {
+          const pid = String(ev.product_id);
+          setCart((prev) => prev.filter((c) => c.productId !== pid));
+        }
+      } else if (et === 'cart_snapshot') {
+        if (targetSource === 'voice') {
+          setBoloSpotlight({ statusText: textFallback || (isHi ? 'आपका मौजूदा कार्ट:' : 'Your current shopping cart:'), candidates: [], showCartCard: true });
+        } else {
+          setAiMessages((prev) => [...prev, { from: 'bot', text: textFallback || (isHi ? 'आपका मौजूदा कार्ट:' : 'Your current shopping cart:'), showCartCard: true }]);
+        }
+        updated = true;
+      } else if (et === 'store_cards' && Array.isArray(ev.stores)) {
+        const stList = ev.stores as StoreItem[];
+        if (targetSource === 'voice') setBoloSpotlight({ statusText: textFallback || '', candidates: [], stores: stList });
+        else setAiMessages((prev) => [...prev, { from: 'bot', text: textFallback || '', stores: stList }]);
+        updated = true;
+      } else if (et === 'order_cards' && Array.isArray(ev.orders)) {
+        const ordList = ev.orders as OrderRecord[];
+        if (targetSource === 'voice') setBoloSpotlight({ statusText: textFallback || '', candidates: [], pendingOrderPick: ordList });
+        else setAiMessages((prev) => [...prev, { from: 'bot', text: textFallback || '', orders: ordList }]);
+        updated = true;
+      } else if (et === 'navigate') {
+        const scr = String(ev.screen || '');
+        if (scr === 'cart' || scr === 'checkout') setTab('cart');
+        else if (scr === 'orders') setTab('orders');
+        else if (scr === 'home') setTab('home');
+      }
+    }
+    return updated;
+  };
+
   const speakBoloReply = (replyText: string, detectedLang?: string | null, onAfterSpeak?: () => void) => {
     lastBoloSpokenRef.current = { text: replyText, endedAt: Date.now() };
     try {
@@ -1019,6 +1269,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       isBoloSpeakingRef.current = true;
       const utt = new SpeechSynthesisUtterance(replyText);
       utt.lang = detectedLang === 'hi' || /[\u0900-\u097F]/.test(replyText) ? 'hi-IN' : 'en-IN';
+      applyWebSpeechVoiceGender(utt, preferredVoice);
       let called = false;
       const done = () => {
         if (called) return;
@@ -1039,6 +1290,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   const endBoloVoiceCall = useCallback(() => {
     voiceCallActiveRef.current = false;
     isBoloSpeakingRef.current = false;
+    closeLiveAudioWeb();
     boloAbortRef.current?.abort();
     boloAbortRef.current = null;
     setVoiceCallActive(false);
@@ -1122,6 +1374,175 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     rec.start();
   };
 
+  const startLiveVoiceSessionWeb = async (): Promise<boolean> => {
+    if (!user || typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return false;
+    }
+    try {
+      const ticketRes = await createAiLiveTicket();
+      if (!voiceCallActiveRef.current) return false;
+      if (ticketRes.usage?.warning_5min) {
+        const minsLeft = Math.max(1, Math.floor((ticketRes.usage.remaining_seconds || 300) / 60));
+        setVoiceUsageWarning(
+          isHi
+            ? `आज की बोलो कॉल सीमा में लगभग ${minsLeft} मिनट शेष हैं।`
+            : `About ${minsLeft} min of your daily Bolo voice allowance remaining today.`
+        );
+      }
+      if (!ticketRes.capabilities?.gemini_live_configured) {
+        return false;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+      if (!voiceCallActiveRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      liveMicStreamRef.current = stream;
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      liveAudioCtxRef.current = ctx;
+      liveNextPlayRef.current = ctx.currentTime;
+
+      const locCoords = hasConfirmedLocation ? activeLoc : DEFAULT_COORDS;
+      const wsUrl = buildAiLiveWsUrl({
+        ticket: ticketRes.ticket,
+        voice: preferredVoice,
+        lang,
+        latitude: locCoords.lat,
+        longitude: locCoords.lng,
+      });
+
+      const ws = new WebSocket(wsUrl);
+      liveWsRef.current = ws;
+
+      const ready = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
+        const timer = window.setTimeout(() => finish(false), 6000);
+        ws.onmessage = (ev) => {
+          if (typeof ev.data !== 'string') return;
+          try {
+            const msg = JSON.parse(ev.data) as Record<string, unknown>;
+            const mType = String(msg.type || '');
+            if (mType === 'session_ready') {
+              window.clearTimeout(timer);
+              liveActiveRef.current = true;
+              setListening(true);
+              setAiBusy(false);
+              ws.send(JSON.stringify({
+                type: 'context',
+                cart_items: cart.map((c) => ({ product_id: c.productId, quantity: c.quantity, price: c.price })),
+                latitude: locCoords.lat,
+                longitude: locCoords.lng,
+              }));
+              // Start 16kHz downsampled mono Int16 PCM capture over WebAudio
+              const source = ctx.createMediaStreamSource(stream);
+              const proc = ctx.createScriptProcessor(4096, 1, 1);
+              liveProcRef.current = proc;
+              proc.onaudioprocess = (audioEv) => {
+                if (!liveActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
+                const input = audioEv.inputBuffer.getChannelData(0);
+                const ratio = ctx.sampleRate / 16000;
+                const outLen = Math.max(1, Math.floor(input.length / ratio));
+                const pcm = new Int16Array(outLen);
+                for (let i = 0; i < outLen; i++) {
+                  const s = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)] || 0));
+                  pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+                }
+                ws.send(pcm.buffer);
+              };
+              source.connect(proc);
+              proc.connect(ctx.destination);
+              finish(true);
+            } else if (mType === 'mode_switch') {
+              window.clearTimeout(timer);
+              finish(false);
+              if (voiceCallActiveRef.current) {
+                closeLiveAudioWeb();
+                listenNextBoloTurn();
+              }
+            } else if (mType === 'audio' && typeof msg.data === 'string') {
+              isBoloSpeakingRef.current = true;
+              playPcm24kChunkWeb(msg.data);
+            } else if (mType === 'interrupted') {
+              isBoloSpeakingRef.current = false;
+              liveBotBufRef.current = '';
+              clearLivePlaybackWeb();
+              setListening(true);
+            } else if (mType === 'transcript') {
+              const role = String(msg.role || 'assistant');
+              const t = String(msg.text || '');
+              if (role === 'user') liveUserBufRef.current += t;
+              else liveBotBufRef.current += t;
+            } else if (mType === 'turn_complete') {
+              isBoloSpeakingRef.current = false;
+              const u = liveUserBufRef.current.trim();
+              const a = liveBotBufRef.current.trim();
+              if (u || a) {
+                setBoloHistory((prev) => [
+                  ...prev.slice(-10),
+                  ...(u ? [{ role: 'user' as const, text: u }] : []),
+                  ...(a ? [{ role: 'assistant' as const, text: a }] : []),
+                ]);
+              }
+              liveUserBufRef.current = '';
+              liveBotBufRef.current = '';
+              setListening(true);
+            } else if (mType === 'ui_event' && msg.event && typeof msg.event === 'object') {
+              applyBoloUiEventsWeb([msg.event as Record<string, unknown>], 'voice');
+            } else if (mType === 'usage_warning' && typeof msg.remaining_seconds === 'number') {
+              const mins = Math.max(1, Math.floor(msg.remaining_seconds / 60));
+              setVoiceUsageWarning(
+                isHi
+                  ? `आज की बोलो कॉल सीमा में लगभग ${mins} मिनट शेष हैं।`
+                  : `About ${mins} min remaining in your 30-min daily Bolo allowance.`
+              );
+            } else if (mType === 'error') {
+              window.clearTimeout(timer);
+              setVoiceNotice(String(msg.message || 'Voice limit reached.'));
+              finish(false);
+              endBoloVoiceCall();
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        };
+        ws.onerror = () => {
+          window.clearTimeout(timer);
+          finish(false);
+        };
+        ws.onclose = () => {
+          window.clearTimeout(timer);
+          if (liveActiveRef.current && voiceCallActiveRef.current) {
+            closeLiveAudioWeb();
+            listenNextBoloTurn();
+          }
+          finish(false);
+        };
+      });
+
+      if (!ready) {
+        closeLiveAudioWeb();
+        return false;
+      }
+      return true;
+    } catch {
+      closeLiveAudioWeb();
+      return false;
+    }
+  };
+
   const startVoiceSearch = (target: 'home' | 'ai' | 'store') => {
     setVoiceNotice(null);
     const w = window as unknown as {
@@ -1130,17 +1551,14 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     };
     const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
 
-    if (!SR) {
-      const msg = isHi
-        ? 'इस ब्राउज़र में माइक्रोफोन वॉइस-टू-टेक्स्ट समर्थित नहीं है; कृपया नीचे टाइप करें या Chrome का उपयोग करें।'
-        : 'Browser speech recognition is unavailable here; type your query below or use Chrome/Edge.';
-      if (target === 'ai') setVoiceNotice(msg);
-      else showToast(msg);
-      return;
-    }
-
     if (target === 'ai') {
       if (voiceCallActiveRef.current) {
+        if (liveActiveRef.current && isBoloSpeakingRef.current) {
+          clearLivePlaybackWeb();
+          isBoloSpeakingRef.current = false;
+          setListening(true);
+          return;
+        }
         if (aiBusy || isBoloSpeakingRef.current || (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking)) {
           boloAbortRef.current?.abort();
           setAiBusy(false);
@@ -1154,13 +1572,37 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
         endBoloVoiceCall();
         return;
       }
+      if (!SR && !(user && navigator.mediaDevices?.getUserMedia)) {
+        setVoiceNotice(
+          isHi
+            ? 'इस ब्राउज़र में माइक्रोफोन वॉइस-टू-टेक्स्ट समर्थित नहीं है; कृपया नीचे टाइप करें या Chrome का उपयोग करें।'
+            : 'Browser speech recognition is unavailable here; type your query below or use Chrome/Edge.'
+        );
+        return;
+      }
       voiceCallActiveRef.current = true;
       setVoiceCallActive(true);
-      const greetText = isHi
-        ? 'नमस्ते! मैं बोलो हूँ। बताइए आज मैं आपकी क्या मदद कर सकता हूँ?'
-        : 'Hello! How can I help you today?';
       setBoloSpotlight(null);
-      speakBoloReply(greetText, isHi ? 'hi' : 'en', () => listenNextBoloTurn());
+      setVoiceUsageWarning(null);
+      void (async () => {
+        const startedLive = await startLiveVoiceSessionWeb();
+        if (startedLive || !voiceCallActiveRef.current) return;
+        const greetText = isHi
+          ? preferredVoice === 'female'
+            ? 'नमस्ते! मैं बोलो हूँ। बताइए आज मैं आपकी क्या मदद कर सकती हूँ?'
+            : 'नमस्ते! मैं बोलो हूँ। बताइए आज मैं आपकी क्या मदद कर सकता हूँ?'
+          : 'Hello! How can I help you today?';
+        speakBoloReply(greetText, isHi ? 'hi' : 'en', () => listenNextBoloTurn());
+      })();
+      return;
+    }
+
+    if (!SR) {
+      showToast(
+        isHi
+          ? 'इस ब्राउज़र में माइक्रोफोन वॉइस-टू-टेक्स्ट समर्थित नहीं है; कृपया नीचे टाइप करें या Chrome का उपयोग करें।'
+          : 'Browser speech recognition is unavailable here; type your query below or use Chrome/Edge.'
+      );
       return;
     }
 
@@ -1186,28 +1628,49 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
   };
 
   const matchCatalogFromStores = (queryText: string, maxBudget?: number | null): AiMatchedProduct[] => {
-    const out: AiMatchedProduct[] = [];
+    const cleanQ = queryText.trim().toLowerCase();
+    const synonymMatches = new Set<string>();
+    for (const group of HINGLISH_SYNONYMS) {
+      if (group.some((a) => cleanQ.includes(a))) {
+        group.forEach((a) => synonymMatches.add(a));
+      }
+    }
+    const scored: Array<{ score: number; item: AiMatchedProduct }> = [];
     for (const st of stores) {
       for (const p of productsByStore[st.id] || []) {
         if (!p.in_stock || p.stock_quantity <= 0) continue;
         if (!matchesSearchWithHinglish(p, queryText)) continue;
         const cp = Number(p.customer_price ?? p.price);
         if (maxBudget != null && maxBudget > 0 && cp > maxBudget) continue;
-        out.push({
-          id: p.id,
-          name_en: p.name_en,
-          name_hi: p.name_hi,
-          unit: p.unit,
-          price: cp,
-          image_url: p.image_url || undefined,
-          store_id: p.store_id,
-          store_name: st.shop_name,
-          in_stock: p.in_stock,
-          stock_quantity: p.stock_quantity,
+        const nEn = (p.name_en || '').toLowerCase().trim();
+        const nHi = (p.name_hi || '').toLowerCase().trim();
+        let score = 10;
+        if (nEn === cleanQ || nHi === cleanQ || synonymMatches.has(nEn) || synonymMatches.has(nHi)) {
+          score = 100;
+        } else if (nEn.startsWith(cleanQ) || Array.from(synonymMatches).some((s) => nEn.startsWith(s))) {
+          score = 60;
+        } else if (nEn.split(/\s+/).includes(cleanQ)) {
+          score = 40;
+        }
+        scored.push({
+          score,
+          item: {
+            id: p.id,
+            name_en: p.name_en,
+            name_hi: p.name_hi,
+            unit: p.unit,
+            price: cp,
+            image_url: p.image_url || undefined,
+            store_id: p.store_id,
+            store_name: st.shop_name,
+            in_stock: p.in_stock,
+            stock_quantity: p.stock_quantity,
+          },
         });
       }
     }
-    return out.slice(0, 8);
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 8).map((s) => s.item);
   };
 
   const handleBoloTrackOrder = (source: 'voice' | 'text', detectedLang?: string | null) => {
@@ -1282,11 +1745,15 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     const turnVoiceLang = detectTurnSpeechLang(q);
     try {
       if (user) {
+        const locCoords = hasConfirmedLocation ? activeLoc : DEFAULT_COORDS;
         const res = await streamAiConversation(
           {
             turn_type: 'user',
             query: q,
             preferred_language: turnVoiceLang.startsWith('hi') ? 'hi' : lang,
+            preferred_voice: preferredVoice,
+            latitude: locCoords.lat,
+            longitude: locCoords.lng,
             history: boloHistory.slice(-8),
             cart_items: cart.map((c) => ({
               id: c.productId,
@@ -1306,6 +1773,13 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
           { role: 'user', text: q },
           { role: 'assistant', text: res.reply },
         ]);
+        if (Array.isArray(res.ui_events) && res.ui_events.length > 0) {
+          const handledUi = applyBoloUiEventsWeb(res.ui_events, source, res.reply);
+          if (handledUi) {
+            speakBoloReply(res.reply, detLang, resumeCallIfActive);
+            return;
+          }
+        }
 
         if (action === 'track_order') {
           handleBoloTrackOrder(source, detLang);
@@ -1394,8 +1868,8 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
               : detLang === 'hi'
               ? `आपके कार्ट में ${totalCartItems} सामान हैं (कुल ${formatInr(cartSubtotal)})।`
               : `Your cart has ${totalCartItems} items totaling ${formatInr(cartSubtotal)}.`;
-          if (source === 'voice') setBoloSpotlight({ statusText: summaryMsg, candidates: [] });
-          else setAiMessages((prev) => [...prev, { from: 'bot', text: summaryMsg }]);
+          if (source === 'voice') setBoloSpotlight({ statusText: summaryMsg, candidates: [], showCartCard: true });
+          else setAiMessages((prev) => [...prev, { from: 'bot', text: summaryMsg, showCartCard: true }]);
           speakBoloReply(summaryMsg, detLang, resumeCallIfActive);
           return;
         }
@@ -2319,6 +2793,51 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                     ? 'नमस्ते! मैं बोलो हूँ। बोलकर या लिखकर बातचीत शुरू करें।'
                     : "Hi! I'm Bolo. Tap the mic to start talking or type below."}
                 </div>
+                {!voiceCallActive && (
+                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                    {(['female', 'male'] as const).map((v) => {
+                      const isSel = preferredVoice === v;
+                      const label = v === 'female' ? (isHi ? 'महिला आवाज़' : 'Female Voice') : (isHi ? 'पुरुष आवाज़' : 'Male Voice');
+                      return (
+                        <div
+                          key={v}
+                          className={`inline-flex items-center rounded-full border text-xs font-bold ${
+                            isSel
+                              ? 'bg-[#0C8346]/10 border-[#0C8346] text-[#0C8346]'
+                              : 'bg-white border-[#E5E7EB] text-[#111827]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            data-testid={`bolo-voice-${v}`}
+                            onClick={() => void selectVoiceGenderWeb(v)}
+                            className="pl-3 pr-1.5 py-1.5"
+                          >
+                            {label}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`bolo-preview-${v}`}
+                            onClick={() => void previewVoiceGenderWeb(v)}
+                            disabled={previewingVoice === v}
+                            title="Play Preview"
+                            className="pr-2.5 pl-1 py-1.5 text-[#0C8346] hover:opacity-75"
+                          >
+                            <Volume2 className={`w-3.5 h-3.5 ${previewingVoice === v ? 'animate-pulse' : ''}`} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {voiceUsageWarning && (
+                  <div
+                    data-testid="bolo-usage-warning"
+                    className="p-2 rounded-lg bg-[#0C8346]/10 text-[#0C8346] text-xs font-bold"
+                  >
+                    {voiceUsageWarning}
+                  </div>
+                )}
                 <button
                   type="button"
                   data-testid="bolo-mic-btn"
@@ -2468,6 +2987,57 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                         ))}
                       </div>
                     )}
+                    {boloSpotlight.showCartCard && (
+                      <div className="p-3 rounded-xl bg-white border border-[#0C8346]/25 space-y-2.5" data-testid="bolo-cart-card">
+                        {cart.length === 0 ? (
+                          <div className="text-xs text-[#4B5563]">{isHi ? 'आपका कार्ट अभी खाली है।' : 'Your cart is currently empty.'}</div>
+                        ) : (
+                          <>
+                            <div className="space-y-2">
+                              {cart.map((c) => (
+                                <div key={c.cartKey || c.productId} className="flex items-center gap-2.5">
+                                  <ProductThumbnail src={c.imageUrl} alt={c.nameEn} className="w-10 h-10 shrink-0 rounded-lg bg-[#F7F5EF]" />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-xs font-bold text-[#111827] truncate">{isHi ? c.nameHi : c.nameEn}</div>
+                                    <div className="text-[11px] text-[#4B5563]">
+                                      {c.quantity} × {c.selectedSize || c.variantLabel || c.unit}
+                                    </div>
+                                  </div>
+                                  <div className="text-xs font-extrabold text-[#111827]">{formatInr(c.price * c.quantity)}</div>
+                                </div>
+                              ))}
+                            </div>
+                            <div className="border-t border-[#E5E7EB] pt-2 text-[11px] space-y-1">
+                              <div className="flex justify-between text-[#4B5563]">
+                                <span>{isHi ? 'सामान योग' : 'Subtotal'}</span>
+                                <span>{formatInr(cartSubtotal)}</span>
+                              </div>
+                              <div className="flex justify-between text-[#4B5563]">
+                                <span>{isHi ? 'डिलीवरी शुल्क' : 'Delivery Fee'}</span>
+                                <span>{cartDeliveryFee != null ? formatInr(cartDeliveryFee) : '—'}</span>
+                              </div>
+                              <div className="flex justify-between text-[#4B5563]">
+                                <span>{isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee'}</span>
+                                <span>{formatInr(activePlatformFee)}</span>
+                              </div>
+                              <div className="flex justify-between text-xs font-extrabold text-[#111827] pt-0.5">
+                                <span>{isHi ? 'कुल बिल' : 'Total'}</span>
+                                <span className="text-[#0C8346]">
+                                  {formatInr(cartSubtotal + (cartDeliveryFee ?? 0) + activePlatformFee)}
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setTab('cart')}
+                              className="w-full py-2 rounded-lg bg-[#0C8346] text-white text-xs font-bold"
+                            >
+                              {isHi ? 'कार्ट व चेकआउट खोलें' : 'Go to Cart & Checkout'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
                     {boloSpotlight.redirectCheckout && (
                       <button
                         type="button"
@@ -2562,6 +3132,51 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
                                   {st.shop_name}
                                 </button>
                               ))}
+                            </div>
+                          )}
+                          {m.showCartCard && (
+                            <div className="p-2.5 rounded-xl bg-[#F8F9FA] border border-[#0C8346]/25 space-y-2" data-testid="bolo-chat-cart-card">
+                              {cart.length === 0 ? (
+                                <div className="text-xs text-[#4B5563]">{isHi ? 'आपका कार्ट अभी खाली है।' : 'Your cart is currently empty.'}</div>
+                              ) : (
+                                <>
+                                  {cart.map((c) => (
+                                    <div key={c.cartKey || c.productId} className="flex items-center gap-2">
+                                      <ProductThumbnail src={c.imageUrl} alt={c.nameEn} className="w-9 h-9 shrink-0 rounded-lg bg-white" />
+                                      <div className="min-w-0 flex-1">
+                                        <div className="text-xs font-bold truncate">{isHi ? c.nameHi : c.nameEn}</div>
+                                        <div className="text-[11px] text-[#4B5563]">
+                                          {c.quantity} × {c.selectedSize || c.variantLabel || c.unit}
+                                        </div>
+                                      </div>
+                                      <div className="text-xs font-bold">{formatInr(c.price * c.quantity)}</div>
+                                    </div>
+                                  ))}
+                                  <div className="border-t border-[#E5E7EB] pt-1.5 text-[11px] space-y-0.5">
+                                    <div className="flex justify-between text-[#4B5563]">
+                                      <span>{isHi ? 'सामान योग' : 'Subtotal'}</span>
+                                      <span>{formatInr(cartSubtotal)}</span>
+                                    </div>
+                                    <div className="flex justify-between text-[#4B5563]">
+                                      <span>{isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee'}</span>
+                                      <span>{formatInr(activePlatformFee)}</span>
+                                    </div>
+                                    <div className="flex justify-between text-xs font-extrabold text-[#0C8346]">
+                                      <span>{isHi ? 'कुल बिल' : 'Total'}</span>
+                                      <span>
+                                        {formatInr(cartSubtotal + (cartDeliveryFee ?? 0) + activePlatformFee)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setTab('cart')}
+                                    className="w-full py-1.5 rounded-lg bg-[#0C8346] text-white text-xs font-bold"
+                                  >
+                                    {isHi ? 'कार्ट देखें' : 'View Cart'}
+                                  </button>
+                                </>
+                              )}
                             </div>
                           )}
                           {m.redirectSupport && (

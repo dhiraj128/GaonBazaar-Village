@@ -4,8 +4,8 @@ import re
 import secrets
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, WebSocket, status
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from sqlalchemy import case, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -16,13 +16,14 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from app.core.config import settings
 from app.core.security import decode_access_token, get_current_user_payload, security_bearer, HTTPAuthorizationCredentials
 from app.db.session import get_db
-from app.models.base import AIConversationUsage, Address, MonthlyRationList, Order, Store, StoreProduct
+from app.models.base import AIConversationUsage, Address, MonthlyRationList, Order, Store, StoreProduct, User
 from app.schemas.ai import (
     AIConversationRequest,
     AIConversationResponse,
     AIQueryRequest,
     AIQueryResponse,
     MatchedProductInfo,
+    VoicePreferenceRequest,
 )
 from app.services.ai_service import (
     build_deterministic_conversation_response,
@@ -32,6 +33,20 @@ from app.services.ai_service import (
     is_support_or_out_of_scope_query,
     is_voice_checkout_or_payment_attempt,
     parse_ai_shopping_query,
+)
+from app.services.bolo_live_relay import handle_bolo_live_websocket, issue_live_ws_ticket
+from app.services.bolo_provider_manager import (
+    get_provider_capabilities,
+    resolve_voice_gender,
+    run_conversational_with_failover,
+    stream_conversational_with_failover,
+    synthesize_voice_preview,
+    transcribe_audio_with_groq,
+)
+from app.services.bolo_usage_service import (
+    current_ist_date,
+    get_voice_usage_status,
+    next_ist_midnight_utc,
 )
 from app.services.catalog_service import is_legacy_bad_image_url
 from app.services.gemini_service import (
@@ -66,7 +81,126 @@ async def gemini_ai_diagnostic(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Administrative access required",
         )
-    return get_gemini_diagnostic()
+    diag = get_gemini_diagnostic()
+    diag["bolo_providers"] = get_provider_capabilities()
+    return diag
+
+
+@router.get("/usage")
+async def get_bolo_usage(
+    user_payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    if str(user_payload.get("role") or "").lower() != "customer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
+    user_id = str(user_payload.get("sub") or "")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Valid customer account required")
+    usage = await get_voice_usage_status(user_id, db)
+    u_row = (await db.execute(select(User.preferred_voice).where(User.id == user_id))).first()
+    pref_voice = resolve_voice_gender(u_row[0] if u_row else "female")
+    return {
+        "usage": usage,
+        "preferred_voice": pref_voice,
+        "capabilities": get_provider_capabilities(),
+    }
+
+
+@router.post("/voice-preference")
+async def save_bolo_voice_preference(
+    req: VoicePreferenceRequest,
+    user_payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    if str(user_payload.get("role") or "").lower() != "customer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
+    user_id = str(user_payload.get("sub") or "")
+    res = await db.execute(select(User).where(User.id == user_id))
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer account not found")
+    voice_clean = resolve_voice_gender(req.preferred_voice)
+    user.preferred_voice = voice_clean
+    await db.commit()
+    return {"preferred_voice": voice_clean}
+
+
+@router.get("/voice-preview")
+async def get_bolo_voice_preview(
+    voice: str = Query("female"),
+    lang: str = Query("en"),
+    user_payload: dict = Depends(get_current_user_payload),
+):
+    if str(user_payload.get("role") or "").lower() != "customer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
+    preview = await synthesize_voice_preview(gender=voice, language=lang)
+    if preview.get("available") and preview.get("wav_bytes"):
+        return Response(
+            content=preview["wav_bytes"],
+            media_type="audio/wav",
+            headers={"Cache-Control": "private, max-age=3600", "X-Bolo-Voice-Engine": "gemini_live"},
+        )
+    return JSONResponse(
+        content={"available": False, "engine": "device_tts", "voice": resolve_voice_gender(voice)},
+    )
+
+
+@router.post("/transcribe")
+async def transcribe_bolo_audio(
+    file: UploadFile = File(...),
+    language_hint: Optional[str] = Form(default=None),
+    user_payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    if str(user_payload.get("role") or "").lower() != "customer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
+    user_id = str(user_payload.get("sub") or "")
+    usage = await get_voice_usage_status(user_id, db)
+    if usage.get("limit_reached"):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Daily voice allowance reached.")
+    raw = await file.read(1024 * 1024 * 4)
+    res = await transcribe_audio_with_groq(
+        audio_bytes=raw,
+        filename=file.filename or "speech.wav",
+        mime_type=file.content_type or "audio/wav",
+        language_hint=language_hint,
+    )
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Speech transcription fallback is unavailable.",
+        )
+    return res
+
+
+@router.post("/live/ticket")
+async def create_bolo_live_ws_ticket(
+    user_payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db),
+):
+    if str(user_payload.get("role") or "").lower() != "customer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
+    user_id = str(user_payload.get("sub") or "")
+    usage = await get_voice_usage_status(user_id, db)
+    if usage.get("limit_reached"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Daily 30-minute voice allowance reached.",
+        )
+    ticket_info = issue_live_ws_ticket(user_payload)
+    return {
+        **ticket_info,
+        "usage": usage,
+        "capabilities": get_provider_capabilities(),
+    }
+
+
+@router.websocket("/live/ws")
+async def bolo_live_websocket_endpoint(
+    websocket: WebSocket,
+    db: AsyncSession = Depends(get_db),
+):
+    await handle_bolo_live_websocket(websocket, db)
 
 
 async def _reserve_ai_quota_and_validate_customer(
@@ -86,7 +220,7 @@ async def _reserve_ai_quota_and_validate_customer(
         )
 
     now = datetime.now(timezone.utc)
-    usage_date = now.date()
+    usage_date = current_ist_date()
     daily_limit = settings.AI_CONVERSATION_DAILY_LIMIT
     dialect = db.get_bind().dialect.name
     if dialect == "sqlite":
@@ -101,6 +235,7 @@ async def _reserve_ai_quota_and_validate_customer(
         user_id=user_id,
         usage_date=usage_date,
         request_count=1,
+        active_voice_seconds=0,
     ).on_conflict_do_update(
         index_elements=[usage_table.c.user_id],
         set_={
@@ -108,6 +243,10 @@ async def _reserve_ai_quota_and_validate_customer(
             "request_count": case(
                 (usage_table.c.usage_date == usage_date, usage_table.c.request_count + 1),
                 else_=1,
+            ),
+            "active_voice_seconds": case(
+                (usage_table.c.usage_date == usage_date, usage_table.c.active_voice_seconds),
+                else_=0,
             ),
         },
         where=or_(
@@ -119,11 +258,11 @@ async def _reserve_ai_quota_and_validate_customer(
     reserved_count = reservation.scalar_one_or_none()
     await db.commit()
     if reserved_count is None:
-        next_day = datetime.combine(usage_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
-        retry_after = max(1, int((next_day - now).total_seconds()))
+        next_day_utc = next_ist_midnight_utc(usage_date)
+        retry_after = max(1, int((next_day_utc - now).total_seconds()))
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Daily voice conversation limit reached. Please try again after 00:00 UTC.",
+            detail="Daily voice conversation limit reached. Please try again after 00:00 IST.",
             headers={"Retry-After": str(retry_after)},
         )
     return user_id
@@ -191,6 +330,7 @@ def _finalize_conversation_response(
     data: AIConversationRequest,
     detected_lang: str,
     history: List[Dict[str, str]],
+    ui_events: Optional[List[Dict[str, Any]]] = None,
 ) -> AIConversationResponse:
     if not isinstance(result, dict):
         used_provider = "fallback"
@@ -296,6 +436,7 @@ def _finalize_conversation_response(
         reply=reply.strip()[:600],
         detected_language=final_lang,
         ai_provider=used_provider,
+        ui_events=ui_events or None,
     )
 
 
@@ -323,6 +464,7 @@ async def process_ai_conversation(
     history = _sanitize_conversation_history(data.history)
     result: Optional[Dict[str, Any]] = None
     used_provider = "gemini"
+    ui_events: List[Dict[str, Any]] = []
     raw_trimmed = data.query.strip()
     low_trimmed = raw_trimmed.lower()
     if (
@@ -339,14 +481,20 @@ async def process_ai_conversation(
             cart_items=data.cart_items,
             active_search=data.active_search,
         )
-    elif settings.RESOLVED_GEMINI_API_KEY:
-        result = await generate_conversational_response(
+    else:
+        result, used_provider, ui_events = await run_conversational_with_failover(
             query=raw_trimmed,
             turn_type=data.turn_type,
             preferred_language=detected_lang,
+            voice_gender=data.preferred_voice,
             history=history,
             cart_items=data.cart_items,
             active_search=data.active_search,
+            user_payload=user_payload,
+            latitude=data.latitude,
+            longitude=data.longitude,
+            db=db,
+            gemini_generate_fn=generate_conversational_response,
         )
     return _finalize_conversation_response(
         result=result,
@@ -354,6 +502,7 @@ async def process_ai_conversation(
         data=data,
         detected_lang=detected_lang,
         history=history,
+        ui_events=ui_events,
     )
 
 
@@ -434,21 +583,29 @@ async def stream_ai_conversation(
 
         result: Optional[Dict[str, Any]] = None
         used_provider = "gemini"
+        ui_events: List[Dict[str, Any]] = []
         sent_deltas = False
-        if settings.RESOLVED_GEMINI_API_KEY:
-            async for ev in stream_conversational_response(
-                query=raw_trimmed,
-                turn_type=data.turn_type,
-                preferred_language=detected_lang,
-                history=history,
-                cart_items=data.cart_items,
-                active_search=data.active_search,
-            ):
-                if ev.get("type") == "delta" and ev.get("delta"):
-                    sent_deltas = True
-                    yield _sse({"type": "delta", "delta": ev["delta"]})
-                elif ev.get("type") == "final":
-                    result = ev.get("data")
+        async for ev in stream_conversational_with_failover(
+            query=raw_trimmed,
+            turn_type=data.turn_type,
+            preferred_language=detected_lang,
+            voice_gender=data.preferred_voice,
+            history=history,
+            cart_items=data.cart_items,
+            active_search=data.active_search,
+            user_payload=user_payload,
+            latitude=data.latitude,
+            longitude=data.longitude,
+            db=db,
+            gemini_stream_fn=stream_conversational_response,
+        ):
+            if ev.get("type") == "delta" and ev.get("delta"):
+                sent_deltas = True
+                yield _sse({"type": "delta", "delta": ev["delta"]})
+            elif ev.get("type") == "final":
+                result = ev.get("data")
+                used_provider = str(ev.get("provider") or "fallback")
+                ui_events = ev.get("ui_events") or []
 
         if not isinstance(result, dict):
             used_provider = "fallback"
@@ -458,6 +615,7 @@ async def stream_ai_conversation(
             data=data,
             detected_lang=detected_lang,
             history=history,
+            ui_events=ui_events,
         )
         if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
             yield _sse({"type": "delta", "delta": final_resp.reply})
@@ -757,22 +915,13 @@ async def process_ai_query(
             ai_provider="deterministic",
         )
 
-    # Pure greetings, conversational questions, or noise should get natural replies without searching products.
-    if is_greeting_or_chat_only(lowered) or is_noise_or_filler(lowered):
+    # Pure greetings, general chat, Apna GaonBazaar questions, or noise get natural replies without searching products.
+    if is_greeting_or_chat_only(lowered) or is_noise_or_filler(lowered) or re.search(
+        r"\b(gaonbazaar|gaon bazaar|cancel|cancellation|refund|vendor|runner|gaon dukaan|gaon mitra|delivery fee|platform fee|how does it work|what is this app)\b",
+        lowered,
+    ):
         chat_lang = detect_turn_language(raw_query, "hi" if is_hi else "en")
-        gem_chat = None
-        if settings.RESOLVED_GEMINI_API_KEY and not is_gemini_rate_limited_recently() and not is_noise_or_filler(lowered):
-            gem_chat = await generate_conversational_response(
-                query=raw_query,
-                turn_type="user",
-                preferred_language=chat_lang,
-                history=data.history or [],
-                cart_items=cart_snapshot,
-            )
-        if isinstance(gem_chat, dict) and str(gem_chat.get("reply") or "").strip():
-            chat_reply = str(gem_chat["reply"]).strip()
-            provider_used = "gemini"
-        else:
+        if is_noise_or_filler(lowered):
             det_chat = build_deterministic_conversation_response(
                 query=raw_query,
                 turn_type="user",
@@ -782,6 +931,23 @@ async def process_ai_query(
             )
             chat_reply = str(det_chat.get("reply") or "Hello! How can I help you today?").strip()
             provider_used = "deterministic"
+        else:
+            conv_res, conv_provider, _ = await run_conversational_with_failover(
+                query=raw_query,
+                turn_type="user",
+                preferred_language=chat_lang,
+                voice_gender="female",
+                history=_sanitize_conversation_history(data.history or []),
+                cart_items=cart_snapshot,
+                active_search=None,
+                user_payload=viewer_payload or {"sub": "", "role": "customer"},
+                latitude=lat,
+                longitude=lng,
+                db=db,
+                gemini_generate_fn=generate_conversational_response,
+            )
+            chat_reply = str((conv_res or {}).get("reply") or "Hello! How can I help you today?").strip()
+            provider_used = "deterministic" if conv_provider == "fallback" else conv_provider
         return AIQueryResponse(
             intent="GENERAL_HELP",
             query=raw_query,

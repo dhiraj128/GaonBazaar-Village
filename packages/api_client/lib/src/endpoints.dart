@@ -76,6 +76,12 @@ class Endpoints {
   // AI Assistant
   static const String aiConversation = '/ai/conversation';
   static const String aiConversationStream = '/ai/conversation/stream';
+  static const String aiUsage = '/ai/usage';
+  static const String aiVoicePreference = '/ai/voice-preference';
+  static const String aiVoicePreview = '/ai/voice-preview';
+  static const String aiTranscribe = '/ai/transcribe';
+  static const String aiLiveTicket = '/ai/live/ticket';
+  static const String aiLiveWs = '/ai/live/ws';
 
   // Vendor actions
   static const String myStore = '/stores/me';

@@ -117,13 +117,14 @@ class VoiceService {
         : "I couldn't hear that clearly. Please try again.";
   }
 
-  Future<void> speak(String text, {bool isHindi = false}) async {
+  Future<void> speak(String text, {bool isHindi = false, String voiceGender = 'female'}) async {
     final clean = text.trim();
     if (clean.isEmpty) return;
     try {
       await _ttsChannel.invokeMethod('speak', {
         'text': clean,
         'isHindi': isHindi,
+        'voiceGender': voiceGender,
       });
     } catch (_) {
       // Safe no-op in headless widget tests or unsupported platforms

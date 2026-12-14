@@ -47,6 +47,9 @@ class AIConversationRequest(BaseModel):
     turn_type: Literal["greeting", "user"] = "user"
     query: str = Field(default="", max_length=700)
     preferred_language: Literal["en", "hi", "hinglish"] = "en"
+    preferred_voice: Literal["female", "male"] = "female"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     history: List[Dict[str, Any]] = Field(default_factory=list)
     cart_items: Optional[List[Dict[str, Any]]] = None
     active_search: Optional[Dict[str, Any]] = None
@@ -74,3 +77,8 @@ class AIConversationResponse(BaseModel):
     pack_size: Optional[str] = Field(default=None, max_length=40)
     detected_language: Optional[Literal["en", "hi", "hinglish"]] = None
     ai_provider: Optional[str] = None
+    ui_events: Optional[List[Dict[str, Any]]] = None
+
+
+class VoicePreferenceRequest(BaseModel):
+    preferred_voice: Literal["female", "male"]

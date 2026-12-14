@@ -21,9 +21,6 @@ class _MainNavScreenState extends State<MainNavScreen> {
   int _currentIndex = 0;
   bool _redirectingToAuth = false;
   bool _boloActive = false;
-  bool _boloListening = false;
-  bool _boloSpeaking = false;
-  bool _boloBusy = false;
   String _boloStatusLabel = '';
   VoidCallback? _boloEndCallback;
 
@@ -44,9 +41,6 @@ class _MainNavScreenState extends State<MainNavScreen> {
     if (!mounted) return;
     setState(() {
       _boloActive = active;
-      _boloListening = listening;
-      _boloSpeaking = speaking;
-      _boloBusy = busy;
       _boloStatusLabel = statusLabel;
       _boloEndCallback = onEnd;
     });
@@ -231,7 +225,7 @@ class _MainNavScreenState extends State<MainNavScreen> {
                         width: 9,
                         height: 9,
                         decoration: BoxDecoration(
-                          color: _boloListening ? GBColors.error : CustomerPalette.primaryGreen,
+                          color: CustomerPalette.primaryGreen,
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -250,7 +244,7 @@ class _MainNavScreenState extends State<MainNavScreen> {
                         width: 9,
                         height: 9,
                         decoration: BoxDecoration(
-                          color: _boloListening ? GBColors.error : CustomerPalette.primaryGreen,
+                          color: CustomerPalette.primaryGreen,
                           shape: BoxShape.circle,
                         ),
                       ),

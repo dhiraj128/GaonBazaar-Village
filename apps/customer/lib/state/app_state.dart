@@ -30,6 +30,8 @@ class CustomerAppState extends ChangeNotifier {
   bool _lastRefreshTerminallyRejected = false;
   bool isOfflineOrSyncPending = false;
   String currentLocale = 'hi'; // Default Hindi
+  String preferredVoice = 'female'; // Bolo voice: 'female' or 'male'
+  Map<String, dynamic>? boloUsage;
   ThemeMode themeMode = ThemeMode.light; // Explicit Light / Dark (No system)
   bool isInitialized = false;
   bool hasSavedLocale = false;
@@ -334,11 +336,15 @@ class CustomerAppState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
 
-      // 1. Load Locale immediately
+      // 1. Load Locale & Preferred Voice immediately
       final savedLang = prefs.getString('gb_app_locale');
       if (savedLang != null && (savedLang == 'hi' || savedLang == 'en')) {
         currentLocale = savedLang;
         hasSavedLocale = true;
+      }
+      final savedVoice = prefs.getString('gb_preferred_voice');
+      if (savedVoice == 'male' || savedVoice == 'female') {
+        preferredVoice = savedVoice!;
       }
       apiClient.setLanguage(currentLocale);
 
@@ -589,6 +595,9 @@ class CustomerAppState extends ChangeNotifier {
         return;
       }
       currentUser = meRes.data;
+      if (currentUser?.preferredVoice == 'male' || currentUser?.preferredVoice == 'female') {
+        preferredVoice = currentUser!.preferredVoice;
+      }
       isOfflineOrSyncPending = false;
       notifyListeners();
       try {
@@ -612,6 +621,42 @@ class CustomerAppState extends ChangeNotifier {
       fetchCustomerPaymentPreferences();
       fetchNotifications();
     }
+  }
+
+  Future<void> setPreferredVoice(String voice) async {
+    final clean = voice.trim().toLowerCase() == 'male' ? 'male' : 'female';
+    preferredVoice = clean;
+    if (currentUser != null) {
+      currentUser = currentUser!.copyWith(preferredVoice: clean);
+    }
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('gb_preferred_voice', clean);
+    } catch (_) {}
+    if ((authToken ?? '').trim().isNotEmpty) {
+      try {
+        await apiClient.updateAssistantVoicePreference(clean);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> refreshBoloUsage() async {
+    if ((authToken ?? '').trim().isEmpty) return;
+    try {
+      final res = await apiClient.getAssistantUsage();
+      if (res.isSuccess && res.data != null) {
+        final data = res.data!;
+        if (data['usage'] is Map<String, dynamic>) {
+          boloUsage = Map<String, dynamic>.from(data['usage'] as Map);
+        }
+        final v = data['preferred_voice']?.toString();
+        if (v == 'male' || v == 'female') {
+          preferredVoice = v!;
+        }
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   void setLocale(String lang) async {

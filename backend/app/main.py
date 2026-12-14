@@ -352,10 +352,16 @@ async def init_db_and_seed(force_full: bool = False):
     add_ref_prefix = "ALTER TABLE refunds ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE refunds ADD COLUMN "
     add_notif_prefix = "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE notifications ADD COLUMN "
     add_audit_prefix = "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE audit_logs ADD COLUMN "
+    add_ai_usage_prefix = "ALTER TABLE ai_conversation_usages ADD COLUMN IF NOT EXISTS " if is_pg else "ALTER TABLE ai_conversation_usages ADD COLUMN "
 
     # Run schema additions safely in sequence
     migration_stmts = [
         f"{add_col_prefix}preferred_language VARCHAR(5) DEFAULT 'hi';",
+        f"{add_col_prefix}preferred_voice VARCHAR(10) DEFAULT 'female';",
+        f"{add_ai_usage_prefix}active_voice_seconds INTEGER DEFAULT 0;",
+        f"{add_ai_usage_prefix}last_warning_at TIMESTAMP WITH TIME ZONE;",
+        f"{add_ai_usage_prefix}active_session_id VARCHAR(64);",
+        f"{add_ai_usage_prefix}active_session_heartbeat_at TIMESTAMP WITH TIME ZONE;",
         f"{add_col_prefix}preferred_payment_method VARCHAR(30);",
         f"{add_col_prefix}saved_upi_id VARCHAR(120);",
         f"{add_col_prefix}saved_upi_ids TEXT;",

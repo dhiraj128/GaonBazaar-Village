@@ -70,6 +70,7 @@ class User(Base):
     email = Column(String(120), nullable=True)
     role = Column(String(20), nullable=False, default="customer") # customer, vendor, runner, admin
     preferred_language = Column(String(5), default="hi") # hi or en
+    preferred_voice = Column(String(10), default="female", server_default=text("'female'")) # female or male
     avatar_url = Column(String(500), nullable=True)
     primary_village = Column(String(100), nullable=True)
     primary_panchayat = Column(String(100), nullable=True)
@@ -117,6 +118,10 @@ class AIConversationUsage(Base):
     user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     usage_date = Column(Date, nullable=False)
     request_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    active_voice_seconds = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    last_warning_at = Column(UTCDateTime, nullable=True)
+    active_session_id = Column(String(64), nullable=True)
+    active_session_heartbeat_at = Column(UTCDateTime, nullable=True)
 
 class Address(Base):
     __tablename__ = "addresses"

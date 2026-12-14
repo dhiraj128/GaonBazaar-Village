@@ -2416,6 +2416,9 @@ class GBApiClient {
     required String query,
     required String turnType,
     required String preferredLanguage,
+    String preferredVoice = 'female',
+    double? latitude,
+    double? longitude,
     List<Map<String, dynamic>>? history,
     List<Map<String, dynamic>>? cartItems,
     Map<String, dynamic>? activeSearch,
@@ -2429,6 +2432,9 @@ class GBApiClient {
               'query': query,
               'turn_type': turnType,
               'preferred_language': preferredLanguage,
+              'preferred_voice': preferredVoice,
+              if (latitude != null) 'latitude': latitude,
+              if (longitude != null) 'longitude': longitude,
               if (history != null) 'history': history,
               if (cartItems != null) 'cart_items': cartItems,
               if (activeSearch != null) 'active_search': activeSearch,
@@ -2453,12 +2459,134 @@ class GBApiClient {
     }
   }
 
+  Future<ApiResponse<Map<String, dynamic>>> getAssistantUsage() async {
+    try {
+      final resp = await _authedHttp
+          .get(Uri.parse('$baseUrl${Endpoints.aiUsage}'), headers: _headers())
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: jsonDecode(resp.body) as Map<String, dynamic>, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(resp), statusCode: resp.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> updateAssistantVoicePreference(String voice) async {
+    try {
+      final resp = await _authedHttp
+          .post(
+            Uri.parse('$baseUrl${Endpoints.aiVoicePreference}'),
+            headers: _headers(),
+            body: jsonEncode({'preferred_voice': voice}),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: jsonDecode(resp.body) as Map<String, dynamic>, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(resp), statusCode: resp.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> createAssistantLiveTicket() async {
+    try {
+      final resp = await _authedHttp
+          .post(
+            Uri.parse('$baseUrl${Endpoints.aiLiveTicket}'),
+            headers: _headers(),
+            body: jsonEncode({}),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: jsonDecode(resp.body) as Map<String, dynamic>, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: _extractErrorMessage(resp), statusCode: resp.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
+  Uri buildAssistantLiveWsUri({
+    required String voice,
+    required String lang,
+    String? ticket,
+    double? latitude,
+    double? longitude,
+    String? sessionId,
+  }) {
+    final httpUri = Uri.parse('$baseUrl${Endpoints.aiLiveWs}');
+    final wsScheme = httpUri.scheme == 'https' ? 'wss' : 'ws';
+    final qp = <String, String>{
+      'voice': voice,
+      'lang': lang,
+      if (ticket != null && ticket.isNotEmpty) 'ticket': ticket,
+      if (latitude != null) 'lat': latitude.toString(),
+      if (longitude != null) 'lng': longitude.toString(),
+      if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
+    };
+    return httpUri.replace(scheme: wsScheme, queryParameters: qp);
+  }
+
+  Future<Map<String, dynamic>> fetchAssistantVoicePreview({
+    required String voice,
+    required String lang,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl${Endpoints.aiVoicePreview}').replace(
+        queryParameters: {'voice': voice, 'lang': lang},
+      );
+      final resp = await _authedHttp.get(uri, headers: _headers()).timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final ct = (resp.headers['content-type'] ?? '').toLowerCase();
+        if (ct.contains('audio/wav') || ct.contains('audio/')) {
+          return {'available': true, 'engine': 'gemini_live', 'wavBytes': resp.bodyBytes};
+        }
+        try {
+          final parsed = jsonDecode(resp.body) as Map<String, dynamic>;
+          return parsed;
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return {'available': false, 'engine': 'device_tts'};
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> transcribeAssistantAudio({
+    required List<int> audioBytes,
+    String filename = 'speech.wav',
+    String? languageHint,
+  }) async {
+    try {
+      final req = http.MultipartRequest('POST', Uri.parse('$baseUrl${Endpoints.aiTranscribe}'));
+      final hdrs = _headers();
+      hdrs.remove('Content-Type');
+      req.headers.addAll(hdrs);
+      if (languageHint != null && languageHint.isNotEmpty) {
+        req.fields['language_hint'] = languageHint;
+      }
+      req.files.add(http.MultipartFile.fromBytes('file', audioBytes, filename: filename));
+      final streamed = await _httpClient.send(req).timeout(const Duration(seconds: 12));
+      final body = await streamed.stream.bytesToString();
+      if (streamed.statusCode == 200) {
+        return ApiResponse(isSuccess: true, data: jsonDecode(body) as Map<String, dynamic>, statusCode: 200);
+      }
+      return ApiResponse(isSuccess: false, errorMessage: body, statusCode: streamed.statusCode);
+    } catch (e) {
+      return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
+    }
+  }
+
   /// Streams SSE events (`type: delta` / `type: final` / `type: error`) from `/ai/conversation/stream`,
   /// falling back seamlessly to `/ai/conversation` if the stream endpoint is unavailable or mocked.
   Stream<Map<String, dynamic>> streamAssistantConversation({
     required String query,
     required String turnType,
     required String preferredLanguage,
+    String preferredVoice = 'female',
+    double? latitude,
+    double? longitude,
     List<Map<String, dynamic>>? history,
     List<Map<String, dynamic>>? cartItems,
     Map<String, dynamic>? activeSearch,
@@ -2467,6 +2595,9 @@ class GBApiClient {
       'query': query,
       'turn_type': turnType,
       'preferred_language': preferredLanguage,
+      'preferred_voice': preferredVoice,
+      if (latitude != null) 'latitude': latitude,
+      if (longitude != null) 'longitude': longitude,
       if (history != null) 'history': history,
       if (cartItems != null) 'cart_items': cartItems,
       if (activeSearch != null) 'active_search': activeSearch,

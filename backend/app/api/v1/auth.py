@@ -1128,6 +1128,9 @@ def _build_user_info(user: User) -> UserInfo:
         email=user.email,
         role=user.role,
         preferred_language=user.preferred_language or "hi",
+        preferred_voice=(getattr(user, "preferred_voice", None) or "female")
+        if getattr(user, "preferred_voice", None) in ("female", "male")
+        else "female",
         avatar_url=getattr(user, "avatar_url", None),
         primary_village=getattr(user, "primary_village", None),
         primary_panchayat=getattr(user, "primary_panchayat", None),
@@ -1178,6 +1181,11 @@ async def update_current_user(
         if lang_clean not in ("hi", "en"):
             raise HTTPException(status_code=400, detail="Unsupported language code. Allowed values: 'hi', 'en'.")
         user.preferred_language = lang_clean
+    if req.preferred_voice is not None:
+        voice_clean = req.preferred_voice.strip().lower()
+        if voice_clean not in ("female", "male"):
+            raise HTTPException(status_code=400, detail="Unsupported voice preference. Allowed values: 'female', 'male'.")
+        user.preferred_voice = voice_clean
     if req.avatar_url is not None:
         user.avatar_url = req.avatar_url.strip()
     if req.primary_village is not None:

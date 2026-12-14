@@ -205,11 +205,22 @@ class Settings(BaseSettings):
     SETTLEMENT_ELIGIBILITY_HOURS: int = 48 # Manual payouts eligible 2 days (48h) after delivery
     DEFAULT_VENDOR_COMMISSION_PCT: float = 0.0 # Strict 0% introductory rate
 
-    # Gemini AI (Backend-only; never bundled into mobile APKs)
+    # Gemini AI & Live Voice (Backend-only; never bundled into mobile APKs)
     GEMINI_API_KEY: str = ""
     GOOGLE_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
-    AI_CONVERSATION_DAILY_LIMIT: int = 30
+    GEMINI_LIVE_MODEL: str = "models/gemini-3.8-live"
+    GEMINI_LIVE_FEMALE_VOICE: str = "Kore"
+    GEMINI_LIVE_MALE_VOICE: str = "Puck"
+    AI_CONVERSATION_DAILY_LIMIT: int = 120
+    BOLO_DAILY_VOICE_SECONDS_LIMIT: int = 1800  # 30 minutes per authenticated customer per IST day
+    BOLO_LOW_ALLOWANCE_WARNING_SECONDS: int = 300  # Warn when <= 5 minutes remain
+    ZERO_PAID_API_SPEND: bool = True
+
+    # Secondary Provider: Groq Conversational & Whisper Multilingual Fallback (Backend-only)
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_WHISPER_MODEL: str = "whisper-large-v3-turbo"
 
     @property
     def RESOLVED_GEMINI_API_KEY(self) -> str:
@@ -221,6 +232,11 @@ class Settings(BaseSettings):
             or self.GOOGLE_API_KEY
             or ""
         ).strip()
+
+    @property
+    def RESOLVED_GROQ_API_KEY(self) -> str:
+        import os
+        return (os.getenv("GROQ_API_KEY") or self.GROQ_API_KEY or "").strip()
     
     # Razorpay Merchant Display Name (no hardcoded direct-UPI VPA bypass)
     MERCHANT_UPI_ID: Optional[str] = None

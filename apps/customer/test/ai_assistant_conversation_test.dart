@@ -815,4 +815,140 @@ void main() {
     await tester.tap(find.byKey(const Key('assistant_end')));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('Bolo Female/Male voice selector persists preference, previews voice & renders detailed cart card',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_preferred_voice': 'female'});
+    final voicePrefCalls = <Map<String, dynamic>>[];
+    final ttsSpeeches = <Map>[];
+
+    final apiClient = GBApiClient(
+      httpClient: MockClient((request) async {
+        if (request.url.path.endsWith('/ai/usage')) {
+          return http.Response(
+            jsonEncode({
+              'preferred_voice': 'female',
+              'usage': {
+                'usage_date_ist': '2026-12-14',
+                'daily_limit_seconds': 1800,
+                'used_seconds': 120,
+                'remaining_seconds': 1680,
+                'warning_5min': false,
+                'limit_reached': false,
+              },
+            }),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/ai/voice-preference')) {
+          voicePrefCalls.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response(jsonEncode({'preferred_voice': 'male'}), 200);
+        }
+        if (request.url.path.endsWith('/ai/voice-preview')) {
+          return http.Response(
+            jsonEncode({'available': false, 'engine': 'device_tts', 'voice': 'male'}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.endsWith('/ai/query')) {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'intent': 'SHOW_CART',
+              'query': 'show cart',
+              'quantity': 1,
+              'reply_en': 'Here is your shopping cart.',
+              'reply_hi': 'यह आपका कार्ट है।',
+              'confidence': 0.99,
+            })),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+
+    final state = CustomerAppState(apiClient: apiClient, skipHostProbe: true)
+      ..currentLocale = 'en'
+      ..authToken = 'test-cust-jwt'
+      ..currentUser = GBUser(id: 'cust-1', phone: '9912345678', role: 'customer')
+      ..selectedAddress = GBAddress.fromJson({
+        'id': 'addr-1',
+        'latitude': 26.2230,
+        'longitude': 85.3520,
+        'village': 'Minapur',
+      });
+    state.addToCart(
+      GBProduct(
+        id: 'kurta-1',
+        storeId: 'store-1',
+        nameEn: 'Cotton Kurta',
+        nameHi: 'कॉटन कुर्ता',
+        category: 'Fashion',
+        unit: '1 pc',
+        price: 1200,
+        imageUrl: '',
+        inStock: true,
+        stockQuantity: 10,
+      ),
+      'Village Textile',
+      storeLatitude: 26.2230,
+      storeLongitude: 85.3520,
+      variant: const GBProductVariant(
+        id: 'v-l',
+        label: 'L • Cream',
+        size: 'L',
+        colour: 'Cream',
+        vendorPrice: 1150,
+        customerPrice: 1200,
+        stockQuantity: 10,
+        inStock: true,
+      ),
+    );
+
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel('com.gaonbazaar.customer/tts'), (call) async {
+      if (call.method == 'speak') {
+        ttsSpeeches.add(call.arguments as Map);
+      }
+      return true;
+    });
+
+    await tester.pumpWidget(
+      AppStateProvider(
+        notifier: state,
+        child: MaterialApp(
+          localizationsDelegates: const [GBLocalizations.delegate],
+          home: AiAssistantTab(onTabChange: (_) {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('bolo_voice_female')), findsOneWidget);
+    expect(find.byKey(const Key('bolo_voice_male')), findsOneWidget);
+    expect(state.preferredVoice, 'female');
+
+    // Play Male voice preview -> persists Male selection + invokes device TTS matching male voiceGender
+    await tester.tap(find.byKey(const Key('bolo_preview_male')));
+    await tester.pumpAndSettle();
+    expect(state.preferredVoice, 'male');
+    expect(voicePrefCalls.last['preferred_voice'], 'male');
+    expect(ttsSpeeches.isNotEmpty, isTrue);
+    expect(ttsSpeeches.last['voiceGender'], 'male');
+
+    // Ask to show cart -> renders real Cart Card directly inside Bolo with variant + fees + total
+    await tester.enterText(find.byKey(const Key('assistant_text_input')), 'Show my cart');
+    await tester.tap(find.byKey(const Key('assistant_send_btn')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cotton Kurta'), findsOneWidget);
+    expect(find.textContaining('1 × L'), findsOneWidget);
+    expect(find.text('Items Subtotal'), findsOneWidget);
+    expect(find.text('Platform Fee'), findsOneWidget);
+    expect(find.text('₹1218'), findsOneWidget);
+  });
 }

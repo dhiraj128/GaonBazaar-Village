@@ -1372,12 +1372,103 @@ export interface AiConversationResponse {
   max_budget?: number | null;
   detected_language?: string | null;
   ai_provider?: string | null;
+  ui_events?: Array<Record<string, unknown>>;
+}
+
+export interface BoloUsageInfo {
+  usage?: {
+    usage_date_ist: string;
+    daily_limit_seconds: number;
+    used_seconds: number;
+    remaining_seconds: number;
+    warning_5min: boolean;
+    limit_reached: boolean;
+    reset_at_ist: string;
+  };
+  preferred_voice?: 'female' | 'male';
+  capabilities?: {
+    gemini_live_configured?: boolean;
+    gemini_rest_configured?: boolean;
+    groq_configured?: boolean;
+    groq_whisper_configured?: boolean;
+    zero_paid_api_spend?: boolean;
+  };
+}
+
+export async function getAiUsage(): Promise<BoloUsageInfo> {
+  return apiFetch<BoloUsageInfo>('customer', '/ai/usage', { method: 'GET', timeoutMs: 6_000 });
+}
+
+export async function updateAiVoicePreference(preferred_voice: 'female' | 'male'): Promise<{ preferred_voice: string }> {
+  return apiFetch<{ preferred_voice: string }>('customer', '/ai/voice-preference', {
+    method: 'POST',
+    timeoutMs: 6_000,
+    body: JSON.stringify({ preferred_voice }),
+  });
+}
+
+export async function fetchAiVoicePreview(
+  voice: 'female' | 'male',
+  lang: string
+): Promise<{ available: boolean; engine: string; blobUrl?: string }> {
+  const token = getRoleToken('customer');
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const resp = await fetch(
+    `${getPortalApiBase()}/ai/voice-preview?voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(lang)}`,
+    { headers }
+  );
+  if (resp.ok) {
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('audio/')) {
+      const blob = await resp.blob();
+      return { available: true, engine: 'gemini_live', blobUrl: URL.createObjectURL(blob) };
+    }
+    const json = (await resp.json().catch(() => ({}))) as { available?: boolean; engine?: string };
+    return { available: Boolean(json.available), engine: json.engine || 'device_tts' };
+  }
+  return { available: false, engine: 'device_tts' };
+}
+
+export async function createAiLiveTicket(): Promise<{
+  ticket: string;
+  expires_in: number;
+  usage?: BoloUsageInfo['usage'];
+  capabilities?: BoloUsageInfo['capabilities'];
+}> {
+  return apiFetch('customer', '/ai/live/ticket', {
+    method: 'POST',
+    timeoutMs: 6_000,
+    body: JSON.stringify({}),
+  });
+}
+
+export function buildAiLiveWsUrl(params: {
+  ticket: string;
+  voice: 'female' | 'male';
+  lang: string;
+  latitude?: number;
+  longitude?: number;
+}): string {
+  const base = getPortalApiBase();
+  const wsBase = base.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+  const qp = new URLSearchParams({
+    ticket: params.ticket,
+    voice: params.voice,
+    lang: params.lang,
+  });
+  if (params.latitude != null) qp.set('lat', String(params.latitude));
+  if (params.longitude != null) qp.set('lng', String(params.longitude));
+  return `${wsBase}/ai/live/ws?${qp.toString()}`;
 }
 
 export async function postAiConversation(payload: {
   turn_type: 'greeting' | 'user';
   query: string;
   preferred_language: string;
+  preferred_voice?: 'female' | 'male';
+  latitude?: number;
+  longitude?: number;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   cart_items: Array<{ id: string; name: string; unit: string; price: number; quantity: number }>;
   active_search?: {
@@ -1397,6 +1488,9 @@ export async function streamAiConversation(
     turn_type: 'greeting' | 'user';
     query: string;
     preferred_language: string;
+    preferred_voice?: 'female' | 'male';
+    latitude?: number;
+    longitude?: number;
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
     cart_items: Array<{ id: string; name: string; unit: string; price: number; quantity: number }>;
     active_search?: {

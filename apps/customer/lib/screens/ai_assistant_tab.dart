@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:localization/localization.dart';
@@ -17,6 +19,8 @@ import 'store_details_screen.dart';
 import 'support_chat_screen.dart';
 
 const _assistantChannel = MethodChannel('com.gaonbazaar.customer/tts');
+const _boloLiveChannel = MethodChannel('com.gaonbazaar.customer/bolo_live');
+const _boloMicEventChannel = EventChannel('com.gaonbazaar.customer/bolo_mic');
 
 enum _AssistantBusyState { idle, thinking, searchingStores, updatingCart }
 
@@ -61,11 +65,23 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   String? _lastCartTargetKey;
   bool _voiceOutputEnabled = true;
   String _voiceErrorHint = '';
+  String _voiceUsageWarning = '';
+  String? _previewingVoice;
   String _selectedLocaleId = 'hi_IN';
   String? _syncedAppLocale;
   Map<String, dynamic>? _voiceSpotlight;
   String _lastSpokenReply = '';
   DateTime _lastSpokenEndedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // Full-duplex Gemini Live WebSocket session state
+  WebSocket? _liveWs;
+  StreamSubscription? _liveWsSub;
+  StreamSubscription? _micStreamSub;
+  bool _usingLiveAudio = false;
+  bool _liveAudioStarted = false;
+  double _liveRms = 0.0;
+  final StringBuffer _liveUserBuf = StringBuffer();
+  final StringBuffer _liveAssistantBuf = StringBuffer();
 
   final List<Map<String, dynamic>> _messages = [];
   final List<Map<String, dynamic>> _voiceHistory = [];
@@ -82,6 +98,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       if (!mounted) return;
       final state = AppStateProvider.of(context);
       _selectedLocaleId = state.isHindi ? 'hi_IN' : 'en_IN';
+      unawaited(state.refreshBoloUsage());
     });
   }
 
@@ -156,7 +173,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     _stopPulse();
     _pulseController.dispose();
     _generation++;
-    if (_session) unawaited(_cancelNative());
+    if (_session) {
+      unawaited(_closeLiveVoiceResources());
+      unawaited(_cancelNative());
+    }
     VoiceService.instance.stopSpeaking();
     _textController.dispose();
     _scrollController.dispose();
@@ -856,27 +876,101 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     });
     _scrollToBottom();
     if (widget.active && _voiceOutputEnabled && displayMessage.isNotEmpty) {
-      VoiceService.instance.speak(displayMessage, isHindi: isHi);
+      VoiceService.instance.speak(
+        displayMessage,
+        isHindi: isHi,
+        voiceGender: state.preferredVoice,
+      );
     }
   }
 
   bool _current(int id) => mounted && id == _generation && _session;
 
+  Future<void> _closeLiveVoiceResources() async {
+    _usingLiveAudio = false;
+    _liveRms = 0.0;
+    try {
+      await _micStreamSub?.cancel();
+    } catch (_) {}
+    _micStreamSub = null;
+    try {
+      await _liveWsSub?.cancel();
+    } catch (_) {}
+    _liveWsSub = null;
+    try {
+      _liveWs?.add(jsonEncode({'type': 'end'}));
+      await _liveWs?.close();
+    } catch (_) {}
+    _liveWs = null;
+    if (_liveAudioStarted) {
+      _liveAudioStarted = false;
+      try {
+        await _boloLiveChannel
+            .invokeMethod<void>('stopLiveAudio')
+            .timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+    }
+  }
+
   void _endVoice({String hint = ''}) {
     ++_generation;
     if (_session) {
+      unawaited(_closeLiveVoiceResources());
       unawaited(_cancelNative());
       unawaited(VoiceService.instance.stopSpeaking());
     }
+    _liveUserBuf.clear();
+    _liveAssistantBuf.clear();
     _voiceHistory.clear();
     _focusedMatches = const [];
     _stopPulse();
     setState(() {
       _busyState = _AssistantBusyState.idle;
-      _session = _isSpeaking = _isListening = false;
+      _session = _isSpeaking = _isListening = _usingLiveAudio = false;
+      _liveRms = 0.0;
       _voiceErrorHint = hint;
     });
     _emitVoiceSessionState();
+  }
+
+  Future<void> _previewVoiceGender(String gender) async {
+    final state = AppStateProvider.of(context);
+    final isHi = state.isHindi;
+    final clean = gender == 'male' ? 'male' : 'female';
+    await state.setPreferredVoice(clean);
+    if (!mounted) return;
+    setState(() => _previewingVoice = clean);
+
+    final sampleText = isHi
+        ? (clean == 'female'
+            ? 'नमस्ते, मैं बोलो हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?'
+            : 'नमस्ते, मैं बोलो हूँ। बताइए आज मैं आपकी क्या मदद कर सकता हूँ?')
+        : "Hi! I'm Bolo, and I'm ready to chat and help you shop.";
+
+    try {
+      await VoiceService.instance.stopSpeaking();
+      final prev = await state.apiClient.fetchAssistantVoicePreview(
+        voice: clean,
+        lang: state.currentLocale,
+      );
+      if (!mounted) return;
+      final wav = prev['wavBytes'];
+      if (prev['available'] == true && wav is Uint8List && wav.isNotEmpty) {
+        try {
+          await _boloLiveChannel.invokeMethod<void>('playWavPreview', {'wav': wav});
+          if (mounted) setState(() => _previewingVoice = null);
+          return;
+        } catch (_) {}
+      }
+      await _assistantChannel.invokeMethod<bool>('speak', {
+        'text': sampleText,
+        'isHindi': isHi,
+        'voiceGender': clean,
+      }).timeout(const Duration(seconds: 12));
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _previewingVoice = null);
+    }
   }
 
   Future<void> _cancelNative() async {
@@ -890,8 +984,21 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   }
 
   Future<void> _toggleVoiceRecognition() async {
-    final isHi = AppStateProvider.of(context).isHindi;
+    final state = AppStateProvider.of(context);
+    final isHi = state.isHindi;
     if (_session && (_isSpeaking || _isProcessing)) {
+      if (_usingLiveAudio) {
+        try {
+          await _boloLiveChannel.invokeMethod<void>('clearPlayback');
+        } catch (_) {}
+        setState(() {
+          _isSpeaking = false;
+          _isListening = true;
+          _busyState = _AssistantBusyState.idle;
+        });
+        _emitVoiceSessionState();
+        return;
+      }
       // Support natural interruption during either speaking or thinking without ending call.
       final id = ++_generation;
       _lastSpokenEndedAt = DateTime.now();
@@ -910,12 +1017,15 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     _search = AssistantSearch();
     _focusedMatches = const [];
     _voiceHistory.clear();
+    _liveUserBuf.clear();
+    _liveAssistantBuf.clear();
     final id = ++_generation;
     setState(() {
       _session = true;
       _isListening = false;
       _busyState = _AssistantBusyState.thinking;
       _voiceErrorHint = '';
+      _voiceUsageWarning = '';
     });
     _emitVoiceSessionState();
     await VoiceService.instance.cancelListening();
@@ -932,7 +1042,372 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       );
       return;
     }
+
+    // Attempt full-duplex Gemini Live Audio session first when authenticated & native engine available.
+    if ((state.authToken ?? '').trim().isNotEmpty) {
+      final liveStarted = await _startLiveVoiceSession(id);
+      if (!_current(id)) return;
+      if (liveStarted) return;
+    }
+
     await _startVoiceGreeting(id);
+  }
+
+  Future<bool> _startLiveVoiceSession(int id) async {
+    final state = AppStateProvider.of(context);
+    final isHi = state.isHindi;
+    final probeTimeout = Platform.environment.containsKey('FLUTTER_TEST')
+        ? const Duration(milliseconds: 60)
+        : const Duration(seconds: 2);
+    try {
+      // Probe & initialize native full-duplex AEC audio FIRST so unsupported platforms/tests exit immediately.
+      await _boloLiveChannel
+          .invokeMapMethod<String, dynamic>('startLiveAudio')
+          .timeout(probeTimeout);
+      _liveAudioStarted = true;
+      if (!_current(id)) {
+        await _closeLiveVoiceResources();
+        return false;
+      }
+
+      // Check allowance & single-session readiness
+      final ticketRes = await state.apiClient.createAssistantLiveTicket();
+      if (!_current(id)) {
+        await _closeLiveVoiceResources();
+        return false;
+      }
+      if (!ticketRes.isSuccess) {
+        await _closeLiveVoiceResources();
+        if (ticketRes.statusCode == 429) {
+          _endVoice(hint: _voiceErrorFor(isHi ? TurnLanguage.hindi : TurnLanguage.english, statusCode: 429));
+          return true;
+        }
+        return false;
+      }
+      final caps = ticketRes.data?['capabilities'] as Map?;
+      if (caps != null && caps['gemini_live_configured'] == false) {
+        await _closeLiveVoiceResources();
+        return false;
+      }
+      final usage = ticketRes.data?['usage'] as Map?;
+      if (usage != null && usage['warning_5min'] == true && mounted) {
+        final minsLeft = ((usage['remaining_seconds'] as num?)?.toInt() ?? 300) ~/ 60;
+        setState(() {
+          _voiceUsageWarning = isHi
+              ? 'आज की बोलो कॉल सीमा में लगभग $minsLeft मिनट शेष हैं।'
+              : 'About $minsLeft min of your daily Bolo voice limit remaining today.';
+        });
+      }
+
+      final ticket = ticketRes.data?['ticket']?.toString();
+      final wsUri = state.apiClient.buildAssistantLiveWsUri(
+        voice: state.preferredVoice,
+        lang: state.currentLocale,
+        ticket: ticket,
+        latitude: state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
+        longitude: state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
+      );
+      final ws = await WebSocket.connect(
+        wsUri.toString(),
+        headers: {'Authorization': 'Bearer ${state.authToken}'},
+      ).timeout(const Duration(seconds: 5));
+      if (!_current(id)) {
+        await ws.close();
+        await _closeLiveVoiceResources();
+        return false;
+      }
+
+      _liveWs = ws;
+      _usingLiveAudio = true;
+
+      // Push initial cart context into live relay
+      final cartSnap = _cartSnapshotPayload(state, isHi);
+      if (cartSnap.isNotEmpty) {
+        ws.add(jsonEncode({
+          'type': 'context',
+          'cart_items': cartSnap,
+          if (state.hasConfirmedAddress) 'latitude': state.selectedAddress.latitude,
+          if (state.hasConfirmedAddress) 'longitude': state.selectedAddress.longitude,
+        }));
+      }
+
+      // Continuous microphone PCM stream (no repeated restarts between turns)
+      _micStreamSub = _boloMicEventChannel.receiveBroadcastStream().listen((raw) {
+        if (!_current(id) || !_usingLiveAudio || _liveWs == null) return;
+        if (raw is Map) {
+          final pcm = raw['pcm'];
+          final rms = (raw['rms'] as num?)?.toDouble() ?? 0.0;
+          if (mounted) setState(() => _liveRms = rms);
+          if (pcm is Uint8List && pcm.isNotEmpty) {
+            try {
+              _liveWs?.add(pcm);
+            } catch (_) {}
+          }
+        }
+      });
+
+      final setupCompleter = Completer<bool>();
+      _liveWsSub = ws.listen(
+        (frame) {
+          if (!_current(id)) return;
+          _handleLiveServerMessage(id, frame, setupCompleter);
+        },
+        onError: (_) {
+          if (!setupCompleter.isCompleted) setupCompleter.complete(false);
+          if (_current(id) && _usingLiveAudio) {
+            unawaited(_switchLiveToFallback(id));
+          }
+        },
+        onDone: () {
+          if (!setupCompleter.isCompleted) setupCompleter.complete(false);
+          if (_current(id) && _usingLiveAudio) {
+            unawaited(_switchLiveToFallback(id));
+          }
+        },
+      );
+
+      final ready = await setupCompleter.future.timeout(
+        const Duration(seconds: 7),
+        onTimeout: () => false,
+      );
+      if (!ready || !_current(id)) {
+        await _closeLiveVoiceResources();
+        return false;
+      }
+      _startPulse();
+      return true;
+    } on MissingPluginException {
+      await _closeLiveVoiceResources();
+      return false;
+    } catch (_) {
+      await _closeLiveVoiceResources();
+      return false;
+    }
+  }
+
+  Future<void> _switchLiveToFallback(int id) async {
+    await _closeLiveVoiceResources();
+    if (!_current(id)) return;
+    if (mounted) {
+      setState(() {
+        _isSpeaking = false;
+        _isListening = false;
+        _busyState = _AssistantBusyState.idle;
+      });
+      _emitVoiceSessionState();
+    }
+    await _listen(id);
+  }
+
+  void _handleLiveServerMessage(
+    int id,
+    dynamic rawFrame,
+    Completer<bool> setupCompleter,
+  ) {
+    if (rawFrame is! String) return;
+    Map<String, dynamic> msg;
+    try {
+      msg = jsonDecode(rawFrame) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    final mType = msg['type']?.toString() ?? '';
+    if (mType == 'session_ready') {
+      if (!setupCompleter.isCompleted) setupCompleter.complete(true);
+      if (mounted) {
+        setState(() {
+          _busyState = _AssistantBusyState.idle;
+          _isListening = true;
+        });
+        _emitVoiceSessionState();
+      }
+      return;
+    }
+    if (mType == 'mode_switch') {
+      if (!setupCompleter.isCompleted) setupCompleter.complete(false);
+      if (_current(id)) unawaited(_switchLiveToFallback(id));
+      return;
+    }
+    if (mType == 'audio') {
+      final b64 = msg['data']?.toString() ?? '';
+      if (b64.isNotEmpty) {
+        try {
+          final bytes = base64Decode(b64);
+          unawaited(_boloLiveChannel.invokeMethod<void>('playPcm24k', {'pcm': bytes}));
+        } catch (_) {}
+        if (!_isSpeaking && mounted) {
+          setState(() => _isSpeaking = true);
+          _emitVoiceSessionState();
+        }
+      }
+      return;
+    }
+    if (mType == 'interrupted') {
+      _liveAssistantBuf.clear();
+      unawaited(_boloLiveChannel.invokeMethod<void>('clearPlayback'));
+      if (mounted) {
+        setState(() {
+          _isSpeaking = false;
+          _isListening = true;
+        });
+        _emitVoiceSessionState();
+      }
+      return;
+    }
+    if (mType == 'transcript') {
+      final role = msg['role']?.toString() ?? 'assistant';
+      final t = msg['text']?.toString() ?? '';
+      if (t.isNotEmpty) {
+        if (role == 'user') {
+          _liveUserBuf.write(t);
+        } else {
+          _liveAssistantBuf.write(t);
+        }
+      }
+      return;
+    }
+    if (mType == 'turn_complete') {
+      final uTxt = _liveUserBuf.toString().trim();
+      final aTxt = _liveAssistantBuf.toString().trim();
+      if (uTxt.isNotEmpty) _voiceHistory.add({'role': 'user', 'text': uTxt});
+      if (aTxt.isNotEmpty) _voiceHistory.add({'role': 'assistant', 'text': aTxt});
+      _liveUserBuf.clear();
+      _liveAssistantBuf.clear();
+      if (mounted) {
+        setState(() {
+          _isSpeaking = false;
+          _isListening = true;
+          _busyState = _AssistantBusyState.idle;
+        });
+        _emitVoiceSessionState();
+      }
+      return;
+    }
+    if (mType == 'ui_event' && msg['event'] is Map) {
+      unawaited(_applyLiveUiEvent(Map<String, dynamic>.from(msg['event'] as Map)));
+      return;
+    }
+    if (mType == 'usage_warning') {
+      final rem = ((msg['remaining_seconds'] as num?)?.toInt() ?? 300) ~/ 60;
+      final isHi = AppStateProvider.of(context).isHindi;
+      if (mounted) {
+        setState(() {
+          _voiceUsageWarning = isHi
+              ? 'आज की बोलो कॉल सीमा में लगभग $rem मिनट शेष हैं।'
+              : 'About $rem min remaining in your 30-min daily Bolo allowance.';
+        });
+      }
+      return;
+    }
+    if (mType == 'error') {
+      if (!setupCompleter.isCompleted) setupCompleter.complete(false);
+      final code = msg['code']?.toString();
+      final isHi = AppStateProvider.of(context).isHindi;
+      _endVoice(
+        hint: code == 'limit_reached'
+            ? _voiceErrorFor(isHi ? TurnLanguage.hindi : TurnLanguage.english, statusCode: 429)
+            : (msg['message']?.toString() ?? ''),
+      );
+    }
+  }
+
+  Future<void> _applyLiveUiEvent(Map<String, dynamic> ev) async {
+    if (!mounted) return;
+    final state = AppStateProvider.of(context);
+    final isHi = state.isHindi;
+    final evType = ev['type']?.toString() ?? '';
+
+    if (evType == 'product_cards' && ev['products'] is List) {
+      final list = (ev['products'] as List).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+      if (list.isEmpty) return;
+      setState(() {
+        _voiceSpotlight = {
+          'text': isHi
+              ? 'आस-पास की दुकानों से चुने गए उत्पाद:'
+              : 'Available products from nearby stores:',
+          'type': 'candidates',
+          'candidates': list,
+        };
+      });
+    } else if (evType == 'cart_mutation') {
+      final op = ev['operation']?.toString();
+      if (op == 'add' && ev['product'] is Map) {
+        final p = Map<String, dynamic>.from(ev['product'] as Map);
+        final qty = (ev['quantity'] as num?)?.toInt() ?? 1;
+        await _addSingleProductMap(p, qty, isHi);
+      } else if (op == 'update') {
+        final pid = ev['product_id']?.toString() ?? '';
+        final qty = (ev['quantity'] as num?)?.toInt() ?? 1;
+        final item = state.cartItems.cast<GBCartItem?>().firstWhere(
+              (c) => c?.product.id == pid,
+              orElse: () => null,
+            );
+        if (item != null) {
+          while (item.quantity < qty) {
+            final prev = item.quantity;
+            state.incrementItem(item.uniqueKey);
+            if (item.quantity == prev) break;
+          }
+          while (item.quantity > qty) {
+            final prev = item.quantity;
+            state.decrementItem(item.uniqueKey);
+            if (state.getItemQuantity(pid) == 0 || item.quantity == prev) break;
+          }
+        }
+      } else if (op == 'remove') {
+        final pid = ev['product_id']?.toString() ?? '';
+        final item = state.cartItems.cast<GBCartItem?>().firstWhere(
+              (c) => c?.product.id == pid,
+              orElse: () => null,
+            );
+        if (item != null) {
+          final cnt = item.quantity;
+          for (int i = 0; i < cnt; i++) {
+            state.decrementItem(item.uniqueKey);
+          }
+        }
+      }
+      if (mounted) setState(() {});
+    } else if (evType == 'cart_snapshot') {
+      setState(() {
+        _voiceSpotlight = {
+          'text': isHi ? 'आपका मौजूदा कार्ट:' : 'Your current shopping cart:',
+          'type': 'cart_summary',
+        };
+      });
+    } else if (evType == 'store_cards' && ev['stores'] is List) {
+      final stores = (ev['stores'] as List)
+          .whereType<Map>()
+          .map((m) => GBStore.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+      setState(() {
+        _voiceSpotlight = {
+          'text': isHi ? 'आस-पास की दुकानें:' : 'Nearby approved stores:',
+          'type': 'stores',
+          'stores': stores,
+        };
+      });
+    } else if (evType == 'order_cards' && ev['orders'] is List) {
+      final rawOrders = (ev['orders'] as List).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+      setState(() {
+        _voiceSpotlight = {
+          'text': isHi ? 'आपके ऑर्डर:' : 'Your recent orders:',
+          'type': 'orders',
+          'orders': rawOrders,
+        };
+      });
+    } else if (evType == 'navigate') {
+      final scr = ev['screen']?.toString() ?? '';
+      if (scr == 'checkout') {
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CheckoutScreen()));
+      } else if (scr == 'cart') {
+        widget.onTabChange(2);
+      } else if (scr == 'monthly_ration') {
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => MonthlyRationScreen(onNavigateTab: widget.onTabChange)));
+      } else if (scr == 'support') {
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SupportChatScreen()));
+      }
+    }
   }
 
   Future<void> _startVoiceGreeting(int id) async {
@@ -946,6 +1421,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       query: '',
       turnType: 'greeting',
       preferredLanguage: _conversationLanguage(language),
+      preferredVoice: state.preferredVoice,
+      latitude: state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
+      longitude: state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
       history: const [],
     )) {
       if (!_current(id)) return;
@@ -1271,9 +1749,11 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     try {
       if (reply.trim().isNotEmpty) {
+        final voiceGender = AppStateProvider.of(context).preferredVoice;
         final ok = await _assistantChannel.invokeMethod<bool>('speak', {
           'text': reply,
           'isHindi': language != TurnLanguage.english,
+          'voiceGender': voiceGender,
           if (alreadySpokenPrefix) 'queue': true,
         }).timeout(const Duration(seconds: 40));
         if (!_current(id)) return;
@@ -1436,6 +1916,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       query: text,
       turnType: 'user',
       preferredLanguage: _conversationLanguage(lang),
+      preferredVoice: state.preferredVoice,
+      latitude: state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
+      longitude: state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
       history: history,
       cartItems: cartSnapshot.isNotEmpty ? cartSnapshot : null,
       activeSearch: searchSnapshot,
@@ -1464,6 +1947,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               unawaited(_assistantChannel.invokeMethod<bool>('speak', {
                 'text': toSpeak,
                 'isHindi': lang != TurnLanguage.english,
+                'voiceGender': state.preferredVoice,
                 if (streamedSentences > 1) 'queue': true,
               }).catchError((_) => false));
             }
@@ -1510,6 +1994,15 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       return;
     }
     _voiceHistory.add({'role': 'user', 'text': text});
+
+    if (data['ui_events'] is List) {
+      for (final rawEv in (data['ui_events'] as List)) {
+        if (rawEv is Map) {
+          await _applyLiveUiEvent(Map<String, dynamic>.from(rawEv));
+        }
+      }
+      if (!_current(id)) return;
+    }
 
     final action = data['action']?.toString();
     final backendLangStr = data['detected_language']?.toString();
@@ -2587,6 +3080,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       builder: (context, _) {
         final active = _session && (_isListening || _isSpeaking);
         final phase = _pulseController.value * 6.283185;
+        final energyBoost = _usingLiveAudio ? (_liveRms * 0.45) : 0.0;
         return SizedBox(
           key: const Key('bolo_green_waveform'),
           height: 22,
@@ -2596,6 +3090,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             children: List.generate(heights.length, (i) {
               final wave = active
                   ? (0.35 +
+                      energyBoost +
                       0.65 *
                           ((heights[i] + 0.5 * ((phase + i * 0.9) % 2 - 1).abs())
                               .clamp(0.25, 1.0)))
@@ -2616,6 +3111,76 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           ),
         );
       },
+    );
+  }
+
+  Widget _buildVoiceSelectorRow(BuildContext context, bool isHi, bool isDark) {
+    final state = AppStateProvider.of(context);
+    final selected = state.preferredVoice;
+    Widget pill(String id, String label) {
+      final isSel = selected == id;
+      final isPrev = _previewingVoice == id;
+      return Container(
+        key: Key('bolo_voice_$id'),
+        decoration: BoxDecoration(
+          color: isSel
+              ? GBColors.primary.withValues(alpha: 0.12)
+              : (isDark ? GBColors.cardDark : Colors.white),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSel
+                ? GBColors.primary
+                : (isDark ? GBColors.borderDark : GBColors.borderLight),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => state.setPreferredVoice(id),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isSel
+                        ? GBColors.primary
+                        : (isDark ? GBColors.textPrimaryDark : GBColors.textPrimaryLight),
+                  ),
+                ),
+              ),
+            ),
+            InkWell(
+              key: Key('bolo_preview_$id'),
+              borderRadius: BorderRadius.circular(20),
+              onTap: isPrev ? null : () => _previewVoiceGender(id),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 10, 6),
+                child: Icon(
+                  isPrev ? Icons.graphic_eq_rounded : Icons.volume_up_rounded,
+                  size: 16,
+                  color: GBColors.primary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 10,
+        children: [
+          pill('female', isHi ? 'महिला आवाज़' : 'Female Voice'),
+          pill('male', isHi ? 'पुरुष आवाज़' : 'Male Voice'),
+        ],
+      ),
     );
   }
 
@@ -2694,7 +3259,27 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                 ],
               ),
             ),
+            if (!_session) _buildVoiceSelectorRow(context, isHi, isDark),
           ],
+          if (_voiceUsageWarning.isNotEmpty)
+            Container(
+              key: const Key('bolo_usage_warning_banner'),
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: GBColors.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                _voiceUsageWarning,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: GBColors.primary,
+                ),
+              ),
+            ),
           Center(
             child: GestureDetector(
               key: const Key('btn_assistant_mic'),
@@ -2898,7 +3483,27 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                 ],
               ),
             ),
+            if (!_session) _buildVoiceSelectorRow(context, isHi, isDark),
           ],
+          if (_voiceUsageWarning.isNotEmpty)
+            Container(
+              key: const Key('bolo_usage_warning_banner'),
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: GBColors.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                _voiceUsageWarning,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: GBColors.primary,
+                ),
+              ),
+            ),
           if (type == 'candidates' && candidates.isNotEmpty) ...[
             const SizedBox(height: 10),
             for (final c in candidates)
@@ -2988,34 +3593,97 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                   style: const TextStyle(fontSize: 12))
             else ...[
               ...state.cartItems.map(
-                (it) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
+                (it) {
+                  final prod = VerifiedProductImages.sanitizeProduct(it.product);
+                  final imgUrl = (prod.thumbnailUrl ?? '').trim().isNotEmpty
+                      ? prod.thumbnailUrl!.trim()
+                      : (VerifiedProductImages.resolveImageUrl(prod).isNotEmpty
+                          ? VerifiedProductImages.resolveImageUrl(prod)
+                          : prod.imageUrl);
+                  final varLabel = it.selectedVariant?.size ?? it.product.unit;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        GBProductImage(
+                          imageUrl: imgUrl,
+                          width: 40,
+                          height: 40,
+                          borderRadius: 8,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isHi ? it.product.nameHi : it.product.nameEn,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                              ),
+                              Text(
+                                '${it.quantity} × $varLabel',
+                                style: const TextStyle(fontSize: 11, color: GBColors.textSecondaryLight),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          '₹${(it.effectiveUnitPrice * it.quantity).toStringAsFixed(0)}',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              const Divider(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(isHi ? 'सामान योग' : 'Items Subtotal',
+                      style: const TextStyle(fontSize: 11.5, color: GBColors.textSecondaryLight)),
+                  Text('₹${state.cartSubtotal.toStringAsFixed(0)}',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                ],
+              ),
+              if (state.hasValidCartDistance)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Expanded(
-                          child: Text(
-                              '${it.quantity}x ${isHi ? it.product.nameHi : it.product.nameEn}',
-                              style: const TextStyle(fontSize: 12.5))),
-                      Text(
-                          '₹${(it.product.price * it.quantity).toStringAsFixed(0)}',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 12.5)),
+                      Text(isHi ? 'डिलीवरी शुल्क' : 'Delivery Fee',
+                          style: const TextStyle(fontSize: 11.5, color: GBColors.textSecondaryLight)),
+                      Text('₹${state.cartDeliveryFee.toStringAsFixed(0)}',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                     ],
                   ),
                 ),
+              Padding(
+                padding: const EdgeInsets.only(top: 3, bottom: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(isHi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee',
+                        style: const TextStyle(fontSize: 11.5, color: GBColors.textSecondaryLight)),
+                    Text('₹${state.cartPlatformFee.toStringAsFixed(0)}',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                  ],
+                ),
               ),
-              const Divider(height: 14),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(isHi ? 'कुल बिल:' : 'Cart Total:',
                       style: const TextStyle(
                           fontWeight: FontWeight.w800, fontSize: 13)),
-                  Text('₹${state.cartTotal.toStringAsFixed(0)}',
+                  Text(
+                      '₹${(state.hasValidCartDistance ? state.cartTotal : (state.cartSubtotal + state.cartPlatformFee)).toStringAsFixed(0)}',
                       style: const TextStyle(
                           fontWeight: FontWeight.w800,
-                          fontSize: 13,
+                          fontSize: 13.5,
                           color: GBColors.primary)),
                 ],
               ),

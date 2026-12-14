@@ -11,6 +11,7 @@ import android.os.Build
 import android.speech.tts.TextToSpeech
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -19,10 +20,13 @@ class MainActivity : FlutterActivity() {
     private val upiAppsChannel = "com.gaonbazaar.customer/upi_apps"
     private val ttsChannel = "com.gaonbazaar.customer/tts"
     private val mapsConfigChannel = "com.gaonbazaar.customer/maps_config"
+    private val boloLiveChannel = "com.gaonbazaar.customer/bolo_live"
+    private val boloMicEventChannel = "com.gaonbazaar.customer/bolo_mic"
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
     private val recognizer by lazy { AssistantRecognizer(this) }
+    private val liveAudioEngine by lazy { BoloLiveAudioEngine(this) }
     private var utterance = 0L
     private var pendingSpeech: MethodChannel.Result? = null
     private var whenReady: (() -> Unit)? = null
@@ -69,7 +73,45 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun speak(text: String, hindi: Boolean, queue: Boolean, result: MethodChannel.Result) {
+    private fun applyTtsVoice(engine: TextToSpeech, locale: Locale, voiceGender: String) {
+        val wantMale = voiceGender.lowercase() == "male"
+        try {
+            val voices = engine.voices
+            if (voices != null && voices.isNotEmpty()) {
+                val langTag = "${locale.language}-${locale.country}".lowercase()
+                val sameLocale = voices.filter {
+                    val vLoc = "${it.locale.language}-${it.locale.country}".lowercase()
+                    vLoc == langTag || it.locale.language.equals(locale.language, ignoreCase = true)
+                }
+                val candidates = if (sameLocale.isNotEmpty()) sameLocale else voices.toList()
+                val femaleTokens = listOf("female", "woman", "hia", "hie", "enc", "ene", "isf", "smf", "sfg")
+                val maleTokens = listOf("male", "man", "hib", "hid", "end", "enf", "ism", "smm")
+                val chosen = candidates.firstOrNull { v ->
+                    val n = v.name.lowercase()
+                    val feat = v.features.joinToString(" ").lowercase()
+                    val hay = "$n $feat"
+                    if (wantMale) maleTokens.any { hay.contains(it) } else femaleTokens.any { hay.contains(it) }
+                }
+                if (chosen != null) {
+                    engine.voice = chosen
+                    engine.setPitch(1.0f)
+                    engine.setSpeechRate(1.0f)
+                    return
+                }
+            }
+        } catch (_: Exception) {
+        }
+        engine.setPitch(if (wantMale) 0.90f else 1.06f)
+        engine.setSpeechRate(if (wantMale) 0.98f else 1.02f)
+    }
+
+    private fun speak(
+        text: String,
+        hindi: Boolean,
+        queue: Boolean,
+        voiceGender: String,
+        result: MethodChannel.Result
+    ) {
         if (!queue) {
             stopSpeech()
         } else {
@@ -85,6 +127,9 @@ class MainActivity : FlutterActivity() {
             if (langStatus < 0 && hindi) {
                 langStatus = engine?.setLanguage(Locale("en", "IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
             }
+            if (engine != null && langStatus >= 0) {
+                applyTtsVoice(engine, locale, voiceGender)
+            }
             val mode = if (queue) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
             if (engine == null || langStatus < 0 ||
                 engine.speak(text, mode, null, id) == TextToSpeech.ERROR) {
@@ -97,6 +142,50 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ensureTtsInitialized()
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, boloMicEventChannel)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    liveAudioEngine.attachEventSink(events)
+                }
+                override fun onCancel(arguments: Any?) {
+                    liveAudioEngine.attachEventSink(null)
+                }
+            })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, boloLiveChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startLiveAudio" -> {
+                        try {
+                            result.success(liveAudioEngine.startSession())
+                        } catch (se: SecurityException) {
+                            result.error("permission", se.message, null)
+                        } catch (e: Exception) {
+                            result.error("audio_error", e.message, null)
+                        }
+                    }
+                    "playPcm24k" -> {
+                        val bytes = call.argument<ByteArray>("pcm")
+                        if (bytes != null) liveAudioEngine.playPcm24k(bytes)
+                        result.success(true)
+                    }
+                    "playWavPreview" -> {
+                        val bytes = call.argument<ByteArray>("wav")
+                        if (bytes != null) liveAudioEngine.playWavBytes(bytes)
+                        result.success(true)
+                    }
+                    "clearPlayback" -> {
+                        liveAudioEngine.clearPlayback()
+                        result.success(true)
+                    }
+                    "stopLiveAudio" -> {
+                        liveAudioEngine.stopSession()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mapsConfigChannel)
             .setMethodCallHandler { call, result ->
@@ -113,6 +202,7 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("text").orEmpty(),
                         call.argument<Boolean>("isHindi") == true,
                         call.argument<Boolean>("queue") == true,
+                        call.argument<String>("voiceGender") ?: "female",
                         result
                     )
                     "stop" -> { stopSpeech(); result.success(true) }
@@ -268,6 +358,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         try {
+            liveAudioEngine.stopSession()
             recognizer.cancel()
             stopSpeech()
             tts?.shutdown()
