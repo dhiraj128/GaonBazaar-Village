@@ -84,14 +84,18 @@ class MainActivity : FlutterActivity() {
                     vLoc == langTag || it.locale.language.equals(locale.language, ignoreCase = true)
                 }
                 val candidates = if (sameLocale.isNotEmpty()) sameLocale else voices.toList()
+                val sorted = candidates.sortedWith(
+                    compareByDescending<android.speech.tts.Voice> { !it.isNetworkConnectionRequired }
+                        .thenByDescending { it.quality }
+                )
                 val femaleTokens = listOf("female", "woman", "hia", "hie", "enc", "ene", "isf", "smf", "sfg")
                 val maleTokens = listOf("male", "man", "hib", "hid", "end", "enf", "ism", "smm")
-                val chosen = candidates.firstOrNull { v ->
+                val chosen = sorted.firstOrNull { v ->
                     val n = v.name.lowercase()
                     val feat = v.features.joinToString(" ").lowercase()
                     val hay = "$n $feat"
                     if (wantMale) maleTokens.any { hay.contains(it) } else femaleTokens.any { hay.contains(it) }
-                }
+                } ?: sorted.firstOrNull()
                 if (chosen != null) {
                     engine.voice = chosen
                     engine.setPitch(1.0f)
@@ -101,8 +105,8 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: Exception) {
         }
-        engine.setPitch(if (wantMale) 0.90f else 1.06f)
-        engine.setSpeechRate(if (wantMale) 0.98f else 1.02f)
+        engine.setPitch(if (wantMale) 0.96f else 1.02f)
+        engine.setSpeechRate(1.0f)
     }
 
     private fun speak(

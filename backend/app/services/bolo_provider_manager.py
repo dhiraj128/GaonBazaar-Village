@@ -148,6 +148,89 @@ def _pcm24k_to_wav_bytes(pcm_bytes: bytes, sample_rate: int = 24000) -> bytes:
     return header + pcm_bytes
 
 
+_VOICE_SPEECH_CACHE: Dict[Tuple[str, str, str], bytes] = {}
+
+
+async def synthesize_voice_speech(
+    *,
+    text: str,
+    gender: str,
+    language: str = "en",
+) -> Dict[str, Any]:
+    """
+    Synthesizes warm, natural 24kHz WAV speech using Gemini Live (`Kore`/`Puck`)
+    so fallback/typed replies match the conversational Live voice instead of robotic TTS.
+    """
+    clean_text = re.sub(r"\s+", " ", (text or "").strip())[:320]
+    if not clean_text:
+        return {"available": False, "engine": "device_tts"}
+    norm_gender = resolve_voice_gender(gender)
+    norm_lang = "hi" if (language or "").strip().lower().startswith("hi") else "en"
+    cache_key = (norm_gender, norm_lang, clean_text)
+    if cache_key in _VOICE_SPEECH_CACHE:
+        return {"available": True, "engine": "gemini_live", "wav_bytes": _VOICE_SPEECH_CACHE[cache_key]}
+
+    api_key = settings.RESOLVED_GEMINI_API_KEY
+    if not api_key or is_provider_in_cooldown("gemini_live"):
+        return {"available": False, "engine": "device_tts"}
+
+    voice_name = resolve_gemini_voice_name(norm_gender)
+    speak_prompt = (
+        f"Speak this exact reply warmly and naturally in conversational Indian voice without adding extra words: {clean_text}"
+    )
+    url = (
+        f"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta."
+        f"GenerativeService.BidiGenerateContent?key={api_key}"
+    )
+    pcm_chunks: List[bytes] = []
+    try:
+        async with websockets.connect(url, open_timeout=6) as ws:
+            setup = {
+                "setup": {
+                    "model": settings.GEMINI_LIVE_MODEL,
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                        "speechConfig": {
+                            "voiceConfig": {
+                                "prebuiltVoiceConfig": {"voiceName": voice_name}
+                            }
+                        },
+                    },
+                    "systemInstruction": {
+                        "parts": [{"text": "Read only the provided sentence naturally in a warm Indian conversational tone."}]
+                    },
+                }
+            }
+            await ws.send(json.dumps(setup))
+            await asyncio.wait_for(ws.recv(), timeout=5)
+            await ws.send(json.dumps({"realtimeInput": {"text": speak_prompt}}))
+            while True:
+                raw = await asyncio.wait_for(ws.recv(), timeout=6)
+                msg = json.loads(raw)
+                sc = msg.get("serverContent") or {}
+                mt = sc.get("modelTurn") or {}
+                for part in mt.get("parts") or []:
+                    b64 = (part.get("inlineData") or {}).get("data")
+                    if b64:
+                        pcm_chunks.append(base64.b64decode(b64))
+                if sc.get("turnComplete"):
+                    break
+    except Exception as exc:
+        logger.warning("Gemini Live speech synthesis unavailable (%s); falling back to device TTS.", type(exc).__name__)
+        if "429" in str(exc) or "quota" in str(exc).lower() or "resource_exhausted" in str(exc).lower():
+            mark_provider_cooldown("gemini_live", 60.0)
+        return {"available": False, "engine": "device_tts"}
+
+    raw_pcm = b"".join(pcm_chunks)
+    if not raw_pcm:
+        return {"available": False, "engine": "device_tts"}
+    wav = _pcm24k_to_wav_bytes(raw_pcm, sample_rate=24000)
+    if len(_VOICE_SPEECH_CACHE) >= 24:
+        _VOICE_SPEECH_CACHE.pop(next(iter(_VOICE_SPEECH_CACHE)))
+    _VOICE_SPEECH_CACHE[cache_key] = wav
+    return {"available": True, "engine": "gemini_live", "wav_bytes": wav}
+
+
 async def synthesize_voice_preview(*, gender: str, language: str = "en") -> Dict[str, Any]:
     """
     Synthesizes an authentic audio preview WAV using the actual Gemini Live engine
@@ -160,65 +243,17 @@ async def synthesize_voice_preview(*, gender: str, language: str = "en") -> Dict
     if cache_key in _VOICE_PREVIEW_CACHE:
         return {"available": True, "engine": "gemini_live", "wav_bytes": _VOICE_PREVIEW_CACHE[cache_key]}
 
-    api_key = settings.RESOLVED_GEMINI_API_KEY
-    if not api_key or is_provider_in_cooldown("gemini_live"):
-        return {"available": False, "engine": "device_tts"}
-
-    voice_name = resolve_gemini_voice_name(norm_gender)
-    sample_prompt = (
-        "Say warmly in natural Hindi, in one short sentence: नमस्ते, मैं बोलो हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?"
+    sample_text = (
+        "नमस्ते, मैं बोलो हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?"
         if norm_lang == "hi" and norm_gender == "female"
-        else "Say warmly in natural Hindi, in one short sentence: नमस्ते, मैं बोलो हूँ। बताइए आज मैं आपकी क्या मदद कर सकता हूँ?"
+        else "नमस्ते, मैं बोलो हूँ। बताइए आज मैं आपकी क्या मदद कर सकता हूँ?"
         if norm_lang == "hi"
-        else "Say warmly in Indian English, in one short sentence: Hi! I'm Bolo, and I'm here to chat and help you shop."
+        else "Hi! I'm Bolo, and I'm here to chat and help you shop."
     )
-    url = (
-        f"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta."
-        f"GenerativeService.BidiGenerateContent?key={api_key}"
-    )
-    pcm_chunks: List[bytes] = []
-    try:
-        async with websockets.connect(url, open_timeout=7) as ws:
-            setup = {
-                "setup": {
-                    "model": settings.GEMINI_LIVE_MODEL,
-                    "generationConfig": {
-                        "responseModalities": ["AUDIO"],
-                        "speechConfig": {
-                            "voiceConfig": {
-                                "prebuiltVoiceConfig": {"voiceName": voice_name}
-                            }
-                        },
-                    },
-                    "systemInstruction": {"parts": [{"text": "Speak only the requested friendly sentence naturally."}]},
-                }
-            }
-            await ws.send(json.dumps(setup))
-            await asyncio.wait_for(ws.recv(), timeout=6)
-            await ws.send(json.dumps({"realtimeInput": {"text": sample_prompt}}))
-            while True:
-                raw = await asyncio.wait_for(ws.recv(), timeout=7)
-                msg = json.loads(raw)
-                sc = msg.get("serverContent") or {}
-                mt = sc.get("modelTurn") or {}
-                for part in mt.get("parts") or []:
-                    b64 = (part.get("inlineData") or {}).get("data")
-                    if b64:
-                        pcm_chunks.append(base64.b64decode(b64))
-                if sc.get("turnComplete") or sc.get("generationComplete"):
-                    break
-    except Exception as exc:
-        logger.warning("Gemini Live voice preview unavailable (%s); falling back to device TTS.", type(exc).__name__)
-        if "429" in str(exc) or "quota" in str(exc).lower() or "resource_exhausted" in str(exc).lower():
-            mark_provider_cooldown("gemini_live", 60.0)
-        return {"available": False, "engine": "device_tts"}
-
-    raw_pcm = b"".join(pcm_chunks)
-    if not raw_pcm:
-        return {"available": False, "engine": "device_tts"}
-    wav = _pcm24k_to_wav_bytes(raw_pcm, sample_rate=24000)
-    _VOICE_PREVIEW_CACHE[cache_key] = wav
-    return {"available": True, "engine": "gemini_live", "wav_bytes": wav}
+    res = await synthesize_voice_speech(text=sample_text, gender=norm_gender, language=norm_lang)
+    if res.get("available") and res.get("wav_bytes"):
+        _VOICE_PREVIEW_CACHE[cache_key] = res["wav_bytes"]
+    return res
 
 
 async def transcribe_audio_with_groq(

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -11,6 +12,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -60,6 +62,7 @@ class BoloLiveAudioEngine(private val context: Context) {
             previousAudioMode = audioManager.mode
             try {
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                routeToSpeakerIfNoHeadset(audioManager)
             } catch (_: Exception) {
             }
         }
@@ -151,8 +154,40 @@ class BoloLiveAudioEngine(private val context: Context) {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (audioManager != null) {
             try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager.clearCommunicationDevice()
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager.isSpeakerphoneOn = false
+                }
                 audioManager.mode = previousAudioMode
             } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun routeToSpeakerIfNoHeadset(audioManager: AudioManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val devices = audioManager.availableCommunicationDevices
+            val hasExternalHeadset = devices.any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+            if (!hasExternalHeadset) {
+                val speaker = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                if (speaker != null) {
+                    audioManager.setCommunicationDevice(speaker)
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val wiredOrBt = audioManager.isWiredHeadsetOn || audioManager.isBluetoothScoOn || audioManager.isBluetoothA2dpOn
+            if (!wiredOrBt) {
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = true
             }
         }
     }
@@ -164,10 +199,10 @@ class BoloLiveAudioEngine(private val context: Context) {
             outRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(outRate / 2)
+        ).coerceAtLeast(4800)
 
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         val format = AudioFormat.Builder()
@@ -179,7 +214,7 @@ class BoloLiveAudioEngine(private val context: Context) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(minBuf * 2)
+            .setBufferSizeInBytes(minBuf * 4)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         track.play()
@@ -192,7 +227,12 @@ class BoloLiveAudioEngine(private val context: Context) {
                     val data = playbackQueue.take()
                     if (!isPlaying.get()) break
                     if (data.isNotEmpty()) {
-                        track.write(data, 0, data.size)
+                        var offset = 0
+                        while (offset < data.size && isPlaying.get()) {
+                            val written = track.write(data, offset, data.size - offset, AudioTrack.WRITE_BLOCKING)
+                            if (written <= 0) break
+                            offset += written
+                        }
                     }
                 } catch (_: InterruptedException) {
                     break
@@ -282,9 +322,9 @@ class BoloLiveAudioEngine(private val context: Context) {
         var i = 0
         while (i + 1 < pcm.size) {
             val lo = pcm[i].toInt() and 0xFF
-            val hi = pcm[i + 1].toInt()
-            val sample = (hi shl 8) or lo
-            sumSq += sample.toDouble() * sample.toDouble()
+            val hi = pcm[i + 1].toInt() and 0xFF
+            val sample = ((hi shl 8) or lo).toShort().toDouble()
+            sumSq += sample * sample
             count++
             i += 2
         }

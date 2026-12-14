@@ -2553,6 +2553,35 @@ class GBApiClient {
     return {'available': false, 'engine': 'device_tts'};
   }
 
+  Future<List<int>?> synthesizeAssistantSpeechBytes({
+    required String text,
+    required String voice,
+    required String lang,
+  }) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return null;
+    try {
+      final resp = await _authedHttp
+          .post(
+            Uri.parse('$baseUrl${Endpoints.aiSpeak}'),
+            headers: _headers(),
+            body: jsonEncode({
+              'text': clean,
+              'voice': voice,
+              'language': lang,
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final ct = (resp.headers['content-type'] ?? '').toLowerCase();
+        if (ct.contains('audio/wav') || ct.contains('audio/')) {
+          return resp.bodyBytes;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<ApiResponse<Map<String, dynamic>>> transcribeAssistantAudio({
     required List<int> audioBytes,
     String filename = 'speech.wav',

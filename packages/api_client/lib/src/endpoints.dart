@@ -79,6 +79,7 @@ class Endpoints {
   static const String aiUsage = '/ai/usage';
   static const String aiVoicePreference = '/ai/voice-preference';
   static const String aiVoicePreview = '/ai/voice-preview';
+  static const String aiSpeak = '/ai/speak';
   static const String aiTranscribe = '/ai/transcribe';
   static const String aiLiveTicket = '/ai/live/ticket';
   static const String aiLiveWs = '/ai/live/ws';

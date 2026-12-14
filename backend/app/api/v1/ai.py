@@ -41,6 +41,7 @@ from app.services.bolo_provider_manager import (
     run_conversational_with_failover,
     stream_conversational_with_failover,
     synthesize_voice_preview,
+    synthesize_voice_speech,
     transcribe_audio_with_groq,
 )
 from app.services.bolo_usage_service import (
@@ -139,6 +140,29 @@ async def get_bolo_voice_preview(
             content=preview["wav_bytes"],
             media_type="audio/wav",
             headers={"Cache-Control": "private, max-age=3600", "X-Bolo-Voice-Engine": "gemini_live"},
+        )
+    return JSONResponse(
+        content={"available": False, "engine": "device_tts", "voice": resolve_voice_gender(voice)},
+    )
+
+
+@router.post("/speak")
+async def synthesize_bolo_reply_speech(
+    body: Dict[str, Any],
+    user_payload: dict = Depends(get_current_user_payload),
+):
+    """Synthesizes natural Gemini Live audio WAV for fallback/typed Bolo replies."""
+    if str(user_payload.get("role") or "").lower() != "customer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
+    text = str(body.get("text") or "").strip()
+    voice = str(body.get("voice") or "female")
+    lang = str(body.get("language") or body.get("lang") or "en")
+    res = await synthesize_voice_speech(text=text, gender=voice, language=lang)
+    if res.get("available") and res.get("wav_bytes"):
+        return Response(
+            content=res["wav_bytes"],
+            media_type="audio/wav",
+            headers={"X-Bolo-Voice-Engine": "gemini_live"},
         )
     return JSONResponse(
         content={"available": False, "engine": "device_tts", "voice": resolve_voice_gender(voice)},

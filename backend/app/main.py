@@ -185,6 +185,16 @@ async def _pg_schema_fast_ready() -> bool:
             )
             AND EXISTS(
                 SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'users'
+                  AND column_name = 'preferred_voice'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'ai_conversation_usages'
+                  AND column_name = 'active_voice_seconds'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = 'orders'
                   AND column_name = 'is_pilot'
             )
@@ -947,6 +957,16 @@ async def run_resilient_init_db(app: FastAPI):
             app.state.db_healthy = True
             app.state.db_error = None
             app.state.db_consistency = audit_info
+            from app.services.bolo_provider_manager import get_provider_capabilities
+            bolo_caps = get_provider_capabilities()
+            logger.info(
+                "[Bolo Startup] gemini_live=%s gemini_rest=%s groq=%s groq_whisper=%s live_model=%s",
+                bolo_caps.get("gemini_live_configured"),
+                bolo_caps.get("gemini_rest_configured"),
+                bolo_caps.get("groq_configured"),
+                bolo_caps.get("groq_whisper_configured"),
+                settings.GEMINI_LIVE_MODEL,
+            )
             logger.info("Database schema verified and admin accounts synchronized successfully.")
             return
         except Exception as exc:

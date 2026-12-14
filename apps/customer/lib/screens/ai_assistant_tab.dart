@@ -1110,7 +1110,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       final ws = await WebSocket.connect(
         wsUri.toString(),
         headers: {'Authorization': 'Bearer ${state.authToken}'},
-      ).timeout(const Duration(seconds: 5));
+      ).timeout(const Duration(seconds: 12));
       if (!_current(id)) {
         await ws.close();
         await _closeLiveVoiceResources();
@@ -1167,7 +1167,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       );
 
       final ready = await setupCompleter.future.timeout(
-        const Duration(seconds: 7),
+        const Duration(seconds: 12),
         onTimeout: () => false,
       );
       if (!ready || !_current(id)) {
@@ -1749,16 +1749,46 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     try {
       if (reply.trim().isNotEmpty) {
-        final voiceGender = AppStateProvider.of(context).preferredVoice;
-        final ok = await _assistantChannel.invokeMethod<bool>('speak', {
-          'text': reply,
-          'isHindi': language != TurnLanguage.english,
-          'voiceGender': voiceGender,
-          if (alreadySpokenPrefix) 'queue': true,
-        }).timeout(const Duration(seconds: 40));
-        if (!_current(id)) return;
-        if (ok != true && ok != null) {
-          debugPrint('Assistant TTS returned non-true ($ok); continuing conversation loop.');
+        final state = AppStateProvider.of(context);
+        final voiceGender = state.preferredVoice;
+        var playedNeural = false;
+        if (!Platform.environment.containsKey('FLUTTER_TEST') &&
+            state.isAuthenticated &&
+            reply.trim().length <= 320) {
+          final wavBytes = await state.apiClient.synthesizeAssistantSpeechBytes(
+            text: reply.trim(),
+            voice: voiceGender,
+            lang: language == TurnLanguage.english ? 'en' : 'hi',
+          );
+          if (!_current(id)) return;
+          if (wavBytes != null && wavBytes.length > 44) {
+            await _boloLiveChannel.invokeMethod<void>(
+              'playWavPreview',
+              {'wav': Uint8List.fromList(wavBytes)},
+            );
+            playedNeural = true;
+            final durationMs = ((wavBytes.length - 44) * 1000 ~/ 48000) + 250;
+            final steps = (durationMs / 120).ceil().clamp(1, 220);
+            for (int step = 0; step < steps; step++) {
+              if (!_current(id) || !_voiceOutputEnabled) {
+                unawaited(_boloLiveChannel.invokeMethod<void>('clearPlayback'));
+                return;
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 120));
+            }
+          }
+        }
+        if (!playedNeural) {
+          final ok = await _assistantChannel.invokeMethod<bool>('speak', {
+            'text': reply,
+            'isHindi': language != TurnLanguage.english,
+            'voiceGender': voiceGender,
+            if (alreadySpokenPrefix) 'queue': true,
+          }).timeout(const Duration(seconds: 40));
+          if (!_current(id)) return;
+          if (ok != true && ok != null) {
+            debugPrint('Assistant TTS returned non-true ($ok); continuing conversation loop.');
+          }
         }
       }
       _lastSpokenEndedAt = DateTime.now();
