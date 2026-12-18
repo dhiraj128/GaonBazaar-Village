@@ -1,9 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'state/runner_state.dart';
+import 'theme/runner_theme.dart';
 import 'screens/splash_screen.dart';
 
 void main() {
@@ -51,8 +51,8 @@ class _GaonBazaarRunnerAppState extends State<GaonBazaarRunnerApp> with WidgetsB
           return MaterialApp(
             title: 'GaonBazaar Delivery Partner',
             debugShowCheckedModeBanner: false,
-            theme: GBTheme.lightTheme,
-            darkTheme: GBTheme.darkTheme,
+            theme: RunnerTheme.lightTheme,
+            darkTheme: RunnerTheme.darkTheme,
             themeMode: _runnerState.themeMode,
             locale: Locale(_runnerState.currentLocale),
             supportedLocales: const [

@@ -713,7 +713,13 @@ def compute_authoritative_runner_ledger(
             "reason": getattr(adj, "reason", None),
             "created_at": getattr(adj, "created_at", None).isoformat() if getattr(adj, "created_at", None) else None,
         })
-        if a_type in ("POST_DISPATCH_CANCEL_COMP", "REVERSE_PICKUP_FEE", "EXCHANGE_DELIVERY_FEE", "MANUAL_CREDIT") and a_status in ("ACTIVE", "SETTLED"):
+        if a_type in (
+            "POST_DISPATCH_CANCEL_COMP",
+            "REVERSE_PICKUP_FEE",
+            "EXCHANGE_DELIVERY_FEE",
+            "MANUAL_CREDIT",
+            "RESPONSIBILITY_CREDIT",
+        ) and a_status in ("ACTIVE", "SETTLED"):
             credit_val = max(Decimal("0.00"), a_amt)
             compensation_dec += credit_val
             matured_dec += credit_val
@@ -722,6 +728,11 @@ def compute_authoritative_runner_ledger(
         elif a_type == "VERIFIED_DAMAGE_RESPONSIBILITY" and a_status in ("ACTIVE", "SETTLED", "RECOVERED"):
             damage_incidents_count += 1
             if a_amt < Decimal("0.00"):
+                damage_deduction_dec += abs(a_amt)
+            elif a_amt > Decimal("0.00"):
+                damage_deduction_dec += a_amt
+        elif a_type in ("MANUAL_DEDUCTION", "REFUND_CLAWBACK_RECOVERY") and a_status in ("ACTIVE", "SETTLED", "RECOVERED"):
+            if a_amt != Decimal("0.00"):
                 damage_deduction_dec += abs(a_amt)
 
     for o in orders:

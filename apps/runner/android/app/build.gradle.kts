@@ -7,6 +7,27 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+val localProperties = Properties()
+val localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localProperties.load(FileInputStream(localPropertiesFile))
+}
+
+val blockedMapsKeys = setOf(
+    "AIzaSyGaonBazaarVillageMapsKeyMinapurMuzaffarpur",
+    "AIzaSyBqHZrBX7WMEw2vt5COVwfK7a4lZpGapMc"
+)
+val googleMapsApiKey: String = listOf(
+    System.getenv("GOOGLE_MAPS_RUNNER_API_KEY"),
+    System.getenv("GOOGLE_MAPS_ANDROID_API_KEY"),
+    System.getenv("GOOGLE_MAPS_API_KEY"),
+    localProperties.getProperty("GOOGLE_MAPS_RUNNER_API_KEY"),
+    localProperties.getProperty("GOOGLE_MAPS_ANDROID_API_KEY"),
+    localProperties.getProperty("GOOGLE_MAPS_API_KEY")
+).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty().let { raw ->
+    if (raw in blockedMapsKeys) "" else raw
+}
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -52,6 +73,7 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         resourceConfigurations.addAll(listOf("en", "hi"))
+        manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = googleMapsApiKey
     }
 
     buildTypes {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import '../state/runner_state.dart';
+import '../theme/runner_theme.dart';
 import 'splash_screen.dart';
 
 class RunnerLanguageSelectionScreen extends StatefulWidget {
@@ -74,10 +75,10 @@ class _RunnerLanguageSelectionScreenState extends State<RunnerLanguageSelectionS
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: GBColors.primary.withValues(alpha: 0.1),
+                          color: RunnerPalette.royalBlue.withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(Icons.two_wheeler_rounded, color: GBColors.primary, size: 36),
+                        child: const Icon(Icons.two_wheeler_rounded, color: RunnerPalette.royalBlue, size: 36),
                       ),
                       const SizedBox(height: 20),
                       Text(
@@ -141,13 +142,13 @@ class _RunnerLanguageSelectionScreenState extends State<RunnerLanguageSelectionS
           color: isDark ? const Color(0xFF1E293B) : Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isSelected ? GBColors.primary : (isDark ? Colors.white12 : Colors.black12),
+            color: isSelected ? RunnerPalette.royalBlue : (isDark ? Colors.white12 : Colors.black12),
             width: isSelected ? 2.5 : 1,
           ),
           boxShadow: isSelected
               ? [
                   BoxShadow(
-                    color: GBColors.primary.withOpacity(0.12),
+                    color: RunnerPalette.royalBlue.withValues(alpha: 0.12),
                     blurRadius: 10,
                     offset: const Offset(0, 4),
                   )
@@ -165,7 +166,7 @@ class _RunnerLanguageSelectionScreenState extends State<RunnerLanguageSelectionS
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
-                      color: isSelected ? GBColors.primary : (isDark ? Colors.white : Colors.black87),
+                      color: isSelected ? RunnerPalette.royalBlue : (isDark ? Colors.white : Colors.black87),
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -181,7 +182,7 @@ class _RunnerLanguageSelectionScreenState extends State<RunnerLanguageSelectionS
             ),
             Icon(
               isSelected ? Icons.check_circle_rounded : Icons.radio_button_off_rounded,
-              color: isSelected ? GBColors.primary : Colors.grey,
+              color: isSelected ? RunnerPalette.royalBlue : Colors.grey,
               size: 24,
             ),
           ],

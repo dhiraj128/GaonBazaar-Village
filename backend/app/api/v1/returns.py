@@ -1139,8 +1139,12 @@ async def runner_action_return(
     act = (data.action or "").strip().upper()
     now = datetime.now(timezone.utc)
     if act == "ACCEPT_PICKUP":
+        if not is_admin and runner and not runner.is_approved:
+            raise HTTPException(status_code=403, detail="Runner account is pending admin approval")
         if rr.runner_id and runner and rr.runner_id != runner.id and not is_admin:
             raise HTTPException(status_code=409, detail="Return task already claimed by another runner")
+        if rr.status in ("PICKED_UP", "EXCHANGE_OUT_FOR_DELIVERY", "COMPLETED", "REJECTED"):
+            raise HTTPException(status_code=409, detail=f"Return task cannot be accepted in status '{rr.status}'")
         if not is_admin and runner and order and order.store and has_valid_coordinates(order.store.latitude, order.store.longitude):
             ref_lat = runner.service_area_latitude if getattr(runner, "service_area_latitude", None) is not None else runner.current_latitude
             ref_lng = runner.service_area_longitude if getattr(runner, "service_area_longitude", None) is not None else runner.current_longitude
@@ -1150,18 +1154,54 @@ async def runner_action_return(
                 if dist_km > lim:
                     raise HTTPException(status_code=400, detail=f"Out of delivery service area ({dist_km:.1f} km > {lim:g} km).")
         if runner:
-            rr.runner_id = runner.id
+            from sqlalchemy import update
+            target_rid = runner.id
+            stmt_claim = (
+                update(ReturnRequest)
+                .where(
+                    ReturnRequest.id == rr.id,
+                    ReturnRequest.status.notin_(["PICKED_UP", "EXCHANGE_OUT_FOR_DELIVERY", "COMPLETED", "REJECTED"]),
+                    (ReturnRequest.runner_id.is_(None) | (ReturnRequest.runner_id == target_rid)),
+                )
+                .values(runner_id=target_rid, status="PICKUP_ASSIGNED", updated_at=now)
+            )
+            claim_res = await db.execute(stmt_claim)
+            if claim_res.rowcount == 0 and not is_admin:
+                raise HTTPException(status_code=409, detail="Return task already claimed by another runner")
+            rr.runner_id = target_rid
         if rr.status not in ("PICKUP_ASSIGNED", "EXCHANGE_OUT_FOR_DELIVERY"):
             rr.status = "PICKUP_ASSIGNED"
     elif act == "PICKUP_COMPLETE":
+        if not is_admin and runner and rr.runner_id and rr.runner_id != runner.id:
+            raise HTTPException(status_code=403, detail="Return task is assigned to another runner")
+        if rr.status in ("PICKED_UP", "EXCHANGE_OUT_FOR_DELIVERY", "COMPLETED"):
+            raise HTTPException(status_code=409, detail="Return pickup has already been completed")
         if rr.pickup_otp and (data.otp or "").strip() != rr.pickup_otp.strip():
             raise HTTPException(status_code=400, detail="Invalid return pickup verification PIN")
+        next_pickup_status = "EXCHANGE_OUT_FOR_DELIVERY" if rr.request_type in ("EXCHANGE", "REPLACEMENT") else "PICKED_UP"
+        from sqlalchemy import update
+        stmt_pickup = (
+            update(ReturnRequest)
+            .where(
+                ReturnRequest.id == rr.id,
+                ReturnRequest.status.notin_(["PICKED_UP", "EXCHANGE_OUT_FOR_DELIVERY", "COMPLETED"]),
+            )
+            .values(
+                runner_id=runner.id if (runner and not rr.runner_id) else rr.runner_id,
+                pickup_completed_at=now,
+                status=next_pickup_status,
+                updated_at=now,
+            )
+        )
+        p_res = await db.execute(stmt_pickup)
+        if p_res.rowcount == 0:
+            raise HTTPException(status_code=409, detail="Return pickup has already been completed")
         if runner and not rr.runner_id:
             rr.runner_id = runner.id
         rr.pickup_completed_at = now
         if data.restock_item:
             await _restock_returned_item(db, rr)
-        rr.status = "EXCHANGE_OUT_FOR_DELIVERY" if rr.request_type in ("EXCHANGE", "REPLACEMENT") else "PICKED_UP"
+        rr.status = next_pickup_status
         if rr.request_type == "REFUND" and rr.runner_id:
             await _credit_runner_return_fee(
                 db,
@@ -1173,12 +1213,29 @@ async def runner_action_return(
                 actor_role=role or "runner",
             )
     elif act == "EXCHANGE_OUT_FOR_DELIVERY":
+        if not is_admin and runner and rr.runner_id and rr.runner_id != runner.id:
+            raise HTTPException(status_code=403, detail="Return task is assigned to another runner")
+        if rr.status == "COMPLETED":
+            raise HTTPException(status_code=409, detail="Exchange delivery has already been completed")
         if runner and not rr.runner_id:
             rr.runner_id = runner.id
         rr.status = "EXCHANGE_OUT_FOR_DELIVERY"
     elif act == "EXCHANGE_DELIVERED":
+        if not is_admin and runner and rr.runner_id and rr.runner_id != runner.id:
+            raise HTTPException(status_code=403, detail="Return task is assigned to another runner")
+        if rr.status == "COMPLETED":
+            raise HTTPException(status_code=409, detail="Exchange delivery has already been completed")
         if rr.exchange_delivery_otp and (data.otp or "").strip() != rr.exchange_delivery_otp.strip():
             raise HTTPException(status_code=400, detail="Invalid exchange delivery PIN")
+        from sqlalchemy import update
+        stmt_ex = (
+            update(ReturnRequest)
+            .where(ReturnRequest.id == rr.id, ReturnRequest.status != "COMPLETED")
+            .values(status="COMPLETED", held_vendor_amount=0.0, updated_at=now)
+        )
+        ex_res = await db.execute(stmt_ex)
+        if ex_res.rowcount == 0:
+            raise HTTPException(status_code=409, detail="Exchange delivery has already been completed")
         rr.status = "COMPLETED"
         rr.held_vendor_amount = 0.0
         if rr.runner_id:

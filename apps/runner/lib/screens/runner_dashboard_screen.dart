@@ -7,9 +7,10 @@ import 'package:shared_models/shared_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../state/runner_state.dart';
+import '../theme/runner_theme.dart';
+import '../widgets/runner_branding.dart';
+import '../widgets/runner_dashboard_banner.dart';
 import '../widgets/runner_route_map.dart';
-import 'runner_auth_screen.dart';
-import 'runner_language_selection_screen.dart';
 import 'runner_account_subpages.dart';
 import 'order_chat_screen.dart';
 
@@ -25,6 +26,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
   bool _isActing = false;
   Timer? _gpsTimer;
   Timer? _jobsPollTimer;
+  GBOrderTracking? _activeTracking;
 
   @override
   void initState() {
@@ -38,7 +40,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final state = RunnerStateProvider.of(context);
       state.fetchProfile();
-      state.fetchJobs();
+      state.fetchJobs().then((_) => _refreshActiveTracking(state));
       state.fetchRunnerReturns();
       state.fetchFinances();
       state.fetchNotifications();
@@ -46,10 +48,26 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
       _jobsPollTimer?.cancel();
       _jobsPollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
         if (!mounted) return;
-        state.fetchJobs();
+        state.fetchJobs().then((_) => _refreshActiveTracking(state));
         state.fetchRunnerReturns();
       });
     });
+  }
+
+  Future<void> _refreshActiveTracking(RunnerAppState state) async {
+    final active = state.activeMission;
+    if (active == null) {
+      if (_activeTracking != null && mounted) {
+        setState(() => _activeTracking = null);
+      }
+      return;
+    }
+    try {
+      final res = await state.apiClient.getOrderTracking(active.id);
+      if (mounted && res.isSuccess && res.data != null) {
+        setState(() => _activeTracking = res.data);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -85,6 +103,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
     if (profLat != null && profLng != null) {
       await state.sendLocationUpdate(profLat, profLng);
     }
+    _refreshActiveTracking(state);
   }
 
   void _setupGpsTracking(RunnerAppState state) {
@@ -145,11 +164,13 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             title: Row(
               children: [
-                const Icon(Icons.verified_outlined, color: GBColors.primary),
+                const Icon(Icons.verified_outlined, color: RunnerPalette.royalBlue),
                 const SizedBox(width: 8),
-                Text(
-                  isHi ? 'ग्राहक डिलीवरी OTP' : 'Customer Delivery OTP',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                Expanded(
+                  child: Text(
+                    isHi ? 'ग्राहक डिलीवरी OTP' : 'Customer Delivery OTP',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
                 ),
               ],
             ),
@@ -263,7 +284,10 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                 child: Text(isHi ? 'रद्द करें' : 'Cancel'),
               ),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: RunnerPalette.royalBlue,
+                  foregroundColor: Colors.white,
+                ),
                 onPressed: isSubmitting
                     ? null
                     : () async {
@@ -305,226 +329,6 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                     : Text(isHi ? 'डिलीवरी पूरी करें' : 'Finish Delivery'),
               ),
             ],
-          );
-        },
-      ),
-    );
-  }
-
-  void _showRunnerBankUpdateModal(RunnerAppState state, bool isHi) {
-    final otpCtrl = TextEditingController();
-    final holderCtrl = TextEditingController(text: state.runnerProfile?['full_name'] as String? ?? state.currentUser?.name ?? '');
-    final acctCtrl = TextEditingController();
-    final ifscCtrl = TextEditingController();
-    int modalStep = 1; // 1: OTP gate, 2: Bank details + Penny Drop, 3: 24h security cooldown
-    bool isLoading = false;
-    String? errorMsg;
-    String? cooldownMessage;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          return Padding(
-            padding: EdgeInsets.only(
-              left: 20,
-              right: 20,
-              top: 20,
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      isHi ? 'बैंक पेआउट विवरण अपडेट' : 'Update Bank Payout (Secure)',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                    IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
-                  ],
-                ),
-                const Divider(),
-                if (errorMsg != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(8)),
-                    child: Text(errorMsg!, style: TextStyle(color: Colors.red.shade900, fontSize: 12)),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-
-                if (modalStep == 1) ...[
-                  Text(
-                    isHi ? 'सुरक्षा हेतु पंजीकृत मोबाइल पर भेजा गया ओटीपी दर्ज करें:' : 'Send and enter the 6-digit OTP on your registered mobile:',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.sms_outlined, size: 18),
-                      label: Text(isHi ? 'एसएमएस ओटीपी भेजें' : 'Send Security OTP'),
-                      onPressed: isLoading || (state.currentUser?.phone ?? '').trim().isEmpty
-                          ? null
-                          : () async {
-                              setModalState(() {
-                                isLoading = true;
-                                errorMsg = null;
-                              });
-                              final res = await state.apiClient.sendOtp(
-                                phone: state.currentUser!.phone.trim(),
-                                role: 'runner',
-                              );
-                              if (!mounted) return;
-                              setModalState(() {
-                                isLoading = false;
-                                if (!res.isSuccess) {
-                                  errorMsg = res.errorMessage ?? (isHi ? 'ओटीपी भेजने में विफल' : 'Failed to send OTP');
-                                }
-                              });
-                            },
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: otpCtrl,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    decoration: InputDecoration(
-                      labelText: isHi ? 'सुरक्षा ओटीपी' : 'Security OTP',
-                      hintText: '------',
-                      prefixIcon: const Icon(Icons.lock_clock_outlined),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-                      onPressed: () {
-                        final enteredOtp = otpCtrl.text.trim();
-                        if (enteredOtp.length != 6 || !RegExp(r'^\d{6}$').hasMatch(enteredOtp)) {
-                          setModalState(() => errorMsg = isHi ? 'मान्य 6-अंकीय ओटीपी दर्ज करें' : 'Enter valid 6-digit OTP');
-                          return;
-                        }
-                        setModalState(() {
-                          errorMsg = null;
-                          modalStep = 2;
-                        });
-                      },
-                      child: Text(isHi ? 'ओटीपी सत्यापित करें' : 'Verify OTP & Proceed'),
-                    ),
-                  ),
-                ] else if (modalStep == 2) ...[
-                  TextField(
-                    controller: holderCtrl,
-                    decoration: InputDecoration(
-                      labelText: isHi ? 'खाताधारक का नाम' : 'Account Holder Name',
-                      prefixIcon: const Icon(Icons.person_outline),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: acctCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: isHi ? 'नया बैंक खाता संख्या' : 'New Bank Account Number',
-                      prefixIcon: const Icon(Icons.account_balance_outlined),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: ifscCtrl,
-                    textCapitalization: TextCapitalization.characters,
-                    decoration: InputDecoration(
-                      labelText: 'IFSC Code',
-                      hintText: 'e.g. SBIN0001234',
-                      prefixIcon: const Icon(Icons.domain_outlined),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-                      onPressed: isLoading
-                          ? null
-                          : () async {
-                              final acct = acctCtrl.text.trim();
-                              final ifsc = ifscCtrl.text.trim().toUpperCase();
-                              if (acct.length < 9) {
-                                setModalState(() => errorMsg = isHi ? 'गलत बैंक खाता नंबर' : 'Invalid account number');
-                                return;
-                              }
-                              if (ifsc.length != 11) {
-                                setModalState(() => errorMsg = isHi ? 'गलत IFSC कोड' : 'Invalid IFSC code');
-                                return;
-                              }
-                              setModalState(() {
-                                isLoading = true;
-                                errorMsg = null;
-                              });
-
-                              // Update bank details (pending Admin verification + 24h security cooldown)
-                              final updateRes = await state.updateBankDetails(
-                                accountHolderName: holderCtrl.text.trim(),
-                                accountNumber: acct,
-                                ifscCode: ifsc,
-                                otp: otpCtrl.text.trim(),
-                              );
-                              if (!mounted) return;
-                              setModalState(() => isLoading = false);
-                              if (updateRes['success'] == true) {
-                                setModalState(() {
-                                  cooldownMessage = updateRes['message'] as String? ??
-                                      'Bank details updated. 24-hour security cooldown active before payouts resume.';
-                                  modalStep = 3;
-                                });
-                              } else {
-                                setModalState(() => errorMsg = updateRes['error'] as String?);
-                              }
-                            },
-                      child: isLoading
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : Text(isHi
-                              ? 'बैंक खाता सेव करें (जाँच बाकी)'
-                              : 'Save Bank Details (Pending Verification)'),
-                    ),
-                  ),
-                ] else if (modalStep == 3) ...[
-                  const Icon(Icons.security_update_good, color: GBColors.primary, size: 48),
-                  const SizedBox(height: 10),
-                  Text(
-                    isHi ? 'सुरक्षा के लिए 24 घंटे की रोक चालू है' : '24-Hour Security Cooldown Active',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    cooldownMessage ?? (isHi ? 'बैंक खाता सेव हो गया है। सुरक्षा के लिए 24 घंटे बाद पैसे निकल सकेंगे।' : '24-hour cooldown active.'),
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.of(ctx).pop(),
-                      child: Text(isHi ? 'ठीक है' : 'Done'),
-                    ),
-                  ),
-                ],
-              ],
-            ),
           );
         },
       ),
@@ -603,11 +407,11 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
               ),
             ),
             ListTile(
-              leading: const Icon(Icons.mail_outline, color: GBColors.primary),
-              title: Text(isHi ? 'पार्टनर सहायता ईमेल (support@apnagaonbazaar.in)' : 'Email Partner Support (support@apnagaonbazaar.in)'),
+              leading: const Icon(Icons.mail_outline, color: RunnerPalette.royalBlue),
+              title: Text(isHi ? 'पार्टनर सहायता ईमेल (contact@apnagaonbazaar.in)' : 'Email Partner Support (contact@apnagaonbazaar.in)'),
               onTap: () async {
                 Navigator.of(ctx).pop();
-                final uri = Uri.parse('mailto:support@apnagaonbazaar.in?subject=GaonMitra%20Runner%20Help');
+                final uri = Uri.parse('mailto:contact@apnagaonbazaar.in?subject=GaonMitra%20Runner%20Help');
                 if (await canLaunchUrl(uri)) await launchUrl(uri);
               },
             ),
@@ -659,20 +463,42 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          backgroundColor: RunnerPalette.navyDeep,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          flexibleSpace: const RunnerHeaderBackdrop(),
+          titleSpacing: 14,
+          title: Row(
             children: [
-              Text(
-                isHi ? 'गाँव बाज़ार डिलीवरी साथी' : 'GaonBazaar Runner Partner',
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-              ),
-              Text(
-                state.serviceAreaVillage.isNotEmpty
-                    ? (state.serviceAreaDistrict.isNotEmpty
-                        ? '${state.serviceAreaVillage}, ${state.serviceAreaDistrict}'
-                        : state.serviceAreaVillage)
-                    : (isHi ? 'सक्रिय डिलीवरी ज़ोन' : 'Active Delivery Zone'),
-                style: const TextStyle(fontSize: 11, color: Colors.grey),
+              const RunnerEmblem(size: 36),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isHi ? 'गाँव मित्र' : 'Gaon Mitra',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 17,
+                      ),
+                    ),
+                    Text(
+                      state.locationDisplayLabel,
+                      key: const Key('runner_header_location_text'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFFDBEAFE),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -680,6 +506,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
             // Notification Bell
             GBNotificationBell(
               unreadCount: state.unreadNotificationCount,
+              iconColor: Colors.white,
               onTap: () {
                 showGBNotificationSheet(
                   context,
@@ -739,12 +566,12 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
             NavigationDestination(
               icon: const Icon(Icons.account_balance_wallet_outlined),
               selectedIcon: const Icon(Icons.account_balance_wallet),
-              label: isHi ? 'बहीखाता' : 'Ledger',
+              label: isHi ? 'हिसाब-किताब' : 'Ledger',
             ),
             NavigationDestination(
               icon: const Icon(Icons.person_outline),
               selectedIcon: const Icon(Icons.person),
-              label: isHi ? 'प्रोफ़ाइल' : 'Profile',
+              label: isHi ? 'प्रोफाइल' : 'Profile',
             ),
           ],
         ),
@@ -759,10 +586,13 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
   // Alerts: Loud ringing order pop-up with "Accept" button showing pickup/drop distances.
   // =========================================================================
   Widget _buildTab1Missions(RunnerAppState state, bool isHi) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final availableJobs = state.availableJobs;
     final finances = state.finances;
     final todayEarnings = (finances?['today_earnings'] as num?)?.toDouble() ?? 0.0;
-    final codCashInHand = (finances?['cash_in_hand'] as num?)?.toDouble() ?? (finances?['cod_collected'] as num?)?.toDouble() ?? 0.0;
+    final codCashInHand = (finances?['cash_in_hand'] as num?)?.toDouble() ??
+        (finances?['cod_collected'] as num?)?.toDouble() ??
+        0.0;
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -774,253 +604,279 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
         ]);
       },
       child: ListView(
-        padding: const EdgeInsets.all(16),
-      children: [
-        // Massive Duty ON / OFF Toggle Header (PDF Page 3)
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: state.isOnline
-                  ? [const Color(0xFF1B5E20), const Color(0xFF2E7D32)]
-                  : [const Color(0xFF374151), const Color(0xFF1F2937)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [
-              BoxShadow(
-                color: (state.isOnline ? Colors.green : Colors.black).withValues(alpha: 0.3),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
+        padding: EdgeInsets.zero,
+        children: [
+          // ONE continuous 4-scene horizontal animated banner directly below header
+          RunnerDashboardBanner(
+            isOnline: state.isOnline,
+            isHindi: isHi,
+            isVisible: _navIndex == 0,
+            locationLabel: state.locationDisplayLabel,
+            hasAuthorizedLocation: state.hasAuthorizedLocation,
+            onToggleDuty: () async {
+              final err = await state.toggleDutyOnline();
+              if (err != null && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(err), backgroundColor: GBColors.error),
+                );
+              }
+            },
+            onTapLocation: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RunnerDeliveryAreaScreen()),
+              );
+            },
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 26,
-                      backgroundColor: Colors.white.withValues(alpha: 0.2),
-                      child: Icon(
-                        state.isOnline ? Icons.power_settings_new : Icons.power_off,
-                        color: Colors.white,
-                        size: 28,
-                      ),
+
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Incoming delivery alerts strip (if new jobs arrived while online)
+                if (state.isOnline && state.newlyArrivedMissionsCount > 0)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: RunnerPalette.royalTint,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: RunnerPalette.royalBlue, width: 1.2),
                     ),
-                    const SizedBox(width: 14),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.notifications_active_rounded, color: RunnerPalette.royalBlue, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isHi
+                                ? '${state.newlyArrivedMissionsCount} नया डिलीवरी ऑर्डर उपलब्ध है!'
+                                : '${state.newlyArrivedMissionsCount} new delivery mission alert!',
+                            style: const TextStyle(
+                              color: RunnerPalette.navyDeep,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // Metrics: Today's Earnings & Cash in Hand (COD)
+                Row(
+                  children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            state.isOnline ? (isHi ? 'ड्यूटी चालू' : 'DUTY ON') : (isHi ? 'ड्यूटी बंद' : 'DUTY OFF'),
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17),
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: isDark ? RunnerPalette.darkCard : RunnerPalette.royalTint,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark ? RunnerPalette.darkBorder : RunnerPalette.royalTintBorder,
                           ),
-                          Text(
-                            state.isOnline
-                                ? (isHi ? '10s जीपीएस ट्रैकिंग सक्रिय' : '10s Background GPS Active')
-                                : (isHi ? 'ऑर्डर प्राप्त करने के लिए चालू करें' : 'Toggle to receive orders'),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white70, fontSize: 12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.currency_rupee_rounded,
+                              color: isDark ? const Color(0xFF93C5FD) : RunnerPalette.royalBlue,
+                              size: 22,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              isHi ? 'आज की कमाई' : "Today's Earnings",
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '₹${todayEarnings.toStringAsFixed(0)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 21,
+                                color: isDark ? Colors.white : RunnerPalette.navyHeader,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF2B2110) : RunnerPalette.codAmberBg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark ? const Color(0xFF92400E) : RunnerPalette.codAmberBorder,
                           ),
-                        ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.payments_outlined,
+                              color: isDark ? const Color(0xFFFCD34D) : RunnerPalette.codAmberText,
+                              size: 22,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              isHi ? 'पास में कैश' : 'Cash in Hand',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark ? const Color(0xFFFDE68A) : RunnerPalette.codAmberText,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '₹${codCashInHand.toStringAsFixed(0)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 21,
+                                color: isDark ? const Color(0xFFFBBF24) : RunnerPalette.codAmberText,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              Transform.scale(
-                scale: 1.2,
-                child: Switch(
-                  value: state.isOnline,
-                  activeThumbColor: Colors.lightGreenAccent,
-                  activeTrackColor: Colors.white24,
-                  inactiveThumbColor: Colors.grey.shade400,
-                  inactiveTrackColor: Colors.white12,
-                  onChanged: (v) async {
-                    final err = await state.toggleDutyOnline();
-                    if (err != null && mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(err), backgroundColor: GBColors.error),
-                      );
-                    }
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
+                const SizedBox(height: 20),
 
-        // Metrics: Today's Earnings, Cash in Hand (COD) (PDF Page 3)
-        Row(
-          children: [
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: GBColors.primary.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: GBColors.primary.withValues(alpha: 0.25)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                // Available Missions Header
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Icon(Icons.currency_rupee, color: GBColors.primary, size: 22),
-                    const SizedBox(height: 6),
-                    Text(
-                      isHi ? 'आज की कमाई' : 'Today\'s Earnings',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600),
+                    Expanded(
+                      child: Text(
+                        isHi ? 'उपलब्ध डिलीवरी मिशन' : 'Available Delivery Missions',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                      ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '₹${todayEarnings.toStringAsFixed(0)}',
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: GBColors.primary),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: isDark ? RunnerPalette.darkSurfaceAlt : RunnerPalette.royalTint,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '${availableJobs.length} ${isHi ? "ऑर्डर" : "Jobs"}',
+                        style: TextStyle(
+                          color: isDark ? const Color(0xFF93C5FD) : RunnerPalette.royalBlue,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 11.5,
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.orange.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.orange.withValues(alpha: 0.25)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.payments_outlined, color: Colors.orange, size: 22),
-                    const SizedBox(height: 6),
-                    Text(
-                      isHi ? 'हाथ में नकद राशि' : 'Cash in Hand (COD)',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '₹${codCashInHand.toStringAsFixed(0)}',
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Colors.orange),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
+                const SizedBox(height: 10),
 
-        // Available Missions / Loud Alert Pop-up
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Text(
-                isHi ? 'उपलब्ध डिलीवरी मिशन' : 'Available Delivery Missions',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(color: GBColors.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
-              child: Text(
-                '${availableJobs.length} ${isHi ? "मिशन" : "Jobs"}',
-                style: const TextStyle(color: GBColors.primary, fontWeight: FontWeight.bold, fontSize: 11),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
+                if (!state.isOnline)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: isDark ? RunnerPalette.darkCard : Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.power_off_rounded, size: 38, color: isDark ? Colors.white54 : RunnerPalette.textSecondary),
+                        const SizedBox(height: 8),
+                        Text(
+                          isHi ? 'ड्यूटी बंद है' : 'You are currently Off Duty',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          isHi
+                              ? 'डिलीवरी ऑर्डर पाने के लिए ऊपर ड्यूटी चालू करें।'
+                              : 'Switch On Duty above to receive nearby delivery alerts.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12.5, color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (availableJobs.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(28),
+                    decoration: BoxDecoration(
+                      color: isDark ? RunnerPalette.darkCard : Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+                    ),
+                    child: Column(
+                      children: [
+                        const Icon(Icons.radar_rounded, size: 46, color: RunnerPalette.royalBlue),
+                        const SizedBox(height: 10),
+                        Text(
+                          isHi ? 'आस-पास के ऑर्डर खोजे जा रहे हैं...' : 'Scanning for nearby orders...',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          isHi
+                              ? 'जैसे ही दुकान ऑर्डर पैक करेगी, आपको नया अलर्ट मिलेगा।'
+                              : 'You will get an alert as soon as a nearby store packs an order.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12.5, color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  ...availableJobs.map((order) => _buildMissionAlertCard(order, state, isHi)),
 
-        if (!state.isOnline)
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.black12),
-            ),
-            child: Column(
-              children: [
-                const Icon(Icons.power_off, size: 40, color: Colors.grey),
-                const SizedBox(height: 8),
-                Text(
-                  isHi ? 'ड्यूटी बंद है' : 'You are currently Offline',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  isHi ? 'मिशन प्राप्त करने के लिए ऊपर दिए गए स्विच से ड्यूटी ऑन करें।' : 'Toggle Duty ON above to receive delivery alerts.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12, color: Colors.grey),
-                ),
+                if (state.runnerReturns.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isHi ? 'रिटर्न पिकअप और एक्सचेंज' : 'Return Pickups & Exchanges',
+                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF2B2110) : RunnerPalette.codAmberBg,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '${state.runnerReturns.length}',
+                          style: TextStyle(
+                            color: isDark ? const Color(0xFFFCD34D) : RunnerPalette.codAmberText,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ...state.runnerReturns.map((ret) => _buildRunnerReturnCard(ret, state, isHi)),
+                ],
               ],
             ),
-          )
-        else if (availableJobs.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(32),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.black12),
-            ),
-            child: Column(
-              children: [
-                const Icon(Icons.radar, size: 48, color: GBColors.primary),
-                const SizedBox(height: 12),
-                Text(
-                  isHi ? 'निकटवर्ती ऑर्डरों की खोज जारी है...' : 'Scanning for nearby orders...',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  isHi ? 'दुकानदार द्वारा नया ऑर्डर तैयार होते ही तेज रिंग अलर्ट बजेगा।' : 'You will hear a loud ringing alert when a store packs an order.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12, color: Colors.grey),
-                ),
-              ],
-            ),
-          )
-        else
-          ...availableJobs.map((order) => _buildMissionAlertCard(order, state, isHi)),
-
-        if (state.runnerReturns.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  isHi ? 'रिटर्न पिकअप व एक्सचेंज मिशन' : 'Return Pickups & Exchanges',
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: Colors.amber.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(12)),
-                child: Text(
-                  '${state.runnerReturns.length}',
-                  style: TextStyle(color: Colors.amber.shade900, fontWeight: FontWeight.bold, fontSize: 11),
-                ),
-              ),
-            ],
           ),
-          const SizedBox(height: 10),
-          ...state.runnerReturns.map((ret) => _buildRunnerReturnCard(ret, state, isHi)),
         ],
-      ],
       ),
     );
   }
@@ -1093,7 +949,10 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
               children: [
                 if (needsAccept && !ret.noPickupRequired)
                   ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: RunnerPalette.royalBlue,
+                      foregroundColor: Colors.white,
+                    ),
                     onPressed: _isActing
                         ? null
                         : () async {
@@ -1185,7 +1044,10 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: RunnerPalette.royalBlue,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () async {
               final otp = otpCtrl.text.trim();
               if (otp.length != 4) return;
@@ -1212,13 +1074,19 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
 
   // Alerts: Loud ringing order pop-up with "Accept" button showing pickup/drop distances (PDF Page 3)
   Widget _buildMissionAlertCard(GBOrder order, RunnerAppState state, bool isHi) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final displayId = order.id.length > 8 ? order.id.substring(0, 8) : order.id;
     final hasMaskedSerial = order.items.any((it) => (it.deviceSerialMasked ?? '').isNotEmpty);
+    final isCod = order.paymentMethod.toUpperCase() == 'COD';
     final payout = (order.runnerPayout != null && order.runnerPayout! > 0)
         ? order.runnerPayout!
         : double.parse((order.deliveryFee * 0.80).toStringAsFixed(0));
-    final storeName = order.storeName.isNotEmpty ? order.storeName : (isHi ? 'गाँव बाज़ार स्टोर' : 'GaonBazaar Store');
-    final customerAddress = order.deliveryAddress.isNotEmpty ? order.deliveryAddress : (isHi ? 'ग्राम पंचायत क्षेत्र' : 'Gram Panchayat Area');
+    final storeName = order.storeName.isNotEmpty
+        ? order.storeName
+        : (isHi ? 'नज़दीकी दुकान' : 'Local Store');
+    final customerAddress = order.deliveryAddress.isNotEmpty
+        ? order.deliveryAddress
+        : (isHi ? 'ग्राहक का पता' : 'Customer Address');
     final runnerLat = state.currentLatitude;
     final runnerLng = state.currentLongitude;
     final pickupKm = (hasValidCoordinates(runnerLat, runnerLng) &&
@@ -1246,12 +1114,15 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
+        color: isDark ? RunnerPalette.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: GBColors.primary, width: 2), // Ringing Alert highlight
+        border: Border.all(
+          color: isDark ? RunnerPalette.royalBlue.withValues(alpha: 0.7) : RunnerPalette.navyHeader.withValues(alpha: 0.35),
+          width: 1.5,
+        ),
         boxShadow: [
           BoxShadow(
-            color: GBColors.primary.withValues(alpha: 0.15),
+            color: RunnerPalette.navyDeep.withValues(alpha: 0.08),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -1268,7 +1139,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                 Expanded(
                   child: Row(
                     children: [
-                      const Icon(Icons.notifications_active, color: GBColors.primary, size: 20),
+                      const Icon(Icons.notifications_active_rounded, color: RunnerPalette.royalBlue, size: 20),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -1285,44 +1156,72 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.green.shade50,
+                    color: isDark ? RunnerPalette.darkSurfaceAlt : RunnerPalette.royalTint,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.green),
+                    border: Border.all(
+                      color: isDark ? RunnerPalette.darkBorder : RunnerPalette.royalTintBorder,
+                    ),
                   ),
                   child: Text(
-                    'कमाई: ₹${payout.toStringAsFixed(0)}',
-                    style: TextStyle(fontWeight: FontWeight.w900, color: Colors.green.shade900, fontSize: 13),
+                    isHi ? 'कमाई: ₹${payout.toStringAsFixed(0)}' : 'Earn: ₹${payout.toStringAsFixed(0)}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      color: isDark ? const Color(0xFF93C5FD) : RunnerPalette.navyHeader,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ],
             ),
-            if ((order.foodPrepStatus ?? '').isNotEmpty || hasMaskedSerial) ...[
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  if ((order.foodPrepStatus ?? '').isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: Colors.deepOrange.shade50, borderRadius: BorderRadius.circular(5)),
-                      child: Text(
-                        '${isHi ? "रसोई" : "Kitchen"}: ${order.foodPrepStatus}${order.estimatedPrepMinutes != null ? " (~${order.estimatedPrepMinutes}m)" : ""}',
-                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.deepOrange),
-                      ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: isCod
+                        ? (isDark ? const Color(0xFF2B2110) : RunnerPalette.codAmberBg)
+                        : (isDark ? const Color(0xFF0F291E) : const Color(0xFFDCFCE7)),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: isCod ? RunnerPalette.codAmberBorder : const Color(0xFF16A34A),
                     ),
-                  if (hasMaskedSerial)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: Colors.indigo.shade50, borderRadius: BorderRadius.circular(5)),
-                      child: Text(
-                        isHi ? 'सीरियल-ट्रैक्ड बॉक्स (सील जांचें)' : 'Serial-Tracked Package (Verify Seal)',
-                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.indigo),
-                      ),
+                  ),
+                  child: Text(
+                    isCod
+                        ? 'COD ₹${order.totalAmount.toStringAsFixed(0)}'
+                        : (isHi ? 'ऑनलाइन पेड' : 'Prepaid'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: isCod
+                          ? (isDark ? const Color(0xFFFCD34D) : RunnerPalette.codAmberText)
+                          : (isDark ? const Color(0xFF86EFAC) : const Color(0xFF166534)),
                     ),
-                ],
-              ),
-            ],
+                  ),
+                ),
+                if ((order.foodPrepStatus ?? '').isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: Colors.deepOrange.shade50, borderRadius: BorderRadius.circular(6)),
+                    child: Text(
+                      '${isHi ? "रसोई" : "Kitchen"}: ${order.foodPrepStatus}${order.estimatedPrepMinutes != null ? " (~${order.estimatedPrepMinutes}m)" : ""}',
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.deepOrange),
+                    ),
+                  ),
+                if (hasMaskedSerial)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: RunnerPalette.royalTint, borderRadius: BorderRadius.circular(6)),
+                    child: Text(
+                      isHi ? 'सीरियल-ट्रैक्ड बॉक्स (सील जांचें)' : 'Serial-Tracked Package (Verify Seal)',
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: RunnerPalette.navyHeader),
+                    ),
+                  ),
+              ],
+            ),
             const Divider(height: 16),
 
             // Pickup & Drop Distances
@@ -1331,31 +1230,48 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                 Expanded(
                   child: Row(
                     children: [
-                      const Icon(Icons.storefront, color: Colors.indigo, size: 18),
+                      const Icon(Icons.storefront_rounded, color: RunnerPalette.royalBlue, size: 18),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(isHi ? 'पिकअप दूरी' : 'Pickup Dist', style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                            Text('$pickupDistance ($storeName)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12), overflow: TextOverflow.ellipsis),
+                            Text(
+                              isHi ? 'पिकअप दूरी' : 'Pickup Distance',
+                              style: TextStyle(fontSize: 10.5, color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary),
+                            ),
+                            Text(
+                              '$pickupDistance • $storeName',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                            ),
                           ],
                         ),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Row(
                     children: [
-                      const Icon(Icons.navigation, color: Colors.teal, size: 18),
+                      const Icon(Icons.location_on_rounded, color: RunnerPalette.navyHeader, size: 18),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(isHi ? 'ड्रॉप दूरी' : 'Drop Dist', style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                            Text('$dropDistance ($customerAddress)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12), overflow: TextOverflow.ellipsis),
+                            Text(
+                              isHi ? 'डिलीवरी दूरी' : 'Delivery Distance',
+                              style: TextStyle(fontSize: 10.5, color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary),
+                            ),
+                            Text(
+                              '$dropDistance • $customerAddress',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                            ),
                           ],
                         ),
                       ),
@@ -1368,13 +1284,17 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
 
             SizedBox(
               width: double.infinity,
-              height: 44,
+              height: 46,
               child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-                icon: const Icon(Icons.check, color: Colors.white),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: RunnerPalette.royalBlue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                icon: const Icon(Icons.check_circle_outline_rounded, size: 19),
                 label: Text(
                   isHi ? 'मिशन स्वीकार करें' : 'Accept Mission',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                 ),
                 onPressed: _isActing ? null : () => _handleAction(state, order.id, 'ACCEPT'),
               ),
@@ -1392,6 +1312,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
   // Completion: Enter 4-digit OTP from customer to finish.
   // =========================================================================
   Widget _buildTab2ActiveRun(RunnerAppState state, bool isHi) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final order = state.activeMission;
 
     if (order == null) {
@@ -1401,17 +1322,19 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.local_shipping_outlined, size: 56, color: Colors.grey.shade400),
+              Icon(Icons.two_wheeler_rounded, size: 58, color: isDark ? Colors.white30 : Colors.grey.shade400),
               const SizedBox(height: 14),
               Text(
-                isHi ? 'कोई सक्रिय डिलीवरी नहीं है' : 'No Active Delivery in Progress',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                isHi ? 'अभी कोई सक्रिय डिलीवरी नहीं है' : 'No Active Delivery in Progress',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
               ),
               const SizedBox(height: 6),
               Text(
-                isHi ? 'मिशन टैब में उपलब्ध ऑर्डरों को स्वीकार करके डिलीवरी शुरू करें।' : 'Accept an order from the Missions tab to begin active run.',
+                isHi
+                    ? 'डिलीवरी शुरू करने के लिए मिशन टैब से ऑर्डर स्वीकार करें।'
+                    : 'Accept an order from the Missions tab to begin active run.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(fontSize: 12.5, color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary),
               ),
             ],
           ),
@@ -1420,6 +1343,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
     }
 
     final isPickupPhase = order.status == 'RUNNER_ASSIGNED' || order.status == 'PACKED';
+    final isCod = order.paymentMethod.toUpperCase() == 'COD';
     String computeDynamicHandover() {
       final explicit = (order.handoverCode ?? '').trim();
       if (explicit.length == 4) return explicit;
@@ -1433,40 +1357,165 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
       }
       return order.deliveryOtp.length >= 4 ? order.deliveryOtp.substring(0, 4) : '----';
     }
+
     final handoverCode = computeDynamicHandover();
+
+    double? remainingKm = _activeTracking?.remainingDistanceKm ?? order.distanceKm;
+    if (remainingKm == null) {
+      final targetLat = isPickupPhase ? order.storeLatitude : order.deliveryLatitude;
+      final targetLng = isPickupPhase ? order.storeLongitude : order.deliveryLongitude;
+      if (hasValidCoordinates(state.currentLatitude, state.currentLongitude) &&
+          hasValidCoordinates(targetLat, targetLng)) {
+        remainingKm = calculateHaversineKm(state.currentLatitude!, state.currentLongitude!, targetLat!, targetLng!);
+      } else if (hasValidCoordinates(order.storeLatitude, order.storeLongitude) &&
+          hasValidCoordinates(order.deliveryLatitude, order.deliveryLongitude)) {
+        remainingKm = calculateHaversineKm(order.storeLatitude!, order.storeLongitude!, order.deliveryLatitude!, order.deliveryLongitude!);
+      }
+    }
+    final etaMins = _activeTracking?.estimatedArrivalMinutes ??
+        (remainingKm != null ? (remainingKm / 0.35).ceil().clamp(2, 90) : null);
+    final gpsStatus = (_activeTracking?.gpsStatus ?? (state.hasAuthorizedLocation ? (state.isGpsStale ? 'STALE' : 'LIVE') : 'UNAVAILABLE')).toUpperCase();
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Phase Banner
+        // Stage Banner + Direct SOS Button
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: isPickupPhase ? Colors.indigo.shade50 : Colors.teal.shade50,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: isPickupPhase ? Colors.indigo : Colors.teal),
+            color: isDark ? RunnerPalette.darkCard : RunnerPalette.royalTint,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isDark ? RunnerPalette.darkBorder : RunnerPalette.royalTintBorder,
+            ),
           ),
           child: Row(
             children: [
-              Icon(isPickupPhase ? Icons.storefront : Icons.pin_drop, color: isPickupPhase ? Colors.indigo : Colors.teal),
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: RunnerPalette.navyHeader,
+                child: Icon(
+                  isPickupPhase ? Icons.storefront_rounded : Icons.location_on_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isPickupPhase ? (isHi ? 'चरण 1: दुकान से पिकअप' : 'Phase 1: Pickup from Store') : (isHi ? 'चरण 2: ग्राहक तक डिलीवरी' : 'Phase 2: Customer Delivery'),
-                      style: TextStyle(fontWeight: FontWeight.bold, color: isPickupPhase ? Colors.indigo.shade900 : Colors.teal.shade900, fontSize: 14),
+                      isPickupPhase
+                          ? (isHi ? 'चरण 1: दुकान से पिकअप' : 'Stage 1: Pickup from Store')
+                          : (isHi ? 'चरण 2: ग्राहक डिलीवरी' : 'Stage 2: Customer Delivery'),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        color: isDark ? Colors.white : RunnerPalette.navyDeep,
+                        fontSize: 14,
+                      ),
                     ),
                     Text(
                       isPickupPhase
-                          ? (isHi ? 'दुकानदार से सामान प्राप्त कर हैंडओवर कोड बताएं' : 'Reach vendor and provide 4-digit handover code')
+                          ? (isHi
+                              ? 'दुकान पर पहुँचकर 4-अंकीय हैंडओवर कोड बताएं'
+                              : 'Reach store and share 4-digit handover PIN')
                           : (order.status == 'PICKED_UP'
-                              ? (isHi ? 'रास्ते के लिए निकलें (Out for Delivery चिह्नित करें)' : 'Tap Start Delivery Ride when heading to customer')
-                              : (isHi ? 'ग्राहक पते पर पहुँचकर 4-अंकीय ओटीपी लें' : 'Reach customer coordinates and verify delivery OTP')),
-                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                              ? (isHi
+                                  ? 'डिलीवरी राइड शुरू करें पर टैप करें'
+                                  : 'Tap Start Delivery Ride when leaving the store')
+                              : (isHi
+                                  ? 'ग्राहक पते पर पहुँचकर 4-अंकीय डिलीवरी पिन दर्ज करें'
+                                  : 'Reach customer location and verify 4-digit delivery PIN')),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary,
+                      ),
                     ),
                   ],
+                ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.red.shade700,
+                  backgroundColor: Colors.red.shade50,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                icon: const Icon(Icons.emergency_rounded, size: 17),
+                label: const Text('SOS', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11)),
+                onPressed: () => _showEmergencySupportDialog(isHi),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // Compact horizontal ETA & Distance strip
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: isDark ? RunnerPalette.darkCard : RunnerPalette.cardSurface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.schedule_rounded, size: 16, color: RunnerPalette.royalBlue),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        etaMins != null
+                            ? (isHi ? 'समय: ~$etaMins मिनट' : 'ETA: ~$etaMins min')
+                            : (isHi ? 'समय: प्रतीक्षारत' : 'ETA: Pending'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.route_rounded, size: 16, color: RunnerPalette.navyHeader),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        remainingKm != null
+                            ? '${remainingKm.toStringAsFixed(1)} ${isHi ? "किमी शेष" : "km left"}'
+                            : (isHi ? 'दूरी: --' : 'Dist: --'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: gpsStatus == 'LIVE'
+                      ? Colors.green.shade50
+                      : (gpsStatus == 'STALE' ? RunnerPalette.codAmberBg : Colors.grey.shade200),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  gpsStatus == 'LIVE'
+                      ? 'GPS Live'
+                      : (gpsStatus == 'STALE' ? (isHi ? 'पुराना GPS' : 'GPS Stale') : (isHi ? 'GPS बंद' : 'GPS Off')),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: gpsStatus == 'LIVE'
+                        ? Colors.green.shade800
+                        : (gpsStatus == 'STALE' ? RunnerPalette.codAmberText : Colors.grey.shade700),
+                  ),
                 ),
               ),
             ],
@@ -1478,31 +1527,47 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
           order: order,
           runnerLatitude: state.currentLatitude,
           runnerLongitude: state.currentLongitude,
+          routePoints: _activeTracking?.routePoints ?? const [],
           isHindi: isHi,
-          height: 205,
+          isGpsStale: state.isGpsStale,
+          height: 220,
         ),
 
         const SizedBox(height: 14),
 
-        // PICKUP PHASE DETAILS (PDF Page 4)
         if (isPickupPhase) ...[
           Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(isHi ? 'दुकान का विवरण (Pickup Store):' : 'Pickup Store Details:', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.grey)),
-                  const SizedBox(height: 6),
                   Text(
-                    order.storeName.isNotEmpty ? order.storeName : (isHi ? 'गाँव बाज़ार स्टोर' : 'GaonBazaar Store'),
+                    isHi ? 'पिकअप स्टोर विवरण' : 'Pickup Store Details',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                      color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    order.storeName.isNotEmpty ? order.storeName : (isHi ? 'नज़दीकी दुकान' : 'Local Store'),
                     style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
                   ),
-                  Text(order.storeAddress ?? (isHi ? 'दुकानदार पता' : 'Store Address')),
-                  if ((order.foodPrepStatus ?? '').isNotEmpty || order.items.any((it) => (it.deviceSerialMasked ?? '').isNotEmpty))
+                  if ((order.storeAddress ?? '').isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(order.storeAddress!, style: const TextStyle(fontSize: 13)),
+                    ),
+                  if ((order.foodPrepStatus ?? '').isNotEmpty ||
+                      order.items.any((it) => (it.deviceSerialMasked ?? '').isNotEmpty))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
                       child: Wrap(
                         spacing: 6,
                         children: [
@@ -1517,8 +1582,9 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                             ),
                           for (final it in order.items.where((i) => (i.deviceSerialMasked ?? '').isNotEmpty))
                             Chip(
-                              label: Text('SN: ${it.deviceSerialMasked}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.indigo)),
-                              backgroundColor: Colors.indigo.shade50,
+                              label: Text('SN: ${it.deviceSerialMasked}',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: RunnerPalette.navyHeader)),
+                              backgroundColor: RunnerPalette.royalTint,
                               visualDensity: VisualDensity.compact,
                             ),
                         ],
@@ -1526,33 +1592,57 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                     ),
                   const Divider(height: 20),
 
-                  // Runner's 4-Digit Handover Code
+                  // Vendor Handover PIN box
                   Container(
                     padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(color: Colors.amber.shade50, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.amber)),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF2B2110) : RunnerPalette.codAmberBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: RunnerPalette.codAmberBorder),
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          isHi ? 'दुकानदार को यह कोड बताएं:' : 'Show code to Vendor:',
-                          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber.shade900, fontSize: 12),
+                        Expanded(
+                          child: Text(
+                            isHi ? 'दुकानदार हैंडओवर पिन:' : 'Vendor Handover PIN:',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? const Color(0xFFFCD34D) : RunnerPalette.codAmberText,
+                              fontSize: 12.5,
+                            ),
+                          ),
                         ),
                         Text(
                           handoverCode,
-                          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Colors.amber.shade900, letterSpacing: 4),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 22,
+                            color: isDark ? const Color(0xFFFBBF24) : RunnerPalette.codAmberText,
+                            letterSpacing: 4,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
 
-                  // Navigate Button -> Google Maps to Vendor
                   Row(
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          icon: const Icon(Icons.navigation),
-                          label: Text(isHi ? 'दुकान पर नेविगेट करें' : 'Navigate to Store'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: isDark ? const Color(0xFF93C5FD) : RunnerPalette.royalBlue,
+                            side: BorderSide(color: isDark ? const Color(0xFF60A5FA) : RunnerPalette.royalBlue),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          icon: const Icon(Icons.navigation_rounded, size: 18),
+                          label: Text(
+                            isHi ? 'रास्ता देखें' : 'Navigate to Store',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                          ),
                           onPressed: () => launchExternalGoogleMapsNavigation(
                             context,
                             lat: order.storeLatitude,
@@ -1567,9 +1657,18 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-                          icon: const Icon(Icons.check),
-                          label: Text(isHi ? 'सामान प्राप्त हुआ' : 'Order Picked Up'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: RunnerPalette.royalBlue,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          icon: const Icon(Icons.check_rounded, size: 18),
+                          label: Text(
+                            isHi ? 'पिकअप कन्फर्म करें' : 'Confirm Pickup',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                          ),
                           onPressed: _isActing ? null : () => _handleAction(state, order.id, 'PICKUP'),
                         ),
                       ),
@@ -1580,36 +1679,90 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
             ),
           ),
         ] else ...[
-          // DROP-OFF PHASE DETAILS (PDF Page 4)
           Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(isHi ? 'ग्राहक लैंडमार्क विवरण (Drop-off):' : 'Customer Drop-off Details:', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.grey)),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        isHi ? 'ग्राहक डिलीवरी पता' : 'Customer Delivery Address',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                          color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: isCod
+                              ? (isDark ? const Color(0xFF2B2110) : RunnerPalette.codAmberBg)
+                              : (isDark ? const Color(0xFF0F291E) : const Color(0xFFDCFCE7)),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: isCod ? RunnerPalette.codAmberBorder : const Color(0xFF16A34A),
+                          ),
+                        ),
+                        child: Text(
+                          isCod
+                              ? 'COD: ₹${order.totalAmount.toStringAsFixed(0)}'
+                              : (isHi ? 'ऑनलाइन पेड' : 'Prepaid'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: isCod
+                                ? (isDark ? const Color(0xFFFCD34D) : RunnerPalette.codAmberText)
+                                : (isDark ? const Color(0xFF86EFAC) : const Color(0xFF166534)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 6),
                   Text(
-                    order.deliveryAddress.isNotEmpty ? order.deliveryAddress : (isHi ? 'ग्राम पंचायत क्षेत्र' : 'Gram Panchayat Area'),
+                    order.deliveryAddress.isNotEmpty
+                        ? order.deliveryAddress
+                        : (isHi ? 'ग्राहक का पता' : 'Customer Address'),
                     style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
                   ),
+                  if ((order.customerName ?? '').isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        '${isHi ? "ग्राहक" : "Customer"}: ${order.customerName}',
+                        style: TextStyle(fontSize: 12.5, color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary),
+                      ),
+                    ),
                   const Divider(height: 20),
 
-                  // Navigate Button -> Google Maps to Customer exact coordinates
                   SizedBox(
                     width: double.infinity,
-                    height: 44,
+                    height: 46,
                     child: OutlinedButton.icon(
-                      icon: const Icon(Icons.navigation, color: GBColors.primary),
-                      label: Text(isHi ? 'ग्राहक पते पर नेविगेट करें' : 'Navigate to Customer Coordinates'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: isDark ? const Color(0xFF93C5FD) : RunnerPalette.royalBlue,
+                        side: BorderSide(color: isDark ? const Color(0xFF60A5FA) : RunnerPalette.royalBlue),
+                      ),
+                      icon: const Icon(Icons.navigation_rounded),
+                      label: Text(
+                        isHi ? 'ग्राहक तक रास्ता देखें' : 'Navigate to Customer',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                      ),
                       onPressed: () => launchExternalGoogleMapsNavigation(
                         context,
                         lat: order.deliveryLatitude,
                         lng: order.deliveryLongitude,
                         destinationLabel: order.customerName?.isNotEmpty == true
                             ? order.customerName!
-                            : (isHi ? 'ग्राहक स्थान' : 'Customer'),
+                            : (isHi ? 'ग्राहक' : 'Customer'),
                         isHindi: isHi,
                       ),
                     ),
@@ -1619,11 +1772,16 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          icon: const Icon(Icons.phone_in_talk, color: GBColors.primary, size: 18),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: isDark ? const Color(0xFF93C5FD) : RunnerPalette.navyHeader,
+                            side: BorderSide(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+                          ),
+                          icon: const Icon(Icons.phone_in_talk_rounded, size: 18),
                           label: Text(
-                            isHi ? 'कॉल करें' : 'Call Customer',
+                            isHi ? 'कॉल' : 'Call',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                           onPressed: () async {
                             final phone = (order.customerPhone ?? '').trim();
@@ -1643,11 +1801,16 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: OutlinedButton.icon(
-                          icon: const Icon(Icons.chat_bubble_outline, color: GBColors.primary, size: 18),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: isDark ? const Color(0xFF93C5FD) : RunnerPalette.navyHeader,
+                            side: BorderSide(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+                          ),
+                          icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
                           label: Text(
-                            isHi ? 'ग्राहक से चैट' : 'Chat Customer',
+                            isHi ? 'चैट' : 'Chat',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                           onPressed: () {
                             Navigator.of(context).push(
@@ -1669,19 +1832,21 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Completion flow: PICKED_UP -> OUT_FOR_DELIVERY -> DELIVER (OTP)
                   if (order.status == 'PICKED_UP')
                     SizedBox(
                       width: double.infinity,
-                      height: 46,
+                      height: 48,
                       child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(backgroundColor: Colors.orange.shade700),
-                        icon: const Icon(Icons.two_wheeler),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.amber.shade800,
+                          foregroundColor: Colors.white,
+                        ),
+                        icon: const Icon(Icons.two_wheeler_rounded),
                         label: Text(
-                          isHi ? 'ग्राहक के लिए निकलें (Out for Delivery)' : 'Start Delivery Ride (Out for Delivery)',
+                          isHi ? 'डिलीवरी के लिए निकलें' : 'Start Delivery Ride',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                         ),
                         onPressed: _isActing ? null : () => _handleAction(state, order.id, 'OUT_FOR_DELIVERY'),
                       ),
@@ -1689,13 +1854,16 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                   else
                     SizedBox(
                       width: double.infinity,
-                      height: 46,
+                      height: 48,
                       child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
-                        icon: const Icon(Icons.verified),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: RunnerPalette.royalBlue,
+                          foregroundColor: Colors.white,
+                        ),
+                        icon: const Icon(Icons.verified_rounded),
                         label: Text(
                           isHi ? 'डिलीवरी पूर्ण करें' : 'Complete Delivery',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                         ),
                         onPressed: () => _showDeliveryOtpDialog(state, order, isHi),
                       ),
@@ -1715,11 +1883,13 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
   // Authoritative Admin Disbursements, and Separate COD Cash In Hand tracking
   // =========================================================================
   Widget _buildTab3Ledger(RunnerAppState state, bool isHi) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final finances = state.finances;
+    final todayEarnings = (finances?['today_earnings'] as num?)?.toDouble() ?? 0.0;
+    final weeklyEarnings = (finances?['weekly_earnings'] as num?)?.toDouble() ?? 0.0;
     final totalEligible = (finances?['total_eligible_earnings'] as num?)?.toDouble() ??
         (finances?['total_delivery_earnings'] as num?)?.toDouble() ??
-        (finances?['today_earnings'] as num?)?.toDouble() ??
-        0.0;
+        todayEarnings;
     final baseDeliveryEarnings = (finances?['base_delivery_earnings'] as num?)?.toDouble() ?? totalEligible;
     final compensationEarnings = (finances?['compensation_earnings'] as num?)?.toDouble() ?? 0.0;
     final verifiedIncidents = (finances?['verified_responsibility_incidents'] as num?)?.toInt() ?? 0;
@@ -1748,9 +1918,9 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
     final depositHistory = (finances?['deposit_history'] as List<dynamic>?) ?? [];
     final adjustments = (finances?['adjustments'] as List<dynamic>?) ?? [];
     final trips = state.trips;
-    final hubName = (state.runnerProfile?['village'] != null && state.runnerProfile!['village'].toString().isNotEmpty)
+    final hubName = (state.runnerProfile?['village'] != null && state.runnerProfile!['village'].toString().trim().isNotEmpty)
         ? '${state.runnerProfile!['village']} Hub'
-        : (isHi ? 'गाँव बाज़ार स्थानीय हब' : 'Local Operations Hub');
+        : (isHi ? 'नज़दीकी कैश हब' : 'Local Settlement Hub');
 
     return RefreshIndicator(
       onRefresh: () => state.fetchFinances(),
@@ -1758,31 +1928,103 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           Text(
-            isHi ? 'डिलीवरी साथी बहीखाता' : 'Delivery Partner Ledger',
+            isHi ? 'हिसाब-किताब और कमाई' : 'Delivery Partner Ledger',
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 4),
           Text(
             isHi
-                ? 'डिलीवरी चार्ज का 80% हिस्सा, एडमिन पेमेंट और हब पर कैश जमा हिसाब।'
-                : '80% delivery fee share, admin disbursements, and hub COD remittance.',
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ? 'डिलीवरी कमाई (80% हिस्सा), बैंक पेमेंट और पास में कैश का पूरा हिसाब।'
+                : '80% delivery fee share, bank payouts, and COD cash reconciliation.',
+            style: TextStyle(fontSize: 12, color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary),
           ),
           const SizedBox(height: 14),
+
+          // Today + Weekly quick earnings cards
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isDark ? RunnerPalette.darkCard : RunnerPalette.royalTint,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.royalTintBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isHi ? 'आज की कमाई' : 'Today',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '₹${todayEarnings.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w900,
+                          color: isDark ? Colors.white : RunnerPalette.navyDeep,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isDark ? RunnerPalette.darkCard : RunnerPalette.cardSurface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isHi ? 'इस सप्ताह' : 'This Week',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '₹${weeklyEarnings.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w900,
+                          color: isDark ? Colors.white : RunnerPalette.navyDeep,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
 
           // 1. Delivery Fee Earnings & Admin Payout Hero Card
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [Color(0xFF1E3A8A), Color(0xFF1D4ED8)],
+                colors: [RunnerPalette.navyDeep, RunnerPalette.royalBlue],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(18),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.blue.withOpacity(0.3),
+                  color: RunnerPalette.royalBlue.withValues(alpha: 0.28),
                   blurRadius: 10,
                   offset: const Offset(0, 4),
                 ),
@@ -1796,7 +2038,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        isHi ? 'कुल डिलीवरी कमाई (80% हिस्सा)' : 'Eligible Delivery Earnings (80%)',
+                        isHi ? 'कुल डिलीवरी कमाई (80% हिस्सा)' : 'Total Earnings (80% Share)',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
@@ -1806,11 +2048,11 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
+                        color: Colors.white.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
-                        isHi ? '0% कटौती' : '0% Platform Deduction',
+                        isHi ? '0% कटौती' : '0% Deduction',
                         style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -2110,7 +2352,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                           title: Row(
                             children: [
-                              const Icon(Icons.hub_outlined, color: GBColors.primary),
+                              const Icon(Icons.hub_outlined, color: RunnerPalette.royalBlue),
                               const SizedBox(width: 8),
                               Text(isHi ? 'हब पर नकद जमा करने का तरीका' : 'Local Hub Cash Remittance'),
                             ],
@@ -2123,7 +2365,10 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                           ),
                           actions: [
                             ElevatedButton(
-                              style: ElevatedButton.styleFrom(backgroundColor: GBColors.primary),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: RunnerPalette.royalBlue,
+                                foregroundColor: Colors.white,
+                              ),
                               onPressed: () => Navigator.of(ctx).pop(),
                               child: Text(isHi ? 'समझ गया' : 'Understood'),
                             ),
@@ -2346,24 +2591,28 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
               final displayId = orderId.length > 8 ? orderId.substring(0, 8) : orderId;
               final payout = (trip['runner_payout'] as num?)?.toDouble() ??
                   (trip['payout'] as num?)?.toDouble() ??
-                  12.0;
+                  0.0;
               final distKm = (trip['distance_km'] as num?)?.toDouble();
-              final storeName = (trip['store_name'] as String?) ?? 'Store';
-              final isCod = trip['payment_method'] == 'COD';
+              final storeName = (trip['store_name'] as String?) ?? (isHi ? 'स्टोर' : 'Store');
+              final isCod = trip['payment_method']?.toString().toUpperCase() == 'COD';
 
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 child: ListTile(
                   leading: const CircleAvatar(
-                    backgroundColor: Color(0xFFE8F5E9),
-                    child: Icon(Icons.check, color: GBColors.primary, size: 20),
+                    backgroundColor: RunnerPalette.royalTint,
+                    child: Icon(Icons.check_rounded, color: RunnerPalette.royalBlue, size: 20),
                   ),
                   title: Text('#$displayId • $storeName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  subtitle: Text('${isHi ? "दूरी" : "Distance"}: ${distKm != null ? distKm.toStringAsFixed(1) : "0.8"} km • ${isCod ? "COD" : "PREPAID ONLINE"}'),
+                  subtitle: Text(
+                    distKm != null
+                        ? '${isHi ? "दूरी" : "Distance"}: ${distKm.toStringAsFixed(1)} km • ${isCod ? "COD" : (isHi ? "ऑनलाइन" : "PREPAID")}'
+                        : (isCod ? 'COD' : (isHi ? 'ऑनलाइन' : 'PREPAID')),
+                  ),
                   trailing: Text(
                     '+₹${payout.toStringAsFixed(0)}',
-                    style: const TextStyle(fontWeight: FontWeight.w900, color: GBColors.primary, fontSize: 15),
+                    style: const TextStyle(fontWeight: FontWeight.w900, color: RunnerPalette.royalBlue, fontSize: 15),
                   ),
                 ),
               );
@@ -2374,33 +2623,86 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
   }
 
   // =========================================================================
-  // TAB 4: PROFILE & SETTINGS — Bottom 4 (Right) per PDF Page 4
-  // Header: Runner Photo (Selfie), Name, Phone Number, and Trust Score/Rating
-  // Language Toggle: Switch app language anytime
-  // Bank Details (Update Flow): View saved payout + Edit with OTP + 24hr cooldown
-  // Vehicle Details: Update vehicle type (Bicycle to Bike)
-  // Support & Logout: Raise emergency tickets (bike breakdown/accident) & Logout button
+  // TAB 4: PROFILE — Clean header + 9 unnumbered dedicated option pages
   // =========================================================================
   Widget _buildTab4ProfileSettings(RunnerAppState state, bool isHi) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final rawRating = (state.runnerProfile?['rating'] as num?)?.toDouble();
     final trustScore = (rawRating != null && rawRating > 0)
         ? '${rawRating.toStringAsFixed(1)} ★'
         : (isHi ? 'नया ★' : 'New ★');
+    final avatarUrl = (state.currentUser?.avatarUrl ?? '').trim();
+    final radiusVal = state.serviceAreaRadiusKm;
+    final radiusText = radiusVal == radiusVal.roundToDouble()
+        ? radiusVal.toInt().toString()
+        : radiusVal.toStringAsFixed(1);
+    final areaSubtitle = state.serviceAreaVillage.isNotEmpty
+        ? (isHi
+            ? '${state.serviceAreaVillage} के $radiusText किमी दायरे में'
+            : '$radiusText km around ${state.serviceAreaVillage}')
+        : (isHi ? 'अपना डिलीवरी क्षेत्र चुनें' : 'Select preferred delivery area');
+
+    Widget buildProfileRow({
+      required Key tileKey,
+      required IconData icon,
+      required Color iconBg,
+      required Color iconColor,
+      required String title,
+      required String subtitle,
+      required Widget page,
+    }) {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
+        ),
+        child: ListTile(
+          key: tileKey,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          leading: CircleAvatar(
+            radius: 20,
+            backgroundColor: iconBg,
+            child: Icon(icon, color: iconColor, size: 20),
+          ),
+          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+          subtitle: Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary,
+            ),
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded, color: Colors.grey),
+          onTap: () {
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+          },
+        ),
+      );
+    }
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Header: Runner Photo (Selfie), Name, Phone Number, and Trust Score/Rating (PDF Page 4)
+        // Rider Header Card
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.royalTintBorder),
+          ),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                const CircleAvatar(
+                CircleAvatar(
                   radius: 28,
-                  backgroundColor: GBColors.primary,
-                  child: Icon(Icons.person, color: Colors.white, size: 32),
+                  backgroundColor: RunnerPalette.navyHeader,
+                  backgroundImage: avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
+                  child: avatarUrl.isEmpty
+                      ? const Icon(Icons.person_rounded, color: Colors.white, size: 30)
+                      : null,
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -2408,254 +2710,128 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        state.runnerProfile?['full_name'] as String? ?? state.currentUser?.name ?? (isHi ? 'डिलीवरी साथी' : 'Delivery Partner'),
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                        state.runnerProfile?['full_name'] as String? ??
+                            state.currentUser?.name ??
+                            (isHi ? 'डिलीवरी साथी' : 'Delivery Partner'),
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         state.currentUser?.phone ?? '',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
                       ),
                       Text(
                         '${isHi ? "वाहन" : "Vehicle"}: ${state.runnerProfile?["vehicle_type"] ?? "Motorcycle"}',
-                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isDark ? RunnerPalette.darkTextSecondary : RunnerPalette.textSecondary,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(color: Colors.amber.shade50, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.amber)),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF2B2110) : RunnerPalette.codAmberBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: RunnerPalette.codAmberBorder),
+                  ),
                   child: Text(
                     trustScore,
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Colors.amber.shade900),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 13,
+                      color: isDark ? const Color(0xFFFCD34D) : RunnerPalette.codAmberText,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
 
-        // Explicit Change App Language option (Settings)
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          child: ListTile(
-            leading: const Icon(Icons.language_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'ऐप की भाषा बदलें' : 'Change App Language', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: Text(isHi ? 'वर्तमान: हिंदी (हिंदी / English)' : 'Current: English (Hindi / English)'),
-            trailing: Switch(
-              value: isHi,
-              activeThumbColor: GBColors.primary,
-              onChanged: (val) {
-                state.setLocale(val ? 'hi' : 'en');
-              },
-            ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const RunnerLanguageSelectionScreen(fromSettings: true),
-                ),
-              );
-            },
-          ),
+        buildProfileRow(
+          tileKey: const Key('profile_opt_my_profile'),
+          icon: Icons.person_outline_rounded,
+          iconBg: RunnerPalette.royalTint,
+          iconColor: RunnerPalette.royalBlue,
+          title: isHi ? 'मेरी प्रोफाइल' : 'My Profile',
+          subtitle: isHi ? 'नाम, मोबाइल और प्रोफाइल फोटो देखें/बदलें' : 'View and update personal details',
+          page: const RunnerPersonalProfileScreen(),
         ),
-        const SizedBox(height: 8),
-
-        // Delivery Area (dynamic radius Zone)
-        Builder(
-          builder: (context) {
-            final radiusVal = state.serviceAreaRadiusKm;
-            final radiusText = radiusVal == radiusVal.roundToDouble()
-                ? radiusVal.toInt().toString()
-                : radiusVal.toStringAsFixed(1);
-            return Card(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              child: ListTile(
-                leading: const Icon(Icons.radar_outlined, color: GBColors.primary),
-                title: Text(isHi ? 'डिलीवरी क्षेत्र ($radiusText किमी)' : 'Delivery Area ($radiusText km Zone)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: Text(
-                  state.serviceAreaVillage.isNotEmpty
-                      ? (isHi
-                          ? '${state.serviceAreaVillage} के $radiusText किमी दायरे में'
-                          : 'Deliver within $radiusText km of ${state.serviceAreaVillage}')
-                      : (isHi ? 'अपना पसंदीदा क्षेत्र चुनें' : 'Choose preferred delivery area'),
-                  style: const TextStyle(fontSize: 12, color: Colors.grey),
-                ),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const RunnerDeliveryAreaScreen()),
-                  );
-                },
-              ),
-            );
-          },
+        buildProfileRow(
+          tileKey: const Key('profile_opt_vehicle_details'),
+          icon: Icons.two_wheeler_rounded,
+          iconBg: RunnerPalette.royalTint,
+          iconColor: RunnerPalette.royalBlue,
+          title: isHi ? 'वाहन विवरण' : 'Vehicle Details',
+          subtitle: '${state.runnerProfile?["vehicle_type"] ?? "Motorcycle"}${(state.runnerProfile?["vehicle_number"] ?? "").toString().isNotEmpty ? " • ${state.runnerProfile!["vehicle_number"]}" : ""}',
+          page: const RunnerVehicleDetailsScreen(),
         ),
-        const SizedBox(height: 8),
-
-        // Payout Details (Bank Account or UPI)
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          child: ListTile(
-            leading: const Icon(Icons.account_balance_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'बैंक / यूपीआई पेआउट विवरण' : 'Bank & Payout Details', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: Text(
-              '${state.payoutSummaryText} • ${PartnerPayoutMethodSection.formatHonestStatus(state.payoutVerificationStatus, isHindi: isHi)}',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            trailing: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: GBColors.primary,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                minimumSize: Size.zero,
-              ),
-              onPressed: () => _showRunnerBankUpdateModal(state, isHi),
-              child: Text(isHi ? 'अपडेट' : 'Edit', style: const TextStyle(fontSize: 12)),
-            ),
-          ),
+        buildProfileRow(
+          tileKey: const Key('profile_opt_delivery_area'),
+          icon: Icons.radar_rounded,
+          iconBg: RunnerPalette.royalTint,
+          iconColor: RunnerPalette.royalBlue,
+          title: isHi ? 'डिलीवरी क्षेत्र' : 'Delivery Area',
+          subtitle: areaSubtitle,
+          page: const RunnerDeliveryAreaScreen(),
         ),
-        const SizedBox(height: 8),
-
-        // Vehicle Details: Update vehicle type (Bicycle to Bike) (PDF Page 4)
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          child: ListTile(
-            leading: const Icon(Icons.two_wheeler_outlined, color: GBColors.primary),
-            title: Text(isHi ? 'वाहन विवरण' : 'Vehicle Details', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: Text('${state.runnerProfile?["vehicle_type"] ?? "Motorcycle"} ${state.runnerProfile?["vehicle_number"] != null ? "(" + state.runnerProfile!["vehicle_number"] + ")" : ""}'),
-            trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const RunnerVehicleDetailsScreen()),
-              );
-            },
-          ),
+        buildProfileRow(
+          tileKey: const Key('profile_opt_kyc_payouts'),
+          icon: Icons.verified_user_outlined,
+          iconBg: RunnerPalette.royalTint,
+          iconColor: RunnerPalette.navyHeader,
+          title: isHi ? 'केवाईसी और पेआउट' : 'KYC & Payouts',
+          subtitle: '${state.payoutSummaryText} • ${PartnerPayoutMethodSection.formatHonestStatus(state.payoutVerificationStatus, isHindi: isHi)}',
+          page: const RunnerKycPayoutsScreen(),
         ),
-        const SizedBox(height: 8),
-
-        // Support & Logout: Raise emergency tickets (bike breakdown/accident) (PDF Page 4)
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          child: ListTile(
-            leading: const Icon(Icons.emergency, color: Colors.red),
-            title: Text(isHi ? 'आपातकालीन सहायता टिकट' : 'Raise Emergency Tickets', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            subtitle: Text(isHi ? 'त्वरित सहायता • support@apnagaonbazaar.in' : 'Instant Desk • support@apnagaonbazaar.in'),
-            trailing: const Icon(Icons.headset_mic_outlined, color: Colors.red),
-            onTap: () => _showEmergencySupportDialog(isHi),
-          ),
+        buildProfileRow(
+          tileKey: const Key('profile_opt_app_preferences'),
+          icon: Icons.tune_rounded,
+          iconBg: RunnerPalette.royalTint,
+          iconColor: RunnerPalette.royalBlue,
+          title: isHi ? 'ऐप सेटिंग्स' : 'App Preferences',
+          subtitle: isHi ? 'भाषा (हिंदी/EN), थीम और सूचनाएं' : 'Language (EN/HI), theme & alerts',
+          page: const RunnerAppPreferencesScreen(),
         ),
-        const SizedBox(height: 8),
-
-        GBLegalLinksCard(
-          isHindi: isHi,
-          onOpenUrl: (url) async {
-            final uri = Uri.parse(url);
-            if (await canLaunchUrl(uri)) {
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
-            }
-          },
+        buildProfileRow(
+          tileKey: const Key('profile_opt_help_support'),
+          icon: Icons.support_agent_rounded,
+          iconBg: Colors.red.shade50,
+          iconColor: Colors.red.shade700,
+          title: isHi ? 'मदद और सहायता' : 'Help & Support',
+          subtitle: 'contact@apnagaonbazaar.in',
+          page: const RunnerHelpSupportScreen(),
         ),
-        const SizedBox(height: 16),
-
-        ElevatedButton.icon(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.red.shade700,
-            minimumSize: const Size.fromHeight(48),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-          icon: const Icon(Icons.logout, color: Colors.white),
-          label: Text(
-            isHi ? 'लॉगआउट करें' : 'Logout',
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-          ),
-          onPressed: () {
-            showDialog(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: Text(isHi ? 'लॉगआउट की पुष्टि' : 'Confirm Logout'),
-                content: Text(isHi ? 'क्या आप वाकई ऐप से बाहर निकलना चाहते हैं?' : 'Are you sure you want to logout?'),
-                actions: [
-                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      state.logout();
-                      Navigator.of(context).pushAndRemoveUntil(
-                        MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
-                        (r) => false,
-                      );
-                    },
-                    child: Text(isHi ? 'लॉगआउट' : 'Logout'),
-                  ),
-                ],
-              ),
-            );
-          },
+        buildProfileRow(
+          tileKey: const Key('profile_opt_legal_policies'),
+          icon: Icons.gavel_rounded,
+          iconBg: RunnerPalette.cardSurface,
+          iconColor: RunnerPalette.textSecondary,
+          title: isHi ? 'नियम और नीतियां' : 'Legal & Policies',
+          subtitle: isHi ? 'नियम, गोपनीयता और डिलीवरी नीतियां' : 'Terms, Privacy, Refund & Partner Policies',
+          page: const RunnerLegalPoliciesScreen(),
         ),
-        const SizedBox(height: 12),
-
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: Colors.red.shade800,
-            side: BorderSide(color: Colors.red.shade300),
-            minimumSize: const Size.fromHeight(44),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-          icon: const Icon(Icons.delete_forever_outlined, size: 20),
-          label: Text(
-            isHi ? 'डिलीवरी पार्टनर खाता और डेटा हटाएं' : 'Delete Rider Account & Data',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-          onPressed: () {
-            showDialog(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: Text(isHi ? 'खाता हटाने की पुष्टि' : 'Delete Rider Account'),
-                content: Text(
-                  isHi
-                      ? 'क्या आप वाकई अपना डिलीवरी पार्टनर खाता, KYC दस्तावेज़, वाहन व भुगतान विवरण स्थायी रूप से हटाना चाहते हैं? सक्रिय डिलीवरी चलने पर खाता नहीं हटाया जा सकता; पूर्ण डिलीवरी व कर रिकॉर्ड कानून के अनुसार सुरक्षित रहेंगे।'
-                      : 'Your partner profile, KYC metadata/documents, vehicle details, live location, and payout details will be permanently erased. Deletion is blocked while an active delivery is in progress; completed payout/tax records are retained strictly under Indian law.',
-                ),
-                actions: [
-                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(isHi ? 'रद्द करें' : 'Cancel')),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red.shade800,
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: () async {
-                      Navigator.of(ctx).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(isHi ? 'डिलीवरी पार्टनर खाता हटाने की प्रक्रिया जारी है...' : 'Processing delivery partner account deletion...'),
-                          duration: const Duration(seconds: 2),
-                        ),
-                      );
-                      final result = await state.deleteAccount();
-                      if (!context.mounted) return;
-                      if (result['success'] == true) {
-                        Navigator.of(context).pushAndRemoveUntil(
-                          MaterialPageRoute(builder: (_) => const RunnerAuthScreen()),
-                          (r) => false,
-                        );
-                      } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(result['message'] as String? ?? 'Error deleting account'),
-                            backgroundColor: GBColors.error,
-                            duration: const Duration(seconds: 4),
-                          ),
-                        );
-                      }
-                    },
-                    child: Text(isHi ? 'स्थायी रूप से हटाएं' : 'Delete Permanently'),
-                  ),
-                ],
-              ),
-            );
-          },
+        buildProfileRow(
+          tileKey: const Key('profile_opt_account_settings'),
+          icon: Icons.manage_accounts_outlined,
+          iconBg: RunnerPalette.cardSurface,
+          iconColor: RunnerPalette.textPrimary,
+          title: isHi ? 'अकाउंट सेटिंग्स' : 'Account Settings',
+          subtitle: isHi ? 'लॉगआउट और खाता हटाने के विकल्प' : 'Logout & Delete Account options',
+          page: const RunnerAccountSettingsScreen(),
+        ),
+        buildProfileRow(
+          tileKey: const Key('profile_opt_about'),
+          icon: Icons.info_outline_rounded,
+          iconBg: RunnerPalette.royalTint,
+          iconColor: RunnerPalette.navyHeader,
+          title: isHi ? 'गाँव मित्र के बारे में' : 'About Gaon Mitra',
+          subtitle: 'v${state.appVersion} • ${isHi ? "अक्सर पूछे जाने वाले विषय व परिचय" : "Platform guide & app version"}',
+          page: const RunnerAboutScreen(),
         ),
       ],
     );

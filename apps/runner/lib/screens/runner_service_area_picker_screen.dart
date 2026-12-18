@@ -88,8 +88,9 @@ class _RunnerServiceAreaPickerScreenState
   void initState() {
     super.initState();
     final hasInit = hasValidCoordinates(widget.initialLat, widget.initialLng);
-    _lat = hasInit ? widget.initialLat! : 26.2230;
-    _lng = hasInit ? widget.initialLng! : 85.3520;
+    _lat = hasInit ? widget.initialLat! : 22.9734;
+    _lng = hasInit ? widget.initialLng! : 78.6569;
+    _zoom = hasInit ? 12.2 : 5.2;
     _villageCtrl.text = widget.initialVillage;
     _panchayatCtrl.text = widget.initialPanchayat;
     _blockCtrl.text = widget.initialBlock;

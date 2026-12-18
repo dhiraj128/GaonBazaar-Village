@@ -1605,12 +1605,21 @@ async def list_runner_jobs(
     effective_radius = max(max_radius, float(settings.MAX_DELIVERY_RADIUS_KM)) if float(settings.MAX_DELIVERY_RADIUS_KM) > max_radius else max_radius
 
     formatted = await _format_orders_batch(order_ids, db, current_user_id=user_id, role="runner")
+    store_radius_by_id: dict[str, float] = {}
+    missing_store_ids = {r.store_id for r in formatted if r.runner_id is None and r.store_id}
+    if missing_store_ids:
+        st_rows = (await db.execute(select(Store).where(Store.id.in_(missing_store_ids)))).scalars().all()
+        for st in st_rows:
+            store_radius_by_id[st.id] = resolve_store_delivery_radius_km(st)
+
     for resp in formatted:
         # Enforce service-area eligibility for unassigned job broadcasts (matching pickup store & drop route)
         if runner and resp.runner_id is None:
             if ref_lat is not None and ref_lng is not None and resp.store_latitude is not None and resp.store_longitude is not None:
+                store_lim = store_radius_by_id.get(resp.store_id, float(settings.MAX_DELIVERY_RADIUS_KM))
+                job_radius = max(effective_radius, store_lim)
                 dist_to_store = calculate_haversine_distance(resp.store_latitude, resp.store_longitude, ref_lat, ref_lng)
-                if dist_to_store > effective_radius:
+                if dist_to_store > job_radius:
                     continue
         out.append(resp)
     return out
@@ -1674,9 +1683,11 @@ async def get_runner_finances(
         )
     ).scalars().all()
 
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
     now = datetime.now(timezone.utc)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    week_start = today_start - timedelta(days=now.weekday())
+    now_ist = now.astimezone(ist_tz)
+    today_start = now_ist.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    week_start = (now_ist.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=now_ist.weekday())).astimezone(timezone.utc)
 
     def _is_after(dt, threshold):
         if not dt:
@@ -1701,21 +1712,48 @@ async def get_runner_finances(
     payout_status = r_ledger["payout_status"]
 
     eligible_rows = [row for row in r_ledger["per_order"] if row["eligible"]]
-    today_earnings = round(
-        sum(
-            row["runner_payout"]
-            for row in eligible_rows
-            if _is_after(row["order"].delivered_at or row["order"].placed_at, today_start)
+    adj_credit_types = {"REVERSE_PICKUP_FEE", "EXCHANGE_DELIVERY_FEE", "MANUAL_CREDIT", "RESPONSIBILITY_CREDIT"}
+    adj_deduct_types = {"VERIFIED_DAMAGE_RESPONSIBILITY", "MANUAL_DEDUCTION", "REFUND_CLAWBACK_RECOVERY"}
+
+    def _adj_sum_since(threshold):
+        tot = 0.0
+        for adj in r_adj_rows:
+            a_st = (adj.status or "ACTIVE").upper()
+            if a_st not in ("ACTIVE", "SETTLED", "RECOVERED"):
+                continue
+            if not _is_after(adj.created_at, threshold):
+                continue
+            a_t = (adj.adjustment_type or "").upper()
+            amt = float(adj.amount or 0.0)
+            if a_t in adj_credit_types and a_st in ("ACTIVE", "SETTLED"):
+                tot += max(0.0, amt)
+            elif a_t in adj_deduct_types:
+                tot -= abs(amt)
+        return tot
+
+    today_earnings = max(
+        0.0,
+        round(
+            sum(
+                row["runner_payout"]
+                for row in eligible_rows
+                if _is_after(row["order"].delivered_at or row["order"].placed_at, today_start)
+            )
+            + _adj_sum_since(today_start),
+            2,
         ),
-        2,
     )
-    weekly_earnings = round(
-        sum(
-            row["runner_payout"]
-            for row in eligible_rows
-            if _is_after(row["order"].delivered_at or row["order"].placed_at, week_start)
+    weekly_earnings = max(
+        0.0,
+        round(
+            sum(
+                row["runner_payout"]
+                for row in eligible_rows
+                if _is_after(row["order"].delivered_at or row["order"].placed_at, week_start)
+            )
+            + _adj_sum_since(week_start),
+            2,
         ),
-        2,
     )
     today_deliveries_count = sum(
         1
@@ -2281,7 +2319,34 @@ async def get_runner_profile(
         refunds_by_order=refund_map,
         adjustments=r_adj_rows,
     )
-    eligible_orders = [row["order"] for row in r_ledger["per_order"] if row["eligible"]]
+    eligible_rows_me = [row for row in r_ledger["per_order"] if row["eligible"]]
+    eligible_orders = [row["order"] for row in eligible_rows_me]
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    now_ist_me = datetime.now(timezone.utc).astimezone(ist_tz)
+    today_start_me = now_ist_me.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    def _is_today_ist(dt):
+        if not dt:
+            return False
+        aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+        return aware >= today_start_me
+    today_earnings_me = max(
+        0.0,
+        round(
+            sum(
+                row["runner_payout"]
+                for row in eligible_rows_me
+                if _is_today_ist(row["order"].delivered_at or row["order"].placed_at)
+            )
+            + sum(
+                float(adj.amount or 0.0)
+                for adj in r_adj_rows
+                if (adj.adjustment_type or "").upper() in ("REVERSE_PICKUP_FEE", "EXCHANGE_DELIVERY_FEE", "MANUAL_CREDIT", "RESPONSIBILITY_CREDIT")
+                and (adj.status or "ACTIVE").upper() in ("ACTIVE", "SETTLED")
+                and _is_today_ist(adj.created_at)
+            ),
+            2,
+        ),
+    )
     cod_collected = sum(
         float(o.total_amount or 0.0)
         for o in eligible_orders
@@ -2299,7 +2364,7 @@ async def get_runner_profile(
         runner,
         runner_user,
         pa,
-        today_earnings=r_ledger["total_delivery_earnings"],
+        today_earnings=today_earnings_me,
         cash_to_remit=cash_to_remit,
         completed_trips=r_ledger["completed_deliveries_count"],
         total_delivery_earnings=r_ledger["total_delivery_earnings"],
@@ -2690,45 +2755,78 @@ async def runner_job_action(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="गलत डिलीवरी ओटीपी (Invalid Customer Delivery OTP)"
             )
-        order.status = "DELIVERED"
-        order.delivered_at = now
-        
-        # Payment State Machine Handling: require verified cash collection for COD
         if order.payment_method == "ONLINE" and order.payment_status != "PAID":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Online payment is not confirmed yet. Complete payment or ask customer to switch to COD first.",
             )
+
+        from sqlalchemy import update
+        next_coll_mode = order.collection_mode
+        next_pay_status = order.payment_status
+        next_ogf = order.online_gateway_fee
+        next_vpd = order.vendor_processing_deduction
+        next_vpg = order.vendor_processing_gst
+        next_dpv = order.deduction_policy_version
         is_pending_admin_qr = False
         if (order.payment_method or "").upper() == "COD":
             raw_mode = action_data.collection_mode or ("ADMIN_QR" if getattr(action_data, 'reason', '') == 'ADMIN_QR' else "CASH")
             coll_mode = raw_mode.strip().upper() if isinstance(raw_mode, str) and raw_mode.strip() else "CASH"
             if coll_mode not in ("CASH", "ADMIN_QR"):
                 coll_mode = "CASH"
-            order.collection_mode = coll_mode
+            next_coll_mode = coll_mode
             if coll_mode == "ADMIN_QR":
-                # Security: Runner claiming ADMIN_QR cannot self-approve payment_status=PAID.
-                # Keep PAID only if already backed by verified transaction_id from Razorpay/Admin; otherwise PENDING_VERIFICATION.
                 already_verified_paid = (
                     (order.payment_status or "").upper() == "PAID"
                     and bool(getattr(order, "transaction_id", None))
                 )
                 if already_verified_paid:
-                    order.payment_status = "PAID"
+                    next_pay_status = "PAID"
                 else:
-                    order.payment_status = "PENDING_VERIFICATION"
+                    next_pay_status = "PENDING_VERIFICATION"
                     is_pending_admin_qr = True
             elif action_data.cash_collected is False:
-                order.payment_status = "PENDING"
+                next_pay_status = "PENDING"
             elif action_data.cash_collected is True or coll_mode == "CASH":
-                order.payment_status = "PAID"
+                next_pay_status = "PAID"
             else:
-                order.payment_status = "PENDING"
-            # Crucial: As order originated as COD, keep zero Razorpay/online deductions (100% partner payout)
-            order.online_gateway_fee = 0.0
-            order.vendor_processing_deduction = 0.0
-            order.vendor_processing_gst = 0.0
-            order.deduction_policy_version = None
+                next_pay_status = "PENDING"
+            next_ogf = 0.0
+            next_vpd = 0.0
+            next_vpg = 0.0
+            next_dpv = None
+
+        deliver_conds = [Order.id == order.id, Order.status == "OUT_FOR_DELIVERY"]
+        if not is_admin and runner:
+            deliver_conds.append(Order.runner_id == runner.id)
+        res_deliver = await db.execute(
+            update(Order)
+            .where(*deliver_conds)
+            .values(
+                status="DELIVERED",
+                delivered_at=now,
+                collection_mode=next_coll_mode,
+                payment_status=next_pay_status,
+                online_gateway_fee=next_ogf,
+                vendor_processing_deduction=next_vpd,
+                vendor_processing_gst=next_vpg,
+                deduction_policy_version=next_dpv,
+            )
+        )
+        if res_deliver.rowcount == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Delivery has already been completed or status changed.",
+            )
+
+        order.status = "DELIVERED"
+        order.delivered_at = now
+        order.collection_mode = next_coll_mode
+        order.payment_status = next_pay_status
+        order.online_gateway_fee = next_ogf
+        order.vendor_processing_deduction = next_vpd
+        order.vendor_processing_gst = next_vpg
+        order.deduction_policy_version = next_dpv
 
         cust_u = (await db.execute(select(User).where(User.id == order.customer_id))).scalars().first()
         if cust_u:

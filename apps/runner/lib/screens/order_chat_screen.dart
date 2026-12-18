@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:api_client/api_client.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../theme/runner_theme.dart';
 
 class OrderChatScreen extends StatefulWidget {
   final GBApiClient apiClient;
@@ -33,6 +35,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
   List<GBOrderMessage> _messages = [];
   bool _isLoading = true;
   bool _isSending = false;
+  bool _isLocatingPin = false;
   Timer? _pollTimer;
 
   @override
@@ -102,7 +105,115 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
       _scrollToBottom();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.errorMessage ?? 'Failed to send message'), backgroundColor: GBColors.error),
+        SnackBar(
+          content: Text(res.errorMessage ?? (widget.isHindi ? 'संदेश भेजा नहीं जा सका' : 'Failed to send message')),
+          backgroundColor: GBColors.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _shareCurrentLocationPin() async {
+    if (_isLocatingPin || _isSending) return;
+    final isHi = widget.isHindi;
+    setState(() => _isLocatingPin = true);
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        setState(() => _isLocatingPin = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isHi ? 'लाइव लोकेशन साझा करने के लिए GPS अनुमति दें।' : 'Enable GPS permission to share live location.'),
+            backgroundColor: GBColors.error,
+          ),
+        );
+        return;
+      }
+
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 7)),
+      );
+      String placeTitle = isHi ? 'राइडर की लाइव लोकेशन' : 'Runner Live Location';
+      try {
+        final geo = await widget.apiClient.reverseGeocodeCoordinates(pos.latitude, pos.longitude);
+        if (geo.isSuccess && geo.data != null) {
+          final label = (geo.data!['display_name'] ?? geo.data!['village'] ?? geo.data!['locality'] ?? '').toString().trim();
+          if (label.isNotEmpty) {
+            placeTitle = label.split(',').take(2).join(', ').trim();
+          }
+        }
+      } catch (_) {}
+
+      if (!mounted) return;
+      setState(() => _isLocatingPin = false);
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(isHi ? 'लाइव लोकेशन साझा करें' : 'Share Live Location'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                placeTitle,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isHi
+                    ? 'यह लोकेशन कार्ड ग्राहक को चैट में दिखाई देगा।'
+                    : 'This readable location card will be shared in chat with the customer.',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(isHi ? 'रद्द करें' : 'Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: RunnerPalette.royalBlue, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(isHi ? 'लोकेशन भेजें' : 'Share Location'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true || !mounted) return;
+      setState(() => _isSending = true);
+      final res = await widget.apiClient.sendOrderMessage(
+        widget.orderId,
+        messageType: 'LIVE_LOCATION_START',
+        content: placeTitle,
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        locationTitle: placeTitle,
+      );
+      if (!mounted) return;
+      setState(() => _isSending = false);
+      if (res.isSuccess && res.data != null) {
+        setState(() => _messages.add(res.data!));
+        _scrollToBottom();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.errorMessage ?? (isHi ? 'लोकेशन भेजी नहीं जा सकी' : 'Could not share location')), backgroundColor: GBColors.error),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLocatingPin = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isHi ? 'वर्तमान लोकेशन प्राप्त नहीं हो सकी।' : 'Unable to fetch current GPS location.'),
+          backgroundColor: GBColors.error,
+        ),
       );
     }
   }
@@ -114,7 +225,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
     } else {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open Google Maps')),
+          SnackBar(content: Text(widget.isHindi ? 'Google Maps खोला नहीं जा सका' : 'Could not open Google Maps')),
         );
       }
     }
@@ -148,13 +259,15 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: RunnerPalette.navyDeep,
+        foregroundColor: Colors.white,
         titleSpacing: 0,
         title: Row(
           children: [
             CircleAvatar(
               radius: 18,
-              backgroundColor: GBColors.primary.withAlpha(40),
-              child: const Icon(Icons.person, color: GBColors.primary, size: 20),
+              backgroundColor: Colors.white.withValues(alpha: 0.16),
+              child: const Icon(Icons.person, color: Colors.white, size: 20),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -163,12 +276,12 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                 children: [
                   Text(
                     widget.partnerName,
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white),
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
                     isHi ? 'ग्राहक • चैट सक्रिय' : 'Customer • Online',
-                    style: const TextStyle(fontSize: 11, color: GBColors.success, fontWeight: FontWeight.w600),
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF93C5FD), fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -177,7 +290,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.phone_in_talk, color: GBColors.primary),
+            icon: const Icon(Icons.phone_in_talk, color: Colors.white),
             tooltip: isHi ? 'ग्राहक को कॉल करें' : 'Call Customer',
             onPressed: _callPartner,
           ),
@@ -203,8 +316,8 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                               const SizedBox(height: 4),
                               Text(
                                 isHi
-                                    ? 'यहाँ से ग्राहक से रास्ता या डिलीवरी समय पूछ सकते हैं'
-                                    : 'Coordinate drop-off directions or delivery updates here',
+                                    ? 'यहाँ से ग्राहक से रास्ता पूछें या लाइव लोकेशन भेजें'
+                                    : 'Ask directions or share live location with customer',
                                 style: const TextStyle(fontSize: 12, color: Colors.grey),
                               ),
                             ],
@@ -222,13 +335,25 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                         ),
             ),
             Container(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              padding: const EdgeInsets.fromLTRB(8, 8, 10, 10),
               decoration: BoxDecoration(
-                color: isDark ? GBColors.cardDark : Colors.white,
-                border: Border(top: BorderSide(color: isDark ? GBColors.borderDark : Colors.grey.shade200)),
+                color: isDark ? RunnerPalette.darkCard : Colors.white,
+                border: Border(top: BorderSide(color: isDark ? RunnerPalette.darkBorder : Colors.grey.shade200)),
               ),
               child: Row(
                 children: [
+                  IconButton(
+                    key: const Key('btn_chat_share_location'),
+                    tooltip: isHi ? 'लाइव लोकेशन भेजें' : 'Share Live Location',
+                    onPressed: (_isLocatingPin || _isSending) ? null : _shareCurrentLocationPin,
+                    icon: _isLocatingPin
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.location_on_rounded, color: RunnerPalette.royalBlue),
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _msgController,
@@ -239,7 +364,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
                         filled: true,
-                        fillColor: isDark ? GBColors.backgroundDark : Colors.grey.shade100,
+                        fillColor: isDark ? RunnerPalette.darkSurfaceAlt : Colors.grey.shade100,
                       ),
                       onSubmitted: (_) => _sendText(),
                     ),
@@ -247,7 +372,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                   const SizedBox(width: 8),
                   CircleAvatar(
                     radius: 22,
-                    backgroundColor: GBColors.primary,
+                    backgroundColor: RunnerPalette.royalBlue,
                     child: IconButton(
                       icon: _isSending
                           ? const SizedBox(
@@ -269,6 +394,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
   }
 
   Widget _buildMessageBubble(GBOrderMessage m, bool isMe, bool isDark) {
+    final isHi = widget.isHindi;
     if (m.messageType == 'LOCATION_PIN' || m.messageType == 'LIVE_LOCATION_START') {
       return Align(
         alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
@@ -276,9 +402,11 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
           margin: const EdgeInsets.symmetric(vertical: 6),
           constraints: const BoxConstraints(maxWidth: 290),
           decoration: BoxDecoration(
-            color: isMe ? GBColors.primary.withAlpha(25) : (isDark ? GBColors.cardDark : Colors.white),
+            color: isMe
+                ? RunnerPalette.royalTint
+                : (isDark ? RunnerPalette.darkCard : Colors.white),
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: GBColors.primary.withAlpha(90), width: 1.5),
+            border: Border.all(color: RunnerPalette.royalBlue.withValues(alpha: 0.45), width: 1.5),
             boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 1))],
           ),
           child: Padding(
@@ -288,37 +416,36 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.location_on, color: GBColors.primary, size: 20),
+                    const Icon(Icons.location_on, color: RunnerPalette.royalBlue, size: 20),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        m.locationTitle ?? 'Customer Shared Location Pin',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                        m.locationTitle ?? (isHi ? 'साझा किया गया स्थान' : 'Shared Location Pin'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                          color: isDark && !isMe ? Colors.white : RunnerPalette.textPrimary,
+                        ),
                       ),
                     ),
                   ],
                 ),
                 if (m.latitude != null && m.longitude != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    '${m.latitude!.toStringAsFixed(4)}, ${m.longitude!.toStringAsFixed(4)}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey),
-                  ),
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
                     height: 36,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: GBColors.primary,
+                        backgroundColor: RunnerPalette.royalBlue,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.navigation, size: 16),
-                      label: const Text(
-                        'Open in Google Maps',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                      label: Text(
+                        isHi ? 'Google Maps में खोलें' : 'Open in Google Maps',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                       ),
                       onPressed: () => _openGoogleMapsDirections(m.latitude!, m.longitude!),
                     ),
@@ -339,8 +466,8 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
         constraints: const BoxConstraints(maxWidth: 270),
         decoration: BoxDecoration(
           color: isMe
-              ? GBColors.primary
-              : (isDark ? GBColors.cardDark : Colors.grey.shade200),
+              ? RunnerPalette.royalBlue
+              : (isDark ? RunnerPalette.darkCard : Colors.grey.shade200),
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(14),
             topRight: const Radius.circular(14),

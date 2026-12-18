@@ -239,8 +239,8 @@ class _RunnerPendingApprovalScreenState extends State<RunnerPendingApprovalScree
                   ),
                   child: Text(
                     isHi
-                        ? 'सहायता संपर्क: support@apnagaonbazaar.in'
-                        : 'Support Email: support@apnagaonbazaar.in',
+                        ? 'सहायता संपर्क: contact@apnagaonbazaar.in'
+                        : 'Support Email: contact@apnagaonbazaar.in',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                   ),

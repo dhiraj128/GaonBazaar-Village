@@ -422,8 +422,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
     final state = RunnerStateProvider.of(context);
     final res = await state.apiClient.searchAddressPlaces(
       query,
-      lat: _serviceAreaLat ?? 26.2230,
-      lng: _serviceAreaLng ?? 85.3520,
+      lat: _serviceAreaLat ?? state.currentLatitude,
+      lng: _serviceAreaLng ?? state.currentLongitude,
     );
     if (!mounted) return;
     setState(() {
@@ -1131,8 +1131,8 @@ class _RunnerOnboardingWizardState extends State<RunnerOnboardingWizard>
       if (resolvedName.trim().isNotEmpty) 'full_name': resolvedName.trim(),
       'vehicle_type': _vehicleType,
       if (_isMotorized) 'vehicle_number': _vehicleNumberCtrl.text.trim().toUpperCase(),
-      'service_area_latitude': _serviceAreaLat ?? 26.2230,
-      'service_area_longitude': _serviceAreaLng ?? 85.3520,
+      if (_serviceAreaLat != null) 'service_area_latitude': _serviceAreaLat,
+      if (_serviceAreaLng != null) 'service_area_longitude': _serviceAreaLng,
       'service_area_village': _villageCtrl.text.trim(),
       if (_panchayatCtrl.text.trim().isNotEmpty) 'service_area_panchayat': _panchayatCtrl.text.trim(),
       if (_blockCtrl.text.trim().isNotEmpty) 'service_area_block': _blockCtrl.text.trim(),

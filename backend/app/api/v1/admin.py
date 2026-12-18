@@ -3464,20 +3464,31 @@ async def record_cod_cash_deposit(
             detail=f"Duplicate deposit: Receipt reference '{receipt_no}' has already been processed"
         )
 
-    # Fetch delivered COD orders pending payment for this runner in FIFO order
-    res = await db.execute(
+    # Compute cumulative deposits vs CASH COD orders in FIFO order to track remaining liability accurately
+    all_cod_res = await db.execute(
         select(Order).where(
             and_(
                 Order.runner_id == req.runner_id,
                 Order.payment_method == "COD",
                 Order.status == "DELIVERED",
-                Order.payment_status != "PAID",
                 or_(Order.collection_mode.is_(None), Order.collection_mode != "ADMIN_QR"),
             )
-        ).order_by(Order.placed_at.asc())
+        ).order_by(Order.delivered_at.asc(), Order.placed_at.asc())
     )
-    orders_to_settle = res.scalars().all()
-    total_unpaid = sum(o.total_amount for o in orders_to_settle)
+    all_cod_orders = all_cod_res.scalars().all()
+    prev_deposits_res = await db.execute(
+        select(func.coalesce(func.sum(CodCashDeposit.amount), 0.0)).where(CodCashDeposit.runner_id == req.runner_id)
+    )
+    already_deposited = float(prev_deposits_res.scalar() or 0.0)
+    total_cod_collected = round(sum(float(o.total_amount or 0.0) for o in all_cod_orders), 2)
+
+    orders_to_settle = []
+    running_total = 0.0
+    for o in all_cod_orders:
+        running_total += float(o.total_amount or 0.0)
+        if running_total > already_deposited + 0.009:
+            orders_to_settle.append(o)
+    total_unpaid = max(0.0, round(total_cod_collected - already_deposited, 2))
 
     remaining_cash = req.amount
     settled_count = 0
@@ -3485,16 +3496,16 @@ async def record_cod_cash_deposit(
     cleared_order_ids = []
 
     for o in orders_to_settle:
-        if remaining_cash >= o.total_amount:
+        if remaining_cash + 0.009 >= float(o.total_amount or 0.0):
             o.payment_status = "PAID"
-            remaining_cash -= o.total_amount
-            total_cleared += o.total_amount
+            remaining_cash -= float(o.total_amount or 0.0)
+            total_cleared += float(o.total_amount or 0.0)
             settled_count += 1
             cleared_order_ids.append(o.id)
         else:
             break
 
-    remaining_liability = max(0.0, round(total_unpaid - total_cleared, 2))
+    remaining_liability = max(0.0, round(total_unpaid - req.amount, 2))
 
     # Fetch runner name
     r_res = await db.execute(select(Runner).where(Runner.id == req.runner_id))

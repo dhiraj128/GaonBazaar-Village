@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
 import 'package:api_client/api_client.dart';
 import 'runner_session_store.dart';
+
+const MethodChannel _runnerAppInfoChannel = MethodChannel('com.gaonbazaar.runner/app_info');
+const MethodChannel _runnerAlertChannel = MethodChannel('com.gaonbazaar.runner/alert_feedback');
 
 class RunnerAppState extends ChangeNotifier {
   final GBApiClient apiClient;
@@ -39,6 +42,20 @@ class RunnerAppState extends ChangeNotifier {
   bool hasSavedLocale = false;
   bool isLoadingJobs = false;
   bool isLoadingReturns = false;
+
+  String appVersion = '1.0.6';
+  String appBuildNumber = '9007';
+
+  bool notifNewDelivery = true;
+  bool notifOrderUpdates = true;
+  bool notifReturnPickups = true;
+  bool notifSettlements = true;
+  bool notifSound = true;
+  bool notifVibration = true;
+
+  DateTime? lastLocationUpdatedAt;
+  final Set<String> _knownAvailableJobIds = <String>{};
+  int newlyArrivedMissionsCount = 0;
 
   Map<String, dynamic>? runnerProfile;
 
@@ -152,6 +169,95 @@ class RunnerAppState extends ChangeNotifier {
       return '';
     }
     return upi.trim();
+  }
+
+  bool get hasAuthorizedLocation =>
+      hasValidCoordinates(currentLatitude, currentLongitude) ||
+      hasValidCoordinates(serviceAreaLatitude, serviceAreaLongitude);
+
+  String get locationDisplayLabel {
+    final village = serviceAreaVillage;
+    final district = serviceAreaDistrict;
+    if (village.isNotEmpty && district.isNotEmpty && village.toLowerCase() != district.toLowerCase()) {
+      return '$village, $district';
+    }
+    if (village.isNotEmpty) return village;
+    if (district.isNotEmpty) return district;
+    final lat = currentLatitude ?? serviceAreaLatitude;
+    final lng = currentLongitude ?? serviceAreaLongitude;
+    if (hasValidCoordinates(lat, lng)) {
+      return '${lat!.toStringAsFixed(4)}, ${lng!.toStringAsFixed(4)}';
+    }
+    return isHindi ? 'लोकेशन अनुमति या कार्य क्षेत्र चुनें' : 'Enable GPS or set delivery area';
+  }
+
+  bool get isGpsStale {
+    if (!hasValidCoordinates(currentLatitude, currentLongitude)) return true;
+    final ts = lastLocationUpdatedAt;
+    if (ts == null) return false;
+    return DateTime.now().difference(ts).inSeconds > 90;
+  }
+
+  String _notifPrefKey(String field) {
+    final uid = (currentUser?.id ?? runnerProfile?['user_id'] ?? 'anon').toString();
+    return 'gb_runner_notif_${uid}_$field';
+  }
+
+  Future<void> _loadNotificationPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      notifNewDelivery = prefs.getBool(_notifPrefKey('new_delivery')) ?? true;
+      notifOrderUpdates = prefs.getBool(_notifPrefKey('order_updates')) ?? true;
+      notifReturnPickups = prefs.getBool(_notifPrefKey('return_pickups')) ?? true;
+      notifSettlements = prefs.getBool(_notifPrefKey('settlements')) ?? true;
+      notifSound = prefs.getBool(_notifPrefKey('sound')) ?? true;
+      notifVibration = prefs.getBool(_notifPrefKey('vibration')) ?? true;
+    } catch (_) {}
+  }
+
+  Future<void> setNotificationPreference(String field, bool value) async {
+    switch (field) {
+      case 'new_delivery':
+        notifNewDelivery = value;
+        break;
+      case 'order_updates':
+        notifOrderUpdates = value;
+        break;
+      case 'return_pickups':
+        notifReturnPickups = value;
+        break;
+      case 'settlements':
+        notifSettlements = value;
+        break;
+      case 'sound':
+        notifSound = value;
+        break;
+      case 'vibration':
+        notifVibration = value;
+        break;
+    }
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_notifPrefKey(field), value);
+    } catch (_) {}
+  }
+
+  Future<void> playIncomingAlertCue() async {
+    if (!notifSound && !notifVibration) return;
+    try {
+      await _runnerAlertChannel.invokeMethod('playAlertCue', {
+        'sound': notifSound,
+        'vibrate': notifVibration,
+      });
+    } catch (_) {}
+  }
+
+  void dismissNewMissionBanner() {
+    if (newlyArrivedMissionsCount != 0) {
+      newlyArrivedMissionsCount = 0;
+      notifyListeners();
+    }
   }
 
   int get profileCompletionPercentage {
@@ -378,7 +484,27 @@ class RunnerAppState extends ChangeNotifier {
       apiClient.setLanguage(currentLocale);
 
       final savedTheme = prefs.getString('gb_runner_theme');
-      themeMode = (savedTheme == 'dark') ? ThemeMode.dark : ThemeMode.light;
+      if (savedTheme == 'dark') {
+        themeMode = ThemeMode.dark;
+      } else if (savedTheme == 'system') {
+        themeMode = ThemeMode.system;
+      } else {
+        themeMode = ThemeMode.light;
+      }
+
+      try {
+        final vInfo = await _runnerAppInfoChannel
+            .invokeMapMethod<String, dynamic>('getAppVersion')
+            .timeout(const Duration(seconds: 2));
+        if (vInfo != null) {
+          final vn = vInfo['versionName']?.toString().trim();
+          final vc = vInfo['versionCode']?.toString().trim();
+          if (vn != null && vn.isNotEmpty) appVersion = vn;
+          if (vc != null && vc.isNotEmpty) appBuildNumber = vc;
+        }
+      } catch (_) {}
+
+      await _loadNotificationPreferences();
 
       final tokens = await sessionStore.readTokens();
       final token = tokens.accessToken;
@@ -457,7 +583,10 @@ class RunnerAppState extends ChangeNotifier {
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('gb_runner_theme', mode == ThemeMode.dark ? 'dark' : 'light');
+      final val = mode == ThemeMode.dark
+          ? 'dark'
+          : (mode == ThemeMode.system ? 'system' : 'light');
+      await prefs.setString('gb_runner_theme', val);
     } catch (_) {}
   }
 
@@ -547,6 +676,11 @@ class RunnerAppState extends ChangeNotifier {
       }
       todayEarnings = (res.data!['today_earnings'] as num?)?.toDouble() ?? 0.0;
       completedTrips = (res.data!['completed_trips'] as int?) ?? 0;
+      final rawTs = res.data!['last_location_updated_at']?.toString();
+      if (rawTs != null && rawTs.isNotEmpty) {
+        lastLocationUpdatedAt = DateTime.tryParse(rawTs)?.toLocal();
+      }
+      await _loadNotificationPreferences();
       await _persistProfileCache(runnerProfile);
       notifyListeners();
     } else if (res.statusCode == 401) {
@@ -621,7 +755,22 @@ class RunnerAppState extends ChangeNotifier {
     final res = await apiClient.getRunnerJobs();
     isLoadingJobs = false;
     if (res.isSuccess && res.data != null) {
-      activeJobs = res.data!;
+      final nextJobs = res.data!;
+      final nextAvailIds = nextJobs
+          .where((o) => o.runnerId == null || o.runnerId!.isEmpty)
+          .map((o) => o.id)
+          .toSet();
+      if (_knownAvailableJobIds.isNotEmpty && isOnline) {
+        final added = nextAvailIds.difference(_knownAvailableJobIds);
+        if (added.isNotEmpty && notifNewDelivery) {
+          newlyArrivedMissionsCount = added.length;
+          playIncomingAlertCue();
+        }
+      }
+      _knownAvailableJobIds
+        ..clear()
+        ..addAll(nextAvailIds);
+      activeJobs = nextJobs;
     }
     notifyListeners();
   }
@@ -985,6 +1134,33 @@ class RunnerAppState extends ChangeNotifier {
     return await onboardRunner(runnerData);
   }
 
+  Future<Map<String, dynamic>> updatePersonalAccountDetails({
+    required String fullName,
+    String? email,
+  }) async {
+    final userRes = await apiClient.updateProfile(
+      name: fullName.trim(),
+      email: (email != null && email.trim().isNotEmpty) ? email.trim() : null,
+    );
+    if (!userRes.isSuccess) {
+      return {
+        'success': false,
+        'error': userRes.errorMessage ??
+            (isHindi ? 'प्रोफ़ाइल अपडेट करने में विफल' : 'Failed to update profile'),
+      };
+    }
+    if (userRes.data != null) {
+      currentUser = userRes.data!;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('gb_runner_user', jsonEncode(currentUser!.toJson()));
+      } catch (_) {}
+    }
+    await onboardRunner({'full_name': fullName.trim()});
+    await fetchProfile();
+    return {'success': true};
+  }
+
   Future<void> fetchNotifications() async {
     try {
       final res = await apiClient.getNotifications();
@@ -1070,6 +1246,7 @@ class RunnerAppState extends ChangeNotifier {
     updated['current_longitude'] = lng;
     updated['latitude'] = lat;
     updated['longitude'] = lng;
+    lastLocationUpdatedAt = DateTime.now();
     runnerProfile = updated;
     notifyListeners();
     await apiClient.updateRunnerLocation(latitude: lat, longitude: lng);
