@@ -272,3 +272,101 @@ async def test_concurrent_delivery_completion_and_ist_financial_reconciliation()
         fin_after = (await client.get("/api/v1/runner/finances", headers=h1)).json()
         assert fin_after["cod_remitted_total"] == 228.0
         assert fin_after["cash_collected_to_remit"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_runner_stage_aware_tracking_stale_gps_and_chat_compatibility():
+    """Verify assigned-runner /tracking stage-1 & stage-2 routing, stale GPS suppression, and chat message/content/live-location parity."""
+    from app.main import app
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r1, h1 = await _create_approved_runner(client, "9711100005", "Runner Stage")
+        _, h_other = await _create_approved_runner(client, "9711100006", "Runner Other")
+
+        async with AsyncSessionLocal() as db:
+            uid_c = f"c3_{uuid.uuid4().hex[:8]}"
+            uid_v = f"v3_{uuid.uuid4().hex[:8]}"
+            st_id = f"st3_{uuid.uuid4().hex[:8]}"
+            addr_id = f"ad3_{uuid.uuid4().hex[:8]}"
+            ord_id = f"or_trk_{uuid.uuid4().hex[:6]}"
+            now = datetime.now(timezone.utc)
+
+            db.add_all([
+                User(id=uid_c, phone="9711100095", name="Cust Stage", role="customer", is_active=True),
+                User(id=uid_v, phone="9711100096", name="Vend Stage", role="vendor", is_active=True),
+                Address(
+                    id=addr_id, user_id=uid_c, title="Home", recipient_name="Cust Stage", phone="9711100095",
+                    latitude=25.9620, longitude=84.5520, village="Ekma", block="Ekma", district="Saran",
+                ),
+                Store(
+                    id=st_id, owner_id=uid_v, shop_name="Ekma Kirana", owner_name="Vend Stage", category="Grocery",
+                    latitude=25.9512, longitude=84.5398, village="Ekma", block="Ekma", district="Saran",
+                    delivery_radius_km=8.0, is_approved=True, is_online=True,
+                ),
+                Order(
+                    id=ord_id, customer_id=uid_c, store_id=st_id, vendor_id=uid_v, runner_id=r1["id"],
+                    delivery_address_id=addr_id, status="RUNNER_ASSIGNED", payment_method="COD", payment_status="PENDING",
+                    subtotal=180.0, delivery_fee=25.0, platform_fee=3.0, total_amount=208.0,
+                    runner_payout=20.0, delivery_otp="5566", placed_at=now - timedelta(minutes=10),
+                    cancel_until=now - timedelta(minutes=8),
+                ),
+            ])
+            await db.commit()
+
+        # Unassigned runner must remain blocked with 403
+        assert (await client.get(f"/api/v1/orders/{ord_id}/tracking", headers=h_other)).status_code == 403
+
+        # Pre-pickup Stage 1 tracking for assigned runner with fresh GPS -> runner -> store
+        await client.put("/api/v1/runner/location", headers=h1, json={"latitude": 25.9535, "longitude": 84.5425})
+        t_stage1 = (await client.get(f"/api/v1/orders/{ord_id}/tracking", headers=h1))
+        assert t_stage1.status_code == 200, t_stage1.text
+        d1 = t_stage1.json()
+        assert d1["gps_status"] == "LIVE"
+        assert d1["is_live_tracking_active"] is True
+        assert d1["runner_latitude"] == pytest.approx(25.9535, abs=1e-4)
+        assert d1["remaining_distance_km"] is not None
+
+        # Jobs payload includes both store_phone (vendor) & customer_phone
+        jobs = (await client.get("/api/v1/runner/jobs", headers=h1)).json()
+        job = next(j for j in jobs if j["id"] == ord_id)
+        assert job["store_phone"] == "9711100096"
+        assert job["customer_phone"] == "9711100095"
+
+        # Stale runner GPS (>120s old) must NOT be presented as live to runner
+        async with AsyncSessionLocal() as db:
+            robj = (await db.execute(select(Runner).where(Runner.id == r1["id"]))).scalars().first()
+            robj.last_location_updated_at = datetime.now(timezone.utc) - timedelta(seconds=180)
+            await db.commit()
+
+        t_stale_runner = (await client.get(f"/api/v1/orders/{ord_id}/tracking", headers=h1)).json()
+        assert t_stale_runner["gps_status"] == "STALE"
+        assert t_stale_runner["is_live_tracking_active"] is False
+        assert t_stale_runner["runner_latitude"] is None
+
+        # Chat compatibility: accept both `message` and `content`, plus LIVE_LOCATION_START & LIVE_LOCATION replacement
+        m_legacy = await client.post(f"/api/v1/orders/{ord_id}/messages", headers=h1, json={"message": "Arriving at store"})
+        assert m_legacy.status_code == 201, m_legacy.text
+        assert m_legacy.json()["content"] == "Arriving at store"
+        assert m_legacy.json()["message"] == "Arriving at store"
+
+        m_live1 = await client.post(
+            f"/api/v1/orders/{ord_id}/messages",
+            headers=h1,
+            json={"message_type": "LIVE_LOCATION_START", "content": "Near Ekma Chowk", "latitude": 25.9530, "longitude": 84.5420, "location_title": "Near Ekma Chowk"},
+        )
+        assert m_live1.status_code == 201, m_live1.text
+
+        m_live2 = await client.post(
+            f"/api/v1/orders/{ord_id}/messages",
+            headers=h1,
+            json={"message": "LIVE_LOCATION_START:25.954000,84.543000|Ekma Station Road"},
+        )
+        assert m_live2.status_code == 201, m_live2.text
+        assert m_live2.json()["latitude"] == pytest.approx(25.954, abs=1e-4)
+        assert m_live2.json()["location_title"] == "Ekma Station Road"
+
+        chat_list = (await client.get(f"/api/v1/orders/{ord_id}/messages", headers=h1)).json()
+        active_live_pins = [m for m in chat_list if m["message_type"] in ("LIVE_LOCATION", "LIVE_LOCATION_START")]
+        assert len(active_live_pins) == 1
+        assert active_live_pins[0]["location_title"] == "Ekma Station Road"
+

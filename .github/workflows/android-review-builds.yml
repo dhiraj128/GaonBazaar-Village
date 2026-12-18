@@ -105,17 +105,27 @@ jobs:
       # Build Vendor / Runner APK or AAB
       - name: Build Vendor & Runner Release Packages
         if: ${{ inputs.target_app == 'all' || inputs.target_app == 'vendor' || inputs.target_app == 'runner' }}
+        env:
+          GOOGLE_MAPS_RUNNER_API_KEY: ${{ secrets.GOOGLE_MAPS_RUNNER_API_KEY }}
+          GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         shell: bash
         run: |
           build_partner_app() {
             local app="$1"
             local pkg_id="com.gaonbazaar.${app}"
+            local maps_define=""
+            if [ "${app}" == "runner" ]; then
+              local runner_maps_key="${GOOGLE_MAPS_RUNNER_API_KEY:-${GOOGLE_MAPS_ANDROID_API_KEY:-}}"
+              if [ -n "${runner_maps_key}" ]; then
+                maps_define="--dart-define=GOOGLE_MAPS_API_KEY=${runner_maps_key}"
+              fi
+            fi
             cd "${GITHUB_WORKSPACE}/apps/${app}"
             local app_ver
             app_ver="$(grep -E '^version:' pubspec.yaml | head -n1 | awk '{print $2}' | tr -d '\r')"
             flutter pub get
             if [ "${{ inputs.build_mode }}" == "appbundle" ]; then
-              flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
+              flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${maps_define}
               local out_aab="build/app/outputs/bundle/release/${pkg_id}-${app_ver}.aab"
               mv build/app/outputs/bundle/release/app-release.aab "${out_aab}"
               echo "=== ${app} AAB Size ==="
@@ -123,11 +133,11 @@ jobs:
               jarsigner -verify "${out_aab}"
               keytool -printcert -jarfile "${out_aab}" | grep -E "Owner:|Issuer:|SHA1:|SHA256:"
             elif [ "${{ inputs.build_mode }}" == "universal" ]; then
-              flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
+              flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${maps_define}
               echo "=== ${app} APK Sizes ==="
               ls -lh build/app/outputs/flutter-apk/*.apk
             else
-              flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1
+              flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${maps_define}
               echo "=== ${app} APK Sizes ==="
               ls -lh build/app/outputs/flutter-apk/*.apk
             fi

@@ -202,16 +202,23 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
     } catch (_) {}
   }
 
+  bool get _isPickupPhase {
+    final st = widget.order.status.trim().toUpperCase();
+    return st == 'RUNNER_ASSIGNED' || st == 'ASSIGNED' || st == 'PACKED';
+  }
+
   List<osm.LatLng> _collectPoints() {
     final pts = <osm.LatLng>[];
-    if (hasValidCoordinates(widget.order.storeLatitude, widget.order.storeLongitude)) {
+    final showStore = _isPickupPhase && hasValidCoordinates(widget.order.storeLatitude, widget.order.storeLongitude);
+    final showCustomer = !_isPickupPhase && hasValidCoordinates(widget.order.deliveryLatitude, widget.order.deliveryLongitude);
+    if (!widget.isGpsStale && hasValidCoordinates(widget.runnerLatitude, widget.runnerLongitude)) {
+      pts.add(osm.LatLng(widget.runnerLatitude!, widget.runnerLongitude!));
+    }
+    if (showStore) {
       pts.add(osm.LatLng(widget.order.storeLatitude!, widget.order.storeLongitude!));
     }
-    if (hasValidCoordinates(widget.order.deliveryLatitude, widget.order.deliveryLongitude)) {
+    if (showCustomer) {
       pts.add(osm.LatLng(widget.order.deliveryLatitude!, widget.order.deliveryLongitude!));
-    }
-    if (hasValidCoordinates(widget.runnerLatitude, widget.runnerLongitude)) {
-      pts.add(osm.LatLng(widget.runnerLatitude!, widget.runnerLongitude!));
     }
     for (final pt in widget.routePoints) {
       if (pt.length >= 2 && hasValidCoordinates(pt[0], pt[1])) {
@@ -271,9 +278,9 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final hasStore = hasValidCoordinates(widget.order.storeLatitude, widget.order.storeLongitude);
-    final hasCustomer = hasValidCoordinates(widget.order.deliveryLatitude, widget.order.deliveryLongitude);
-    final hasRunner = hasValidCoordinates(widget.runnerLatitude, widget.runnerLongitude);
+    final hasStore = _isPickupPhase && hasValidCoordinates(widget.order.storeLatitude, widget.order.storeLongitude);
+    final hasCustomer = !_isPickupPhase && hasValidCoordinates(widget.order.deliveryLatitude, widget.order.deliveryLongitude);
+    final hasRunner = !widget.isGpsStale && hasValidCoordinates(widget.runnerLatitude, widget.runnerLongitude);
     final allPts = _collectPoints();
 
     if (allPts.isEmpty) {
@@ -387,11 +394,11 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
             width: 4,
             patterns: [gmaps.PatternItem.dash(14), gmaps.PatternItem.gap(8)],
           ),
-        if (hasStore && hasCustomer)
+        if (hasRunner && hasCustomer)
           gmaps.Polyline(
-            polylineId: const gmaps.PolylineId('store_to_customer'),
+            polylineId: const gmaps.PolylineId('runner_to_customer'),
             points: [
-              gmaps.LatLng(widget.order.storeLatitude!, widget.order.storeLongitude!),
+              gmaps.LatLng(widget.runnerLatitude!, widget.runnerLongitude!),
               gmaps.LatLng(widget.order.deliveryLatitude!, widget.order.deliveryLongitude!),
             ],
             color: RunnerPalette.navyHeader,
@@ -480,10 +487,10 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         .map((p) => osm.LatLng(p[0], p[1]))
         .toList();
 
-    final storeDropLine = <osm.LatLng>[];
-    if (hasStore && hasCustomer) {
-      storeDropLine.addAll([
-        osm.LatLng(widget.order.storeLatitude!, widget.order.storeLongitude!),
+    final runnerDropLine = <osm.LatLng>[];
+    if (hasRunner && hasCustomer) {
+      runnerDropLine.addAll([
+        osm.LatLng(widget.runnerLatitude!, widget.runnerLongitude!),
         osm.LatLng(widget.order.deliveryLatitude!, widget.order.deliveryLongitude!),
       ]);
     }
@@ -578,7 +585,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                   urlTemplate: tileUrl,
                   userAgentPackageName: 'com.gaonbazaar.runner',
                 ),
-                if (roadPts.length >= 2 || runnerApproachLine.length == 2 || storeDropLine.length == 2)
+                if (roadPts.length >= 2 || runnerApproachLine.length == 2 || runnerDropLine.length == 2)
                   PolylineLayer(
                     polylines: [
                       if (roadPts.length >= 2)
@@ -595,9 +602,9 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                             strokeWidth: 3.2,
                             pattern: StrokePattern.dashed(segments: const [8, 6]),
                           ),
-                        if (storeDropLine.length == 2)
+                        if (runnerDropLine.length == 2)
                           Polyline(
-                            points: storeDropLine,
+                            points: runnerDropLine,
                             color: RunnerPalette.navyHeader,
                             strokeWidth: 4.2,
                           ),
@@ -691,18 +698,22 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
               const SizedBox(width: 3),
               Text(widget.isHindi ? 'ग्राहक' : 'Customer', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
             ],
-            if (hasRunner) ...[
+            if (hasRunner || widget.isGpsStale) ...[
               const SizedBox(width: 8),
-              const Icon(Icons.two_wheeler_rounded, size: 13, color: RunnerPalette.royalBlue),
+              Icon(
+                Icons.two_wheeler_rounded,
+                size: 13,
+                color: hasRunner ? RunnerPalette.royalBlue : Colors.amber.shade800,
+              ),
               const SizedBox(width: 3),
               Text(
-                widget.isGpsStale
-                    ? (widget.isHindi ? 'GPS पुराना' : 'GPS Stale')
-                    : (widget.isHindi ? 'आप' : 'You'),
+                hasRunner
+                    ? (widget.isHindi ? 'आप' : 'You')
+                    : (widget.isHindi ? 'GPS पुराना/प्रतीक्षा' : 'GPS Waiting'),
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
-                  color: widget.isGpsStale ? Colors.amber.shade800 : null,
+                  color: hasRunner ? null : Colors.amber.shade800,
                 ),
               ),
             ],

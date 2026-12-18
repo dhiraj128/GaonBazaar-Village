@@ -970,7 +970,9 @@ async def track_order_delivery(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if order.customer_id != user_id and not is_admin:
+    runner = order.runner
+    is_assigned_runner = bool(runner and runner.user_id == user_id)
+    if order.customer_id != user_id and not is_admin and not is_assigned_runner:
         raise HTTPException(status_code=403, detail="Not authorized to track this order")
     if not _is_confirmed_order(order):
         raise HTTPException(
@@ -981,8 +983,9 @@ async def track_order_delivery(
     now = datetime.now(timezone.utc)
     order_status_upper = (order.status or "").strip().upper()
     is_closed = order_status_upper in ("DELIVERED", "CANCELLED", "REJECTED", "RETURNED")
-    runner = order.runner
-    is_live = (not is_closed) and order_status_upper in ("PICKED_UP", "OUT_FOR_DELIVERY") and runner is not None
+    is_stage2_delivery = (not is_closed) and order_status_upper in ("PICKED_UP", "OUT_FOR_DELIVERY") and runner is not None
+    is_stage1_runner_pickup = (not is_closed) and is_assigned_runner and runner is not None and order_status_upper in ("RUNNER_ASSIGNED", "ASSIGNED", "PACKED")
+    is_live = is_stage2_delivery or is_stage1_runner_pickup
 
     runner_phone = None
     if runner and runner.user and runner.user.phone:
@@ -1022,27 +1025,38 @@ async def track_order_delivery(
             gps_age_seconds = max(0, int((now - ts_utc).total_seconds()))
 
         if has_valid_coordinates(raw_r_lat, raw_r_lng):
-            runner_lat = float(raw_r_lat)
-            runner_lng = float(raw_r_lng)
-            if has_valid_coordinates(dest_lat, dest_lng):
-                route_info = await calculate_road_route_details(runner_lat, runner_lng, float(dest_lat), float(dest_lng))
-                remaining_distance_km = route_info.get("distance_km")
+            is_gps_fresh = gps_age_seconds is not None and gps_age_seconds <= 120
+            gps_status = "LIVE" if is_gps_fresh else "STALE"
+            target_lat = store_lat if is_stage1_runner_pickup else dest_lat
+            target_lng = store_lng if is_stage1_runner_pickup else dest_lng
+            # Never expose stale coordinates as live runner coordinates to the runner client
+            if is_gps_fresh or not is_assigned_runner:
+                runner_lat = float(raw_r_lat)
+                runner_lng = float(raw_r_lng)
+                if has_valid_coordinates(target_lat, target_lng):
+                    route_info = await calculate_road_route_details(runner_lat, runner_lng, float(target_lat), float(target_lng))
+                    remaining_distance_km = route_info.get("distance_km")
+                    route_points = route_info.get("route_points") or []
+                    distance_type = str(route_info.get("source") or "approximate_straight_line")
+                    distance_is_approximate = (distance_type == "approximate_straight_line")
+                    estimated_arrival_minutes = (
+                        route_info.get("duration_minutes")
+                        or estimate_delivery_minutes(remaining_distance_km, include_prep_buffer=False)
+                    )
+                else:
+                    remaining_distance_km = try_calculate_haversine_distance(runner_lat, runner_lng, target_lat, target_lng)
+                    estimated_arrival_minutes = estimate_delivery_minutes(remaining_distance_km, include_prep_buffer=False)
+            elif is_stage2_delivery and has_valid_coordinates(store_lat, store_lng) and has_valid_coordinates(dest_lat, dest_lng):
+                # Assigned runner with stale GPS after pickup: provide store -> customer road route instead of stale origin
+                route_info = await calculate_road_route_details(float(store_lat), float(store_lng), float(dest_lat), float(dest_lng))
                 route_points = route_info.get("route_points") or []
                 distance_type = str(route_info.get("source") or "approximate_straight_line")
                 distance_is_approximate = (distance_type == "approximate_straight_line")
-                estimated_arrival_minutes = (
-                    route_info.get("duration_minutes")
-                    or estimate_delivery_minutes(remaining_distance_km, include_prep_buffer=False)
-                )
-            else:
-                remaining_distance_km = try_calculate_haversine_distance(runner_lat, runner_lng, dest_lat, dest_lng)
-                estimated_arrival_minutes = estimate_delivery_minutes(remaining_distance_km, include_prep_buffer=False)
-            if gps_age_seconds is not None and gps_age_seconds <= 300:
-                gps_status = "LIVE"
-            else:
-                gps_status = "STALE"
+                remaining_distance_km = None
+                estimated_arrival_minutes = None
         else:
             gps_status = "UNAVAILABLE"
+            is_live = False
     elif runner is not None or order_status_upper in ("RUNNER_ASSIGNED", "ASSIGNED"):
         gps_status = "AWAITING_PICKUP"
         order_dist = getattr(order, "distance_km", None)
@@ -1086,7 +1100,7 @@ async def track_order_delivery(
     return {
         "order_id": order.id,
         "status": order.status,
-        "is_live_tracking_active": is_live,
+        "is_live_tracking_active": bool(is_live and gps_status == "LIVE"),
         "gps_status": gps_status,
         "gps_age_seconds": gps_age_seconds,
         "runner_name": runner.full_name if runner else None,
@@ -3174,6 +3188,23 @@ async def _authorize_order_messaging(order_id: str, payload: dict, db: AsyncSess
     return order, user_id, role or "customer", is_cust, is_runner
 
 
+def _serialize_order_message(m: OrderMessage) -> OrderMessageResponse:
+    return OrderMessageResponse(
+        id=m.id,
+        order_id=m.order_id,
+        sender_id=m.sender_id,
+        sender_role=m.sender_role,
+        sender_name=m.sender_name,
+        message_type=m.message_type,
+        content=m.content,
+        message=m.content,
+        latitude=m.latitude,
+        longitude=m.longitude,
+        location_title=m.location_title,
+        created_at=m.created_at,
+    )
+
+
 @router.get("/orders/{order_id}/messages", response_model=List[OrderMessageResponse])
 async def get_order_messages(
     order_id: str,
@@ -3190,11 +3221,12 @@ async def get_order_messages(
         select(OrderMessage).where(OrderMessage.order_id == order_id).order_by(OrderMessage.created_at.asc())
     )
     msgs = msg_res.scalars().all()
+    live_types = ("LIVE_LOCATION", "LIVE_LOCATION_START")
     if (order.status or "").upper() in ("DELIVERED", "CANCELLED", "REJECTED", "RETURNED"):
-        msgs = [m for m in msgs if (m.message_type or "").upper() != "LIVE_LOCATION"]
+        msgs = [m for m in msgs if (m.message_type or "").upper() not in live_types]
     elif not (is_cust or is_assigned_runner or is_admin):
-        msgs = [m for m in msgs if (m.message_type or "").upper() != "LIVE_LOCATION"]
-    return msgs
+        msgs = [m for m in msgs if (m.message_type or "").upper() not in live_types]
+    return [_serialize_order_message(m) for m in msgs]
 
 @router.post("/orders/{order_id}/messages", response_model=OrderMessageResponse, status_code=status.HTTP_201_CREATED)
 async def send_order_message(
@@ -3206,8 +3238,28 @@ async def send_order_message(
     _order, user_id, role, is_cust, is_runner = await _authorize_order_messaging(
         order_id, payload, db, "Not authorized to send messages for this order"
     )
+    raw_content = req.content if req.content is not None else req.message
     msg_type = (req.message_type or "TEXT").strip().upper()
-    if msg_type == "LIVE_LOCATION":
+    lat = req.latitude
+    lng = req.longitude
+    loc_title = req.location_title
+
+    # Support legacy encoded string messages (e.g., "LIVE_LOCATION_START:lat,lng|place") cleanly
+    if raw_content and raw_content.startswith("LIVE_LOCATION_START:") and (lat is None or lng is None):
+        payload_part = raw_content[len("LIVE_LOCATION_START:"):].strip()
+        coords_str, _, title_str = payload_part.partition("|")
+        c_parts = coords_str.split(",")
+        if len(c_parts) == 2:
+            try:
+                lat = float(c_parts[0].strip())
+                lng = float(c_parts[1].strip())
+                msg_type = "LIVE_LOCATION"
+                loc_title = loc_title or (title_str.strip() if title_str.strip() else "Live Location")
+                raw_content = loc_title
+            except ValueError:
+                pass
+
+    if msg_type in ("LIVE_LOCATION", "LIVE_LOCATION_START"):
         if (_order.status or "").upper() in ("DELIVERED", "CANCELLED", "REJECTED", "RETURNED"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -3218,36 +3270,64 @@ async def send_order_message(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Live location can only be shared once a delivery partner is assigned."
             )
+        if not has_valid_coordinates(lat, lng):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Valid latitude and longitude are required to share location."
+            )
         # Strict scoping: replace any previous active live-location pin so only latest live point exists for this active order
         await db.execute(
             update(OrderMessage)
             .where(
                 OrderMessage.order_id == order_id,
-                OrderMessage.message_type == "LIVE_LOCATION",
+                OrderMessage.message_type.in_(["LIVE_LOCATION", "LIVE_LOCATION_START"]),
             )
             .values(message_type="LIVE_LOCATION_EXPIRED")
         )
+    elif msg_type == "LIVE_LOCATION_STOP":
+        await db.execute(
+            update(OrderMessage)
+            .where(
+                OrderMessage.order_id == order_id,
+                OrderMessage.message_type.in_(["LIVE_LOCATION", "LIVE_LOCATION_START"]),
+            )
+            .values(message_type="LIVE_LOCATION_EXPIRED")
+        )
+    elif msg_type == "LOCATION_PIN":
+        if not has_valid_coordinates(lat, lng):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Valid latitude and longitude are required for a location pin."
+            )
+    else:
+        msg_type = "TEXT"
+        if not (raw_content or "").strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Message content cannot be empty."
+            )
 
     u_res = await db.execute(select(User).where(User.id == user_id))
     user = u_res.scalars().first()
     sender_name = user.name if user and user.name else ("Customer" if is_cust else ("Runner" if is_runner else "Partner"))
 
+    normalized_content = raw_content.strip() if isinstance(raw_content, str) else raw_content
     msg = OrderMessage(
         order_id=order_id,
         sender_id=user_id,
         sender_role=role,
         sender_name=sender_name,
-        message_type=req.message_type,
-        content=req.content,
-        latitude=req.latitude,
-        longitude=req.longitude,
-        location_title=req.location_title,
+        message_type=msg_type,
+        content=normalized_content or loc_title,
+        latitude=lat,
+        longitude=lng,
+        location_title=loc_title,
         created_at=datetime.now(timezone.utc)
     )
     db.add(msg)
     await db.commit()
     await db.refresh(msg)
-    return msg
+    return _serialize_order_message(msg)
 
 class RequestReplacementData(BaseModel):
     reason: str

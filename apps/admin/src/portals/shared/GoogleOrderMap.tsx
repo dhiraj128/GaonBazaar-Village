@@ -7,6 +7,7 @@ interface GoogleOrderMapProps {
   points?: MapMarkerPoint[];
   routePoints?: [number, number][];
   connectRoute?: boolean;
+  strokeColor?: string;
   className?: string;
 }
 
@@ -88,6 +89,7 @@ export const GoogleOrderMap: React.FC<GoogleOrderMapProps> = ({
   points,
   routePoints,
   connectRoute = false,
+  strokeColor = '#0C8346',
   className = 'h-56 w-full rounded-2xl overflow-hidden border border-slate-200',
 }) => {
   const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
@@ -201,7 +203,7 @@ export const GoogleOrderMap: React.FC<GoogleOrderMapProps> = ({
       const polyline = new maps.Polyline({
         path: validRoute.length >= 2 ? validRoute : fallbackRoute,
         geodesic: true,
-        strokeColor: '#0C8346',
+        strokeColor,
         strokeOpacity: validRoute.length >= 2 ? 0.92 : 0.72,
         strokeWeight: validRoute.length >= 2 ? 4 : 3.5,
         map,

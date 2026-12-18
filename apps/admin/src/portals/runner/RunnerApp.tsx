@@ -144,6 +144,7 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
 
   const [trackingInfo, setTrackingInfo] = useState<OrderTrackingInfo | null>(null);
   const [liveGpsLabel, setLiveGpsLabel] = useState<string>('');
+  const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number; updatedAt: number } | null>(null);
   const [themeMode, setThemeMode] = useState<RunnerThemeMode>(() => {
     try {
       const saved = localStorage.getItem('gb_runner_theme');
@@ -334,19 +335,24 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
         (pos) => {
           const lat = Number(pos.coords.latitude.toFixed(6));
           const lng = Number(pos.coords.longitude.toFixed(6));
+          setLiveCoords({ lat, lng, updatedAt: Date.now() });
           void apiFetch('runner', '/runner/location', {
             method: 'PUT',
             body: JSON.stringify({ latitude: lat, longitude: lng }),
           }).catch(() => null);
           void reverseGeocodeCoords('runner', lat, lng)
             .then((g) => {
-              const parts = [g.village, g.district].filter(Boolean);
-              if (parts.length > 0) setLiveGpsLabel(parts.join(', '));
+              const parts = [g.landmark || g.tola, g.village || g.block, g.district].filter(Boolean);
+              const fallback = (g.display_name || '').split(',').slice(0, 2).map((s) => s.trim()).filter(Boolean);
+              const chosen = parts.length > 0 ? Array.from(new Set(parts)).slice(0, 2) : fallback;
+              if (chosen.length > 0) {
+                setLiveGpsLabel(chosen.join(', '));
+              }
             })
             .catch(() => null);
         },
         () => null,
-        { enableHighAccuracy: false, timeout: 5000 }
+        { enableHighAccuracy: true, timeout: 5000 }
       );
     };
     sendLoc();
@@ -478,13 +484,30 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
     }
   };
 
+  useEffect(() => {
+    if (!chatOrder || !hasRoleSession('runner')) return;
+    let cancelled = false;
+    const poll = () => {
+      void apiFetch<OrderMessage[]>('runner', `/orders/${chatOrder.id}/messages`)
+        .then((msgs) => {
+          if (!cancelled && Array.isArray(msgs)) setChatMessages(msgs);
+        })
+        .catch(() => null);
+    };
+    const cid = window.setInterval(poll, 4500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(cid);
+    };
+  }, [chatOrder]);
+
   const sendOrderChat = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatOrder || !chatText.trim()) return;
     try {
       const sent = await apiFetch<OrderMessage>('runner', `/orders/${chatOrder.id}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ message: chatText.trim() }),
+        body: JSON.stringify({ message_type: 'TEXT', content: chatText.trim() }),
       });
       setChatMessages((p) => [...p, sent]);
       setChatText('');
@@ -635,29 +658,47 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
   }
 
   // Approved Runner Dashboard
+  const isPickupPhase = activeMission
+    ? ['RUNNER_ASSIGNED', 'ASSIGNED', 'PACKED'].includes((activeMission.status || '').toUpperCase())
+    : false;
+
+  const isLocalGpsFresh = Boolean(liveCoords && Date.now() - liveCoords.updatedAt <= 120_000);
+  const effectiveGpsStatus = trackingInfo?.gps_status
+    ? trackingInfo.gps_status.toUpperCase()
+    : isLocalGpsFresh
+    ? 'LIVE'
+    : profile.current_latitude != null && profile.current_longitude != null
+    ? 'STALE'
+    : 'UNAVAILABLE';
+  const liveRunnerPin =
+    effectiveGpsStatus === 'LIVE' && trackingInfo?.runner_latitude != null && trackingInfo?.runner_longitude != null
+      ? { lat: trackingInfo.runner_latitude, lng: trackingInfo.runner_longitude }
+      : effectiveGpsStatus === 'LIVE' && liveCoords
+      ? { lat: liveCoords.lat, lng: liveCoords.lng }
+      : null;
+
   const activeRoutePoints: MapMarkerPoint[] = [];
   if (activeMission) {
-    if (activeMission.store_latitude != null && activeMission.store_longitude != null) {
+    if (liveRunnerPin) {
+      activeRoutePoints.push({
+        lat: liveRunnerPin.lat,
+        lng: liveRunnerPin.lng,
+        label: isHi ? 'आप (लाइव GPS)' : 'You (Live GPS)',
+        kind: 'runner',
+      });
+    }
+    if (isPickupPhase && activeMission.store_latitude != null && activeMission.store_longitude != null) {
       activeRoutePoints.push({
         lat: activeMission.store_latitude,
         lng: activeMission.store_longitude,
         label: activeMission.store_name,
         kind: 'store',
       });
-    }
-    if (profile.current_latitude != null && profile.current_longitude != null) {
-      activeRoutePoints.push({
-        lat: profile.current_latitude,
-        lng: profile.current_longitude,
-        label: isHi ? 'आप (रनर)' : 'You (Runner)',
-        kind: 'runner',
-      });
-    }
-    if (activeMission.delivery_latitude != null && activeMission.delivery_longitude != null) {
+    } else if (!isPickupPhase && activeMission.delivery_latitude != null && activeMission.delivery_longitude != null) {
       activeRoutePoints.push({
         lat: activeMission.delivery_latitude,
         lng: activeMission.delivery_longitude,
-        label: activeMission.delivery_village || 'Customer',
+        label: activeMission.delivery_village || activeMission.customer_name || 'Customer',
         kind: 'customer',
       });
     }
@@ -665,10 +706,6 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
 
   const handoverCode = computeRunnerHandoverCode(profile.id);
   const unreadCount = notifications.filter((n) => !n.is_read).length;
-
-  const isPickupPhase = activeMission
-    ? ['RUNNER_ASSIGNED', 'PACKED'].includes((activeMission.status || '').toUpperCase())
-    : false;
   const locationDisplay = liveGpsLabel ||
     (profile.service_area_village
       ? `${profile.service_area_village}${profile.service_area_district ? `, ${profile.service_area_district}` : ''}`
@@ -1183,24 +1220,24 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                       </span>
                       <span className="inline-flex items-center gap-1.5 font-extrabold">
                         <Route className="w-4 h-4 text-[#132E6B] dark:text-[#93C5FD]" />
-                        {(trackingInfo?.remaining_distance_km ?? activeMission.distance_km) != null
-                          ? `${(trackingInfo?.remaining_distance_km ?? activeMission.distance_km)!.toFixed(1)} ${isHi ? 'किमी शेष' : 'km left'}`
+                        {(trackingInfo?.remaining_distance_km ?? (!isPickupPhase ? activeMission.distance_km : null)) != null
+                          ? `${(trackingInfo?.remaining_distance_km ?? (!isPickupPhase ? activeMission.distance_km : null))!.toFixed(1)} ${isHi ? 'किमी शेष' : 'km left'}`
                           : isHi
                           ? 'दूरी: --'
                           : 'Dist: --'}
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold ${
-                          trackingInfo?.gps_status === 'LIVE'
+                          effectiveGpsStatus === 'LIVE'
                             ? 'bg-emerald-100 text-emerald-800'
-                            : trackingInfo?.gps_status === 'STALE'
+                            : effectiveGpsStatus === 'STALE'
                             ? 'bg-[#FEF3C7] text-[#92400E]'
                             : 'bg-slate-200 text-slate-700'
                         }`}
                       >
-                        {trackingInfo?.gps_status === 'LIVE'
+                        {effectiveGpsStatus === 'LIVE'
                           ? 'GPS Live'
-                          : trackingInfo?.gps_status === 'STALE'
+                          : effectiveGpsStatus === 'STALE'
                           ? isHi
                             ? 'पुराना GPS'
                             : 'GPS Stale'
@@ -1216,68 +1253,67 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                         center={[activeRoutePoints[0].lat, activeRoutePoints[0].lng]}
                         points={activeRoutePoints}
                         routePoints={trackingInfo?.route_points}
-                        connectRoute={activeRoutePoints.length >= 2}
+                        connectRoute={activeRoutePoints.length >= 2 || (trackingInfo?.route_points?.length ?? 0) >= 2}
+                        strokeColor="#1D4ED8"
                         className="h-56 lg:h-80 w-full rounded-2xl overflow-hidden border border-[#E2E8F0] dark:border-[#283757]"
                       />
                     )}
 
-                    {/* Store Pickup & Customer Dropoff Cards */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="bg-white dark:bg-[#131C31] rounded-2xl border border-[#E2E8F0] dark:border-[#283757] p-4 space-y-2 text-xs">
-                        <div className="font-bold text-[#475569] dark:text-[#CBD5E1]">{isHi ? 'पिकअप स्टोर विवरण:' : 'Pickup Store Details:'}</div>
-                        <div className="text-sm font-extrabold">{activeMission.store_name}</div>
-                        <div className="text-[#475569] dark:text-[#CBD5E1]">{activeMission.store_address || 'Local Store'}</div>
-                        {activeMission.food_prep_status && (
-                          <div className="text-[11px] font-bold text-orange-800 bg-orange-50 px-2 py-0.5 rounded inline-block">
-                            {isHi ? 'रसोई' : 'Kitchen'}: {activeMission.food_prep_status}
-                            {activeMission.estimated_prep_minutes ? ` (~${activeMission.estimated_prep_minutes}m)` : ''}
-                          </div>
-                        )}
-                        {(activeMission.items || []).some((it) => Boolean(it.device_serial_masked)) && (
-                          <div className="text-[11px] font-bold text-[#132E6B] bg-[#EFF4FF] px-2 py-0.5 rounded">
-                            {isHi ? 'सीरियल बॉक्स:' : 'Serial Items:'}{' '}
-                            {(activeMission.items || []).map((i) => i.device_serial_masked).filter(Boolean).join(', ')}
-                          </div>
-                        )}
-                        <div className="flex flex-wrap items-center gap-3 pt-1">
-                          {activeMission.store_latitude != null && activeMission.store_longitude != null && (
-                            <a
-                              href={`https://www.google.com/maps/dir/?api=1&destination=${activeMission.store_latitude},${activeMission.store_longitude}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-extrabold text-[#1D4ED8] hover:underline"
+                    {/* Stage-Aware Primary Location Card */}
+                    <div className="grid grid-cols-1 gap-3">
+                      {isPickupPhase ? (
+                        <div className="bg-white dark:bg-[#131C31] rounded-2xl border-2 border-[#BFDBFE] dark:border-[#283757] p-4 space-y-2 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[#1D4ED8]">{isHi ? 'पिकअप स्टोर विवरण:' : 'Pickup Store Details:'}</span>
+                            <span
+                              id="order-payment-badge"
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold break-words whitespace-normal text-right ${
+                                activeMission.payment_method === 'COD'
+                                  ? 'bg-[#FEF3C7] border border-[#F59E0B] text-[#92400E]'
+                                  : 'bg-emerald-100 text-emerald-900'
+                              }`}
                             >
-                              <Navigation className="w-3.5 h-3.5" />
-                              {isHi ? 'दुकान तक रास्ता' : 'Navigate to Store'}
-                            </a>
+                              {activeMission.payment_method === 'COD' ? `COD ${formatInr(activeMission.total_amount)}` : isHi ? 'ऑनलाइन पेड' : 'PAID ONLINE'}
+                            </span>
+                          </div>
+                          <div className="text-sm font-extrabold">{activeMission.store_name}</div>
+                          <div id="order-customer-address" className="text-[#475569] dark:text-[#CBD5E1] break-words">
+                            {activeMission.store_address || (isHi ? 'नज़दीकी दुकान' : 'Local Store')}
+                          </div>
+                          {activeMission.food_prep_status && (
+                            <div className="text-[11px] font-bold text-orange-800 bg-orange-50 px-2 py-0.5 rounded inline-block">
+                              {isHi ? 'रसोई' : 'Kitchen'}: {activeMission.food_prep_status}
+                              {activeMission.estimated_prep_minutes ? ` (~${activeMission.estimated_prep_minutes}m)` : ''}
+                            </div>
                           )}
-                          {activeMission.store_phone && (
-                            <a href={`tel:${activeMission.store_phone}`} className="inline-flex items-center gap-1 font-bold text-[#132E6B] dark:text-[#93C5FD]">
-                              <Phone className="w-3.5 h-3.5" /> {activeMission.store_phone}
-                            </a>
+                          {(activeMission.items || []).some((it) => Boolean(it.device_serial_masked)) && (
+                            <div className="text-[11px] font-bold text-[#132E6B] bg-[#EFF4FF] px-2 py-0.5 rounded">
+                              {isHi ? 'सीरियल बॉक्स:' : 'Serial Items:'}{' '}
+                              {(activeMission.items || []).map((i) => i.device_serial_masked).filter(Boolean).join(', ')}
+                            </div>
                           )}
                         </div>
-                      </div>
-
-                      <div className="bg-white dark:bg-[#131C31] rounded-2xl border border-[#E2E8F0] dark:border-[#283757] p-4 space-y-2 text-xs">
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="font-bold text-[#475569] dark:text-[#CBD5E1]">{isHi ? 'ग्राहक डिलीवरी पता:' : 'Customer Delivery Address:'}</span>
-                          <span
-                            id="order-payment-badge"
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold break-words whitespace-normal text-right ${
-                              activeMission.payment_method === 'COD'
-                                ? 'bg-[#FEF3C7] border border-[#F59E0B] text-[#92400E]'
-                                : 'bg-emerald-100 text-emerald-900'
-                            }`}
-                          >
-                            {activeMission.payment_method === 'COD' ? `COD ${formatInr(activeMission.total_amount)}` : isHi ? 'ऑनलाइन पेड' : 'PAID ONLINE'}
-                          </span>
+                      ) : (
+                        <div className="bg-white dark:bg-[#131C31] rounded-2xl border-2 border-[#BFDBFE] dark:border-[#283757] p-4 space-y-2 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-bold text-[#1D4ED8]">{isHi ? 'ग्राहक डिलीवरी पता:' : 'Customer Delivery Address:'}</span>
+                            <span
+                              id="order-payment-badge"
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold break-words whitespace-normal text-right ${
+                                activeMission.payment_method === 'COD'
+                                  ? 'bg-[#FEF3C7] border border-[#F59E0B] text-[#92400E]'
+                                  : 'bg-emerald-100 text-emerald-900'
+                              }`}
+                            >
+                              {activeMission.payment_method === 'COD' ? `COD ${formatInr(activeMission.total_amount)}` : isHi ? 'ऑनलाइन पेड' : 'PAID ONLINE'}
+                            </span>
+                          </div>
+                          <div className="text-sm font-extrabold">{activeMission.customer_name || (isHi ? 'ग्राहक' : 'Customer')}</div>
+                          <div id="order-customer-address" className="text-[#475569] dark:text-[#CBD5E1] break-words">
+                            {activeMission.delivery_address}
+                          </div>
                         </div>
-                        <div className="text-sm font-extrabold">{activeMission.customer_name || (isHi ? 'ग्राहक' : 'Customer')}</div>
-                        <div id="order-customer-address" className="text-[#475569] dark:text-[#CBD5E1] break-words">
-                          {activeMission.delivery_address}
-                        </div>
-                      </div>
+                      )}
                     </div>
                   </div>
 
@@ -1391,36 +1427,72 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                     )}
 
                     <div className="flex flex-col gap-y-3 w-full pt-1">
-                      {activeMission.delivery_latitude != null && activeMission.delivery_longitude != null && (
-                        <a
-                          id="btn-navigate-customer"
-                          href={`https://www.google.com/maps/dir/?api=1&destination=${activeMission.delivery_latitude},${activeMission.delivery_longitude}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="w-full min-h-[48px] py-2.5 rounded-xl border border-[#BFDBFE] bg-[#EFF4FF] text-xs font-extrabold text-[#132E6B] flex items-center justify-center gap-1.5 hover:bg-blue-100"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                          {isHi ? 'ग्राहक तक रास्ता देखें' : 'Navigate to Customer'}
-                        </a>
+                      {isPickupPhase ? (
+                        activeMission.store_latitude != null && activeMission.store_longitude != null && (
+                          <a
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${activeMission.store_latitude},${activeMission.store_longitude}&travelmode=driving&dir_action=navigate`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full min-h-[48px] py-2.5 rounded-xl border border-[#BFDBFE] bg-[#EFF4FF] text-xs font-extrabold text-[#132E6B] flex items-center justify-center gap-1.5 hover:bg-blue-100"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                            {isHi ? 'दुकान तक रास्ता देखें' : 'Navigate to Store'}
+                          </a>
+                        )
+                      ) : (
+                        activeMission.delivery_latitude != null && activeMission.delivery_longitude != null && (
+                          <a
+                            id="btn-navigate-customer"
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${activeMission.delivery_latitude},${activeMission.delivery_longitude}&travelmode=driving&dir_action=navigate`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full min-h-[48px] py-2.5 rounded-xl border border-[#BFDBFE] bg-[#EFF4FF] text-xs font-extrabold text-[#132E6B] flex items-center justify-center gap-1.5 hover:bg-blue-100"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                            {isHi ? 'ग्राहक तक रास्ता देखें' : 'Navigate to Customer'}
+                          </a>
+                        )
                       )}
-                      <button
-                        type="button"
-                        onClick={() => void openOrderChat(activeMission)}
-                        className="w-full min-h-[48px] py-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#283757] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                      >
-                        <MessageSquare className="w-4 h-4 text-[#1D4ED8]" />
-                        {isHi ? 'ग्राहक / दुकानदार से चैट' : 'Chat'}
-                      </button>
-                      {activeMission.customer_phone && (
-                        <a
-                          id="cust-phone-link"
-                          href={`tel:${activeMission.customer_phone}`}
-                          className="w-full min-h-[48px] py-2.5 rounded-xl border border-[#BFDBFE] bg-[#F8FAFC] text-xs font-bold text-[#1D4ED8] flex items-center justify-center gap-1.5 hover:bg-[#EFF4FF]"
+                      <div className="grid grid-cols-2 gap-2.5 w-full">
+                        <button
+                          type="button"
+                          onClick={() => void openOrderChat(activeMission)}
+                          className="w-full min-h-[48px] py-2.5 px-3 rounded-xl border border-[#E2E8F0] dark:border-[#283757] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800/50"
                         >
-                          <Phone className="w-4 h-4" />
-                          {isHi ? `कॉल करें (${activeMission.customer_phone})` : `Call (${activeMission.customer_phone})`}
-                        </a>
-                      )}
+                          <MessageSquare className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                          <span className="truncate">{isHi ? 'चैट' : 'Chat'}</span>
+                        </button>
+                        {isPickupPhase ? (
+                          <a
+                            href={activeMission.store_phone ? `tel:${activeMission.store_phone}` : undefined}
+                            onClick={(e) => {
+                              if (!activeMission.store_phone) {
+                                e.preventDefault();
+                                showToast(isHi ? 'दुकानदार का नंबर उपलब्ध नहीं' : 'Store phone unavailable');
+                              }
+                            }}
+                            className="w-full min-h-[48px] py-2.5 px-3 rounded-xl border border-[#BFDBFE] bg-[#F8FAFC] dark:bg-[#090F1E] text-xs font-bold text-[#1D4ED8] flex items-center justify-center gap-1.5 hover:bg-[#EFF4FF]"
+                          >
+                            <Phone className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{isHi ? 'कॉल' : 'Call'}</span>
+                          </a>
+                        ) : (
+                          <a
+                            id="cust-phone-link"
+                            href={activeMission.customer_phone ? `tel:${activeMission.customer_phone}` : undefined}
+                            onClick={(e) => {
+                              if (!activeMission.customer_phone) {
+                                e.preventDefault();
+                                showToast(isHi ? 'ग्राहक का नंबर उपलब्ध नहीं' : 'Customer phone unavailable');
+                              }
+                            }}
+                            className="w-full min-h-[48px] py-2.5 px-3 rounded-xl border border-[#BFDBFE] bg-[#F8FAFC] dark:bg-[#090F1E] text-xs font-bold text-[#1D4ED8] flex items-center justify-center gap-1.5 hover:bg-[#EFF4FF]"
+                          >
+                            <Phone className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{isHi ? 'कॉल' : 'Call'}</span>
+                          </a>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1843,27 +1915,90 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
       )}
 
       {/* Order Chat Modal with Live Location Pin outside input + Preview Confirm */}
-      {chatOrder && (
+      {chatOrder && (() => {
+        const chatIsPickup = ['RUNNER_ASSIGNED', 'ASSIGNED', 'PACKED'].includes((chatOrder.status || '').toUpperCase());
+        const chatPartnerName = chatIsPickup
+          ? chatOrder.store_name || (isHi ? 'दुकान' : 'Store')
+          : chatOrder.customer_name || (isHi ? 'ग्राहक' : 'Customer');
+        const chatPartnerPhone = chatIsPickup ? chatOrder.store_phone : chatOrder.customer_phone;
+        return (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#131C31] rounded-2xl max-w-md w-full p-5 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-extrabold">
-                Order #{chatOrder.order_id || chatOrder.id.slice(0, 8)} {isHi ? 'चैट' : 'Chat'}
-              </h3>
-              <button type="button" onClick={() => { setChatOrder(null); setChatLocPreview(null); }} className="p-1 text-[#475569]">
-                <X className="w-5 h-5" />
-              </button>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold truncate">
+                  {chatPartnerName}
+                </h3>
+                <div className="text-[11px] font-semibold text-[#475569] dark:text-[#CBD5E1]">
+                  #{chatOrder.order_id || chatOrder.id.slice(0, 8)} • {chatIsPickup ? (isHi ? 'दुकानदार' : 'Store Pickup') : (isHi ? 'ग्राहक' : 'Customer')}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {chatPartnerPhone && (
+                  <a href={`tel:${chatPartnerPhone}`} className="p-1.5 rounded-lg bg-[#EFF4FF] text-[#1D4ED8]" title={isHi ? 'कॉल करें' : 'Call'}>
+                    <Phone className="w-4 h-4" />
+                  </a>
+                )}
+                <button type="button" onClick={() => { setChatOrder(null); setChatLocPreview(null); }} className="p-1 text-[#475569]">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
-            <div className="max-h-56 overflow-y-auto space-y-1.5 p-2.5 rounded-xl bg-[#F8FAFC] dark:bg-[#090F1E] border border-[#E2E8F0] dark:border-[#283757]">
+            <div className="max-h-60 overflow-y-auto space-y-2 p-2.5 rounded-xl bg-[#F8FAFC] dark:bg-[#090F1E] border border-[#E2E8F0] dark:border-[#283757]">
               {chatMessages.length === 0 ? (
                 <p className="text-xs text-[#94A3B8] text-center py-4">{isHi ? 'अभी कोई संदेश नहीं है।' : 'No messages yet.'}</p>
               ) : (
-                chatMessages.map((m) => (
-                  <div key={m.id} className={`text-xs px-3 py-1.5 rounded-xl max-w-[85%] ${m.sender_role === 'runner' ? 'ml-auto bg-[#1D4ED8] text-white' : 'bg-white dark:bg-[#131C31] border border-[#E2E8F0] dark:border-[#283757]'}`}>
-                    <div className="text-[10px] opacity-75 font-bold uppercase">{m.sender_role}</div>
-                    <div>{m.message}</div>
-                  </div>
-                ))
+                chatMessages.map((m) => {
+                  const rawBody = (m.content ?? m.message ?? '').trim();
+                  const msgType = (m.message_type || 'TEXT').toUpperCase();
+                  let cardLat = m.latitude;
+                  let cardLng = m.longitude;
+                  let cardTitle = (m.location_title || rawBody || '').trim();
+                  if ((cardLat == null || cardLng == null) && rawBody.startsWith('LIVE_LOCATION_START:')) {
+                    const parts = rawBody.slice('LIVE_LOCATION_START:'.length).split('|');
+                    const coords = (parts[0] || '').split(',');
+                    if (coords.length === 2) {
+                      const pLat = Number(coords[0]);
+                      const pLng = Number(coords[1]);
+                      if (Number.isFinite(pLat) && Number.isFinite(pLng)) {
+                        cardLat = pLat;
+                        cardLng = pLng;
+                        cardTitle = (parts[1] || '').trim() || 'Live Location';
+                      }
+                    }
+                  }
+                  const isLocationCard =
+                    msgType === 'LOCATION_PIN' ||
+                    msgType === 'LIVE_LOCATION' ||
+                    msgType === 'LIVE_LOCATION_START' ||
+                    (cardLat != null && cardLng != null);
+                  const isMe = m.sender_role === 'runner';
+                  if (isLocationCard && cardLat != null && cardLng != null) {
+                    return (
+                      <div key={m.id} className={`text-xs p-3 rounded-xl max-w-[88%] border border-[#93C5FD] ${isMe ? 'ml-auto bg-[#EFF4FF] text-[#0A1D45]' : 'bg-white dark:bg-[#131C31]'}`}>
+                        <div className="flex items-start gap-1.5 font-extrabold">
+                          <MapPin className="w-4 h-4 text-[#1D4ED8] shrink-0 mt-0.5" />
+                          <span>{cardTitle || (isHi ? 'साझा किया गया स्थान' : 'Shared Location Pin')}</span>
+                        </div>
+                        <a
+                          href={`https://www.google.com/maps/search/?api=1&query=${cardLat},${cardLng}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-2 w-full py-1.5 px-2.5 rounded-lg bg-[#1D4ED8] text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 hover:bg-[#1E3A8A]"
+                        >
+                          <Navigation className="w-3.5 h-3.5" />
+                          {isHi ? 'Google Maps में खोलें' : 'Open in Google Maps'}
+                        </a>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={m.id} className={`text-xs px-3 py-1.5 rounded-xl max-w-[85%] ${isMe ? 'ml-auto bg-[#1D4ED8] text-white' : 'bg-white dark:bg-[#131C31] border border-[#E2E8F0] dark:border-[#283757]'}`}>
+                      <div className="text-[10px] opacity-75 font-bold uppercase">{m.sender_name || m.sender_role}</div>
+                      <div>{rawBody}</div>
+                    </div>
+                  );
+                })
               )}
             </div>
             {chatLocPreview && (
@@ -1885,11 +2020,16 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                     type="button"
                     onClick={async () => {
                       if (!chatOrder) return;
-                      const locPayload = `LIVE_LOCATION_START:${chatLocPreview.lat.toFixed(6)},${chatLocPreview.lng.toFixed(6)}|${chatLocPreview.address}`;
                       try {
                         const sent = await apiFetch<OrderMessage>('runner', `/orders/${chatOrder.id}/messages`, {
                           method: 'POST',
-                          body: JSON.stringify({ message: locPayload }),
+                          body: JSON.stringify({
+                            message_type: 'LIVE_LOCATION',
+                            content: chatLocPreview.address,
+                            latitude: chatLocPreview.lat,
+                            longitude: chatLocPreview.lng,
+                            location_title: chatLocPreview.address,
+                          }),
                         });
                         setChatMessages((p) => [...p, sent]);
                         setChatLocPreview(null);
@@ -1920,7 +2060,10 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
                       const lat = pos.coords.latitude;
                       const lng = pos.coords.longitude;
                       const geo = await reverseGeocodeCoords('runner', lat, lng).catch(() => null);
-                      const placeName = [geo?.village, geo?.district].filter(Boolean).join(', ') || (isHi ? 'वर्तमान स्थान' : 'Current Location');
+                      const placeParts = [geo?.landmark || geo?.tola, geo?.village || geo?.block, geo?.district].filter(Boolean);
+                      const fallbackParts = (geo?.display_name || '').split(',').slice(0, 2).map((s) => s.trim()).filter(Boolean);
+                      const chosen = placeParts.length > 0 ? Array.from(new Set(placeParts)).slice(0, 2) : fallbackParts;
+                      const placeName = chosen.join(', ') || (isHi ? 'वर्तमान स्थान' : 'Current Location');
                       setChatLocPreview({ lat, lng, address: placeName });
                       setChatDetectingLoc(false);
                     },
@@ -1942,7 +2085,8 @@ export const RunnerApp: React.FC<RunnerAppProps> = ({ initialStage = 'auto' }) =
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <DeleteAccountModal
         open={deleteOpen}

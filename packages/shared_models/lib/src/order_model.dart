@@ -507,14 +507,15 @@ class GBOrderMessage {
   });
 
   factory GBOrderMessage.fromJson(Map<String, dynamic> json) {
+    final senderRole = (json['sender_role'] as String?) ?? 'partner';
     return GBOrderMessage(
-      id: json['id'] as String,
-      orderId: json['order_id'] as String,
-      senderId: json['sender_id'] as String,
-      senderRole: json['sender_role'] as String,
-      senderName: json['sender_name'] as String,
-      messageType: json['message_type'] as String? ?? 'TEXT',
-      content: json['content'] as String?,
+      id: (json['id'] ?? '').toString(),
+      orderId: (json['order_id'] ?? '').toString(),
+      senderId: (json['sender_id'] ?? '').toString(),
+      senderRole: senderRole,
+      senderName: (json['sender_name'] as String?) ?? senderRole,
+      messageType: (json['message_type'] as String? ?? 'TEXT').toUpperCase(),
+      content: (json['content'] ?? json['message']) as String?,
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
       locationTitle: json['location_title'] as String?,

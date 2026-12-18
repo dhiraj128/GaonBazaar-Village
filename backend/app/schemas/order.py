@@ -196,8 +196,9 @@ class RunnerReturnActionSchema(BaseModel):
     notes: Optional[str] = None
 
 class SendOrderMessageRequest(BaseModel):
-    message_type: str = "TEXT" # TEXT, LOCATION_PIN, LIVE_LOCATION_START, LIVE_LOCATION_STOP
+    message_type: str = "TEXT" # TEXT, LOCATION_PIN, LIVE_LOCATION, LIVE_LOCATION_START, LIVE_LOCATION_STOP
     content: Optional[str] = None
+    message: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     location_title: Optional[str] = None
@@ -210,6 +211,7 @@ class OrderMessageResponse(BaseModel):
     sender_name: str
     message_type: str
     content: Optional[str] = None
+    message: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     location_title: Optional[str] = None

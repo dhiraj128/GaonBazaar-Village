@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localization/localization.dart';
+import 'package:runner/screens/order_chat_screen.dart';
 import 'package:runner/screens/runner_account_subpages.dart';
 import 'package:runner/screens/runner_dashboard_screen.dart';
 import 'package:runner/state/runner_state.dart';
@@ -328,4 +329,116 @@ void main() {
     expect(find.byType(RunnerVehicleDetailsScreen), findsOneWidget);
     expect(find.textContaining('Driving Licence Number'), findsNothing);
   });
+
+  testWidgets('Active Run pre-pickup shows Store Navigate, equal Call/Chat, and stale GPS gating', (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_r_pdf_nav': 1});
+    final prePickupOrder = GBOrder(
+      id: 'ord_pre_1',
+      customerId: 'cust_1',
+      customerName: 'Sita Devi',
+      customerPhone: '9876500001',
+      storeId: 'str_1',
+      storeName: 'Gramin Kirana',
+      storePhone: '9876500099',
+      storeAddress: 'Main Bazar Road, Kankarbagh',
+      storeLatitude: 25.6050,
+      storeLongitude: 85.1550,
+      deliveryLatitude: 25.6100,
+      deliveryLongitude: 85.1600,
+      deliveryAddress: 'Ward 4, Kankarbagh',
+      status: 'RUNNER_ASSIGNED',
+      subtotal: 200,
+      deliveryFee: 25,
+      platformFee: 3,
+      totalAmount: 228,
+      paymentMethod: 'COD',
+      paymentStatus: 'PENDING',
+      deliveryOtp: '1234',
+      runnerPayout: 20,
+      distanceKm: 1.5,
+      placedAt: DateTime(2026, 12, 4),
+      cancelUntil: DateTime(2026, 12, 4, 0, 3),
+      canCancel: false,
+      cancelSecondsRemaining: 0,
+      items: const [],
+      timeline: const [],
+    );
+
+    final state = _buildState(isOnline: true, locale: 'en', jobs: [prePickupOrder]);
+    // Unstamped timestamp on profile coordinates must be treated as stale, not live
+    expect(state.isGpsStale, isTrue);
+
+    await tester.pumpWidget(_wrapApp(state, const RunnerDashboardScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Stage 1: Pickup from Store'), findsOneWidget);
+    expect(find.byKey(const Key('btn_navigate_store')), findsOneWidget);
+    expect(find.byKey(const Key('btn_call_store')), findsOneWidget);
+    expect(find.byKey(const Key('btn_chat_store')), findsOneWidget);
+    expect(find.byKey(const Key('btn_confirm_pickup')), findsOneWidget);
+
+    final callSize = tester.getSize(find.byKey(const Key('btn_call_store')));
+    final chatSize = tester.getSize(find.byKey(const Key('btn_chat_store')));
+    expect((callSize.width - chatSize.width).abs(), lessThan(2.0));
+  });
+
+  testWidgets('OrderChatScreen renders legacy message alias and LIVE_LOCATION / LIVE_LOCATION_START cards', (tester) async {
+    final fakeApi = _ChatTestApiClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: RunnerTheme.lightTheme,
+        home: OrderChatScreen(
+          apiClient: fakeApi,
+          orderId: 'ord_chat_1',
+          currentRole: 'runner',
+          partnerName: 'Gramin Kirana',
+          partnerPhone: '9876500099',
+          isVendorPartner: true,
+          isHindi: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Vendor • Store Pickup'), findsOneWidget);
+    expect(find.text('Please reach gate 2'), findsOneWidget);
+    expect(find.text('Ekma Bazar Road'), findsOneWidget);
+    expect(find.text('Open in Google Maps'), findsOneWidget);
+  });
+}
+
+class _ChatTestApiClient extends GBApiClient {
+  @override
+  Future<void> probeAndSelectHost() async {}
+
+  @override
+  Future<ApiResponse<List<GBOrderMessage>>> getOrderMessages(String orderId) async => ApiResponse(
+        isSuccess: true,
+        statusCode: 200,
+        data: [
+          GBOrderMessage.fromJson({
+            'id': 'm1',
+            'order_id': orderId,
+            'sender_id': 'u_v',
+            'sender_role': 'vendor',
+            'sender_name': 'Gramin Kirana',
+            'message_type': 'TEXT',
+            'message': 'Please reach gate 2',
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          }),
+          GBOrderMessage.fromJson({
+            'id': 'm2',
+            'order_id': orderId,
+            'sender_id': 'u_c',
+            'sender_role': 'customer',
+            'sender_name': 'Sita Devi',
+            'message_type': 'LIVE_LOCATION',
+            'content': 'Ekma Bazar Road',
+            'latitude': 25.953,
+            'longitude': 84.542,
+            'location_title': 'Ekma Bazar Road',
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          }),
+        ],
+      );
 }

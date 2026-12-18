@@ -54,6 +54,10 @@ class RunnerAppState extends ChangeNotifier {
   bool notifVibration = true;
 
   DateTime? lastLocationUpdatedAt;
+  String? _reverseGeocodedLocationLabel;
+  double? _lastGeocodedLat;
+  double? _lastGeocodedLng;
+  bool _isGeocodingLocation = false;
   final Set<String> _knownAvailableJobIds = <String>{};
   int newlyArrivedMissionsCount = 0;
 
@@ -176,6 +180,10 @@ class RunnerAppState extends ChangeNotifier {
       hasValidCoordinates(serviceAreaLatitude, serviceAreaLongitude);
 
   String get locationDisplayLabel {
+    final liveLabel = _reverseGeocodedLocationLabel?.trim() ?? '';
+    if (liveLabel.isNotEmpty && !isGpsStale) {
+      return liveLabel;
+    }
     final village = serviceAreaVillage;
     final district = serviceAreaDistrict;
     if (village.isNotEmpty && district.isNotEmpty && village.toLowerCase() != district.toLowerCase()) {
@@ -183,10 +191,12 @@ class RunnerAppState extends ChangeNotifier {
     }
     if (village.isNotEmpty) return village;
     if (district.isNotEmpty) return district;
-    final lat = currentLatitude ?? serviceAreaLatitude;
-    final lng = currentLongitude ?? serviceAreaLongitude;
-    if (hasValidCoordinates(lat, lng)) {
-      return '${lat!.toStringAsFixed(4)}, ${lng!.toStringAsFixed(4)}';
+    if (liveLabel.isNotEmpty) return liveLabel;
+    if (!isGpsStale && hasValidCoordinates(currentLatitude, currentLongitude)) {
+      return '${currentLatitude!.toStringAsFixed(4)}, ${currentLongitude!.toStringAsFixed(4)}';
+    }
+    if (hasValidCoordinates(serviceAreaLatitude, serviceAreaLongitude)) {
+      return '${serviceAreaLatitude!.toStringAsFixed(4)}, ${serviceAreaLongitude!.toStringAsFixed(4)}';
     }
     return isHindi ? 'लोकेशन अनुमति या कार्य क्षेत्र चुनें' : 'Enable GPS or set delivery area';
   }
@@ -194,8 +204,8 @@ class RunnerAppState extends ChangeNotifier {
   bool get isGpsStale {
     if (!hasValidCoordinates(currentLatitude, currentLongitude)) return true;
     final ts = lastLocationUpdatedAt;
-    if (ts == null) return false;
-    return DateTime.now().difference(ts).inSeconds > 90;
+    if (ts == null) return true;
+    return DateTime.now().difference(ts).inSeconds > 120;
   }
 
   String _notifPrefKey(String field) {
@@ -1239,6 +1249,40 @@ class RunnerAppState extends ChangeNotifier {
     return {'success': false, 'error': res.errorMessage ?? 'Vehicle update failed'};
   }
 
+  Future<void> _maybeReverseGeocodeLocation(double lat, double lng) async {
+    if (_isGeocodingLocation) return;
+    if (hasValidCoordinates(_lastGeocodedLat, _lastGeocodedLng)) {
+      final movedKm = calculateHaversineKm(_lastGeocodedLat!, _lastGeocodedLng!, lat, lng);
+      if (movedKm < 0.15 && (_reverseGeocodedLocationLabel ?? '').isNotEmpty) return;
+    }
+    _isGeocodingLocation = true;
+    try {
+      final geo = await apiClient.reverseGeocodeCoordinates(lat, lng);
+      if (geo.isSuccess && geo.data != null) {
+        final d = geo.data!;
+        final parts = <String>[];
+        for (final key in ['road', 'street', 'locality', 'village', 'block', 'district']) {
+          final v = (d[key] ?? '').toString().trim();
+          if (v.isNotEmpty && !parts.any((p) => p.toLowerCase() == v.toLowerCase())) {
+            parts.add(v);
+          }
+          if (parts.length >= 2) break;
+        }
+        final fallback = (d['display_name'] ?? '').toString().split(',').take(2).map((s) => s.trim()).where((s) => s.isNotEmpty).join(', ');
+        final resolved = parts.isNotEmpty ? parts.join(', ') : fallback;
+        if (resolved.isNotEmpty) {
+          _reverseGeocodedLocationLabel = resolved;
+          _lastGeocodedLat = lat;
+          _lastGeocodedLng = lng;
+          notifyListeners();
+        }
+      }
+    } catch (_) {
+    } finally {
+      _isGeocodingLocation = false;
+    }
+  }
+
   Future<void> sendLocationUpdate(double lat, double lng) async {
     if (!hasValidCoordinates(lat, lng)) return;
     final updated = Map<String, dynamic>.from(runnerProfile ?? <String, dynamic>{});
@@ -1250,6 +1294,7 @@ class RunnerAppState extends ChangeNotifier {
     runnerProfile = updated;
     notifyListeners();
     await apiClient.updateRunnerLocation(latitude: lat, longitude: lng);
+    unawaited(_maybeReverseGeocodeLocation(lat, lng));
   }
 }
 

@@ -13,6 +13,7 @@ class OrderChatScreen extends StatefulWidget {
   final String currentRole; // 'customer' or 'runner'
   final String partnerName;
   final String? partnerPhone;
+  final bool isVendorPartner;
   final bool isHindi;
 
   const OrderChatScreen({
@@ -22,6 +23,7 @@ class OrderChatScreen extends StatefulWidget {
     required this.currentRole,
     required this.partnerName,
     this.partnerPhone,
+    this.isVendorPartner = false,
     this.isHindi = false,
   });
 
@@ -141,9 +143,20 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
       try {
         final geo = await widget.apiClient.reverseGeocodeCoordinates(pos.latitude, pos.longitude);
         if (geo.isSuccess && geo.data != null) {
-          final label = (geo.data!['display_name'] ?? geo.data!['village'] ?? geo.data!['locality'] ?? '').toString().trim();
+          final d = geo.data!;
+          final parts = <String>[];
+          for (final key in ['road', 'street', 'village', 'locality', 'district']) {
+            final v = (d[key] ?? '').toString().trim();
+            if (v.isNotEmpty && !parts.any((p) => p.toLowerCase() == v.toLowerCase())) {
+              parts.add(v);
+            }
+            if (parts.length >= 2) break;
+          }
+          final label = parts.isNotEmpty
+              ? parts.join(', ')
+              : (d['display_name'] ?? '').toString().split(',').take(2).join(', ').trim();
           if (label.isNotEmpty) {
-            placeTitle = label.split(',').take(2).join(', ').trim();
+            placeTitle = label;
           }
         }
       } catch (_) {}
@@ -165,9 +178,13 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                isHi
-                    ? 'यह लोकेशन कार्ड ग्राहक को चैट में दिखाई देगा।'
-                    : 'This readable location card will be shared in chat with the customer.',
+                widget.isVendorPartner
+                    ? (isHi
+                        ? 'यह लोकेशन कार्ड दुकानदार को चैट में दिखाई देगा।'
+                        : 'This readable location card will be shared in chat with the store.')
+                    : (isHi
+                        ? 'यह लोकेशन कार्ड ग्राहक को चैट में दिखाई देगा।'
+                        : 'This readable location card will be shared in chat with the customer.'),
                 style: const TextStyle(fontSize: 12, color: Colors.grey),
               ),
             ],
@@ -190,7 +207,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
       setState(() => _isSending = true);
       final res = await widget.apiClient.sendOrderMessage(
         widget.orderId,
-        messageType: 'LIVE_LOCATION_START',
+        messageType: 'LIVE_LOCATION',
         content: placeTitle,
         latitude: pos.latitude,
         longitude: pos.longitude,
@@ -218,16 +235,21 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
     }
   }
 
-  Future<void> _openGoogleMapsDirections(double lat, double lng) async {
-    final uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(widget.isHindi ? 'Google Maps खोला नहीं जा सका' : 'Could not open Google Maps')),
-        );
-      }
+  Future<void> _openGoogleMapsCoordinates(double lat, double lng) async {
+    final webUri = buildGoogleMapsPinUri(lat, lng);
+    final geoUri = Uri.parse('geo:$lat,$lng?q=$lat,$lng');
+    if (await canLaunchUrl(webUri)) {
+      final opened = await launchUrl(webUri, mode: LaunchMode.externalApplication);
+      if (opened) return;
+    }
+    if (await canLaunchUrl(geoUri)) {
+      final opened = await launchUrl(geoUri, mode: LaunchMode.externalApplication);
+      if (opened) return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.isHindi ? 'Google Maps खोला नहीं जा सका' : 'Could not open Google Maps')),
+      );
     }
   }
 
@@ -237,7 +259,13 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
     if (phone.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(isHi ? 'ग्राहक का मोबाइल नंबर उपलब्ध नहीं है' : 'Customer contact number is unavailable')),
+          SnackBar(
+            content: Text(
+              widget.isVendorPartner
+                  ? (isHi ? 'दुकानदार का मोबाइल नंबर उपलब्ध नहीं है' : 'Store contact number is unavailable')
+                  : (isHi ? 'ग्राहक का मोबाइल नंबर उपलब्ध नहीं है' : 'Customer contact number is unavailable'),
+            ),
+          ),
         );
       }
       return;
@@ -280,7 +308,9 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    isHi ? 'ग्राहक • चैट सक्रिय' : 'Customer • Online',
+                    widget.isVendorPartner
+                        ? (isHi ? 'दुकानदार • पिकअप सहायता' : 'Vendor • Store Pickup')
+                        : (isHi ? 'ग्राहक • चैट सक्रिय' : 'Customer • Online'),
                     style: const TextStyle(fontSize: 11, color: Color(0xFF93C5FD), fontWeight: FontWeight.w600),
                   ),
                 ],
@@ -291,7 +321,9 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.phone_in_talk, color: Colors.white),
-            tooltip: isHi ? 'ग्राहक को कॉल करें' : 'Call Customer',
+            tooltip: widget.isVendorPartner
+                ? (isHi ? 'दुकानदार को कॉल करें' : 'Call Store')
+                : (isHi ? 'ग्राहक को कॉल करें' : 'Call Customer'),
             onPressed: _callPartner,
           ),
         ],
@@ -315,9 +347,13 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                isHi
-                                    ? 'यहाँ से ग्राहक से रास्ता पूछें या लाइव लोकेशन भेजें'
-                                    : 'Ask directions or share live location with customer',
+                                widget.isVendorPartner
+                                    ? (isHi
+                                        ? 'यहाँ से दुकानदार से रास्ता पूछें या लाइव लोकेशन भेजें'
+                                        : 'Coordinate pickup or share live location with the store')
+                                    : (isHi
+                                        ? 'यहाँ से ग्राहक से रास्ता पूछें या लाइव लोकेशन भेजें'
+                                        : 'Ask directions or share live location with customer'),
                                 style: const TextStyle(fontSize: 12, color: Colors.grey),
                               ),
                             ],
@@ -359,7 +395,9 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                       controller: _msgController,
                       textCapitalization: TextCapitalization.sentences,
                       decoration: InputDecoration(
-                        hintText: isHi ? 'ग्राहक को संदेश लिखें...' : 'Type reply to customer...',
+                        hintText: widget.isVendorPartner
+                            ? (isHi ? 'दुकानदार को संदेश लिखें...' : 'Message store...')
+                            : (isHi ? 'ग्राहक को संदेश लिखें...' : 'Type reply to customer...'),
                         hintStyle: const TextStyle(fontSize: 13),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
@@ -395,7 +433,8 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
 
   Widget _buildMessageBubble(GBOrderMessage m, bool isMe, bool isDark) {
     final isHi = widget.isHindi;
-    if (m.messageType == 'LOCATION_PIN' || m.messageType == 'LIVE_LOCATION_START') {
+    final normType = m.messageType.toUpperCase();
+    if (normType == 'LOCATION_PIN' || normType == 'LIVE_LOCATION' || normType == 'LIVE_LOCATION_START') {
       return Align(
         alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
@@ -447,7 +486,7 @@ class _OrderChatScreenState extends State<OrderChatScreen> {
                         isHi ? 'Google Maps में खोलें' : 'Open in Google Maps',
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                       ),
-                      onPressed: () => _openGoogleMapsDirections(m.latitude!, m.longitude!),
+                      onPressed: () => _openGoogleMapsCoordinates(m.latitude!, m.longitude!),
                     ),
                   ),
                 ],

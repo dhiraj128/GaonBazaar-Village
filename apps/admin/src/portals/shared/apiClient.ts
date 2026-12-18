@@ -910,7 +910,13 @@ export interface OrderMessage {
   order_id: string;
   sender_id: string;
   sender_role: string;
-  message: string;
+  sender_name?: string;
+  message_type?: string;
+  content?: string | null;
+  message?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  location_title?: string | null;
   created_at: string;
 }
 

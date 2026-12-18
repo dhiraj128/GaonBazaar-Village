@@ -63,10 +63,16 @@ String formatDistanceKmLabel(double distanceKm, {bool isHindi = false}) {
 
 Uri buildGoogleMapsDirectionsUri(double lat, double lng) {
   return Uri.parse(
-    'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=driving',
+    'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=driving&dir_action=navigate',
   );
 }
 
 Uri buildGoogleNavigationUri(double lat, double lng) {
   return Uri.parse('google.navigation:q=$lat,$lng&mode=d');
+}
+
+Uri buildGoogleMapsPinUri(double lat, double lng) {
+  return Uri.parse(
+    'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
+  );
 }

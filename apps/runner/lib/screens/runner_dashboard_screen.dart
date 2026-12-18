@@ -94,16 +94,10 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
             ),
           );
           await state.sendLocationUpdate(pos.latitude, pos.longitude);
-          return;
         }
       }
     } catch (_) {}
-    final profLat = state.currentLatitude;
-    final profLng = state.currentLongitude;
-    if (profLat != null && profLng != null) {
-      await state.sendLocationUpdate(profLat, profLng);
-    }
-    _refreshActiveTracking(state);
+    await _refreshActiveTracking(state);
   }
 
   void _setupGpsTracking(RunnerAppState state) {
@@ -1360,21 +1354,34 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
 
     final handoverCode = computeDynamicHandover();
 
-    double? remainingKm = _activeTracking?.remainingDistanceKm ?? order.distanceKm;
+    final effectiveGpsStale = state.isGpsStale ||
+        (_activeTracking != null && _activeTracking!.gpsStatus.toUpperCase() != 'LIVE');
+    final liveRunnerLat = !effectiveGpsStale ? state.currentLatitude : _activeTracking?.runnerLatitude;
+    final liveRunnerLng = !effectiveGpsStale ? state.currentLongitude : _activeTracking?.runnerLongitude;
+
+    double? remainingKm = _activeTracking?.remainingDistanceKm;
     if (remainingKm == null) {
       final targetLat = isPickupPhase ? order.storeLatitude : order.deliveryLatitude;
       final targetLng = isPickupPhase ? order.storeLongitude : order.deliveryLongitude;
-      if (hasValidCoordinates(state.currentLatitude, state.currentLongitude) &&
+      if (!effectiveGpsStale &&
+          hasValidCoordinates(liveRunnerLat, liveRunnerLng) &&
           hasValidCoordinates(targetLat, targetLng)) {
-        remainingKm = calculateHaversineKm(state.currentLatitude!, state.currentLongitude!, targetLat!, targetLng!);
-      } else if (hasValidCoordinates(order.storeLatitude, order.storeLongitude) &&
-          hasValidCoordinates(order.deliveryLatitude, order.deliveryLongitude)) {
-        remainingKm = calculateHaversineKm(order.storeLatitude!, order.storeLongitude!, order.deliveryLatitude!, order.deliveryLongitude!);
+        remainingKm = calculateHaversineKm(liveRunnerLat!, liveRunnerLng!, targetLat!, targetLng!);
+      } else if (!isPickupPhase &&
+          order.distanceKm != null &&
+          order.distanceKm! > 0) {
+        remainingKm = order.distanceKm;
       }
     }
     final etaMins = _activeTracking?.estimatedArrivalMinutes ??
         (remainingKm != null ? (remainingKm / 0.35).ceil().clamp(2, 90) : null);
-    final gpsStatus = (_activeTracking?.gpsStatus ?? (state.hasAuthorizedLocation ? (state.isGpsStale ? 'STALE' : 'LIVE') : 'UNAVAILABLE')).toUpperCase();
+    final gpsStatus = (_activeTracking?.gpsStatus ??
+            (hasValidCoordinates(liveRunnerLat, liveRunnerLng)
+                ? (effectiveGpsStale ? 'STALE' : 'LIVE')
+                : (state.isGpsStale && hasValidCoordinates(state.currentLatitude, state.currentLongitude)
+                    ? 'STALE'
+                    : 'UNAVAILABLE')))
+        .toUpperCase();
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -1525,11 +1532,11 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
 
         RunnerRouteOverviewMap(
           order: order,
-          runnerLatitude: state.currentLatitude,
-          runnerLongitude: state.currentLongitude,
+          runnerLatitude: effectiveGpsStale ? null : liveRunnerLat,
+          runnerLongitude: effectiveGpsStale ? null : liveRunnerLng,
           routePoints: _activeTracking?.routePoints ?? const [],
           isHindi: isHi,
-          isGpsStale: state.isGpsStale,
+          isGpsStale: effectiveGpsStale,
           height: 220,
         ),
 
@@ -1627,52 +1634,120 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
                   ),
                   const SizedBox(height: 14),
 
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      key: const Key('btn_navigate_store'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: isDark ? const Color(0xFF93C5FD) : RunnerPalette.royalBlue,
+                        side: BorderSide(color: isDark ? const Color(0xFF60A5FA) : RunnerPalette.royalBlue),
+                      ),
+                      icon: const Icon(Icons.navigation_rounded, size: 18),
+                      label: Text(
+                        isHi ? 'दुकान तक रास्ता देखें' : 'Navigate to Store',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                      ),
+                      onPressed: () => launchExternalGoogleMapsNavigation(
+                        context,
+                        lat: order.storeLatitude,
+                        lng: order.storeLongitude,
+                        destinationLabel: order.storeName.isNotEmpty
+                            ? order.storeName
+                            : (isHi ? 'दुकान' : 'Store'),
+                        isHindi: isHi,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
+                          key: const Key('btn_call_store'),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: isDark ? const Color(0xFF93C5FD) : RunnerPalette.royalBlue,
-                            side: BorderSide(color: isDark ? const Color(0xFF60A5FA) : RunnerPalette.royalBlue),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            foregroundColor: isDark ? const Color(0xFF93C5FD) : RunnerPalette.navyHeader,
+                            side: BorderSide(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
                           ),
-                          icon: const Icon(Icons.navigation_rounded, size: 18),
+                          icon: const Icon(Icons.phone_in_talk_rounded, size: 18),
                           label: Text(
-                            isHi ? 'रास्ता देखें' : 'Navigate to Store',
+                            isHi ? 'कॉल' : 'Call',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                          onPressed: () => launchExternalGoogleMapsNavigation(
-                            context,
-                            lat: order.storeLatitude,
-                            lng: order.storeLongitude,
-                            destinationLabel: order.storeName.isNotEmpty
-                                ? order.storeName
-                                : (isHi ? 'दुकान' : 'Store'),
-                            isHindi: isHi,
-                          ),
+                          onPressed: () async {
+                            final phone = (order.storePhone ?? '').trim();
+                            if (phone.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(isHi ? 'दुकानदार का नंबर उपलब्ध नहीं' : 'Store phone unavailable')),
+                              );
+                              return;
+                            }
+                            final uri = Uri.parse('tel:$phone');
+                            if (await canLaunchUrl(uri)) {
+                              await launchUrl(uri);
+                            }
+                          },
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: RunnerPalette.royalBlue,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: OutlinedButton.icon(
+                          key: const Key('btn_chat_store'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: isDark ? const Color(0xFF93C5FD) : RunnerPalette.navyHeader,
+                            side: BorderSide(color: isDark ? RunnerPalette.darkBorder : RunnerPalette.cardBorder),
                           ),
-                          icon: const Icon(Icons.check_rounded, size: 18),
+                          icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
                           label: Text(
-                            isHi ? 'पिकअप कन्फर्म करें' : 'Confirm Pickup',
+                            isHi ? 'चैट' : 'Chat',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                          onPressed: _isActing ? null : () => _handleAction(state, order.id, 'PICKUP'),
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => OrderChatScreen(
+                                  apiClient: state.apiClient,
+                                  orderId: order.id,
+                                  currentRole: 'runner',
+                                  partnerName: order.storeName.isNotEmpty
+                                      ? order.storeName
+                                      : (isHi ? 'दुकान' : 'Store'),
+                                  partnerPhone: order.storePhone,
+                                  isVendorPartner: true,
+                                  isHindi: isHi,
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      key: const Key('btn_confirm_pickup'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: RunnerPalette.royalBlue,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: Text(
+                        isHi ? 'पिकअप कन्फर्म करें' : 'Confirm Pickup',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                      ),
+                      onPressed: _isActing ? null : () => _handleAction(state, order.id, 'PICKUP'),
+                    ),
                   ),
                 ],
               ),

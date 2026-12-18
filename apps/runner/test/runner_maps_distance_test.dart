@@ -199,9 +199,9 @@ void main() {
     expect(find.textContaining('1.2 km'), findsNothing);
   });
 
-  testWidgets('RunnerRouteOverviewMap renders Store, Customer, and Live GPS pins without error',
+  testWidgets('RunnerRouteOverviewMap renders Store before pickup and Customer after pickup with Live GPS pin',
       (tester) async {
-    final order = GBOrder(
+    final prePickupOrder = GBOrder(
       id: 'ord_geo_2',
       customerId: 'cust_1',
       storeId: 'str_1',
@@ -227,12 +227,38 @@ void main() {
       timeline: const [],
     );
 
+    final deliveryOrder = GBOrder(
+      id: 'ord_geo_3',
+      customerId: 'cust_1',
+      storeId: 'str_1',
+      storeName: 'Chaturshi Kirana',
+      storeLatitude: 26.32455,
+      storeLongitude: 85.26390,
+      deliveryLatitude: 26.32912,
+      deliveryLongitude: 85.26844,
+      deliveryAddress: 'Chaturshi',
+      status: 'OUT_FOR_DELIVERY',
+      subtotal: 120,
+      deliveryFee: 15,
+      platformFee: 3,
+      totalAmount: 138,
+      paymentMethod: 'COD',
+      paymentStatus: 'PENDING',
+      deliveryOtp: '5190',
+      placedAt: DateTime(2026, 12, 4),
+      cancelUntil: DateTime(2026, 12, 4, 0, 3),
+      canCancel: false,
+      cancelSecondsRemaining: 0,
+      items: const [],
+      timeline: const [],
+    );
+
     await HttpOverrides.runZoned(() async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: RunnerRouteOverviewMap(
-              order: order,
+              order: prePickupOrder,
               runnerLatitude: 26.32200,
               runnerLongitude: 85.26100,
               isHindi: false,
@@ -242,7 +268,24 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Store'), findsOneWidget);
+      expect(find.text('Customer'), findsNothing);
+      expect(find.text('You'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RunnerRouteOverviewMap(
+              order: deliveryOrder,
+              runnerLatitude: 26.32600,
+              runnerLongitude: 85.26500,
+              isHindi: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Customer'), findsOneWidget);
+      expect(find.text('Store'), findsNothing);
       expect(find.text('You'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => _SilentTileHttpClient());
