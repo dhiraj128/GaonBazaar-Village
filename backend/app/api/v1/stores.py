@@ -565,17 +565,27 @@ async def get_store_details(
             raise HTTPException(status_code=404, detail="Store not found")
     return _serialize_store_response(st, owner_user=st.owner)
 
+_CATEGORIES_CACHE: dict = {}
+_CATEGORIES_CACHE_TTL_SEC = 120.0
+
 @router.get("/categories", response_model=List[CategoryResponse])
 async def get_public_categories(
     include_inactive: bool = False,
     db: AsyncSession = Depends(get_db)
 ):
+    import time as _t
+    ck = bool(include_inactive)
+    hit = _CATEGORIES_CACHE.get(ck)
+    if hit and (_t.time() - hit[0]) < _CATEGORIES_CACHE_TTL_SEC:
+        return hit[1]
     stmt = select(Category)
     if not include_inactive:
         stmt = stmt.where(Category.is_active == True)
     stmt = stmt.order_by(Category.sort_order.asc(), Category.name_en.asc())
     res = await db.execute(stmt)
-    return [CategoryResponse(**serialize_category(c)) for c in res.scalars().all()]
+    out = [CategoryResponse(**serialize_category(c)) for c in res.scalars().all()]
+    _CATEGORIES_CACHE[ck] = (_t.time(), out)
+    return out
 
 
 @router.get("/stores/{store_id}/products", response_model=List[StoreProductResponse])

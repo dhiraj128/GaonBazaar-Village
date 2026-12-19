@@ -1046,6 +1046,34 @@ def _extract_google_components(comps: List[Dict[str, Any]], *types: str) -> str:
     return ""
 
 
+def _is_division_label(value: Optional[str]) -> bool:
+    text = (value or "").strip().lower()
+    return bool(text and "division" in text)
+
+
+def _strip_division_and_fix_hierarchy(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Never allow an administrative Division (e.g. 'Tirhut Division') in District or Block,
+    and prevent District from being shifted into Block."""
+    blk = str(item.get("block") or "").strip()
+    dist = str(item.get("district") or "").strip()
+    if _is_division_label(dist):
+        # Google shifted District into administrative_area_level_3 (block) and Division into level_2 (district)
+        if blk and not _is_division_label(blk):
+            item["district"] = blk
+            item["block"] = ""
+        else:
+            item["district"] = ""
+    if _is_division_label(blk):
+        item["block"] = ""
+    if item.get("block") and item.get("district") and item["block"].strip().lower() == item["district"].strip().lower():
+        item["block"] = ""
+    return item
+
+
+_REVERSE_GEOCODE_CACHE: Dict[Tuple[float, float], Tuple[float, Dict[str, Any]]] = {}
+_REVERSE_CACHE_TTL_SECONDS = 900.0
+
+
 def _parse_google_result(
     result: Dict[str, Any],
     extra_results: Optional[List[Dict[str, Any]]] = None,
@@ -1114,7 +1142,7 @@ def _parse_google_result(
     if post_office and block and post_office.lower() == block.lower():
         post_office = ""
 
-    return {
+    parsed = {
         "display_name": formatted or place_name,
         "formatted_address": formatted or place_name,
         "latitude": lat,
@@ -1131,6 +1159,7 @@ def _parse_google_result(
         "landmark": _sanitize_landmark(_find("premise", "point_of_interest", "establishment")),
         "source": "google",
     }
+    return _strip_division_and_fix_hierarchy(parsed)
 
 
 def _parse_google_v1_place(place: Dict[str, Any]) -> Dict[str, Any]:
@@ -1355,8 +1384,20 @@ async def _finalize_reverse_geocode(parsed: Dict[str, Any], lat: float, lng: flo
             parsed["post_office"] = matched_po.get("name") or ""
         if not (parsed.get("block") or "").strip() and first_po.get("block") and first_po.get("block") != "NA":
             parsed["block"] = first_po["block"]
+        if (not (parsed.get("district") or "").strip() or _is_division_label(parsed.get("district"))) and first_po.get("district"):
+            parsed["district"] = first_po["district"]
+        # Final guard: never leave a Division or shifted Block/Village
+        _strip_division_and_fix_hierarchy(parsed)
+        if not (parsed.get("block") or "").strip() and first_po.get("block") and first_po.get("block") != "NA":
+            parsed["block"] = first_po["block"]
         if not (parsed.get("district") or "").strip() and first_po.get("district"):
             parsed["district"] = first_po["district"]
+        # Never promote Block name (e.g. Minapur) into Gram Panchayat or Village
+        blk_now = (parsed.get("block") or "").strip().lower()
+        if blk_now and (parsed.get("panchayat") or "").strip().lower() == blk_now:
+            parsed["panchayat"] = ""
+        if blk_now and (parsed.get("village") or "").strip().lower() == blk_now and (parsed.get("source") or "") == "google":
+            parsed["village"] = ""
 
     nearby = await fetch_nearby_references(
         lat,
@@ -1753,6 +1794,16 @@ async def search_places(
 
 
 async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
+    # ~55m rounded grid cache to eliminate repeated external geocoder calls & cut latency
+    rg_key = (round(float(lat) * 2000.0) / 2000.0, round(float(lng) * 2000.0) / 2000.0)
+    now_ts = time.time()
+    cached_rg = _REVERSE_GEOCODE_CACHE.get(rg_key)
+    if cached_rg and (now_ts - cached_rg[0]) < _REVERSE_CACHE_TTL_SECONDS:
+        out = dict(cached_rg[1])
+        out["latitude"] = lat
+        out["longitude"] = lng
+        return out
+
     google_key = settings.RESOLVED_GOOGLE_MAPS_API_KEY
     headers = {"User-Agent": "GaonBazaarVillageApp/1.0 (+https://www.apnagaonbazaar.in)"}
 
@@ -1771,14 +1822,44 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
                         parsed = _parse_google_result(g_results[0], extra_results=g_results[1:5])
                         parsed["source"] = "google"
                         _record_geo_diagnostic("reverse_geocode", "google", "OK", 200)
-                        if not (parsed.get("village") or "").strip() or not (parsed.get("pin_code") or "").strip():
+                        # Always cross-check with Nominatim when village, block, or PIN is missing or village == block
+                        v_clean = (parsed.get("village") or "").strip().lower()
+                        b_clean = (parsed.get("block") or "").strip().lower()
+                        need_rural_enrich = (
+                            not v_clean
+                            or not b_clean
+                            or not (parsed.get("pin_code") or "").strip()
+                            or (v_clean and b_clean and v_clean == b_clean)
+                        )
+                        if need_rural_enrich:
                             try:
                                 async with httpx.AsyncClient(timeout=6.0, headers=headers) as enrich_client:
-                                    parsed = await _enrich_nominatim_rural_fields(enrich_client, parsed, lat, lng, headers) or parsed
-                                parsed["source"] = "google"
+                                    nom_res = await _enrich_nominatim_rural_fields(enrich_client, None, lat, lng, headers)
+                                    if nom_res:
+                                        nom_v = _normalize_rural_village_spelling(nom_res.get("village"))
+                                        if nom_v and nom_v.lower() != b_clean:
+                                            parsed["village"] = nom_v
+                                        if not (parsed.get("block") or "").strip() and (nom_res.get("block") or "").strip():
+                                            parsed["block"] = nom_res["block"]
+                                        if not (parsed.get("district") or "").strip() and (nom_res.get("district") or "").strip():
+                                            parsed["district"] = nom_res["district"]
+                                        if not (parsed.get("pin_code") or "").strip() and (nom_res.get("pin_code") or "").strip():
+                                            parsed["pin_code"] = nom_res["pin_code"]
+                                parsed["source"] = "google+nominatim"
                             except Exception:
                                 pass
-                        return await _finalize_reverse_geocode(parsed, lat, lng)
+                        final_out = await _finalize_reverse_geocode(parsed, lat, lng)
+                        # Second-pass: if finalize cleared a promoted block name, prefer Nominatim village
+                        if not (final_out.get("village") or "").strip():
+                            try:
+                                async with httpx.AsyncClient(timeout=5.0, headers=headers) as enrich_client:
+                                    nom_only = await _enrich_nominatim_rural_fields(enrich_client, None, lat, lng, headers)
+                                    if nom_only and (nom_only.get("village") or "").strip():
+                                        final_out["village"] = _normalize_rural_village_spelling(nom_only["village"])
+                            except Exception:
+                                pass
+                        _REVERSE_GEOCODE_CACHE[rg_key] = (now_ts, dict(final_out))
+                        return final_out
                     err_detail = _sanitize_provider_error(payload.get("error_message"))
                     err_ip_match = _IP_IN_MSG_RE.search(err_detail)
                     _record_geo_diagnostic(

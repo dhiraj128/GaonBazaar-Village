@@ -10,6 +10,7 @@ import 'app_settings_screen.dart';
 import 'support_hub_screen.dart';
 import 'policies_screen.dart';
 import 'privacy_security_screen.dart';
+import 'about_gaonbazaar_screen.dart';
 import 'language_selection_screen.dart';
 import 'orders_tab.dart';
 
@@ -451,15 +452,35 @@ class AccountTab extends StatelessWidget {
                 ),
               ),
               clipBehavior: Clip.antiAlias,
-              child: _buildMenuItem(
-                context: context,
-                icon: Icons.logout_rounded,
-                iconColor: GBColors.primary,
-                title: loc.tr('menu_logout'),
-                subtitle: loc.isHindi
-                    ? 'इस फ़ोन से बाहर निकलें (लॉग आउट)'
-                    : 'Sign out of your current session on this device',
-                onTap: () => _confirmLogout(context, state, loc),
+              child: Column(
+                children: [
+                  _buildMenuItem(
+                    key: const Key('menu_about_gaonbazaar'),
+                    context: context,
+                    icon: Icons.info_outline_rounded,
+                    iconColor: GBColors.primary,
+                    title: loc.isHindi ? 'अपना गाँवबाज़ार के बारे में' : 'About Apna GaonBazaar',
+                    subtitle: loc.isHindi
+                        ? 'ऐप जानकारी, नियम, FAQ (सवाल-जवाब) और सहायता'
+                        : 'Platform overview, FAQs, policies & support',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const AboutGaonBazaarScreen()),
+                      );
+                    },
+                  ),
+                  const Divider(height: 1, indent: 56),
+                  _buildMenuItem(
+                    context: context,
+                    icon: Icons.logout_rounded,
+                    iconColor: GBColors.primary,
+                    title: loc.tr('menu_logout'),
+                    subtitle: loc.isHindi
+                        ? 'इस फ़ोन से बाहर निकलें (लॉग आउट)'
+                        : 'Sign out of your current session on this device',
+                    onTap: () => _confirmLogout(context, state, loc),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 24),
@@ -509,6 +530,7 @@ class AccountTab extends StatelessWidget {
   }
 
   Widget _buildMenuItem({
+    Key? key,
     required BuildContext context,
     required IconData icon,
     required String title,
@@ -520,6 +542,7 @@ class AccountTab extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return ListTile(
+      key: key,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       leading: Container(
         width: 40,

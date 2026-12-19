@@ -1363,23 +1363,24 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                             ),
                           ),
                         ),
-                      Positioned(
-                        left: 8,
-                        bottom: 6,
-                        child: IgnorePointer(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.88),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              _tileState.activeAttribution,
-                              style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
+                      if (!_useNativeGoogleMaps)
+                        Positioned(
+                          left: 8,
+                          bottom: 6,
+                          child: IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.88),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                _tileState.activeAttribution,
+                                style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
+                              ),
                             ),
                           ),
                         ),
-                      ),
                       Positioned(
                         right: 10,
                         bottom: 10,
