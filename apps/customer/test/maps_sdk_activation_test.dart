@@ -170,7 +170,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('customer_geoapify_map')), findsOneWidget);
+        expect(find.byKey(const Key('customer_google_map')), findsOneWidget);
         expect(find.byKey(const Key('google_maps_unavailable_panel')), findsNothing);
         expect(find.byKey(const Key('btn_recenter_gps')), findsOneWidget);
         expect(find.byKey(const Key('btn_toggle_map_satellite')), findsOneWidget);

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:design_system/design_system.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart' as osm;
 import 'package:shared_models/shared_models.dart';
 import '../state/vendor_state.dart';
@@ -65,6 +67,14 @@ class VendorStoreLocationPickerScreen extends StatefulWidget {
 class _VendorStoreLocationPickerScreenState
     extends State<VendorStoreLocationPickerScreen> {
   final MapController _mapController = MapController();
+  gmaps.GoogleMapController? _googleMapController;
+  bool get _useNativeGoogleMaps =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+  bool _suppressNextCameraIdle = false;
+  double? _pendingLat;
+  double? _pendingLng;
   final MapTileFallbackState _tileState = MapTileFallbackState();
   final TextEditingController _searchCtrl = TextEditingController();
   final TextEditingController _villageCtrl = TextEditingController();
@@ -185,6 +195,14 @@ class _VendorStoreLocationPickerScreenState
       _lng = lng;
     });
     if (moveMap) {
+      if (_useNativeGoogleMaps && _googleMapController != null) {
+        _suppressNextCameraIdle = true;
+        try {
+          _googleMapController!.animateCamera(
+            gmaps.CameraUpdate.newLatLngZoom(gmaps.LatLng(lat, lng), _zoom),
+          );
+        } catch (_) {}
+      }
       _programmaticMove = true;
       try {
         _mapController.move(osm.LatLng(lat, lng), _zoom);
@@ -455,7 +473,46 @@ class _VendorStoreLocationPickerScreenState
           Expanded(
             child: Stack(
               children: [
-                FlutterMap(
+                if (_useNativeGoogleMaps)
+                  gmaps.GoogleMap(
+                    key: const Key('vendor_google_map'),
+                    initialCameraPosition: gmaps.CameraPosition(
+                      target: gmaps.LatLng(_lat, _lng),
+                      zoom: _zoom,
+                    ),
+                    mapType: _satelliteMode ? gmaps.MapType.hybrid : gmaps.MapType.normal,
+                    minMaxZoomPreference: const gmaps.MinMaxZoomPreference(5.0, 19.0),
+                    myLocationButtonEnabled: false,
+                    zoomControlsEnabled: false,
+                    compassEnabled: false,
+                    mapToolbarEnabled: false,
+                    onMapCreated: (ctrl) => _googleMapController = ctrl,
+                    onTap: (point) {
+                      _movePin(point.latitude, point.longitude, moveMap: true);
+                      _suppressNextCameraIdle = true;
+                      _googleMapController?.animateCamera(
+                        gmaps.CameraUpdate.newLatLng(gmaps.LatLng(point.latitude, point.longitude)),
+                      );
+                    },
+                    onCameraMove: (cam) {
+                      _zoom = cam.zoom;
+                      _pendingLat = cam.target.latitude;
+                      _pendingLng = cam.target.longitude;
+                    },
+                    onCameraIdle: () {
+                      if (_suppressNextCameraIdle) {
+                        _suppressNextCameraIdle = false;
+                        return;
+                      }
+                      final tLat = _pendingLat ?? _lat;
+                      final tLng = _pendingLng ?? _lng;
+                      if ((tLat - _lat).abs() > 0.00010 || (tLng - _lng).abs() > 0.00010) {
+                        _movePin(tLat, tLng, moveMap: false);
+                      }
+                    },
+                  )
+                else
+                  FlutterMap(
                   mapController: _mapController,
                   options: MapOptions(
                     initialCenter: osm.LatLng(_lat, _lng),
@@ -555,23 +612,24 @@ class _VendorStoreLocationPickerScreenState
                     ),
                   ),
 
-                Positioned(
-                  left: 8,
-                  bottom: 6,
-                  child: IgnorePointer(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
-                        style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+                if (!_useNativeGoogleMaps)
+                  Positioned(
+                    left: 8,
+                    bottom: 6,
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
+                          style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+                        ),
                       ),
                     ),
                   ),
-                ),
 
                 // Fixed Center Store Pin
                 const IgnorePointer(

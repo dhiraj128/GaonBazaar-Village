@@ -66,9 +66,11 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       _order.paymentMethod.trim().toUpperCase() == 'COD' ||
       const {'PAID', 'REFUNDED', 'PARTIALLY_REFUNDED'}.contains(_order.paymentStatus.trim().toUpperCase());
 
-  // Geoapify OSM Bright via FlutterMap handles live tracking map display
-  // without relying on Google Cloud Billing.
-  bool get _useNativeGoogleMaps => false;
+  // Native Google Maps SDK for Android/iOS (standard tier — no custom Cloud Map ID).
+  bool get _useNativeGoogleMaps =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
   void initState() {
@@ -1220,7 +1222,27 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   height: 220,
                   child: Stack(
                     children: [
-                      fmap.FlutterMap(
+                      if (_useNativeGoogleMaps && initialCenter != null)
+                        gmaps.GoogleMap(
+                          key: const Key('live_tracking_google_map'),
+                          initialCameraPosition: gmaps.CameraPosition(
+                            target: initialCenter,
+                            zoom: 13.5,
+                          ),
+                          mapType: gmaps.MapType.normal,
+                          markers: markers,
+                          polylines: polylines,
+                          myLocationButtonEnabled: false,
+                          zoomControlsEnabled: false,
+                          compassEnabled: false,
+                          mapToolbarEnabled: false,
+                          onMapCreated: (ctrl) {
+                            _trackingMapController = ctrl;
+                            _fitTrackingMapBounds();
+                          },
+                        )
+                      else
+                        fmap.FlutterMap(
                         key: const Key('live_tracking_geoapify_map'),
                         mapController: _trackingFlutterMapController,
                         options: fmap.MapOptions(

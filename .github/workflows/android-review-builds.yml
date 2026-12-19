@@ -140,6 +140,8 @@ jobs:
               if [ -n "${runner_maps_key}" ]; then
                 maps_define="--dart-define=GOOGLE_MAPS_API_KEY=${runner_maps_key}"
               fi
+            elif [ -n "${GOOGLE_MAPS_ANDROID_API_KEY:-}" ]; then
+              maps_define="--dart-define=GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_ANDROID_API_KEY}"
             fi
             cd "${GITHUB_WORKSPACE}/apps/${app}"
             local app_ver

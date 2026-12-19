@@ -106,9 +106,12 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
   bool _satelliteMode = false;
   double _zoom = 14.2;
 
-  // Geoapify OSM Bright via FlutterMap handles all in-app interactive map display
-  // (no dependency on Google Cloud Billing); external Google Maps handles turn-by-turn navigation.
-  bool get _useNativeGoogleMaps => false;
+  // Native Google Maps SDK for Android/iOS (standard tier — no custom Cloud Map ID);
+  // external Google Maps handles turn-by-turn navigation via google.navigation URI.
+  bool get _useNativeGoogleMaps =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
   void initState() {

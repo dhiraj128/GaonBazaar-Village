@@ -1684,11 +1684,50 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ),
         ),
 
-        // MAIN SECTION: Interactive Geoapify OSM Bright Map (no Google Cloud Billing dependency)
+        // MAIN SECTION: Native Google Maps SDK on Android/iOS (standard tier, no Cloud Map ID); Geoapify fallback on web/tests
         Expanded(
           child: Stack(
             children: [
-              fmap.FlutterMap(
+              if (useGoogleSdk)
+                gmaps.GoogleMap(
+                  key: const Key('customer_google_map'),
+                  initialCameraPosition: gmaps.CameraPosition(
+                    target: gmaps.LatLng(_currentLat, _currentLng),
+                    zoom: _satelliteMode ? 16.2 : 14.5,
+                  ),
+                  mapType: _satelliteMode ? gmaps.MapType.hybrid : gmaps.MapType.normal,
+                  minMaxZoomPreference: const gmaps.MinMaxZoomPreference(5.0, 19.0),
+                  myLocationButtonEnabled: false,
+                  zoomControlsEnabled: false,
+                  compassEnabled: false,
+                  mapToolbarEnabled: false,
+                  onMapCreated: (ctrl) => _googleMapController = ctrl,
+                  onTap: (pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
+                  onCameraMoveStarted: () {
+                    if (!_suppressNextCameraIdle && !_isMapPanning) {
+                      setState(() => _isMapPanning = true);
+                    }
+                  },
+                  onCameraMove: (pos) {
+                    _mapZoom = pos.zoom;
+                    _pendingCameraLat = pos.target.latitude;
+                    _pendingCameraLng = pos.target.longitude;
+                  },
+                  onCameraIdle: () {
+                    if (_suppressNextCameraIdle) {
+                      _suppressNextCameraIdle = false;
+                      return;
+                    }
+                    if (_isMapPanning) setState(() => _isMapPanning = false);
+                    final tLat = _pendingCameraLat ?? _currentLat;
+                    final tLng = _pendingCameraLng ?? _currentLng;
+                    if ((tLat - _currentLat).abs() > 0.00010 || (tLng - _currentLng).abs() > 0.00010) {
+                      _movePinToCoordinates(tLat, tLng, animateCamera: false);
+                    }
+                  },
+                )
+              else
+                fmap.FlutterMap(
                 key: const Key('customer_geoapify_map'),
                 mapController: _flutterMapController,
                 options: fmap.MapOptions(
@@ -1862,23 +1901,24 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     ),
                   ),
                 ),
-              Positioned(
-                left: 8,
-                bottom: 8,
-                child: IgnorePointer(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.88),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      _satelliteMode ? kEsriHybridAttribution : _tileState.activeAttribution,
-                      style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+              if (!useGoogleSdk)
+                Positioned(
+                  left: 8,
+                  bottom: 8,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        _satelliteMode ? kEsriHybridAttribution : _tileState.activeAttribution,
+                        style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+                      ),
                     ),
                   ),
                 ),
-              ),
 
               // Fixed Center Pin + Live Floating Locality Pill directly above pin
               IgnorePointer(
@@ -1958,13 +1998,25 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       final nextSat = !_satelliteMode;
                       setState(() => _satelliteMode = nextSat);
                       if (nextSat && _mapZoom < 15.5) {
-                        try {
-                          _programmaticFlutterMove = true;
-                          _mapZoom = 16.2;
-                          _flutterMapController.move(osm.LatLng(_currentLat, _currentLng), 16.2);
-                          Future.microtask(() => _programmaticFlutterMove = false);
-                        } catch (_) {
-                          _programmaticFlutterMove = false;
+                        _mapZoom = 16.2;
+                        if (useGoogleSdk && _googleMapController != null) {
+                          try {
+                            _suppressNextCameraIdle = true;
+                            _googleMapController!.animateCamera(
+                              gmaps.CameraUpdate.newLatLngZoom(
+                                gmaps.LatLng(_currentLat, _currentLng),
+                                16.2,
+                              ),
+                            );
+                          } catch (_) {}
+                        } else {
+                          try {
+                            _programmaticFlutterMove = true;
+                            _flutterMapController.move(osm.LatLng(_currentLat, _currentLng), 16.2);
+                            Future.microtask(() => _programmaticFlutterMove = false);
+                          } catch (_) {
+                            _programmaticFlutterMove = false;
+                          }
                         }
                       }
                     },
