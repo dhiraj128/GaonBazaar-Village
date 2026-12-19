@@ -7,7 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart' as osm;
-import 'package:mappls_gl/mappls_gl.dart' as mappls;
+import 'package:api_client/api_client.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' as maplibre;
 import 'package:shared_models/shared_models.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/runner_theme.dart';
@@ -100,8 +101,9 @@ class RunnerRouteOverviewMap extends StatefulWidget {
 }
 
 class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
-  mappls.MapplsMapController? _mapplsController;
-  bool _mapplsStyleLoaded = false;
+  maplibre.MapLibreMapController? _maplibreController;
+  String? _olaStyleJson;
+  bool _maplibreStyleLoaded = false;
   final MapController _osmController = MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   gmaps.GoogleMapController? _googleController;
@@ -117,6 +119,11 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
   @override
   void initState() {
     super.initState();
+    if (hasOlaMapsApiKey) {
+      loadResolvedOlaMapsStyleJson().then((json) {
+        if (mounted) setState(() => _olaStyleJson = json);
+      }, onError: (_) {});
+    }
     _initManifestMapsKey();
     _initMotorcycleMarker();
   }
@@ -265,12 +272,12 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
       return;
     }
 
-    if (_mapplsController != null && pts.isNotEmpty) {
+    if (_maplibreController != null && pts.isNotEmpty) {
       try {
         if (pts.length == 1) {
-          _mapplsController!.animateCamera(
-            mappls.CameraUpdate.newLatLngZoom(
-              mappls.LatLng(pts.first.latitude, pts.first.longitude),
+          _maplibreController!.animateCamera(
+            maplibre.CameraUpdate.newLatLngZoom(
+              maplibre.LatLng(pts.first.latitude, pts.first.longitude),
               14.5,
             ),
           );
@@ -283,11 +290,11 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
             if (p.longitude < minLng) minLng = p.longitude;
             if (p.longitude > maxLng) maxLng = p.longitude;
           }
-          _mapplsController!.animateCamera(
-            mappls.CameraUpdate.newLatLngBounds(
-              mappls.LatLngBounds(
-                southwest: mappls.LatLng(minLat, minLng),
-                northeast: mappls.LatLng(maxLat, maxLng),
+          _maplibreController!.animateCamera(
+            maplibre.CameraUpdate.newLatLngBounds(
+              maplibre.LatLngBounds(
+                southwest: maplibre.LatLng(minLat, minLng),
+                northeast: maplibre.LatLng(maxLat, maxLng),
               ),
               left: 42,
               top: 42,
@@ -664,16 +671,16 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         ),
     ];
 
-    Future<void> syncMapplsOverlays() async {
-      final c = _mapplsController;
-      if (c == null || !_mapplsStyleLoaded) return;
+    Future<void> syncOlaOverlays() async {
+      final c = _maplibreController;
+      if (c == null || !_maplibreStyleLoaded) return;
       try {
         await c.clearLines();
         await c.clearCircles();
         if (roadPts.length >= 2) {
           await c.addLine(
-            mappls.LineOptions(
-              geometry: roadPts.map((p) => mappls.LatLng(p.latitude, p.longitude)).toList(),
+            maplibre.LineOptions(
+              geometry: roadPts.map((p) => maplibre.LatLng(p.latitude, p.longitude)).toList(),
               lineColor: '#1D4ED8',
               lineWidth: 4.5,
             ),
@@ -681,8 +688,8 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         } else {
           if (runnerApproachLine.length == 2) {
             await c.addLine(
-              mappls.LineOptions(
-                geometry: runnerApproachLine.map((p) => mappls.LatLng(p.latitude, p.longitude)).toList(),
+              maplibre.LineOptions(
+                geometry: runnerApproachLine.map((p) => maplibre.LatLng(p.latitude, p.longitude)).toList(),
                 lineColor: '#1D4ED8',
                 lineWidth: 3.5,
               ),
@@ -690,8 +697,8 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
           }
           if (runnerDropLine.length == 2) {
             await c.addLine(
-              mappls.LineOptions(
-                geometry: runnerDropLine.map((p) => mappls.LatLng(p.latitude, p.longitude)).toList(),
+              maplibre.LineOptions(
+                geometry: runnerDropLine.map((p) => maplibre.LatLng(p.latitude, p.longitude)).toList(),
                 lineColor: '#0F2A56',
                 lineWidth: 4.2,
               ),
@@ -700,8 +707,8 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         }
         if (hasStore) {
           await c.addCircle(
-            mappls.CircleOptions(
-              geometry: mappls.LatLng(widget.order.storeLatitude!, widget.order.storeLongitude!),
+            maplibre.CircleOptions(
+              geometry: maplibre.LatLng(widget.order.storeLatitude!, widget.order.storeLongitude!),
               circleRadius: 8.5,
               circleColor: '#F59E0B',
               circleStrokeWidth: 2.0,
@@ -711,8 +718,8 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         }
         if (hasCustomer) {
           await c.addCircle(
-            mappls.CircleOptions(
-              geometry: mappls.LatLng(widget.order.deliveryLatitude!, widget.order.deliveryLongitude!),
+            maplibre.CircleOptions(
+              geometry: maplibre.LatLng(widget.order.deliveryLatitude!, widget.order.deliveryLongitude!),
               circleRadius: 8.5,
               circleColor: '#126B40',
               circleStrokeWidth: 2.0,
@@ -722,8 +729,8 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         }
         if (hasRunner) {
           await c.addCircle(
-            mappls.CircleOptions(
-              geometry: mappls.LatLng(widget.runnerLatitude!, widget.runnerLongitude!),
+            maplibre.CircleOptions(
+              geometry: maplibre.LatLng(widget.runnerLatitude!, widget.runnerLongitude!),
               circleRadius: 9.0,
               circleColor: '#1D4ED8',
               circleStrokeWidth: 2.5,
@@ -744,31 +751,35 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         ),
         child: Stack(
           children: [
-            mappls.MapplsMap(
-              key: const Key('runner_active_mappls_map'),
-              initialCameraPosition: mappls.CameraPosition(
-                target: mappls.LatLng(initialCenter.latitude, initialCenter.longitude),
-                zoom: 14.0,
+            if (_olaStyleJson != null && _olaStyleJson!.isNotEmpty)
+              maplibre.MapLibreMap(
+                key: const Key('runner_active_ola_map'),
+                styleString: _olaStyleJson!,
+                initialCameraPosition: maplibre.CameraPosition(
+                  target: maplibre.LatLng(initialCenter.latitude, initialCenter.longitude),
+                  zoom: 14.0,
+                ),
+                minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
+                trackCameraPosition: true,
+                compassEnabled: false,
+                onMapCreated: (controller) {
+                  _maplibreController = controller;
+                },
+                onStyleLoadedCallback: () {
+                  _maplibreStyleLoaded = true;
+                  unawaited(syncOlaOverlays());
+                  _fitAllPins();
+                },
+                onCameraIdle: () {
+                  final cam = _maplibreController?.cameraPosition;
+                  if (cam != null) _zoom = cam.zoom;
+                },
+              )
+            else
+              Container(
+                key: const Key('runner_active_ola_map'),
+                color: const Color(0xFFF2EFE9),
               ),
-              minMaxZoomPreference: const mappls.MinMaxZoomPreference(5.0, 18.0),
-              trackCameraPosition: true,
-              compassEnabled: false,
-              onMapCreated: (controller) {
-                _mapplsController = controller;
-              },
-              onStyleLoadedCallback: () {
-                _mapplsStyleLoaded = true;
-                unawaited(syncMapplsOverlays());
-                _fitAllPins();
-              },
-              onMapError: (code, message) {
-                debugPrint('[Mappls:RunnerRoute] error code=$code msg=$message');
-              },
-              onCameraIdle: () {
-                final cam = _mapplsController?.cameraPosition;
-                if (cam != null) _zoom = cam.zoom;
-              },
-            ),
             _buildLegendPill(isDark, hasStore, hasCustomer, hasRunner),
             Positioned(
               right: 10,
@@ -798,7 +809,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                         InkWell(
                           onTap: () {
                             _zoom = (_zoom + 1).clamp(5.0, 18.0);
-                            _mapplsController?.animateCamera(mappls.CameraUpdate.zoomTo(_zoom));
+                            _maplibreController?.animateCamera(maplibre.CameraUpdate.zoomTo(_zoom));
                           },
                           child: const Padding(
                             padding: EdgeInsets.all(6),
@@ -809,7 +820,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                         InkWell(
                           onTap: () {
                             _zoom = (_zoom - 1).clamp(5.0, 18.0);
-                            _mapplsController?.animateCamera(mappls.CameraUpdate.zoomTo(_zoom));
+                            _maplibreController?.animateCamera(maplibre.CameraUpdate.zoomTo(_zoom));
                           },
                           child: const Padding(
                             padding: EdgeInsets.all(6),

@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
-import 'package:mappls_gl/mappls_gl.dart' as mappls;
+import 'package:api_client/api_client.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' as maplibre;
 import 'package:shared_models/shared_models.dart';
 import '../state/runner_state.dart';
 
@@ -62,8 +63,9 @@ class RunnerServiceAreaPickerScreen extends StatefulWidget {
 
 class _RunnerServiceAreaPickerScreenState
     extends State<RunnerServiceAreaPickerScreen> {
-  mappls.MapplsMapController? _mapplsController;
-  bool _mapplsStyleLoaded = false;
+  maplibre.MapLibreMapController? _maplibreController;
+  String? _olaStyleJson;
+  bool _maplibreStyleLoaded = false;
   final MapController _mapController = MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   final TextEditingController _searchCtrl = TextEditingController();
@@ -92,6 +94,11 @@ class _RunnerServiceAreaPickerScreenState
   @override
   void initState() {
     super.initState();
+    if (hasOlaMapsApiKey) {
+      loadResolvedOlaMapsStyleJson().then((json) {
+        if (mounted) setState(() => _olaStyleJson = json);
+      }, onError: (_) {});
+    }
     final hasInit = hasValidCoordinates(widget.initialLat, widget.initialLng);
     _lat = hasInit ? widget.initialLat! : 22.9734;
     _lng = hasInit ? widget.initialLng! : 78.6569;
@@ -162,7 +169,7 @@ class _RunnerServiceAreaPickerScreenState
     }
   }
 
-  List<mappls.LatLng> _buildServiceRadiusRing(double lat, double lng, double radiusKm, {int segments = 48}) {
+  List<maplibre.LatLng> _buildServiceRadiusRing(double lat, double lng, double radiusKm, {int segments = 48}) {
     const earthRadiusKm = 6371.0;
     final latRad = lat * math.pi / 180.0;
     final dLat = radiusKm / earthRadiusKm;
@@ -171,27 +178,27 @@ class _RunnerServiceAreaPickerScreenState
       final theta = 2 * math.pi * (i % segments) / segments;
       final pLat = lat + (dLat * math.sin(theta) * 180.0 / math.pi);
       final pLng = lng + (dLng * math.cos(theta) * 180.0 / math.pi);
-      return mappls.LatLng(pLat, pLng);
+      return maplibre.LatLng(pLat, pLng);
     });
   }
 
-  Future<void> _syncMapplsRadiusCircle() async {
-    final c = _mapplsController;
-    if (c == null || !_mapplsStyleLoaded || !mounted) return;
+  Future<void> _syncOlaRadiusCircle() async {
+    final c = _maplibreController;
+    if (c == null || !_maplibreStyleLoaded || !mounted) return;
     final radiusKm = RunnerStateProvider.of(context).serviceAreaRadiusKm;
     final ring = _buildServiceRadiusRing(_lat, _lng, radiusKm);
     try {
       await c.clearFills();
       await c.clearLines();
       await c.addFill(
-        mappls.FillOptions(
+        maplibre.FillOptions(
           geometry: [ring],
           fillColor: '#1E3A8A',
           fillOpacity: 0.14,
         ),
       );
       await c.addLine(
-        mappls.LineOptions(
+        maplibre.LineOptions(
           geometry: ring,
           lineColor: '#1E3A8A',
           lineWidth: 2.0,
@@ -209,15 +216,15 @@ class _RunnerServiceAreaPickerScreenState
     if (moveMap) {
       _programmaticMove = true;
       try {
-        _mapplsController?.animateCamera(
-          mappls.CameraUpdate.newLatLngZoom(mappls.LatLng(lat, lng), _zoom),
+        _maplibreController?.animateCamera(
+          maplibre.CameraUpdate.newLatLngZoom(maplibre.LatLng(lat, lng), _zoom),
         );
       } catch (_) {}
       Future.delayed(const Duration(milliseconds: 500), () {
         _programmaticMove = false;
       });
     }
-    unawaited(_syncMapplsRadiusCircle());
+    unawaited(_syncOlaRadiusCircle());
     if (triggerReverseGeocode) {
       _reverseDebounce?.cancel();
       _reverseDebounce = Timer(const Duration(milliseconds: 450), () {
@@ -478,39 +485,43 @@ class _RunnerServiceAreaPickerScreenState
           Expanded(
             child: Stack(
               children: [
-                mappls.MapplsMap(
-                  key: const Key('runner_area_mappls_map'),
-                  initialCameraPosition: mappls.CameraPosition(
-                    target: mappls.LatLng(_lat, _lng),
-                    zoom: _zoom,
-                  ),
-                  minMaxZoomPreference: const mappls.MinMaxZoomPreference(5.0, 18.0),
-                  trackCameraPosition: true,
-                  compassEnabled: false,
-                  onMapCreated: (controller) {
-                    _mapplsController = controller;
-                  },
-                  onStyleLoadedCallback: () {
-                    _mapplsStyleLoaded = true;
-                    unawaited(_syncMapplsRadiusCircle());
-                  },
-                  onMapError: (code, message) {
-                    debugPrint('[Mappls:RunnerArea] error code=$code msg=$message');
-                  },
-                  onMapClick: (_, point) => _moveCenter(point.latitude, point.longitude, moveMap: true),
-                  onCameraIdle: () {
-                    final cam = _mapplsController?.cameraPosition;
-                    if (cam == null) return;
-                    _zoom = cam.zoom;
-                    if (!_programmaticMove) {
-                      final dLat = (cam.target.latitude - _lat).abs();
-                      final dLng = (cam.target.longitude - _lng).abs();
-                      if (dLat > 0.00010 || dLng > 0.00010) {
-                        _moveCenter(cam.target.latitude, cam.target.longitude, moveMap: false);
+                if (_olaStyleJson != null && _olaStyleJson!.isNotEmpty)
+                  maplibre.MapLibreMap(
+                    key: const Key('runner_area_ola_map'),
+                    styleString: _olaStyleJson!,
+                    initialCameraPosition: maplibre.CameraPosition(
+                      target: maplibre.LatLng(_lat, _lng),
+                      zoom: _zoom,
+                    ),
+                    minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
+                    trackCameraPosition: true,
+                    compassEnabled: false,
+                    onMapCreated: (controller) {
+                      _maplibreController = controller;
+                    },
+                    onStyleLoadedCallback: () {
+                      _maplibreStyleLoaded = true;
+                      unawaited(_syncOlaRadiusCircle());
+                    },
+                    onMapClick: (_, point) => _moveCenter(point.latitude, point.longitude, moveMap: true),
+                    onCameraIdle: () {
+                      final cam = _maplibreController?.cameraPosition;
+                      if (cam == null) return;
+                      _zoom = cam.zoom;
+                      if (!_programmaticMove) {
+                        final dLat = (cam.target.latitude - _lat).abs();
+                        final dLng = (cam.target.longitude - _lng).abs();
+                        if (dLat > 0.00010 || dLng > 0.00010) {
+                          _moveCenter(cam.target.latitude, cam.target.longitude, moveMap: false);
+                        }
                       }
-                    }
-                  },
-                ),
+                    },
+                  )
+                else
+                  Container(
+                    key: const Key('runner_area_ola_map'),
+                    color: const Color(0xFFF2EFE9),
+                  ),
 
                 Positioned(
                   left: 8,

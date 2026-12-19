@@ -81,6 +81,34 @@ Uri buildGoogleMapsPinUri(double lat, double lng) {
 /// Never hardcoded or stored locally.
 const String kCompiledGeoapifyApiKey = String.fromEnvironment('GEOAPIFY_API_KEY');
 
+/// Ola Maps (Krutrim) API key injected exclusively at CI/build time via `--dart-define=OLA_MAPS_API_KEY=...`.
+/// Never hardcoded, committed, or printed in logs.
+const String kCompiledOlaMapsApiKey = String.fromEnvironment('OLA_MAPS_API_KEY');
+
+const String kOlaMapsLightStyleBaseUrl =
+    'https://api.olamaps.io/tiles/vector/v1/styles/default-light-standard/style.json';
+
+bool isValidOlaMapsApiKey(String? rawKey) {
+  final k = (rawKey ?? '').trim();
+  return k.isNotEmpty && k.length >= 16 && !k.toLowerCase().contains('your_');
+}
+
+bool get hasOlaMapsApiKey => isValidOlaMapsApiKey(kCompiledOlaMapsApiKey);
+
+String buildOlaMapsStyleUrl({String? apiKey}) {
+  final key = (apiKey ?? kCompiledOlaMapsApiKey).trim();
+  if (!isValidOlaMapsApiKey(key)) return '';
+  return '$kOlaMapsLightStyleBaseUrl?api_key=${Uri.encodeQueryComponent(key)}';
+}
+
+String appendOlaApiKey(String rawUrl, String apiKey) {
+  final trimmed = rawUrl.trim();
+  if (trimmed.isEmpty || !trimmed.contains('api.olamaps.io')) return rawUrl;
+  if (trimmed.contains('api_key=')) return rawUrl;
+  final sep = trimmed.contains('?') ? '&' : '?';
+  return '$trimmed${sep}api_key=${Uri.encodeQueryComponent(apiKey.trim())}';
+}
+
 const String kGeoapifyAttribution =
     'Powered by Geoapify | © OpenMapTiles © OpenStreetMap contributors';
 

@@ -438,7 +438,7 @@ void main() {
       expect(find.text('4829'), findsOneWidget);
 
       // Live tracking screen renders interactive Mappls map and hides Buy Again / View Receipt
-      expect(find.byKey(const Key('live_tracking_mappls_map')), findsOneWidget);
+      expect(find.byKey(const Key('live_tracking_ola_map')), findsOneWidget);
       expect(find.byKey(const Key('btn_order_buy_again')), findsNothing);
       expect(find.byKey(const Key('btn_order_view_receipt')), findsNothing);
       final scrollableState = tester.state<ScrollableState>(find.byType(Scrollable).first);

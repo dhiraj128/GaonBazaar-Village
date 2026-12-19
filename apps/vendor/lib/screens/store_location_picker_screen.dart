@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
-import 'package:mappls_gl/mappls_gl.dart' as mappls;
+import 'package:api_client/api_client.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' as maplibre;
 import 'package:shared_models/shared_models.dart';
 import '../state/vendor_state.dart';
 
@@ -65,7 +66,8 @@ class VendorStoreLocationPickerScreen extends StatefulWidget {
 
 class _VendorStoreLocationPickerScreenState
     extends State<VendorStoreLocationPickerScreen> {
-  mappls.MapplsMapController? _mapplsController;
+  maplibre.MapLibreMapController? _maplibreController;
+  String? _olaStyleJson;
   final MapController _mapController = MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   final TextEditingController _searchCtrl = TextEditingController();
@@ -95,6 +97,11 @@ class _VendorStoreLocationPickerScreenState
   @override
   void initState() {
     super.initState();
+    if (hasOlaMapsApiKey) {
+      loadResolvedOlaMapsStyleJson().then((json) {
+        if (mounted) setState(() => _olaStyleJson = json);
+      }, onError: (_) {});
+    }
     final hasInit = widget.initialLat != null &&
         widget.initialLng != null &&
         !(widget.initialLat == 0.0 && widget.initialLng == 0.0);
@@ -188,8 +195,8 @@ class _VendorStoreLocationPickerScreenState
     if (moveMap) {
       _programmaticMove = true;
       try {
-        _mapplsController?.animateCamera(
-          mappls.CameraUpdate.newLatLngZoom(mappls.LatLng(lat, lng), _zoom),
+        _maplibreController?.animateCamera(
+          maplibre.CameraUpdate.newLatLngZoom(maplibre.LatLng(lat, lng), _zoom),
         );
       } catch (_) {}
       Future.delayed(const Duration(milliseconds: 500), () {
@@ -458,43 +465,47 @@ class _VendorStoreLocationPickerScreenState
           Expanded(
             child: Stack(
               children: [
-                mappls.MapplsMap(
-                  key: const Key('vendor_mappls_map'),
-                  initialCameraPosition: mappls.CameraPosition(
-                    target: mappls.LatLng(_lat, _lng),
-                    zoom: _zoom,
-                  ),
-                  minMaxZoomPreference: const mappls.MinMaxZoomPreference(5.0, 18.0),
-                  trackCameraPosition: true,
-                  compassEnabled: false,
-                  onMapCreated: (controller) {
-                    _mapplsController = controller;
-                  },
-                  onMapError: (code, message) {
-                    debugPrint('[Mappls:VendorPicker] error code=$code msg=$message');
-                  },
-                  onMapClick: (_, point) => _movePin(
-                    point.latitude,
-                    point.longitude,
-                    moveMap: true,
-                  ),
-                  onCameraIdle: () {
-                    final cam = _mapplsController?.cameraPosition;
-                    if (cam == null) return;
-                    _zoom = cam.zoom;
-                    if (!_programmaticMove) {
-                      final dLat = (cam.target.latitude - _lat).abs();
-                      final dLng = (cam.target.longitude - _lng).abs();
-                      if (dLat > 0.00010 || dLng > 0.00010) {
-                        _movePin(
-                          cam.target.latitude,
-                          cam.target.longitude,
-                          moveMap: false,
-                        );
+                if (_olaStyleJson != null && _olaStyleJson!.isNotEmpty)
+                  maplibre.MapLibreMap(
+                    key: const Key('vendor_ola_map'),
+                    styleString: _olaStyleJson!,
+                    initialCameraPosition: maplibre.CameraPosition(
+                      target: maplibre.LatLng(_lat, _lng),
+                      zoom: _zoom,
+                    ),
+                    minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
+                    trackCameraPosition: true,
+                    compassEnabled: false,
+                    onMapCreated: (controller) {
+                      _maplibreController = controller;
+                    },
+                    onMapClick: (_, point) => _movePin(
+                      point.latitude,
+                      point.longitude,
+                      moveMap: true,
+                    ),
+                    onCameraIdle: () {
+                      final cam = _maplibreController?.cameraPosition;
+                      if (cam == null) return;
+                      _zoom = cam.zoom;
+                      if (!_programmaticMove) {
+                        final dLat = (cam.target.latitude - _lat).abs();
+                        final dLng = (cam.target.longitude - _lng).abs();
+                        if (dLat > 0.00010 || dLng > 0.00010) {
+                          _movePin(
+                            cam.target.latitude,
+                            cam.target.longitude,
+                            moveMap: false,
+                          );
+                        }
                       }
-                    }
-                  },
-                ),
+                    },
+                  )
+                else
+                  Container(
+                    key: const Key('vendor_ola_map'),
+                    color: const Color(0xFFF2EFE9),
+                  ),
 
                 // Fixed Center Store Pin
                 const IgnorePointer(
@@ -591,8 +602,8 @@ class _VendorStoreLocationPickerScreenState
                             InkWell(
                               onTap: () {
                                 _zoom = (_zoom + 1).clamp(5.0, 18.0);
-                                _mapplsController?.animateCamera(
-                                  mappls.CameraUpdate.newLatLngZoom(mappls.LatLng(_lat, _lng), _zoom),
+                                _maplibreController?.animateCamera(
+                                  maplibre.CameraUpdate.newLatLngZoom(maplibre.LatLng(_lat, _lng), _zoom),
                                 );
                               },
                               child: const Padding(
@@ -604,8 +615,8 @@ class _VendorStoreLocationPickerScreenState
                             InkWell(
                               onTap: () {
                                 _zoom = (_zoom - 1).clamp(5.0, 18.0);
-                                _mapplsController?.animateCamera(
-                                  mappls.CameraUpdate.newLatLngZoom(mappls.LatLng(_lat, _lng), _zoom),
+                                _maplibreController?.animateCamera(
+                                  maplibre.CameraUpdate.newLatLngZoom(maplibre.LatLng(_lat, _lng), _zoom),
                                 );
                               },
                               child: const Padding(

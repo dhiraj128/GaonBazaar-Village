@@ -2,7 +2,6 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://maven.mappls.com/repository/mappls/") }
     }
     configurations.all {
         resolutionStrategy.dependencySubstitution {

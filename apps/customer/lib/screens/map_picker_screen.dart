@@ -8,7 +8,8 @@ import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
-import 'package:mappls_gl/mappls_gl.dart' as mappls;
+import 'package:api_client/api_client.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' as maplibre;
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
@@ -43,8 +44,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   int _step = 0;
 
   gmaps.GoogleMapController? _googleMapController;
-  mappls.MapplsMapController? _mapplsController;
-  bool _suppressNextMapplsIdle = false;
+  maplibre.MapLibreMapController? _maplibreController;
+  String? _olaStyleJson;
+  bool _olaStyleFailed = false;
+  bool _suppressNextMaplibreIdle = false;
   final fmap.MapController _flutterMapController = fmap.MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   bool _programmaticFlutterMove = false;
@@ -171,9 +174,31 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     return out;
   }
 
+  void _ensureOlaStyleLoaded() {
+    if (_olaStyleJson != null) return;
+    if (!hasOlaMapsApiKey) {
+      _olaStyleJson = '';
+      return;
+    }
+    loadResolvedOlaMapsStyleJson().then((json) {
+      if (!mounted) return;
+      setState(() {
+        _olaStyleJson = json;
+        _olaStyleFailed = json.isEmpty;
+      });
+    }, onError: (_) {
+      if (!mounted) return;
+      setState(() {
+        _olaStyleJson = '';
+        _olaStyleFailed = true;
+      });
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    _ensureOlaStyleLoaded();
     _checkAndroidManifestMapsKey();
   }
 
@@ -606,17 +631,17 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       _currentLng = lng;
     });
 
-    if (animateCamera && _mapplsController != null) {
+    if (animateCamera && _maplibreController != null) {
       try {
-        _suppressNextMapplsIdle = true;
-        _mapplsController!.animateCamera(
+        _suppressNextMaplibreIdle = true;
+        _maplibreController!.animateCamera(
           targetZoom != null
-              ? mappls.CameraUpdate.newLatLngZoom(mappls.LatLng(lat, lng), targetZoom)
-              : mappls.CameraUpdate.newLatLng(mappls.LatLng(lat, lng)),
+              ? maplibre.CameraUpdate.newLatLngZoom(maplibre.LatLng(lat, lng), targetZoom)
+              : maplibre.CameraUpdate.newLatLng(maplibre.LatLng(lat, lng)),
         );
-        Future.delayed(const Duration(milliseconds: 600), () => _suppressNextMapplsIdle = false);
+        Future.delayed(const Duration(milliseconds: 600), () => _suppressNextMaplibreIdle = false);
       } catch (_) {
-        _suppressNextMapplsIdle = false;
+        _suppressNextMaplibreIdle = false;
       }
     }
     if (animateCamera) {
@@ -1376,44 +1401,62 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ),
         ),
 
-        // MAIN SECTION: Official Mappls (MapmyIndia) Interactive Map
+        // MAIN SECTION: Ola Maps Interactive Vector Map via MapLibre GL
         Expanded(
           child: Stack(
             children: [
-              mappls.MapplsMap(
-                key: const Key('customer_mappls_map'),
-                initialCameraPosition: mappls.CameraPosition(
-                  target: mappls.LatLng(_currentLat, _currentLng),
-                  zoom: 14.0,
+              if (_olaStyleJson != null && _olaStyleJson!.isNotEmpty)
+                maplibre.MapLibreMap(
+                  key: const Key('customer_ola_map'),
+                  styleString: _olaStyleJson!,
+                  initialCameraPosition: maplibre.CameraPosition(
+                    target: maplibre.LatLng(_currentLat, _currentLng),
+                    zoom: 14.0,
+                  ),
+                  minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
+                  trackCameraPosition: true,
+                  compassEnabled: false,
+                  onMapCreated: (controller) {
+                    _maplibreController = controller;
+                  },
+                  onMapClick: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
+                  onCameraIdle: () {
+                    if (_suppressNextMaplibreIdle) {
+                      _suppressNextMaplibreIdle = false;
+                      return;
+                    }
+                    final target = _maplibreController?.cameraPosition?.target;
+                    if (target == null) return;
+                    final dLat = (target.latitude - _currentLat).abs();
+                    final dLng = (target.longitude - _currentLng).abs();
+                    if (dLat > 0.00010 || dLng > 0.00010) {
+                      _movePinToCoordinates(
+                        target.latitude,
+                        target.longitude,
+                        animateCamera: false,
+                      );
+                    }
+                  },
+                )
+              else
+                Container(
+                  key: const Key('customer_ola_map'),
+                  color: const Color(0xFFF2EFE9),
+                  alignment: Alignment.center,
+                  child: _olaStyleFailed
+                      ? TextButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              _olaStyleJson = null;
+                              _olaStyleFailed = false;
+                            });
+                            _ensureOlaStyleLoaded();
+                          },
+                          icon: const Icon(Icons.refresh, size: 18),
+                          label: Text(isHi ? 'मैप पुनः लोड करें' : 'Retry Map'),
+                        )
+                      : const SizedBox.shrink(),
                 ),
-                minMaxZoomPreference: const mappls.MinMaxZoomPreference(5.0, 18.0),
-                trackCameraPosition: true,
-                compassEnabled: false,
-                onMapCreated: (controller) {
-                  _mapplsController = controller;
-                },
-                onMapError: (code, message) {
-                  debugPrint('[Mappls:CustomerPicker] error code=$code msg=$message');
-                },
-                onMapClick: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
-                onCameraIdle: () {
-                  if (_suppressNextMapplsIdle) {
-                    _suppressNextMapplsIdle = false;
-                    return;
-                  }
-                  final target = _mapplsController?.cameraPosition?.target;
-                  if (target == null) return;
-                  final dLat = (target.latitude - _currentLat).abs();
-                  final dLng = (target.longitude - _currentLng).abs();
-                  if (dLat > 0.00010 || dLng > 0.00010) {
-                    _movePinToCoordinates(
-                      target.latitude,
-                      target.longitude,
-                      animateCamera: false,
-                    );
-                  }
-                },
-              ),
 
               // Fixed Center Pin for Flipkart-style Map Adjustment over Geoapify Map
               IgnorePointer(

@@ -9,7 +9,8 @@ import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart' as osm;
-import 'package:mappls_gl/mappls_gl.dart' as mappls;
+import 'package:api_client/api_client.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' as maplibre;
 import 'package:url_launcher/url_launcher.dart';
 import 'order_chat_screen.dart';
 import 'support_hub_screen.dart';
@@ -42,8 +43,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   late GBOrder _order;
   GBOrderTracking? _tracking;
   gmaps.GoogleMapController? _trackingMapController;
-  mappls.MapplsMapController? _trackingMapplsController;
-  bool _trackingMapplsStyleLoaded = false;
+  maplibre.MapLibreMapController? _trackingMaplibreController;
+  String? _olaStyleJson;
+  bool _trackingMaplibreStyleLoaded = false;
   final fmap.MapController _trackingFlutterMapController = fmap.MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   gmaps.BitmapDescriptor? _motorcycleMarkerIcon;
@@ -73,9 +75,17 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   // without relying on Google Cloud Billing.
   bool get _useNativeGoogleMaps => false;
 
+  void _ensureOlaStyleLoaded() {
+    if (_olaStyleJson != null || !hasOlaMapsApiKey) return;
+    loadResolvedOlaMapsStyleJson().then((json) {
+      if (mounted) setState(() => _olaStyleJson = json);
+    }, onError: (_) {});
+  }
+
   @override
   void initState() {
     super.initState();
+    _ensureOlaStyleLoaded();
     _order = widget.order;
     _secondsRemaining = _order.cancelSecondsRemaining;
     if (_secondsRemaining > 0 && (_order.status.toUpperCase() == 'PLACED' || _order.status.toUpperCase() == 'CONFIRMED')) {
@@ -270,12 +280,12 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         }
       }
     }
-    if (_trackingMapplsController != null && osmPoints.isNotEmpty) {
+    if (_trackingMaplibreController != null && osmPoints.isNotEmpty) {
       try {
         if (osmPoints.length == 1) {
-          _trackingMapplsController!.animateCamera(
-            mappls.CameraUpdate.newLatLngZoom(
-              mappls.LatLng(osmPoints.first.latitude, osmPoints.first.longitude),
+          _trackingMaplibreController!.animateCamera(
+            maplibre.CameraUpdate.newLatLngZoom(
+              maplibre.LatLng(osmPoints.first.latitude, osmPoints.first.longitude),
               14.5,
             ),
           );
@@ -288,11 +298,11 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
             if (p.longitude < minLng) minLng = p.longitude;
             if (p.longitude > maxLng) maxLng = p.longitude;
           }
-          _trackingMapplsController!.animateCamera(
-            mappls.CameraUpdate.newLatLngBounds(
-              mappls.LatLngBounds(
-                southwest: mappls.LatLng(minLat, minLng),
-                northeast: mappls.LatLng(maxLat, maxLng),
+          _trackingMaplibreController!.animateCamera(
+            maplibre.CameraUpdate.newLatLngBounds(
+              maplibre.LatLngBounds(
+                southwest: maplibre.LatLng(minLat, minLng),
+                northeast: maplibre.LatLng(maxLat, maxLng),
               ),
               left: 40,
               top: 40,
@@ -1254,22 +1264,22 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   if (hasRunnerCoords) osm.LatLng(rLat!, rLng!),
                   ...osmRoute,
                 ];
-                Future<void> syncMapplsOverlays() async {
-                  final c = _trackingMapplsController;
-                  if (c == null || !_trackingMapplsStyleLoaded) return;
+                Future<void> syncOlaOverlays() async {
+                  final c = _trackingMaplibreController;
+                  if (c == null || !_trackingMaplibreStyleLoaded) return;
                   try {
                     await c.clearLines();
                     await c.clearCircles();
                     final route = osmRoute.length >= 2
-                        ? osmRoute.map((p) => mappls.LatLng(p.latitude, p.longitude)).toList()
+                        ? osmRoute.map((p) => maplibre.LatLng(p.latitude, p.longitude)).toList()
                         : (hasRunnerCoords && hasDestCoords
-                            ? [mappls.LatLng(rLat!, rLng!), mappls.LatLng(dLat!, dLng!)]
+                            ? [maplibre.LatLng(rLat!, rLng!), maplibre.LatLng(dLat!, dLng!)]
                             : (hasStoreCoords && hasDestCoords
-                                ? [mappls.LatLng(sLat!, sLng!), mappls.LatLng(dLat!, dLng!)]
-                                : <mappls.LatLng>[]));
+                                ? [maplibre.LatLng(sLat!, sLng!), maplibre.LatLng(dLat!, dLng!)]
+                                : <maplibre.LatLng>[]));
                     if (route.length >= 2) {
                       await c.addLine(
-                        mappls.LineOptions(
+                        maplibre.LineOptions(
                           geometry: route,
                           lineColor: '#126B40',
                           lineWidth: 4.0,
@@ -1278,8 +1288,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     }
                     if (hasStoreCoords) {
                       await c.addCircle(
-                        mappls.CircleOptions(
-                          geometry: mappls.LatLng(sLat!, sLng!),
+                        maplibre.CircleOptions(
+                          geometry: maplibre.LatLng(sLat!, sLng!),
                           circleRadius: 8.0,
                           circleColor: '#F59E0B',
                           circleStrokeWidth: 2.0,
@@ -1289,8 +1299,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     }
                     if (hasDestCoords) {
                       await c.addCircle(
-                        mappls.CircleOptions(
-                          geometry: mappls.LatLng(dLat!, dLng!),
+                        maplibre.CircleOptions(
+                          geometry: maplibre.LatLng(dLat!, dLng!),
                           circleRadius: 8.5,
                           circleColor: '#126B40',
                           circleStrokeWidth: 2.0,
@@ -1300,8 +1310,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     }
                     if (hasRunnerCoords) {
                       await c.addCircle(
-                        mappls.CircleOptions(
-                          geometry: mappls.LatLng(rLat!, rLng!),
+                        maplibre.CircleOptions(
+                          geometry: maplibre.LatLng(rLat!, rLng!),
                           circleRadius: 9.0,
                           circleColor: '#1D4ED8',
                           circleStrokeWidth: 2.5,
@@ -1315,27 +1325,31 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   height: 220,
                   child: Stack(
                     children: [
-                      mappls.MapplsMap(
-                        key: const Key('live_tracking_mappls_map'),
-                        initialCameraPosition: mappls.CameraPosition(
-                          target: mappls.LatLng(osmCenter.latitude, osmCenter.longitude),
-                          zoom: 14.0,
+                      if (_olaStyleJson != null && _olaStyleJson!.isNotEmpty)
+                        maplibre.MapLibreMap(
+                          key: const Key('live_tracking_ola_map'),
+                          styleString: _olaStyleJson!,
+                          initialCameraPosition: maplibre.CameraPosition(
+                            target: maplibre.LatLng(osmCenter.latitude, osmCenter.longitude),
+                            zoom: 14.0,
+                          ),
+                          minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
+                          trackCameraPosition: true,
+                          compassEnabled: false,
+                          onMapCreated: (controller) {
+                            _trackingMaplibreController = controller;
+                          },
+                          onStyleLoadedCallback: () {
+                            _trackingMaplibreStyleLoaded = true;
+                            unawaited(syncOlaOverlays());
+                            _fitTrackingMapBounds();
+                          },
+                        )
+                      else
+                        Container(
+                          key: const Key('live_tracking_ola_map'),
+                          color: const Color(0xFFF2EFE9),
                         ),
-                        minMaxZoomPreference: const mappls.MinMaxZoomPreference(5.0, 18.0),
-                        trackCameraPosition: true,
-                        compassEnabled: false,
-                        onMapCreated: (controller) {
-                          _trackingMapplsController = controller;
-                        },
-                        onStyleLoadedCallback: () {
-                          _trackingMapplsStyleLoaded = true;
-                          unawaited(syncMapplsOverlays());
-                          _fitTrackingMapBounds();
-                        },
-                        onMapError: (code, message) {
-                          debugPrint('[Mappls:CustomerTracking] error code=$code msg=$message');
-                        },
-                      ),
                       Positioned(
                         right: 10,
                         bottom: 10,
