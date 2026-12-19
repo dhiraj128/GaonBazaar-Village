@@ -1,0 +1,113 @@
+name: Probe Ola Maps (Chatursi)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe Ola Maps style, static PNGs, and vector tile labels for Chatursi
+        env:
+          OLA_MAPS_API_KEY: ${{ secrets.OLA_MAPS_API_KEY }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install -q requests mapbox-vector-tile
+          mkdir -p probe_out
+          python3 - <<'PY'
+          import json, math, os, requests
+          import mapbox_vector_tile
+
+          key = (os.environ.get("OLA_MAPS_API_KEY") or "").strip()
+          if not key:
+              raise SystemExit("OLA_MAPS_API_KEY secret is empty")
+          print(f"OLA_MAPS_API_KEY present (len={len(key)})")
+
+          def redact(s: str) -> str:
+              return s.replace(key, "REDACTED")
+
+          lat, lng = 26.32455, 85.26390
+
+          # 1. Check style.json
+          style_url = "https://api.olamaps.io/tiles/vector/v1/styles/default-light-standard/style.json"
+          r = requests.get(style_url, params={"api_key": key}, timeout=20)
+          print(f"style.json: HTTP {r.status_code} | {r.headers.get('content-type')} | {len(r.content)} bytes")
+          tile_tmpl = None
+          if r.status_code == 200:
+              st = r.json()
+              print(f"style name: {st.get('name')} | layers: {len(st.get('layers', []))}")
+              for sname, sdef in (st.get("sources") or {}).items():
+                  tiles = sdef.get("tiles") or []
+                  surl = sdef.get("url")
+                  print(f"  source={sname} type={sdef.get('type')} tiles={[redact(t) for t in tiles]} url={redact(str(surl)) if surl else None}")
+                  if tiles and tile_tmpl is None:
+                      tile_tmpl = tiles[0]
+                  elif surl and tile_tmpl is None:
+                      sr = requests.get(surl, params={"api_key": key} if "api_key=" not in surl else None, timeout=20)
+                      print(f"    source url HTTP {sr.status_code} | {len(sr.content)} bytes")
+                      if sr.status_code == 200:
+                          sd = sr.json()
+                          if sd.get("tiles"):
+                              tile_tmpl = sd["tiles"][0]
+                              print(f"    resolved tiles={[redact(t) for t in sd['tiles']]}")
+          else:
+              print(f"style.json body: {redact(r.text[:300])}")
+
+          # 2. Fetch Static Map PNG previews at z=13, 14, 15
+          for z in (13, 14, 15):
+              surl = f"https://api.olamaps.io/tiles/v1/styles/default-light-standard/static/{lng},{lat},{z}/600x600.png"
+              sr = requests.get(surl, params={"api_key": key, "marker": f"{lng},{lat}|green"}, timeout=25)
+              print(f"static z={z}: HTTP {sr.status_code} | {sr.headers.get('content-type')} | {len(sr.content)} bytes")
+              if sr.status_code == 200 and "image" in (sr.headers.get("content-type") or ""):
+                  with open(f"probe_out/ola_static_z{z}.png", "wb") as f:
+                      f.write(sr.content)
+              else:
+                  print(f"  body: {redact(sr.text[:250])}")
+
+          # 3. Fetch & inspect vector PBF tiles for Chatursi at z=13, 14, 15, 16
+          def latlng_to_xyz(lat_d, lng_d, zoom):
+              n = 2 ** zoom
+              x = int((lng_d + 180.0) / 360.0 * n)
+              lr = math.radians(lat_d)
+              y = int((1.0 - math.log(math.tan(lr) + 1.0 / math.cos(lr)) / math.pi) / 2.0 * n)
+              return x, y
+
+          if tile_tmpl:
+              for z in (13, 14, 15, 16):
+                  x, y = latlng_to_xyz(lat, lng, z)
+                  turl = tile_tmpl.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y))
+                  params = None if "api_key=" in turl else {"api_key": key}
+                  tr = requests.get(turl, params=params, timeout=20)
+                  print(f"pbf z={z} ({x}/{y}): HTTP {tr.status_code} | {tr.headers.get('content-type')} | {len(tr.content)} bytes")
+                  if tr.status_code == 200 and len(tr.content) > 0:
+                      try:
+                          data = mapbox_vector_tile.decode(tr.content)
+                          layer_counts = {k: len(v.get("features", [])) for k, v in data.items()}
+                          print(f"  layers: {layer_counts}")
+                          names = set()
+                          roads = set()
+                          for lname in ("place", "poi", "transportation_name", "water_name", "boundary"):
+                              for feat in (data.get(lname) or {}).get("features", []):
+                                  props = feat.get("properties") or {}
+                                  nm = props.get("name") or props.get("name:en") or props.get("name_en")
+                                  if nm:
+                                      (roads if lname == "transportation_name" else names).add(f"{lname}:{nm}")
+                          road_classes = {}
+                          for feat in (data.get("transportation") or {}).get("features", []):
+                              cls = (feat.get("properties") or {}).get("class", "unknown")
+                              road_classes[cls] = road_classes.get(cls, 0) + 1
+                          print(f"  road_classes: {road_classes}")
+                          print(f"  labels ({len(names)}): {sorted(names)[:25]}")
+                          print(f"  road_names ({len(roads)}): {sorted(roads)[:20]}")
+                      except Exception as e:
+                          print(f"  pbf decode err: {e}")
+          PY
+
+      - name: Upload Ola Maps preview PNGs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ola-maps-chatursi-probe
+          path: probe_out/
+          if-no-files-found: ignore
+          retention-days: 3
