@@ -44,16 +44,29 @@ Future<String> _fetchAndResolveOlaStyle(String apiKey, http.Client? client) asyn
   final ownsClient = client == null;
   try {
     final styleUrl = buildOlaMapsStyleUrl(apiKey: apiKey);
-    final res = await httpClient
-        .get(Uri.parse(styleUrl))
-        .timeout(const Duration(seconds: 12));
-    if (res.statusCode != 200) {
-      return styleUrl;
+    http.Response? res;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final r = await httpClient
+            .get(Uri.parse(styleUrl))
+            .timeout(const Duration(seconds: 20));
+        if (r.statusCode == 200) {
+          res = r;
+          break;
+        }
+      } catch (_) {
+        if (attempt == 1) rethrow;
+      }
+    }
+    if (res == null || res.statusCode != 200) {
+      // Never return raw styleUrl to MapLibre Native: it does not propagate
+      // ?api_key=... onto source/sprite/glyph sub-requests, causing HTTP 401.
+      return '';
     }
 
     final decoded = jsonDecode(res.body);
     if (decoded is! Map<String, dynamic>) {
-      return styleUrl;
+      return '';
     }
 
     // Rewrite glyphs & sprite URLs on api.olamaps.io
@@ -87,7 +100,7 @@ Future<String> _fetchAndResolveOlaStyle(String apiKey, http.Client? client) asyn
             final tjUrl = appendOlaApiKey(url, apiKey);
             final tjRes = await httpClient
                 .get(Uri.parse(tjUrl))
-                .timeout(const Duration(seconds: 10));
+                .timeout(const Duration(seconds: 15));
             if (tjRes.statusCode == 200) {
               final tj = jsonDecode(tjRes.body);
               if (tj is Map<String, dynamic> && tj['tiles'] is List) {
@@ -111,7 +124,7 @@ Future<String> _fetchAndResolveOlaStyle(String apiKey, http.Client? client) asyn
     _enhanceOlaStyleContrast(decoded);
     return jsonEncode(decoded);
   } catch (_) {
-    return buildOlaMapsStyleUrl(apiKey: apiKey);
+    return '';
   } finally {
     if (ownsClient) httpClient.close();
   }
