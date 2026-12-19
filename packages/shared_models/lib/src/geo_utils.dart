@@ -87,7 +87,15 @@ const String kGeoapifyAttribution =
 const String kEsriSatelliteTileUrl =
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
+const String kEsriHybridLabelsTileUrl =
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
+
+const String kEsriHybridRoadsTileUrl =
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+
 const String kEsriSatelliteAttribution = '© Esri World Imagery';
+
+const String kEsriHybridAttribution = '© Esri World Imagery & Labels';
 
 const String kOsmFallbackTileUrl =
     'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -121,7 +129,7 @@ String buildGeoapifyAutocompleteUrl(String query, {double? biasLat, double? bias
   final params = <String, String>{
     'text': query.trim(),
     'filter': 'countrycode:in',
-    'limit': '6',
+    'limit': '10',
     'format': 'json',
     'apiKey': key,
   };
@@ -137,7 +145,7 @@ String buildGeoapifyGeocodeUrl(String query, {double? biasLat, double? biasLng, 
   final params = <String, String>{
     'text': query.trim(),
     'filter': 'countrycode:in',
-    'limit': '6',
+    'limit': '10',
     'format': 'json',
     'apiKey': key,
   };

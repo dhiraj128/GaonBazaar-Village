@@ -1399,18 +1399,111 @@ async def _finalize_reverse_geocode(parsed: Dict[str, Any], lat: float, lng: flo
     return parsed
 
 
+def _normalize_search_key(text: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", str(text or "").lower()).strip()
+    return re.sub(r"\s+", " ", cleaned)
+
+
+def _deduplicate_and_rank_places(
+    items: List[Dict[str, Any]],
+    query: str,
+    *,
+    bias_lat: Optional[float] = None,
+    bias_lng: Optional[float] = None,
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """Deduplicates multi-provider place results and ranks exact > prefix > spelling > nearby."""
+    q_key = _normalize_search_key(query)
+    dedup: Dict[str, Dict[str, Any]] = {}
+    has_bias = has_valid_coordinates(bias_lat, bias_lng)
+
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        r_lat = raw.get("latitude")
+        r_lng = raw.get("longitude")
+        if not has_valid_coordinates(r_lat, r_lng):
+            continue
+        village = str(raw.get("village") or "").strip()
+        disp = str(raw.get("display_name") or raw.get("formatted_address") or "").strip()
+        district = str(raw.get("district") or raw.get("block") or "").strip()
+        state = str(raw.get("state") or "").strip()
+        pin = re.sub(r"\D", "", str(raw.get("pin_code") or ""))
+
+        primary_name = village or (disp.split(",")[0].strip() if disp else "")
+        p_key = _normalize_search_key(primary_name)
+        d_key = _normalize_search_key(district)
+        s_key = _normalize_search_key(state)
+        if not p_key:
+            continue
+
+        # Collapse identical village/locality rows inside the same district/state
+        # (prefer the entry that carries a valid 6-digit PIN code or verified directory source).
+        key = f"{p_key}|{d_key}|{s_key}"
+        existing = dedup.get(key)
+        if existing is not None:
+            ex_pin = re.sub(r"\D", "", str(existing.get("pin_code") or ""))
+            ex_src = str(existing.get("source") or "")
+            new_src = str(raw.get("source") or "")
+            replace = (
+                (new_src == "village_directory" and ex_src != "village_directory")
+                or (len(pin) == 6 and len(ex_pin) != 6)
+            )
+            if not replace:
+                continue
+        dedup[key] = raw
+
+    def _score(item: Dict[str, Any]) -> Tuple[int, int, float]:
+        village = _normalize_search_key(item.get("village") or "")
+        disp = _normalize_search_key(item.get("display_name") or "")
+        pin = re.sub(r"\D", "", str(item.get("pin_code") or ""))
+        if q_key and (village == q_key or (len(q_key) == 6 and q_key.isdigit() and pin == q_key)):
+            tier = 0
+        elif q_key and village.startswith(q_key):
+            tier = 1
+        elif q_key and (q_key in village or disp.startswith(q_key)):
+            tier = 2
+        elif item.get("source") == "village_directory":
+            tier = 2
+        elif q_key and q_key in disp:
+            tier = 3
+        else:
+            tier = 4
+        # Prefer entries with verified 6-digit PIN code within the same tier
+        pin_penalty = 0 if len(pin) == 6 else 1
+        dist_km = (
+            calculate_haversine_distance(float(bias_lat), float(bias_lng), float(item["latitude"]), float(item["longitude"]))
+            if has_bias
+            else 0.0
+        )
+        return (tier, pin_penalty, dist_km)
+
+    ranked = sorted(dedup.values(), key=_score)
+    return ranked[:limit]
+
+
 async def search_places(
     query: str,
     lat: Optional[float] = None,
     lng: Optional[float] = None,
+    directory_matches: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    q = (query or "").strip()
+    q = re.sub(r"\s+", " ", (query or "").strip())
     if len(q) < 2:
         return {"results": [], "source": "none"}
 
     google_key = settings.RESOLVED_GOOGLE_MAPS_API_KEY
     headers = {"User-Agent": "GaonBazaarVillageApp/1.0 (+https://www.apnagaonbazaar.in)"}
+    collected: List[Dict[str, Any]] = []
+    sources_used: List[str] = []
+    has_bias = has_valid_coordinates(lat, lng)
 
+    # 0. Real verified village_directory entries passed from DB (never synthetic coords)
+    if directory_matches:
+        collected.extend(directory_matches)
+        sources_used.append("village_directory")
+
+    # 1. Google Places API (New) when configured
     if google_key:
         try:
             v1_headers = {
@@ -1425,13 +1518,13 @@ async def search_places(
                 "textQuery": q,
                 "regionCode": "IN",
                 "languageCode": "en",
-                "pageSize": 8,
+                "pageSize": 10,
             }
-            if lat is not None and lng is not None:
+            if has_bias:
                 v1_body["locationBias"] = {
                     "circle": {
-                        "center": {"latitude": lat, "longitude": lng},
-                        "radius": 25000.0,
+                        "center": {"latitude": float(lat), "longitude": float(lng)},
+                        "radius": 50000.0,
                     }
                 }
             async with httpx.AsyncClient(timeout=8.0) as client:
@@ -1443,11 +1536,13 @@ async def search_places(
             if resp.status_code == 200:
                 payload = resp.json() or {}
                 places = payload.get("places") or []
-                results = [_parse_google_v1_place(p) for p in places[:8]]
-                if results:
+                g_results = [_parse_google_v1_place(p) for p in places[:10]]
+                if g_results:
                     _record_geo_diagnostic("places_search", "google", "OK", 200)
-                    return {"results": results, "source": "google"}
-                _record_geo_diagnostic("places_search", "google", "ZERO_RESULTS", 200)
+                    collected.extend(g_results)
+                    sources_used.append("google")
+                else:
+                    _record_geo_diagnostic("places_search", "google", "ZERO_RESULTS", 200)
             else:
                 try:
                     err_status, err_detail, err_reason, caller_ip = _extract_google_v1_error(
@@ -1477,6 +1572,11 @@ async def search_places(
     else:
         _record_geo_diagnostic("places_search", "google", "MISSING_KEY", None)
 
+    # 2. OSM Nominatim + alternate spelling variants + Photon (India-filtered, soft dynamic bias)
+    digits_only = re.sub(r"\D", "", q)
+    is_pincode_query = len(digits_only) == 6 and q == digits_only
+    pin_post_offices: List[Dict[str, Any]] = []
+
     try:
         search_queries = [q]
         for token, replacements in _SEARCH_VARIANT_EXPANSIONS.items():
@@ -1487,100 +1587,167 @@ async def search_places(
                         search_queries.append(expanded)
 
         async with httpx.AsyncClient(timeout=8.0, headers=headers) as client:
-            for candidate_q in search_queries[:3]:
-                params = {
-                    "q": candidate_q,
-                    "format": "jsonv2",
-                    "addressdetails": 1,
-                    "countrycodes": "in",
-                    "limit": 8,
-                    "accept-language": "en",
-                }
-                resp = await client.get("https://nominatim.openstreetmap.org/search", params=params)
-                if resp.status_code == 200:
-                    items = resp.json()
-                    if isinstance(items, list) and items:
-                        results = [_parse_nominatim_address(item) for item in items[:8]]
-                        # Reconcile stale OSM PIN codes when India Post locality lookup verifies the village's block PIN
-                        for item in results[:2]:
-                            v_nm = _normalize_rural_village_spelling(item.get("village"))
-                            blk_nm = (item.get("block") or "").strip()
-                            dist_nm = (item.get("district") or "").strip()
-                            cur_pin = re.sub(r"\D", "", str(item.get("pin_code") or ""))
-                            if v_nm and blk_nm and len(cur_pin) == 6:
-                                po_info = await lookup_indian_pincode(cur_pin)
-                                blocks = {
-                                    str(po.get("block") or "").strip().lower()
-                                    for po in po_info.get("post_offices") or []
-                                    if str(po.get("block") or "").strip() not in ("", "na")
-                                }
-                                if blocks and blk_nm.lower() not in blocks:
-                                    rec = await lookup_indian_pincode_by_locality(v_nm, block=blk_nm, district=dist_nm)
-                                    if rec and rec.get("pin_code"):
-                                        item["pin_code"] = rec["pin_code"]
-                                        item["pin_verified"] = True
-                                        item["village"] = v_nm
-                                        parts = [p for p in [v_nm, blk_nm, dist_nm, item.get("state"), rec["pin_code"]] if p]
-                                        item["display_name"] = ", ".join(parts)
-                                        item["formatted_address"] = item["display_name"]
-                        if _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("provider") != "google" or _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("status") != "OK":
-                            _record_geo_diagnostic("places_search", "nominatim", "OK", 200)
-                        return {"results": results, "source": "nominatim"}
+            if is_pincode_query:
+                po_info = await lookup_indian_pincode(digits_only)
+                pin_post_offices = list(po_info.get("post_offices") or [])
 
-            try:
-                ph_params: Dict[str, Any] = {"q": q, "limit": 8, "lang": "en"}
-                if lat is not None and lng is not None:
-                    ph_params["lat"] = lat
-                    ph_params["lon"] = lng
-                ph_resp = await client.get("https://photon.komoot.io/api", params=ph_params)
-                if ph_resp.status_code == 200:
-                    feats = (ph_resp.json() or {}).get("features") or []
-                    ph_results: List[Dict[str, Any]] = []
-                    for f in feats[:8]:
-                        if not isinstance(f, dict):
-                            continue
-                        coords = (f.get("geometry") or {}).get("coordinates") or []
-                        if len(coords) < 2:
-                            continue
-                        props = f.get("properties") or {}
-                        p_lng, p_lat = float(coords[0]), float(coords[1])
-                        v_cand = (
-                            _extract_village_from_poi(props.get("locality"))
-                            or _extract_village_from_poi(props.get("name"))
-                            or _normalize_rural_village_spelling(props.get("city") or "")
+            if len(collected) < 6:
+                for candidate_q in search_queries[:3]:
+                    params: Dict[str, Any] = {
+                        "q": candidate_q,
+                        "format": "jsonv2",
+                        "addressdetails": 1,
+                        "countrycodes": "in",
+                        "limit": 10,
+                        "accept-language": "en",
+                    }
+                    if has_bias:
+                        params["viewbox"] = (
+                            f"{float(lng) - 1.0},{float(lat) + 1.0},"
+                            f"{float(lng) + 1.0},{float(lat) - 1.0}"
                         )
-                        blk = str(props.get("county") or props.get("district") or "").strip()
-                        if v_cand.lower() == blk.lower():
-                            v_cand = ""
-                        disp_parts = [p for p in [v_cand, blk, props.get("state"), props.get("postcode")] if p]
-                        ph_results.append({
-                            "display_name": ", ".join(disp_parts) if disp_parts else str(props.get("name") or ""),
-                            "formatted_address": ", ".join(disp_parts),
-                            "latitude": p_lat,
-                            "longitude": p_lng,
-                            "village": v_cand,
-                            "tola": "",
-                            "panchayat": "",
-                            "post_office": "",
-                            "block": blk,
-                            "district": str(props.get("district") or props.get("county") or "").strip(),
-                            "state": str(props.get("state") or "").strip(),
-                            "pin_code": str(props.get("postcode") or "").strip(),
-                            "street": str(props.get("street") or "").strip(),
-                            "landmark": _sanitize_landmark(props.get("name")),
-                            "source": "photon",
-                        })
-                    if ph_results:
-                        return {"results": ph_results, "source": "photon"}
-            except Exception:
-                pass
-            return {"results": [], "source": "nominatim"}
+                        params["bounded"] = 0
+                    resp = await client.get("https://nominatim.openstreetmap.org/search", params=params)
+                    if resp.status_code == 200:
+                        items = resp.json()
+                        if isinstance(items, list) and items:
+                            nom_results = [_parse_nominatim_address(item) for item in items[:10]]
+                            for item in nom_results[:2]:
+                                v_nm = _normalize_rural_village_spelling(item.get("village"))
+                                blk_nm = (item.get("block") or "").strip()
+                                dist_nm = (item.get("district") or "").strip()
+                                cur_pin = re.sub(r"\D", "", str(item.get("pin_code") or ""))
+                                if v_nm and blk_nm and len(cur_pin) == 6:
+                                    po_info = await lookup_indian_pincode(cur_pin)
+                                    blocks = {
+                                        str(po.get("block") or "").strip().lower()
+                                        for po in po_info.get("post_offices") or []
+                                        if str(po.get("block") or "").strip() not in ("", "na")
+                                    }
+                                    if blocks and blk_nm.lower() not in blocks:
+                                        rec = await lookup_indian_pincode_by_locality(v_nm, block=blk_nm, district=dist_nm)
+                                        if rec and rec.get("pin_code"):
+                                            item["pin_code"] = rec["pin_code"]
+                                            item["pin_verified"] = True
+                                            item["village"] = v_nm
+                                            parts = [p for p in [v_nm, blk_nm, dist_nm, item.get("state"), rec["pin_code"]] if p]
+                                            item["display_name"] = ", ".join(parts)
+                                            item["formatted_address"] = item["display_name"]
+                            collected.extend(nom_results)
+                            if "nominatim" not in sources_used:
+                                sources_used.append("nominatim")
+                            if _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("provider") != "google" or _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("status") != "OK":
+                                _record_geo_diagnostic("places_search", "nominatim", "OK", 200)
+                            if len(nom_results) >= 5 and not is_pincode_query:
+                                break
+
+            if len(collected) < 8:
+                try:
+                    ph_params: Dict[str, Any] = {"q": q, "limit": 10, "lang": "en"}
+                    if has_bias:
+                        ph_params["lat"] = float(lat)
+                        ph_params["lon"] = float(lng)
+                    ph_resp = await client.get("https://photon.komoot.io/api", params=ph_params)
+                    if ph_resp.status_code == 200:
+                        feats = (ph_resp.json() or {}).get("features") or []
+                        ph_results: List[Dict[str, Any]] = []
+                        for f in feats[:10]:
+                            if not isinstance(f, dict):
+                                continue
+                            props = f.get("properties") or {}
+                            if str(props.get("countrycode") or "").upper() != "IN":
+                                continue
+                            coords = (f.get("geometry") or {}).get("coordinates") or []
+                            if len(coords) < 2:
+                                continue
+                            p_lng, p_lat = float(coords[0]), float(coords[1])
+                            v_cand = (
+                                _extract_village_from_poi(props.get("locality"))
+                                or _extract_village_from_poi(props.get("name"))
+                                or _normalize_rural_village_spelling(props.get("city") or "")
+                            )
+                            blk = str(props.get("county") or props.get("district") or "").strip()
+                            if v_cand.lower() == blk.lower():
+                                v_cand = ""
+                            disp_parts = [p for p in [v_cand, blk, props.get("state"), props.get("postcode")] if p]
+                            ph_results.append({
+                                "display_name": ", ".join(disp_parts) if disp_parts else str(props.get("name") or ""),
+                                "formatted_address": ", ".join(disp_parts),
+                                "latitude": p_lat,
+                                "longitude": p_lng,
+                                "village": v_cand,
+                                "tola": "",
+                                "panchayat": "",
+                                "post_office": "",
+                                "block": blk,
+                                "district": str(props.get("district") or props.get("county") or "").strip(),
+                                "state": str(props.get("state") or "").strip(),
+                                "pin_code": str(props.get("postcode") or "").strip(),
+                                "street": str(props.get("street") or "").strip(),
+                                "landmark": _sanitize_landmark(props.get("name")),
+                                "source": "photon",
+                            })
+                        if ph_results:
+                            collected.extend(ph_results)
+                            if "photon" not in sources_used:
+                                sources_used.append("photon")
+                except Exception:
+                    pass
+
+            # For 6-digit PIN code queries, attach real India Post office names around the PIN center
+            # (never inventing fake per-office coordinates).
+            if is_pincode_query and pin_post_offices and collected:
+                center = collected[0]
+                c_lat = float(center["latitude"])
+                c_lng = float(center["longitude"])
+                for po in pin_post_offices[:8]:
+                    po_name = str(po.get("name") or "").strip()
+                    if not po_name:
+                        continue
+                    po_blk = str(po.get("block") or center.get("block") or "").strip()
+                    po_dist = str(po.get("district") or center.get("district") or "").strip()
+                    po_state = str(po.get("state") or center.get("state") or "").strip()
+                    parts = [p for p in [po_name, po_blk, po_dist, po_state, digits_only] if p]
+                    collected.append({
+                        "display_name": ", ".join(parts),
+                        "formatted_address": ", ".join(parts),
+                        "latitude": c_lat,
+                        "longitude": c_lng,
+                        "village": po_name,
+                        "tola": "",
+                        "panchayat": "",
+                        "post_office": po_name,
+                        "block": po_blk,
+                        "district": po_dist,
+                        "state": po_state,
+                        "pin_code": digits_only,
+                        "street": "",
+                        "landmark": f"PO {po_name}",
+                        "source": "india_post_pin",
+                    })
+                if "india_post" not in sources_used:
+                    sources_used.append("india_post")
     except Exception:
         pass
 
+    final_results = _deduplicate_and_rank_places(
+        collected,
+        q,
+        bias_lat=lat if has_bias else None,
+        bias_lng=lng if has_bias else None,
+        limit=10,
+    )
+    if final_results:
+        return {
+            "results": final_results,
+            "source": "+".join(sources_used) if sources_used else "nominatim",
+            "post_offices": pin_post_offices if is_pincode_query else [],
+        }
+
     return {
         "results": [],
-        "source": "unavailable",
+        "source": "unavailable" if not sources_used else "+".join(sources_used),
+        "post_offices": pin_post_offices if is_pincode_query else [],
         "warning": "Place search service is currently unreachable. Move map pin or enter address manually.",
     }
 

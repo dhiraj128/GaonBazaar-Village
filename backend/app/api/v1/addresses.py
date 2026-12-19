@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from app.db.session import get_db
-from app.models.base import Address, Store
+from sqlalchemy import or_
+from app.models.base import Address, Store, VillageDirectory
 from app.schemas.address import (
     AddressCreate, AddressUpdate, AddressResponse, ServiceabilityCheckRequest, ServiceabilityCheckResponse
 )
@@ -81,9 +82,52 @@ async def search_address_places(
     q: str = Query(..., min_length=2, max_length=150),
     lat: Optional[float] = Query(None),
     lng: Optional[float] = Query(None),
+    db: AsyncSession = Depends(get_db),
 ):
     """Search real Indian towns, villages, wards, landmarks, and PIN codes."""
-    return await search_places(q, lat=lat, lng=lng)
+    dir_matches = []
+    cleaned = q.strip()
+    if len(cleaned) >= 2:
+        try:
+            like_q = f"%{cleaned}%"
+            stmt = (
+                select(VillageDirectory)
+                .where(
+                    or_(
+                        VillageDirectory.name.ilike(like_q),
+                        VillageDirectory.aliases.ilike(like_q),
+                        VillageDirectory.pincode == cleaned,
+                    ),
+                    VillageDirectory.lat.isnot(None),
+                    VillageDirectory.lng.isnot(None),
+                )
+                .limit(10)
+            )
+            rows = (await db.execute(stmt)).scalars().all()
+            for r in rows:
+                if has_valid_coordinates(r.lat, r.lng):
+                    parts = [p for p in [r.name, r.block, r.district, r.state, r.pincode] if p]
+                    dir_matches.append({
+                        "display_name": ", ".join(parts),
+                        "formatted_address": ", ".join(parts),
+                        "latitude": float(r.lat),
+                        "longitude": float(r.lng),
+                        "village": r.name or "",
+                        "tola": "",
+                        "panchayat": "",
+                        "post_office": "",
+                        "block": r.block or "",
+                        "district": r.district or "",
+                        "state": r.state or "",
+                        "pin_code": r.pincode or "",
+                        "street": "",
+                        "landmark": "",
+                        "source": "village_directory",
+                    })
+        except Exception:
+            # Table may not exist yet before migration is run; degrade gracefully to live geocoders.
+            dir_matches = []
+    return await search_places(cleaned, lat=lat, lng=lng, directory_matches=dir_matches)
 
 
 @router.get("/reverse-geocode")

@@ -829,3 +829,25 @@ class PlatformSetting(Base):
     value_json = Column(Text, nullable=False)
     updated_by = Column(String(36), nullable=True)
     updated_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class VillageDirectory(Base):
+    """Scalable all-India directory for real verified rural villages and tolas.
+
+    Only verified real coordinates should be populated here (never synthetic/fake lat/lng).
+    Queried alongside live geocoders for fuzzy/alias and alternate-spelling lookup nationwide.
+    """
+    __tablename__ = "village_directory"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name = Column(String(120), nullable=False, index=True)
+    aliases = Column(Text, nullable=True)  # Comma-separated spelling variants / Hindi names
+    block = Column(String(100), nullable=True, index=True)
+    district = Column(String(100), nullable=True, index=True)
+    state = Column(String(100), nullable=True, index=True)
+    pincode = Column(String(10), nullable=True, index=True)
+    lat = Column(Float, nullable=True)
+    lng = Column(Float, nullable=True)
+    source = Column(String(40), nullable=False, default="verified_manual")
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+

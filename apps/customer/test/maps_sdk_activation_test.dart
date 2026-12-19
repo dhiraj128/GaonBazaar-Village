@@ -176,7 +176,8 @@ void main() {
         expect(find.byKey(const Key('btn_toggle_map_satellite')), findsOneWidget);
         expect(find.text('Satellite'), findsOneWidget);
         expect(find.text('Standard'), findsNothing);
-        expect(find.text('Chaturshi'), findsOneWidget);
+        expect(find.byKey(const Key('map_center_pin_label')), findsOneWidget);
+        expect(find.text('Chaturshi'), findsNWidgets(2));
         expect(find.text('PIN: 843128'), findsOneWidget);
         expect(find.byKey(const Key('btn_edit_address_manually')), findsOneWidget);
         expect(find.byKey(const Key('btn_confirm_save_address')), findsOneWidget);

@@ -46,6 +46,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   final MapTileFallbackState _tileState = MapTileFallbackState();
   bool _programmaticFlutterMove = false;
   bool _satelliteMode = false;
+  double _mapZoom = 13.0;
+  int _gpsSeq = 0;
+  int _searchSeq = 0;
+  List<Map<String, dynamic>> _placeLabels = [];
   String? _selectedLocationChoice; // null | 'manual' | 'gps'
   bool _hasManifestGoogleMapsKey = false;
   bool _shouldFocusSearchOnMapOpen = false;
@@ -297,7 +301,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     if (!onlyNearby && mounted) setState(() => _isReverseGeocoding = true);
     try {
       final state = AppStateProvider.of(context);
-      final res = await state.apiClient.reverseGeocodeCoordinates(lat, lng);
+      final res = await state.apiClient
+          .reverseGeocodeCoordinates(lat, lng)
+          .timeout(const Duration(seconds: 7));
       if (!mounted || seq != _reverseSeq) return;
       if (res.isSuccess && res.data != null) {
         final d = res.data!;
@@ -506,50 +512,106 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     return null;
   }
 
+  List<Map<String, dynamic>> _dedupeSearchItems(List<Map<String, dynamic>> rawList, String query) {
+    final qLow = query.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0900-\u097f]+'), ' ').trim();
+    final map = <String, Map<String, dynamic>>{};
+    for (final raw in rawList) {
+      final lat = (raw['latitude'] as num?)?.toDouble();
+      final lng = (raw['longitude'] as num?)?.toDouble();
+      if (lat == null || lng == null || !hasValidCoordinates(lat, lng)) continue;
+      final v = (raw['village'] ?? '').toString().trim();
+      final disp = (raw['display_name'] ?? '').toString().trim();
+      final dist = (raw['district'] ?? raw['block'] ?? '').toString().trim();
+      final st = (raw['state'] ?? '').toString().trim();
+      final pin = (raw['pin_code'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+      final name = v.isNotEmpty ? v : disp.split(',').first.trim();
+      if (name.isEmpty) continue;
+      final key = '${name.toLowerCase()}|${dist.toLowerCase()}|${st.toLowerCase()}';
+      final existing = map[key];
+      if (existing != null) {
+        final exPin = (existing['pin_code'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+        if (pin.length == 6 && exPin.length != 6) {
+          map[key] = raw;
+        }
+      } else {
+        map[key] = raw;
+      }
+    }
+    final deduped = map.values.toList();
+    deduped.sort((a, b) {
+      int tier(Map<String, dynamic> m) {
+        final v = (m['village'] ?? '').toString().trim().toLowerCase();
+        final pin = (m['pin_code'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+        if (qLow.isNotEmpty && (v == qLow || (qLow.length == 6 && pin == qLow))) return 0;
+        if (qLow.isNotEmpty && v.startsWith(qLow)) return 1;
+        if (qLow.isNotEmpty && v.contains(qLow)) return 2;
+        return 3;
+      }
+      final ta = tier(a);
+      final tb = tier(b);
+      if (ta != tb) return ta.compareTo(tb);
+      final pa = (a['pin_code'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '').length == 6 ? 0 : 1;
+      final pb = (b['pin_code'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '').length == 6 ? 0 : 1;
+      return pa.compareTo(pb);
+    });
+    return deduped.take(10).toList();
+  }
+
   Future<void> _performPlaceSearch([String? overrideQuery]) async {
     final q = (overrideQuery ?? _searchController.text).trim();
     if (q.length < 2) return;
+    final seq = ++_searchSeq;
     setState(() {
       _isSearching = true;
       _searchWarning = null;
     });
     try {
       final state = AppStateProvider.of(context);
-      var res = await state.apiClient.searchAddressPlaces(q, lat: _currentLat, lng: _currentLng);
-      var list = res.data ?? <Map<String, dynamic>>[];
+      final biasLat = hasValidCoordinates(_currentLat, _currentLng) ? _currentLat : null;
+      final biasLng = hasValidCoordinates(_currentLat, _currentLng) ? _currentLng : null;
+      var res = await state.apiClient
+          .searchAddressPlaces(q, lat: biasLat, lng: biasLng)
+          .timeout(const Duration(seconds: 8));
+      var list = List<Map<String, dynamic>>.from(res.data ?? const <Map<String, dynamic>>[]);
       if (res.isSuccess && list.isEmpty) {
         final alt = _alternatePlaceQuery(q);
         if (alt != null && alt.toLowerCase() != q.toLowerCase()) {
-          final altRes = await state.apiClient.searchAddressPlaces(alt, lat: _currentLat, lng: _currentLng);
+          final altRes = await state.apiClient
+              .searchAddressPlaces(alt, lat: biasLat, lng: biasLng)
+              .timeout(const Duration(seconds: 8));
           if (altRes.isSuccess && altRes.data != null && altRes.data!.isNotEmpty) {
             res = altRes;
-            list = altRes.data!;
+            list = List<Map<String, dynamic>>.from(altRes.data!);
           }
         }
       }
-      // Client-side multi-stage fallback if backend returned empty or errored
-      if (list.isEmpty) {
+      // Client-side multi-stage fallback if backend returned few or zero results
+      if (list.length < 3) {
         final fallbackList = await _searchPlacesClientFallback(q);
         if (fallbackList.isNotEmpty) {
-          list = fallbackList;
+          list = [...list, ...fallbackList];
         }
       }
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
       if (res.isSuccess || list.isNotEmpty) {
-        final cleaned = list.map((raw) {
-          final item = Map<String, dynamic>.from(raw);
-          final blk = (item['block'] ?? '').toString().trim();
-          final dist = (item['district'] ?? '').toString().trim();
-          var v = _normalizeVillageName((item['village'] ?? '').toString());
-          if (v.isEmpty || (blk.isNotEmpty && v.toLowerCase() == blk.toLowerCase())) {
-            final hint = _extractVillageHintFromDisplay((item['display_name'] ?? '').toString(), blk, dist);
-            if (hint.isNotEmpty) v = hint;
-          }
-          if (v.isNotEmpty) item['village'] = v;
-          return item;
-        }).toList();
+        final cleaned = _dedupeSearchItems(
+          list.map((raw) {
+            final item = Map<String, dynamic>.from(raw);
+            final blk = (item['block'] ?? '').toString().trim();
+            final dist = (item['district'] ?? '').toString().trim();
+            var v = _normalizeVillageName((item['village'] ?? '').toString());
+            if (v.isEmpty || (blk.isNotEmpty && v.toLowerCase() == blk.toLowerCase())) {
+              final hint = _extractVillageHintFromDisplay((item['display_name'] ?? '').toString(), blk, dist);
+              if (hint.isNotEmpty) v = hint;
+            }
+            if (v.isNotEmpty) item['village'] = v;
+            return item;
+          }).toList(),
+          q,
+        );
         setState(() {
           _searchResults = cleaned;
+          _placeLabels = cleaned;
           if (_searchResults.isEmpty) {
             _searchWarning = GBLocalizations.of(context).isHindi
                 ? 'कोई सटीक मिलान नहीं मिला। नक्शे पर पिन खिसकाकर स्थान चुनें।'
@@ -563,74 +625,137 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         });
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && seq == _searchSeq) {
         setState(() => _searchResults = []);
       }
     } finally {
-      if (mounted) setState(() => _isSearching = false);
+      if (mounted && seq == _searchSeq) setState(() => _isSearching = false);
     }
   }
 
   Future<List<Map<String, dynamic>>> _searchPlacesClientFallback(String query) async {
-    final biasLat = hasValidCoordinates(_currentLat, _currentLng) ? _currentLat : 26.32;
-    final biasLng = hasValidCoordinates(_currentLat, _currentLng) ? _currentLng : 85.26;
+    final hasBias = hasValidCoordinates(_currentLat, _currentLng);
+    final biasLat = hasBias ? _currentLat : null;
+    final biasLng = hasBias ? _currentLng : null;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 7);
+    final collected = <Map<String, dynamic>>[];
     try {
-      // Stage 1: Geoapify Autocomplete (countrycode=in, soft proximity bias)
+      // Stage 1: Geoapify Autocomplete (countrycode=in, dynamic soft proximity bias)
       if (hasGeoapifyApiKey) {
         final autoUrl = buildGeoapifyAutocompleteUrl(query, biasLat: biasLat, biasLng: biasLng);
         final autoRes = await _fetchGeoapifyResults(client, autoUrl);
-        if (autoRes.isNotEmpty) return autoRes;
+        collected.addAll(autoRes);
 
-        // Stage 2: Relaxed Geoapify Geocode search
-        final geoUrl = buildGeoapifyGeocodeUrl(query, biasLat: biasLat, biasLng: biasLng);
-        final geoRes = await _fetchGeoapifyResults(client, geoUrl);
-        if (geoRes.isNotEmpty) return geoRes;
+        // Stage 2: Relaxed Geoapify Geocode search when autocomplete has few hits
+        if (collected.length < 4) {
+          final geoUrl = buildGeoapifyGeocodeUrl(query, biasLat: biasLat, biasLng: biasLng);
+          final geoRes = await _fetchGeoapifyResults(client, geoUrl);
+          collected.addAll(geoRes);
+        }
       }
 
       // Stage 3: OSM Nominatim (countrycodes=in, soft viewbox without bounded=1)
-      final nomUri = Uri.https('nominatim.openstreetmap.org', '/search', {
-        'q': query,
-        'format': 'jsonv2',
-        'addressdetails': '1',
-        'countrycodes': 'in',
-        'limit': '6',
-        'viewbox': '${biasLng - 0.6},${biasLat + 0.6},${biasLng + 0.6},${biasLat - 0.6}',
-        'bounded': '0',
-      });
-      final req = await client.getUrl(nomUri);
-      req.headers.set('User-Agent', 'ApnaGaonBazaar/1.0 (com.gaonbazaar.customer)');
-      req.headers.set('Accept', 'application/json');
-      final resp = await req.close().timeout(const Duration(seconds: 8));
-      if (resp.statusCode == 200) {
-        final body = await resp.transform(utf8.decoder).join();
-        final decoded = jsonDecode(body);
-        if (decoded is List) {
-          return decoded.whereType<Map>().map((raw) {
-            final addr = raw['address'] is Map
-                ? Map<String, dynamic>.from(raw['address'] as Map)
-                : <String, dynamic>{};
-            final lat = double.tryParse((raw['lat'] ?? '').toString());
-            final lng = double.tryParse((raw['lon'] ?? '').toString());
-            return <String, dynamic>{
-              'display_name': (raw['display_name'] ?? '').toString(),
-              'latitude': lat,
-              'longitude': lng,
-              'village': (addr['village'] ?? addr['hamlet'] ?? addr['suburb'] ?? addr['town'] ?? addr['city'] ?? '').toString(),
-              'block': (addr['county'] ?? addr['state_district'] ?? '').toString(),
-              'district': (addr['state_district'] ?? addr['district'] ?? '').toString(),
-              'state': (addr['state'] ?? '').toString(),
-              'pin_code': (addr['postcode'] ?? '').toString(),
-              'source': 'nominatim_fallback',
-            };
-          }).where((m) => m['latitude'] != null && m['longitude'] != null).toList();
+      if (collected.length < 4) {
+        final nomParams = <String, String>{
+          'q': query,
+          'format': 'jsonv2',
+          'addressdetails': '1',
+          'countrycodes': 'in',
+          'limit': '10',
+          'bounded': '0',
+        };
+        if (hasBias) {
+          nomParams['viewbox'] = '${_currentLng - 1.0},${_currentLat + 1.0},${_currentLng + 1.0},${_currentLat - 1.0}';
+        }
+        final nomUri = Uri.https('nominatim.openstreetmap.org', '/search', nomParams);
+        final req = await client.getUrl(nomUri);
+        req.headers.set('User-Agent', 'ApnaGaonBazaar/1.0 (com.gaonbazaar.customer)');
+        req.headers.set('Accept', 'application/json');
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        if (resp.statusCode == 200) {
+          final body = await resp.transform(utf8.decoder).join();
+          final decoded = jsonDecode(body);
+          if (decoded is List) {
+            collected.addAll(
+              decoded.whereType<Map>().map((raw) {
+                final addr = raw['address'] is Map
+                    ? Map<String, dynamic>.from(raw['address'] as Map)
+                    : <String, dynamic>{};
+                final lat = double.tryParse((raw['lat'] ?? '').toString());
+                final lng = double.tryParse((raw['lon'] ?? '').toString());
+                return <String, dynamic>{
+                  'display_name': (raw['display_name'] ?? '').toString(),
+                  'latitude': lat,
+                  'longitude': lng,
+                  'village': (addr['village'] ?? addr['hamlet'] ?? addr['suburb'] ?? addr['town'] ?? addr['city'] ?? '').toString(),
+                  'block': (addr['county'] ?? addr['state_district'] ?? '').toString(),
+                  'district': (addr['state_district'] ?? addr['district'] ?? '').toString(),
+                  'state': (addr['state'] ?? '').toString(),
+                  'pin_code': (addr['postcode'] ?? '').toString(),
+                  'source': 'nominatim_fallback',
+                };
+              }).where((m) => m['latitude'] != null && m['longitude'] != null),
+            );
+          }
         }
       }
+
+      // Stage 4: Photon (India-filtered, dynamic soft bias)
+      if (collected.length < 4) {
+        final phParams = <String, String>{
+          'q': query,
+          'limit': '10',
+          'lang': 'en',
+        };
+        if (hasBias) {
+          phParams['lat'] = _currentLat.toString();
+          phParams['lon'] = _currentLng.toString();
+        }
+        final phUri = Uri.https('photon.komoot.io', '/api', phParams);
+        final req = await client.getUrl(phUri);
+        req.headers.set('User-Agent', 'ApnaGaonBazaar/1.0 (com.gaonbazaar.customer)');
+        req.headers.set('Accept', 'application/json');
+        final resp = await req.close().timeout(const Duration(seconds: 7));
+        if (resp.statusCode == 200) {
+          final body = await resp.transform(utf8.decoder).join();
+          final decoded = jsonDecode(body);
+          final feats = decoded is Map ? decoded['features'] : null;
+          if (feats is List) {
+            for (final f in feats.whereType<Map>()) {
+              final props = f['properties'] is Map ? Map<String, dynamic>.from(f['properties'] as Map) : <String, dynamic>{};
+              if ((props['countrycode'] ?? '').toString().toUpperCase() != 'IN') continue;
+              final geom = f['geometry'] is Map ? f['geometry'] as Map : null;
+              final coords = geom != null && geom['coordinates'] is List ? geom['coordinates'] as List : const [];
+              if (coords.length < 2) continue;
+              final pLng = (coords[0] as num?)?.toDouble();
+              final pLat = (coords[1] as num?)?.toDouble();
+              if (pLat == null || pLng == null) continue;
+              final name = (props['name'] ?? props['city'] ?? '').toString().trim();
+              final dist = (props['district'] ?? props['county'] ?? '').toString().trim();
+              final st = (props['state'] ?? '').toString().trim();
+              final pin = (props['postcode'] ?? '').toString().trim();
+              final disp = [name, dist, st, pin].where((e) => e.isNotEmpty).join(', ');
+              collected.add({
+                'display_name': disp,
+                'latitude': pLat,
+                'longitude': pLng,
+                'village': name,
+                'block': dist,
+                'district': dist,
+                'state': st,
+                'pin_code': pin,
+                'source': 'photon_fallback',
+              });
+            }
+          }
+        }
+      }
+      return _dedupeSearchItems(collected, query);
     } catch (_) {
+      return collected;
     } finally {
       client.close(force: true);
     }
-    return const [];
   }
 
   Future<List<Map<String, dynamic>>> _fetchGeoapifyResults(HttpClient client, String url) async {
@@ -736,13 +861,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
   Future<bool> _fetchDeviceGpsLocation({bool openMapOnSuccess = false}) async {
     if (!mounted) return false;
+    final gpsSeq = ++_gpsSeq;
     final isHi = GBLocalizations.of(context).isHindi;
     setState(() => _isLocating = true);
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled()
           .timeout(const Duration(seconds: 2), onTimeout: () => false);
-      if (!serviceEnabled) {
-        if (mounted) {
+      if (!serviceEnabled || gpsSeq != _gpsSeq) {
+        if (mounted && !serviceEnabled) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -761,8 +887,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           .timeout(const Duration(seconds: 2), onTimeout: () => LocationPermission.denied);
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission()
-            .timeout(const Duration(seconds: 15), onTimeout: () => LocationPermission.denied);
+            .timeout(const Duration(seconds: 12), onTimeout: () => LocationPermission.denied);
       }
+      if (gpsSeq != _gpsSeq) return false;
       if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -784,14 +911,15 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 10),
+            timeLimit: Duration(seconds: 8),
           ),
-        ).timeout(const Duration(seconds: 11));
+        ).timeout(const Duration(seconds: 9));
       } catch (_) {
         pos = await Geolocator.getLastKnownPosition()
             .timeout(const Duration(seconds: 2), onTimeout: () => null);
       }
 
+      if (gpsSeq != _gpsSeq) return false;
       if (pos == null || (pos.latitude == 0.0 && pos.longitude == 0.0)) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -818,12 +946,13 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         triggerReverseGeocode: false,
         targetZoom: 13.5,
       );
-      await _reverseGeocodePin(pos.latitude, pos.longitude);
+      if (mounted) setState(() => _isLocating = false);
+      unawaited(_reverseGeocodePin(pos.latitude, pos.longitude));
       return true;
     } catch (_) {
       return false;
     } finally {
-      if (mounted) setState(() => _isLocating = false);
+      if (mounted && gpsSeq == _gpsSeq) setState(() => _isLocating = false);
     }
   }
 
@@ -1570,6 +1699,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   backgroundColor: const Color(0xFFF2EFE9),
                   onTap: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
                   onPositionChanged: (camera, hasGesture) {
+                    _mapZoom = camera.zoom;
                     if (hasGesture && !_programmaticFlutterMove) {
                       _pendingCameraLat = camera.center.latitude;
                       _pendingCameraLng = camera.center.longitude;
@@ -1578,6 +1708,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   },
                   onMapEvent: (event) {
                     if (event is fmap.MapEventMoveEnd && !_programmaticFlutterMove) {
+                      _mapZoom = event.camera.zoom;
                       if (_isMapPanning) setState(() => _isMapPanning = false);
                       final targetLat = _pendingCameraLat ?? event.camera.center.latitude;
                       final targetLng = _pendingCameraLng ?? event.camera.center.longitude;
@@ -1616,6 +1747,70 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                             }
                           },
                   ),
+                  if (_satelliteMode) ...[
+                    fmap.TileLayer(
+                      key: const ValueKey('cust_hybrid_roads_overlay'),
+                      urlTemplate: kEsriHybridRoadsTileUrl,
+                      maxNativeZoom: 18,
+                      userAgentPackageName: 'com.gaonbazaar.customer',
+                      keepBuffer: 1,
+                      panBuffer: 1,
+                    ),
+                    fmap.TileLayer(
+                      key: const ValueKey('cust_hybrid_labels_overlay'),
+                      urlTemplate: kEsriHybridLabelsTileUrl,
+                      maxNativeZoom: 18,
+                      userAgentPackageName: 'com.gaonbazaar.customer',
+                      keepBuffer: 1,
+                      panBuffer: 1,
+                    ),
+                  ],
+                  if (_placeLabels.isNotEmpty && _mapZoom >= 12.5 && _mapZoom <= 17.5)
+                    fmap.MarkerLayer(
+                      markers: _placeLabels.take(8).where((m) {
+                        final lat = (m['latitude'] as num?)?.toDouble();
+                        final lng = (m['longitude'] as num?)?.toDouble();
+                        return hasValidCoordinates(lat, lng);
+                      }).map((m) {
+                        final lat = (m['latitude'] as num).toDouble();
+                        final lng = (m['longitude'] as num).toDouble();
+                        final label = (m['village'] ?? m['display_name'] ?? '').toString().split(',').first.trim();
+                        return fmap.Marker(
+                          point: osm.LatLng(lat, lng),
+                          width: 120,
+                          height: 24,
+                          child: IgnorePointer(
+                            child: Center(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: _satelliteMode
+                                      ? Colors.black.withValues(alpha: 0.65)
+                                      : Colors.white.withValues(alpha: 0.90),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: _satelliteMode
+                                        ? Colors.white.withValues(alpha: 0.4)
+                                        : GBColors.primary.withValues(alpha: 0.25),
+                                    width: 0.7,
+                                  ),
+                                ),
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: _satelliteMode ? Colors.white : Colors.black87,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
                 ],
               ),
               if (!_satelliteMode && _tileState.showErrorBanner)
@@ -1678,33 +1873,77 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
-                      _satelliteMode ? kEsriSatelliteAttribution : _tileState.activeAttribution,
+                      _satelliteMode ? kEsriHybridAttribution : _tileState.activeAttribution,
                       style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
                     ),
                   ),
                 ),
               ),
 
-              // Fixed Center Pin for Flipkart-style Map Adjustment over Geoapify Map
+              // Fixed Center Pin + Live Floating Locality Pill directly above pin
               IgnorePointer(
                 child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 34),
-                      child: AnimatedScale(
-                        scale: _isMapPanning ? 1.15 : 1.0,
-                        duration: const Duration(milliseconds: 120),
-                        child: const Icon(
-                          Icons.location_on,
-                          key: Key('customer_center_delivery_pin'),
-                          size: 46,
-                          color: GBColors.primary,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 46),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          key: const Key('map_center_pin_label'),
+                          constraints: const BoxConstraints(maxWidth: 210),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _isMapPanning
+                                ? Colors.black87
+                                : (isDark ? GBColors.cardDark : Colors.white),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: GBColors.primary.withValues(alpha: 0.45),
+                              width: 1,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Text(
+                            _isMapPanning
+                                ? (isHi ? 'पिन यहाँ छोड़ें' : 'Drop pin here')
+                                : (headingText.isNotEmpty
+                                    ? headingText
+                                    : (isHi ? 'चुना गया स्थान' : 'Selected Location')),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: _isMapPanning
+                                  ? Colors.white
+                                  : (isDark ? Colors.white : GBColors.primary),
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 3),
+                        AnimatedScale(
+                          scale: _isMapPanning ? 1.15 : 1.0,
+                          duration: const Duration(milliseconds: 120),
+                          child: const Icon(
+                            Icons.location_on,
+                            key: Key('customer_center_delivery_pin'),
+                            size: 46,
+                            color: GBColors.primary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
+              ),
 
-              // Compact Map / Satellite toggle (reuses Vendor Esri World Imagery pattern; Geoapify default)
+              // Compact Map / Satellite toggle (Hybrid satellite auto-zooms to rooftop detail)
               Positioned(
                 right: 12,
                 bottom: 68,
@@ -1715,7 +1954,20 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   color: isDark ? GBColors.cardDark : Colors.white,
                   child: InkWell(
                     borderRadius: BorderRadius.circular(20),
-                    onTap: () => setState(() => _satelliteMode = !_satelliteMode),
+                    onTap: () {
+                      final nextSat = !_satelliteMode;
+                      setState(() => _satelliteMode = nextSat);
+                      if (nextSat && _mapZoom < 15.5) {
+                        try {
+                          _programmaticFlutterMove = true;
+                          _mapZoom = 16.2;
+                          _flutterMapController.move(osm.LatLng(_currentLat, _currentLng), 16.2);
+                          Future.microtask(() => _programmaticFlutterMove = false);
+                        } catch (_) {
+                          _programmaticFlutterMove = false;
+                        }
+                      }
+                    },
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                       child: Row(
