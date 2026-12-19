@@ -1,0 +1,82 @@
+name: Ola Maps Style & Tile Audit
+
+on:
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect Ola style layers and Chatursi planet tiles
+        env:
+          OLA_MAPS_API_KEY: ${{ secrets.OLA_MAPS_API_KEY }}
+        shell: python3 {0}
+        run: |
+          import json, math, os, re, urllib.request, urllib.error
+
+          key = (os.environ.get("OLA_MAPS_API_KEY") or "").strip()
+          def redact(s):
+              return re.sub(r"api_key=[^&\s\"']+", "api_key=REDACTED", str(s))
+
+          def fetch(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "GaonBazaar-Audit/1.0"})
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as r:
+                      return r.status, r.headers.get("Content-Type", ""), r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.headers.get("Content-Type", ""), e.read()
+
+          style_url = f"https://api.olamaps.io/tiles/vector/v1/styles/default-light-standard/style.json?api_key={key}"
+          st, ct, body = fetch(style_url)
+          print(f"[Style] HTTP {st} | {len(body)} bytes")
+          style = json.loads(body.decode("utf-8"))
+
+          print("\n[Style Layers — roads, buildings, places, water, dasharray issues]")
+          for lyr in style.get("layers", []):
+              lid = lyr.get("id", "")
+              src_lyr = lyr.get("source-layer", "")
+              ltype = lyr.get("type", "")
+              paint = lyr.get("paint") or {}
+              layout = lyr.get("layout") or {}
+              if "line-dasharray" in paint:
+                  da = paint["line-dasharray"]
+                  if isinstance(da, list) and len(da) < 2:
+                      print(f"  BAD_DASHARRAY: {lid} -> {da}")
+              if src_lyr in ("transportation", "transportation_name", "place", "building", "waterway", "poi"):
+                  if ltype == "background" or any(k in lid.lower() for k in ("road", "highway", "street", "minor", "residential", "path", "track", "village", "town", "place", "building", "water", "poi", "label")):
+                      if ltype == "line":
+                          print(f"  LINE {lid} (src={src_lyr} min={lyr.get('minzoom')}): color={paint.get('line-color')} width={paint.get('line-width')}")
+                      elif ltype == "symbol":
+                          print(f"  SYM  {lid} (src={src_lyr} min={lyr.get('minzoom')}): text={layout.get('text-field')} color={paint.get('text-color')} halo={paint.get('text-halo-color')}")
+                      elif ltype == "fill":
+                          print(f"  FILL {lid} (src={src_lyr} min={lyr.get('minzoom')}): color={paint.get('fill-color')}")
+
+          print("\n[Chatursi planet PBF tiles (26.32455, 85.26390)]")
+          lat, lon = 26.32455, 85.26390
+          for z in (12, 13, 14, 15):
+              n = 2 ** z
+              x = int((lon + 180.0) / 360.0 * n)
+              lr = math.radians(lat)
+              y = int((1.0 - math.log(math.tan(lr) + 1.0 / math.cos(lr)) / math.pi) / 2.0 * n)
+              u = f"https://api.olamaps.io/tiles/vector/v1/data/planet/{z}/{x}/{y}.pbf?api_key={key}"
+              ps, pct, pbody = fetch(u)
+              print(f"  planet z={z} ({x}/{y}): HTTP {ps} | {pct} | {len(pbody)} bytes")
+              # Also check static preview PNG for visual comparison
+              su = f"https://api.olamaps.io/tiles/v1/styles/default-light-standard/static/{lon},{lat},{z}/600x600.png?api_key={key}"
+              ss, sct, sbody = fetch(su)
+              print(f"  static z={z}: HTTP {ss} | {sct} | {len(sbody)} bytes")
+              if ss == 200 and "image" in sct:
+                  with open(f"ola_z{z}.png", "wb") as f:
+                      f.write(sbody)
+
+          # Check available styles list if endpoint exists
+          lst_st, lst_ct, lst_body = fetch(f"https://api.olamaps.io/tiles/vector/v1/styles?api_key={key}")
+          print(f"\n[Styles list] HTTP {lst_st} | {lst_body[:400].decode('utf-8', 'replace')}")
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ola-audit-previews
+          path: ola_z*.png
+          if-no-files-found: ignore
+          retention-days: 2
