@@ -640,10 +640,11 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
               mapController: _osmController,
               options: MapOptions(
                 initialCenter: initialCenter,
-                initialZoom: 14.2,
+                initialZoom: 13.5,
                 initialCameraFit: initialCameraFit,
                 minZoom: 5,
                 maxZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom.toDouble(),
+                backgroundColor: const Color(0xFFF2EFE9),
                 onPositionChanged: (pos, _) => _zoom = pos.zoom,
               ),
               children: [
@@ -659,6 +660,8 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                   errorTileCallback: _satelliteMode
                       ? null
                       : (tile, error, stackTrace) {
+                          final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                          debugPrint('[GBMap:RunnerRoute] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
                           if (_tileState.recordTileError()) {
                             WidgetsBinding.instance.addPostFrameCallback((_) {
                               if (mounted) setState(() {});

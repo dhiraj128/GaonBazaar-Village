@@ -440,6 +440,7 @@ class _RunnerServiceAreaPickerScreenState
                     initialZoom: _zoom,
                     minZoom: 5,
                     maxZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom.toDouble(),
+                    backgroundColor: const Color(0xFFF2EFE9),
                     onTap: (_, point) => _moveCenter(point.latitude, point.longitude, moveMap: true),
                     onPositionChanged: (camera, hasGesture) {
                       _zoom = camera.zoom;
@@ -461,6 +462,8 @@ class _RunnerServiceAreaPickerScreenState
                       errorTileCallback: _satelliteMode
                           ? null
                           : (tile, error, stackTrace) {
+                              final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                              debugPrint('[GBMap:RunnerArea] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
                               if (_tileState.recordTileError()) {
                                 WidgetsBinding.instance.addPostFrameCallback((_) {
                                   if (mounted) setState(() {});

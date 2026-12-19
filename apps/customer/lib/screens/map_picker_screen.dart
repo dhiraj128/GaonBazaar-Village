@@ -588,7 +588,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       _nearbyVillages = [];
       _syncFormControllersFromState(force: true);
     });
-    _movePinToCoordinates(lat, lng, triggerReverseGeocode: true, targetZoom: 16.5);
+    _movePinToCoordinates(lat, lng, triggerReverseGeocode: true, targetZoom: 13.5);
   }
 
   void _movePinToCoordinates(
@@ -714,7 +714,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         pos.latitude,
         pos.longitude,
         triggerReverseGeocode: false,
-        targetZoom: 16.5,
+        targetZoom: 13.5,
       );
       await _reverseGeocodePin(pos.latitude, pos.longitude);
       return true;
@@ -1369,9 +1369,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 mapController: _flutterMapController,
                 options: fmap.MapOptions(
                   initialCenter: osm.LatLng(_currentLat, _currentLng),
-                  initialZoom: 16.0,
+                  initialZoom: 13.0,
                   minZoom: 5.0,
                   maxZoom: _tileState.maxNativeZoom.toDouble(),
+                  backgroundColor: const Color(0xFFF2EFE9),
                   onTap: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
                   onPositionChanged: (camera, hasGesture) {
                     if (hasGesture && !_programmaticFlutterMove) {
@@ -1408,6 +1409,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     keepBuffer: 2,
                     panBuffer: 1,
                     errorTileCallback: (tile, error, stackTrace) {
+                      final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                      debugPrint('[GBMap:CustomerPicker] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
                       if (_tileState.recordTileError()) {
                         WidgetsBinding.instance.addPostFrameCallback((_) {
                           if (mounted) setState(() {});
@@ -1921,26 +1924,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               ),
             ),
-            if (_postalOffices.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: _postalOffices.take(4).map((po) {
-                  final poName = (po['name'] ?? '').toString();
-                  if (poName.isEmpty) return const SizedBox.shrink();
-                  return ChoiceChip(
-                    label: Text(poName, style: const TextStyle(fontSize: 11)),
-                    selected: _postOfficeController.text.trim().toLowerCase() == poName.toLowerCase(),
-                    onSelected: (_) => setState(() {
-                      _userEditedFields.add('post_office');
-                      _postOffice = poName;
-                      _postOfficeController.text = poName;
-                    }),
-                  );
-                }).toList(),
-              ),
-            ],
             const SizedBox(height: 12),
 
             TextFormField(

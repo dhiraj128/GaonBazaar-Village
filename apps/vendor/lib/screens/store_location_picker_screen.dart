@@ -88,7 +88,7 @@ class _VendorStoreLocationPickerScreenState
 
   late double _lat;
   late double _lng;
-  double _zoom = 15.5;
+  double _zoom = 13.5;
 
   @override
   void initState() {
@@ -461,6 +461,7 @@ class _VendorStoreLocationPickerScreenState
                     initialZoom: _zoom,
                     minZoom: 5,
                     maxZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom.toDouble(),
+                    backgroundColor: const Color(0xFFF2EFE9),
                     onTap: (_, point) => _movePin(
                       point.latitude,
                       point.longitude,
@@ -490,6 +491,8 @@ class _VendorStoreLocationPickerScreenState
                       errorTileCallback: _satelliteMode
                           ? null
                           : (tile, error, stackTrace) {
+                              final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                              debugPrint('[GBMap:VendorPicker] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
                               if (_tileState.recordTileError()) {
                                 WidgetsBinding.instance.addPostFrameCallback((_) {
                                   if (mounted) setState(() {});

@@ -1225,15 +1225,17 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                         mapController: _trackingFlutterMapController,
                         options: fmap.MapOptions(
                           initialCenter: osmCenter,
-                          initialZoom: 14.5,
+                          initialZoom: 13.5,
                           initialCameraFit: allOsmPts.length >= 2
                               ? fmap.CameraFit.bounds(
                                   bounds: fmap.LatLngBounds.fromPoints(allOsmPts),
                                   padding: const EdgeInsets.all(38),
+                                  maxZoom: 15.0,
                                 )
                               : null,
                           minZoom: 5.0,
                           maxZoom: _tileState.maxNativeZoom.toDouble(),
+                          backgroundColor: const Color(0xFFF2EFE9),
                         ),
                         children: [
                           fmap.TileLayer(
@@ -1246,6 +1248,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                             keepBuffer: 2,
                             panBuffer: 1,
                             errorTileCallback: (tile, error, stackTrace) {
+                              final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                              debugPrint('[GBMap:CustomerTracking] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
                               if (_tileState.recordTileError()) {
                                 WidgetsBinding.instance.addPostFrameCallback((_) {
                                   if (mounted) setState(() {});
