@@ -100,7 +100,8 @@ class _VendorStoreLocationPickerScreenState
     _lng = hasInit ? widget.initialLng! : 85.3520;
     _villageCtrl.text = widget.initialVillage;
     _panchayatCtrl.text = widget.initialPanchayat;
-    _landmarkCtrl.text = widget.initialLandmark;
+    final rawInitLm = widget.initialLandmark.trim();
+    _landmarkCtrl.text = rawInitLm.toLowerCase().contains('demo chowk') ? '' : rawInitLm;
     _blockCtrl.text = widget.initialBlock;
     _districtCtrl.text = widget.initialDistrict;
     _stateCtrl.text = widget.initialState;
@@ -603,7 +604,9 @@ class _VendorStoreLocationPickerScreenState
                         const Icon(Icons.storefront, size: 15, color: GBColors.primary),
                         const SizedBox(width: 6),
                         Text(
-                          '${_lat.toStringAsFixed(5)}, ${_lng.toStringAsFixed(5)}',
+                          _villageCtrl.text.trim().isNotEmpty
+                              ? _villageCtrl.text.trim()
+                              : '${_lat.toStringAsFixed(5)}, ${_lng.toStringAsFixed(5)}',
                           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                         ),
                         if (_isReverseGeocoding) ...[
@@ -751,7 +754,7 @@ class _VendorStoreLocationPickerScreenState
             ),
           ),
 
-          // Manual Address Details & Confirm CTA (scroll-safe fields + always-visible Confirm button)
+          // Manual Address Details & Confirm CTA (full-width vertical fields + Use My Current Location CTA)
           Container(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
             decoration: BoxDecoration(
@@ -763,6 +766,33 @@ class _VendorStoreLocationPickerScreenState
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const Key('btn_vendor_use_current_location'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: GBColors.primary,
+                        side: BorderSide(color: GBColors.primary.withValues(alpha: 0.65)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: _isLocating ? null : () => _detectCurrentGps(),
+                      icon: _isLocating
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.my_location, size: 18),
+                      label: Text(
+                        _isLocating
+                            ? (isHi ? 'GPS लोकेशन खोज रहे हैं...' : 'Detecting Current Location...')
+                            : (isHi ? 'मेरी वर्तमान लोकेशन उपयोग करें' : 'Use My Current Location'),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxHeight: MediaQuery.of(context).size.height * 0.34,
@@ -771,42 +801,13 @@ class _VendorStoreLocationPickerScreenState
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('vendor_picker_block_field'),
-                                  controller: _blockCtrl,
-                                  onChanged: (_) => _userEditedFields.add('block'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'प्रखंड / ब्लॉक' : 'Block',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('vendor_picker_district_field'),
-                                  controller: _districtCtrl,
-                                  onChanged: (_) => _userEditedFields.add('district'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'जिला' : 'District',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
                           TextField(
                             key: const Key('vendor_picker_village_field'),
                             controller: _villageCtrl,
                             onChanged: (_) => _userEditedFields.add('village'),
                             decoration: InputDecoration(
                               labelText: isHi ? 'गाँव / बाज़ार *' : 'Village / Market *',
+                              hintText: isHi ? 'उदा: चतुरशी, मीनापुर' : 'e.g. Chaturshi, Minapur',
                               isDense: true,
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
@@ -818,6 +819,7 @@ class _VendorStoreLocationPickerScreenState
                             onChanged: (_) => _userEditedFields.add('panchayat'),
                             decoration: InputDecoration(
                               labelText: isHi ? 'ग्राम पंचायत' : 'Gram Panchayat',
+                              hintText: isHi ? 'ग्राम पंचायत दर्ज करें' : 'Enter Gram Panchayat',
                               isDense: true,
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
@@ -829,42 +831,57 @@ class _VendorStoreLocationPickerScreenState
                             onChanged: (_) => _userEditedFields.add('landmark'),
                             decoration: InputDecoration(
                               labelText: isHi ? 'प्रमुख पहचान' : 'Landmark',
+                              hintText: isHi ? 'मंदिर, स्कूल या चौक के पास' : 'Near temple, school, or chowk',
                               isDense: true,
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
                           const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('vendor_picker_state_field'),
-                                  controller: _stateCtrl,
-                                  onChanged: (_) => _userEditedFields.add('state'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'राज्य' : 'State',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('vendor_picker_pin_field'),
-                                  controller: _pinCtrl,
-                                  keyboardType: TextInputType.number,
-                                  maxLength: 6,
-                                  onChanged: (_) => _userEditedFields.add('pin'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'पिन कोड' : 'PIN Code',
-                                    counterText: '',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                            ],
+                          TextField(
+                            key: const Key('vendor_picker_block_field'),
+                            controller: _blockCtrl,
+                            onChanged: (_) => _userEditedFields.add('block'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'प्रखंड / ब्लॉक' : 'Block',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('vendor_picker_district_field'),
+                            controller: _districtCtrl,
+                            onChanged: (_) => _userEditedFields.add('district'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'जिला' : 'District',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('vendor_picker_state_field'),
+                            controller: _stateCtrl,
+                            onChanged: (_) => _userEditedFields.add('state'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'राज्य' : 'State',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('vendor_picker_pin_field'),
+                            controller: _pinCtrl,
+                            keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            onChanged: (_) => _userEditedFields.add('pin'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'पिन कोड' : 'PIN Code',
+                              counterText: '',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
                           ),
                         ],
                       ),

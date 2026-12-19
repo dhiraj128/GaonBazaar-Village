@@ -12,6 +12,7 @@ class RunnerPickedServiceArea {
   final double longitude;
   final String village;
   final String panchayat;
+  final String landmark;
   final String block;
   final String district;
   final String stateName;
@@ -22,6 +23,7 @@ class RunnerPickedServiceArea {
     required this.longitude,
     required this.village,
     this.panchayat = '',
+    this.landmark = '',
     this.block = '',
     this.district = '',
     this.stateName = '',
@@ -36,6 +38,7 @@ class RunnerServiceAreaPickerScreen extends StatefulWidget {
   final double? initialLng;
   final String initialVillage;
   final String initialPanchayat;
+  final String initialLandmark;
   final String initialBlock;
   final String initialDistrict;
   final String initialState;
@@ -47,6 +50,7 @@ class RunnerServiceAreaPickerScreen extends StatefulWidget {
     this.initialLng,
     this.initialVillage = '',
     this.initialPanchayat = '',
+    this.initialLandmark = '',
     this.initialBlock = '',
     this.initialDistrict = '',
     this.initialState = '',
@@ -65,6 +69,7 @@ class _RunnerServiceAreaPickerScreenState
   final TextEditingController _searchCtrl = TextEditingController();
   final TextEditingController _villageCtrl = TextEditingController();
   final TextEditingController _panchayatCtrl = TextEditingController();
+  final TextEditingController _landmarkCtrl = TextEditingController();
   final TextEditingController _blockCtrl = TextEditingController();
   final TextEditingController _districtCtrl = TextEditingController();
   final TextEditingController _stateCtrl = TextEditingController();
@@ -94,6 +99,7 @@ class _RunnerServiceAreaPickerScreenState
     _zoom = hasInit ? 12.2 : 5.2;
     _villageCtrl.text = widget.initialVillage;
     _panchayatCtrl.text = widget.initialPanchayat;
+    _landmarkCtrl.text = widget.initialLandmark;
     _blockCtrl.text = widget.initialBlock;
     _districtCtrl.text = widget.initialDistrict;
     _stateCtrl.text = widget.initialState;
@@ -118,6 +124,7 @@ class _RunnerServiceAreaPickerScreenState
     _searchCtrl.dispose();
     _villageCtrl.dispose();
     _panchayatCtrl.dispose();
+    _landmarkCtrl.dispose();
     _blockCtrl.dispose();
     _districtCtrl.dispose();
     _stateCtrl.dispose();
@@ -130,6 +137,7 @@ class _RunnerServiceAreaPickerScreenState
     final district = (data['district'] ?? '').toString().trim();
     final village = (data['village'] ?? '').toString().trim();
     final panchayat = (data['panchayat'] ?? data['gram_panchayat'] ?? '').toString().trim();
+    final landmark = (data['landmark'] ?? data['near_landmark'] ?? '').toString().trim();
     final stateName = (data['state'] ?? '').toString().trim();
     final pinCode = (data['pin_code'] ?? data['pincode'] ?? '').toString().trim();
 
@@ -143,6 +151,9 @@ class _RunnerServiceAreaPickerScreenState
     }
     if (panchayat.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('panchayat'))) {
       _panchayatCtrl.text = panchayat;
+    }
+    if (landmark.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('landmark'))) {
+      _landmarkCtrl.text = landmark;
     }
     if (block.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('block'))) {
       _blockCtrl.text = block;
@@ -344,6 +355,7 @@ class _RunnerServiceAreaPickerScreenState
         longitude: _lng,
         village: village,
         panchayat: _panchayatCtrl.text.trim(),
+        landmark: _landmarkCtrl.text.trim(),
         block: _blockCtrl.text.trim(),
         district: _districtCtrl.text.trim(),
         stateName: _stateCtrl.text.trim(),
@@ -719,6 +731,33 @@ class _RunnerServiceAreaPickerScreenState
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const Key('btn_runner_use_current_location'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF1E3A8A),
+                        side: const BorderSide(color: Color(0xFF1E3A8A)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: _isLocating ? null : () => _detectCurrentGps(),
+                      icon: _isLocating
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.my_location, size: 18),
+                      label: Text(
+                        _isLocating
+                            ? (isHi ? 'GPS लोकेशन खोज रहे हैं...' : 'Detecting Current Location...')
+                            : (isHi ? 'मेरी वर्तमान लोकेशन उपयोग करें' : 'Use My Current Location'),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxHeight: MediaQuery.of(context).size.height * 0.34,
@@ -727,42 +766,13 @@ class _RunnerServiceAreaPickerScreenState
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('runner_picker_block_field'),
-                                  controller: _blockCtrl,
-                                  onChanged: (_) => _userEditedFields.add('block'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'प्रखंड / ब्लॉक' : 'Block',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('runner_picker_district_field'),
-                                  controller: _districtCtrl,
-                                  onChanged: (_) => _userEditedFields.add('district'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'जिला' : 'District',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
                           TextField(
                             key: const Key('runner_picker_village_field'),
                             controller: _villageCtrl,
                             onChanged: (_) => _userEditedFields.add('village'),
                             decoration: InputDecoration(
-                              labelText: isHi ? 'मुख्य गाँव / बाज़ार *' : 'Village / Market *',
+                              labelText: isHi ? 'गाँव / बाज़ार *' : 'Village / Market *',
+                              hintText: isHi ? 'उदा: चतुरशी, मीनापुर' : 'e.g. Chaturshi, Minapur',
                               isDense: true,
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
@@ -774,40 +784,69 @@ class _RunnerServiceAreaPickerScreenState
                             onChanged: (_) => _userEditedFields.add('panchayat'),
                             decoration: InputDecoration(
                               labelText: isHi ? 'ग्राम पंचायत' : 'Gram Panchayat',
+                              hintText: isHi ? 'ग्राम पंचायत दर्ज करें' : 'Enter Gram Panchayat',
                               isDense: true,
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
                           const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _stateCtrl,
-                                  onChanged: (_) => _userEditedFields.add('state'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'राज्य' : 'State',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: TextField(
-                                  controller: _pinCtrl,
-                                  keyboardType: TextInputType.number,
-                                  maxLength: 6,
-                                  onChanged: (_) => _userEditedFields.add('pin'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'पिन कोड' : 'PIN Code',
-                                    counterText: '',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                            ],
+                          TextField(
+                            key: const Key('runner_picker_landmark_field'),
+                            controller: _landmarkCtrl,
+                            onChanged: (_) => _userEditedFields.add('landmark'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'प्रमुख पहचान' : 'Landmark',
+                              hintText: isHi ? 'मंदिर, स्कूल या चौक के पास' : 'Near temple, school, or chowk',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('runner_picker_block_field'),
+                            controller: _blockCtrl,
+                            onChanged: (_) => _userEditedFields.add('block'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'प्रखंड / ब्लॉक' : 'Block',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('runner_picker_district_field'),
+                            controller: _districtCtrl,
+                            onChanged: (_) => _userEditedFields.add('district'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'जिला' : 'District',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('runner_picker_state_field'),
+                            controller: _stateCtrl,
+                            onChanged: (_) => _userEditedFields.add('state'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'राज्य' : 'State',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('runner_picker_pin_field'),
+                            controller: _pinCtrl,
+                            keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            onChanged: (_) => _userEditedFields.add('pin'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'पिन कोड' : 'PIN Code',
+                              counterText: '',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
                           ),
                         ],
                       ),

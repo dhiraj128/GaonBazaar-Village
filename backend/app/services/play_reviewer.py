@@ -92,7 +92,7 @@ REVIEWER_SANDBOX_STORES: List[Dict[str, Any]] = [
         "category": "Grocery",
         "latitude": 26.2665,
         "longitude": 85.3218,
-        "landmark": "Main Bazaar Demo Chowk",
+        "landmark": "",
         "upi_id": "demo.store@okaxis",
     },
     {
