@@ -372,7 +372,7 @@ void main() {
       expect(find.byKey(const Key('section_live_tracking_card')), findsOneWidget);
       expect(find.text('Live GPS'), findsOneWidget);
       expect(find.text('1.4 km'), findsOneWidget);
-      expect(find.text('Approx. 6 mins'), findsOneWidget);
+      expect(find.text('Arriving in 6 mins'), findsOneWidget);
       expect(find.textContaining('Approximate straight-line distance'), findsOneWidget);
       expect(find.textContaining('15-20 mins'), findsNothing);
       expect(find.textContaining('24s ago'), findsOneWidget);

@@ -98,7 +98,7 @@ class _RunnerServiceAreaPickerScreenState
 
   late double _lat;
   late double _lng;
-  double _zoom = 12.2; // Shows full 8 km delivery circle comfortably
+  double _zoom = 15.0; // Clear street/village framing; pinch-zoom up to 19
 
   @override
   void initState() {
@@ -106,7 +106,7 @@ class _RunnerServiceAreaPickerScreenState
     final hasInit = hasValidCoordinates(widget.initialLat, widget.initialLng);
     _lat = hasInit ? widget.initialLat! : 22.9734;
     _lng = hasInit ? widget.initialLng! : 78.6569;
-    _zoom = hasInit ? 12.2 : 5.2;
+    _zoom = hasInit ? 15.0 : 5.2;
     _villageCtrl.text = widget.initialVillage;
     _panchayatCtrl.text = widget.initialPanchayat;
     _landmarkCtrl.text = widget.initialLandmark;
@@ -616,23 +616,24 @@ class _RunnerServiceAreaPickerScreenState
                     ),
                   ),
 
-                Positioned(
-                  left: 8,
-                  bottom: 6,
-                  child: IgnorePointer(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
-                        style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+                if (!_useNativeGoogleMaps)
+                  Positioned(
+                    left: 8,
+                    bottom: 6,
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
+                          style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+                        ),
                       ),
                     ),
                   ),
-                ),
 
                 const IgnorePointer(
                   child: Center(
@@ -824,12 +825,13 @@ class _RunnerServiceAreaPickerScreenState
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxHeight: MediaQuery.of(context).size.height * 0.34,
                     ),
                     child: SingleChildScrollView(
+                      padding: const EdgeInsets.only(top: 12, bottom: 4),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [

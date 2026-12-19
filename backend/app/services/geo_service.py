@@ -406,7 +406,7 @@ async def calculate_road_route_details(
     cache_key = (round(origin_lat, 4), round(origin_lon, 4), round(dest_lat, 4), round(dest_lon, 4))
     now_ts = time.time()
     cached = _ROUTE_DETAILS_CACHE.get(cache_key)
-    if cached and (now_ts - cached[0]) < 60.0:
+    if cached and (now_ts - cached[0]) < 180.0:
         return {
             "distance_km": cached[1],
             "duration_minutes": cached[2],
@@ -1121,7 +1121,7 @@ def _parse_google_result(
         "longitude": lng,
         "village": village,
         "tola": tola,
-        "panchayat": village if village else "",
+        "panchayat": "",
         "post_office": post_office,
         "block": block,
         "district": district,

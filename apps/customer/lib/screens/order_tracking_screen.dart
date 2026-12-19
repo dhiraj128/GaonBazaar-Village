@@ -53,6 +53,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   bool _isCancelling = false;
   bool _isProcessingPayment = false;
   bool _isSharingLiveLocation = false;
+  bool _trackingSatelliteMode = false;
   List<GBReturnRequest> _orderReturns = [];
   List<Map<String, dynamic>> _orderRefunds = [];
   final RazorpayCheckoutHelper _razorpayHelper = RazorpayCheckoutHelper();
@@ -1227,9 +1228,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                           key: const Key('live_tracking_google_map'),
                           initialCameraPosition: gmaps.CameraPosition(
                             target: initialCenter,
-                            zoom: 13.5,
+                            zoom: 14.5,
                           ),
-                          mapType: gmaps.MapType.normal,
+                          mapType: _trackingSatelliteMode ? gmaps.MapType.hybrid : gmaps.MapType.normal,
                           markers: markers,
                           polylines: polylines,
                           myLocationButtonEnabled: false,
@@ -1453,11 +1454,22 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                     key: const Key('metric_estimated_arrival'),
                     icon: Icons.schedule_outlined,
                     label: loc.tr('estimated_delivery_time_label'),
-                    value: etaMinutes != null
-                        ? (etaMinutes <= 1
-                            ? (isHi ? 'लगभग 1 मिनट' : 'Arriving (~1 min)')
-                            : (isHi ? 'लगभग $etaMinutes मिनट' : 'Approx. $etaMinutes mins'))
-                        : (isHi ? 'GPS के बाद' : 'Pending GPS'),
+                    value: (isPickedUpOrTransit && remainingKm != null && remainingKm <= 0.30)
+                        ? (isHi ? 'अभी पहुँच रहे हैं' : 'Arriving now')
+                        : etaMinutes != null
+                            ? (etaMinutes <= 1
+                                ? (isHi ? 'लगभग 1 मिनट' : 'Arriving (~1 min)')
+                                : (isHi ? 'लगभग $etaMinutes मिनट' : 'Arriving in $etaMinutes mins'))
+                            : (isHi ? 'GPS के बाद' : 'Pending GPS'),
+                    subtitle: (etaMinutes != null && etaMinutes > 1)
+                        ? (() {
+                            final est = DateTime.now().add(Duration(minutes: etaMinutes));
+                            final hr12 = est.hour == 0 ? 12 : (est.hour > 12 ? est.hour - 12 : est.hour);
+                            final minStr = est.minute.toString().padLeft(2, '0');
+                            final ampm = est.hour >= 12 ? 'PM' : 'AM';
+                            return isHi ? 'अनुमानित $hr12:$minStr $ampm' : 'Est. $hr12:$minStr $ampm';
+                          })()
+                        : null,
                     isDark: isDark,
                   ),
                 ),

@@ -98,7 +98,7 @@ class _VendorStoreLocationPickerScreenState
 
   late double _lat;
   late double _lng;
-  double _zoom = 13.5;
+  double _zoom = 15.0;
 
   @override
   void initState() {
@@ -850,12 +850,13 @@ class _VendorStoreLocationPickerScreenState
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxHeight: MediaQuery.of(context).size.height * 0.34,
                     ),
                     child: SingleChildScrollView(
+                      padding: const EdgeInsets.only(top: 12, bottom: 4),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [

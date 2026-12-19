@@ -1693,7 +1693,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   key: const Key('customer_google_map'),
                   initialCameraPosition: gmaps.CameraPosition(
                     target: gmaps.LatLng(_currentLat, _currentLng),
-                    zoom: _satelliteMode ? 16.2 : 14.5,
+                    zoom: _satelliteMode ? 15.5 : 15.0,
                   ),
                   mapType: _satelliteMode ? gmaps.MapType.hybrid : gmaps.MapType.normal,
                   minMaxZoomPreference: const gmaps.MinMaxZoomPreference(5.0, 19.0),
@@ -1998,21 +1998,21 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       final nextSat = !_satelliteMode;
                       setState(() => _satelliteMode = nextSat);
                       if (nextSat && _mapZoom < 15.5) {
-                        _mapZoom = 16.2;
+                        _mapZoom = 15.5;
                         if (useGoogleSdk && _googleMapController != null) {
                           try {
                             _suppressNextCameraIdle = true;
                             _googleMapController!.animateCamera(
                               gmaps.CameraUpdate.newLatLngZoom(
                                 gmaps.LatLng(_currentLat, _currentLng),
-                                16.2,
+                                15.5,
                               ),
                             );
                           } catch (_) {}
                         } else {
                           try {
                             _programmaticFlutterMove = true;
-                            _flutterMapController.move(osm.LatLng(_currentLat, _currentLng), 16.2);
+                            _flutterMapController.move(osm.LatLng(_currentLat, _currentLng), 15.5);
                             Future.microtask(() => _programmaticFlutterMove = false);
                           } catch (_) {
                             _programmaticFlutterMove = false;
