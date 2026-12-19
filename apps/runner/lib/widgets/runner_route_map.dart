@@ -99,6 +99,7 @@ class RunnerRouteOverviewMap extends StatefulWidget {
 
 class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
   final MapController _osmController = MapController();
+  final MapTileFallbackState _tileState = MapTileFallbackState();
   gmaps.GoogleMapController? _googleController;
   gmaps.BitmapDescriptor? _motorcycleMarkerIcon;
   bool _hasManifestMapsKey = false;
@@ -436,6 +437,55 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
               },
             ),
             _buildLegendPill(isDark, hasStore, hasCustomer, hasRunner),
+            if (!_satelliteMode && _tileState.showErrorBanner)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 28,
+                child: Material(
+                  key: const Key('map_tile_error_banner'),
+                  elevation: 2,
+                  borderRadius: BorderRadius.circular(8),
+                  color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.wifi_off_rounded, size: 14, color: Colors.orange.shade800),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            widget.isHindi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
+                            ),
+                          ),
+                        ),
+                        if (_tileState.canRetry)
+                          TextButton(
+                            key: const Key('btn_retry_map_tiles'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () {
+                              if (_tileState.retry()) {
+                                setState(() {});
+                              }
+                            },
+                            child: Text(
+                              widget.isHindi ? 'पुनः प्रयास' : 'Retry',
+                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: RunnerPalette.royalBlue),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               left: 8,
               bottom: 6,
@@ -447,7 +497,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
-                    _satelliteMode ? '© Esri World Imagery' : activeMapAttribution,
+                    _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
                     style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
                   ),
                 ),
@@ -496,7 +546,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
 
     final tileUrl = _satelliteMode
         ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : buildGeoapifyTileUrlTemplate();
+        : _tileState.activeUrlTemplate;
 
     final roadPts = widget.routePoints
         .where((p) => p.length >= 2 && hasValidCoordinates(p[0], p[1]))
@@ -593,15 +643,29 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                 initialZoom: 14.2,
                 initialCameraFit: initialCameraFit,
                 minZoom: 5,
-                maxZoom: 18,
+                maxZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom.toDouble(),
                 onPositionChanged: (pos, _) => _zoom = pos.zoom,
               ),
               children: [
                 TileLayer(
+                  key: ValueKey('runner_route_tile_${_satelliteMode ? 'sat' : _tileState.activeStyleName}_${_tileState.retryGeneration}'),
                   urlTemplate: tileUrl,
+                  fallbackUrl: _satelliteMode ? null : _tileState.fallbackUrlTemplate,
+                  maxNativeZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom,
+                  evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
                   userAgentPackageName: 'com.gaonbazaar.runner',
                   keepBuffer: 2,
                   panBuffer: 1,
+                  errorTileCallback: _satelliteMode
+                      ? null
+                      : (tile, error, stackTrace) {
+                          if (_tileState.recordTileError()) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) setState(() {});
+                            });
+                            WidgetsBinding.instance.ensureVisualUpdate();
+                          }
+                        },
                 ),
                 if (roadPts.length >= 2 || runnerApproachLine.length == 2 || runnerDropLine.length == 2)
                   PolylineLayer(
@@ -633,6 +697,55 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
               ],
             ),
             _buildLegendPill(isDark, hasStore, hasCustomer, hasRunner),
+            if (!_satelliteMode && _tileState.showErrorBanner)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 28,
+                child: Material(
+                  key: const Key('map_tile_error_banner'),
+                  elevation: 2,
+                  borderRadius: BorderRadius.circular(8),
+                  color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.wifi_off_rounded, size: 14, color: Colors.orange.shade800),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            widget.isHindi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
+                            ),
+                          ),
+                        ),
+                        if (_tileState.canRetry)
+                          TextButton(
+                            key: const Key('btn_retry_map_tiles'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () {
+                              if (_tileState.retry()) {
+                                setState(() {});
+                              }
+                            },
+                            child: Text(
+                              widget.isHindi ? 'पुनः प्रयास' : 'Retry',
+                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: RunnerPalette.royalBlue),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               left: 8,
               bottom: 6,
@@ -644,7 +757,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
-                    _satelliteMode ? '© Esri World Imagery' : activeMapAttribution,
+                    _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
                     style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
                   ),
                 ),

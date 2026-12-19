@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:localization/localization.dart';
@@ -220,5 +221,72 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     }
+  });
+
+  testWidgets('MapPickerScreen shows non-blocking retry banner when map tiles fail and keeps Confirm Address working',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.currentUser = GBUser(id: 'c1', phone: '9800000000', name: 'Asha', role: 'customer');
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(
+        _wrapCustomer(
+          state,
+          MapPickerScreen(
+            existingAddress: GBAddress(
+              id: 'addr_fail',
+              userId: 'c1',
+              title: 'Home',
+              recipientName: 'Asha',
+              phone: '9800000000',
+              latitude: 26.32455,
+              longitude: 85.26390,
+              village: 'Chaturshi',
+              block: 'Minapur',
+              district: 'Muzaffarpur',
+              state: 'Bihar',
+              pinCode: '843128',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Trigger tile failures via the real errorTileCallback wired onto TileLayer
+      final tileLayer = tester.widget<fmap.TileLayer>(find.byType(fmap.TileLayer));
+      expect(tileLayer.evictErrorTileStrategy, fmap.EvictErrorTileStrategy.dispose);
+      expect(tileLayer.errorTileCallback, isNotNull);
+
+      final dummyTile = fmap.TileImage(
+        vsync: const TestVSync(),
+        coordinates: const fmap.TileCoordinates(0, 0, 0),
+        imageProvider: MemoryImage(_kTransparentPng),
+        onLoadComplete: (_) {},
+        onLoadError: (_, __, ___) {},
+        tileDisplay: const fmap.TileDisplay.instantaneous(),
+        errorImage: null,
+        cancelLoading: Completer<void>(),
+      );
+      for (int i = 0; i < MapTileFallbackState.fallbackFailureThreshold; i++) {
+        tileLayer.errorTileCallback!(dummyTile, Exception('network down'), null);
+      }
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('map_tile_error_banner')), findsOneWidget);
+      expect(find.text(kMapTilesLoadErrorEn), findsOneWidget);
+      expect(find.byKey(const Key('btn_confirm_save_address')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn_retry_map_tiles')));
+      await tester.pump();
+      expect(find.byKey(const Key('map_tile_error_banner')), findsNothing);
+    }, createHttpClient: (_) => _FakeHttpClient());
   });
 }

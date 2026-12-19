@@ -61,6 +61,7 @@ class RunnerServiceAreaPickerScreen extends StatefulWidget {
 class _RunnerServiceAreaPickerScreenState
     extends State<RunnerServiceAreaPickerScreen> {
   final MapController _mapController = MapController();
+  final MapTileFallbackState _tileState = MapTileFallbackState();
   final TextEditingController _searchCtrl = TextEditingController();
   final TextEditingController _villageCtrl = TextEditingController();
   final TextEditingController _panchayatCtrl = TextEditingController();
@@ -362,7 +363,7 @@ class _RunnerServiceAreaPickerScreenState
 
     final tileUrl = _satelliteMode
         ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : buildGeoapifyTileUrlTemplate();
+        : _tileState.activeUrlTemplate;
 
     return Scaffold(
       appBar: AppBar(
@@ -438,7 +439,7 @@ class _RunnerServiceAreaPickerScreenState
                     initialCenter: osm.LatLng(_lat, _lng),
                     initialZoom: _zoom,
                     minZoom: 5,
-                    maxZoom: 18,
+                    maxZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom.toDouble(),
                     onTap: (_, point) => _moveCenter(point.latitude, point.longitude, moveMap: true),
                     onPositionChanged: (camera, hasGesture) {
                       _zoom = camera.zoom;
@@ -449,10 +450,24 @@ class _RunnerServiceAreaPickerScreenState
                   ),
                   children: [
                     TileLayer(
+                      key: ValueKey('runner_area_tile_${_satelliteMode ? 'sat' : _tileState.activeStyleName}_${_tileState.retryGeneration}'),
                       urlTemplate: tileUrl,
+                      fallbackUrl: _satelliteMode ? null : _tileState.fallbackUrlTemplate,
+                      maxNativeZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom,
+                      evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
                       userAgentPackageName: 'com.gaonbazaar.runner',
                       keepBuffer: 2,
                       panBuffer: 1,
+                      errorTileCallback: _satelliteMode
+                          ? null
+                          : (tile, error, stackTrace) {
+                              if (_tileState.recordTileError()) {
+                                WidgetsBinding.instance.addPostFrameCallback((_) {
+                                  if (mounted) setState(() {});
+                                });
+                                WidgetsBinding.instance.ensureVisualUpdate();
+                              }
+                            },
                     ),
                     CircleLayer(
                       circles: [
@@ -469,6 +484,56 @@ class _RunnerServiceAreaPickerScreenState
                   ],
                 ),
 
+                if (!_satelliteMode && _tileState.showErrorBanner)
+                  Positioned(
+                    left: 10,
+                    right: 10,
+                    top: 10,
+                    child: Material(
+                      key: const Key('map_tile_error_banner'),
+                      elevation: 2,
+                      borderRadius: BorderRadius.circular(10),
+                      color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        child: Row(
+                          children: [
+                            Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange.shade800),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isHi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
+                                ),
+                              ),
+                            ),
+                            if (_tileState.canRetry)
+                              TextButton(
+                                key: const Key('btn_retry_map_tiles'),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  if (_tileState.retry()) {
+                                    setState(() {});
+                                  }
+                                },
+                                child: Text(
+                                  isHi ? 'पुनः प्रयास' : 'Retry',
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GBColors.primary),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
                 Positioned(
                   left: 8,
                   bottom: 6,
@@ -480,7 +545,7 @@ class _RunnerServiceAreaPickerScreenState
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
-                        _satelliteMode ? '© Esri World Imagery' : activeMapAttribution,
+                        _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
                         style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
                       ),
                     ),

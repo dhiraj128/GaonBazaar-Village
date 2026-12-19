@@ -43,6 +43,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
   gmaps.GoogleMapController? _googleMapController;
   final fmap.MapController _flutterMapController = fmap.MapController();
+  final MapTileFallbackState _tileState = MapTileFallbackState();
   bool _programmaticFlutterMove = false;
   bool _hasManifestGoogleMapsKey = false;
   bool _shouldFocusSearchOnMapOpen = false;
@@ -1370,7 +1371,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   initialCenter: osm.LatLng(_currentLat, _currentLng),
                   initialZoom: 16.0,
                   minZoom: 5.0,
-                  maxZoom: hasGeoapifyApiKey ? 20.0 : 18.0,
+                  maxZoom: _tileState.maxNativeZoom.toDouble(),
                   onTap: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
                   onPositionChanged: (camera, hasGesture) {
                     if (hasGesture && !_programmaticFlutterMove) {
@@ -1398,13 +1399,74 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 ),
                 children: [
                   fmap.TileLayer(
-                    urlTemplate: buildGeoapifyTileUrlTemplate(),
+                    key: ValueKey('cust_map_tile_${_tileState.activeStyleName}_${_tileState.retryGeneration}'),
+                    urlTemplate: _tileState.activeUrlTemplate,
+                    fallbackUrl: _tileState.fallbackUrlTemplate,
+                    maxNativeZoom: _tileState.maxNativeZoom,
+                    evictErrorTileStrategy: fmap.EvictErrorTileStrategy.dispose,
                     userAgentPackageName: 'com.gaonbazaar.customer',
                     keepBuffer: 2,
                     panBuffer: 1,
+                    errorTileCallback: (tile, error, stackTrace) {
+                      if (_tileState.recordTileError()) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) setState(() {});
+                        });
+                        WidgetsBinding.instance.ensureVisualUpdate();
+                      }
+                    },
                   ),
                 ],
               ),
+              if (_tileState.showErrorBanner)
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  top: 10,
+                  child: Material(
+                    key: const Key('map_tile_error_banner'),
+                    elevation: 2,
+                    borderRadius: BorderRadius.circular(10),
+                    color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange.shade800),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isHi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
+                              ),
+                            ),
+                          ),
+                          if (_tileState.canRetry)
+                            TextButton(
+                              key: const Key('btn_retry_map_tiles'),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () {
+                                if (_tileState.retry()) {
+                                  setState(() {});
+                                }
+                              },
+                              child: Text(
+                                isHi ? 'पुनः प्रयास' : 'Retry',
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GBColors.primary),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               Positioned(
                 left: 8,
                 bottom: 8,
@@ -1416,7 +1478,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
-                      activeMapAttribution,
+                      _tileState.activeAttribution,
                       style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
                     ),
                   ),

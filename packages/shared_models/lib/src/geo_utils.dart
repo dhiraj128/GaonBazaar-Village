@@ -84,23 +84,113 @@ const String kCompiledGeoapifyApiKey = String.fromEnvironment('GEOAPIFY_API_KEY'
 const String kGeoapifyAttribution =
     'Powered by Geoapify | © OpenMapTiles © OpenStreetMap contributors';
 
+const String kOsmFallbackTileUrl =
+    'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
 const String kOsmFallbackAttribution = '© OpenStreetMap contributors';
 
-bool get hasGeoapifyApiKey {
-  final k = kCompiledGeoapifyApiKey.trim();
+const String kMapTilesLoadErrorEn =
+    'Map tiles could not be loaded. Check your connection and retry.';
+
+const String kMapTilesLoadErrorHi =
+    'मैप टाइल लोड नहीं हो सकीं। अपना कनेक्शन जाँचकर पुनः प्रयास करें।';
+
+bool isValidGeoapifyApiKey(String? rawKey) {
+  final k = (rawKey ?? '').trim();
   return k.isNotEmpty && k.length >= 16 && !k.toLowerCase().contains('your_');
 }
 
+bool get hasGeoapifyApiKey => isValidGeoapifyApiKey(kCompiledGeoapifyApiKey);
+
 String buildGeoapifyTileUrlTemplate({String? apiKey}) {
   final key = (apiKey ?? kCompiledGeoapifyApiKey).trim();
-  if (key.isNotEmpty && key.length >= 16 && !key.toLowerCase().contains('your_')) {
+  if (isValidGeoapifyApiKey(key)) {
     return 'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${Uri.encodeQueryComponent(key)}';
   }
-  return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  return kOsmFallbackTileUrl;
 }
 
 String get activeMapAttribution =>
     hasGeoapifyApiKey ? kGeoapifyAttribution : kOsmFallbackAttribution;
 
 String get activeMapStyleName => hasGeoapifyApiKey ? 'osm-bright' : 'osm-fallback';
+
+/// Shared pure-Dart state machine for Geoapify -> OSM automatic fallback,
+/// bounded manual retries, dynamic attribution, and non-blocking error banners.
+class MapTileFallbackState {
+  static const int primaryFailureThreshold = 3;
+  static const int fallbackFailureThreshold = 6;
+  static const int maxManualRetries = 3;
+
+  final String? _apiKeyOverride;
+  bool _usingFallback;
+  int _primaryErrors = 0;
+  int _fallbackErrors = 0;
+  int _retryGeneration = 0;
+  int _manualRetryAttempts = 0;
+  bool _showErrorBanner = false;
+
+  MapTileFallbackState({String? apiKey})
+      : _apiKeyOverride = apiKey,
+        _usingFallback = !isValidGeoapifyApiKey(apiKey ?? kCompiledGeoapifyApiKey);
+
+  bool get hasPrimaryKey =>
+      isValidGeoapifyApiKey(_apiKeyOverride ?? kCompiledGeoapifyApiKey);
+
+  bool get isUsingFallback => _usingFallback;
+  bool get showErrorBanner => _showErrorBanner;
+  int get primaryErrors => _primaryErrors;
+  int get fallbackErrors => _fallbackErrors;
+  int get retryGeneration => _retryGeneration;
+  int get manualRetryAttempts => _manualRetryAttempts;
+  bool get canRetry => _manualRetryAttempts < maxManualRetries;
+
+  String get activeUrlTemplate => _usingFallback
+      ? kOsmFallbackTileUrl
+      : buildGeoapifyTileUrlTemplate(apiKey: _apiKeyOverride);
+
+  String? get fallbackUrlTemplate =>
+      _usingFallback ? null : kOsmFallbackTileUrl;
+
+  String get activeAttribution =>
+      _usingFallback ? kOsmFallbackAttribution : kGeoapifyAttribution;
+
+  String get activeStyleName => _usingFallback ? 'osm-fallback' : 'osm-bright';
+
+  int get maxNativeZoom => _usingFallback ? 19 : 20;
+
+  /// Records a tile load failure. Returns `true` when UI state changed
+  /// (switched from Geoapify to OSM fallback, or toggled the retry banner).
+  bool recordTileError() {
+    if (!_usingFallback) {
+      _primaryErrors += 1;
+      if (_primaryErrors >= primaryFailureThreshold) {
+        _usingFallback = true;
+        _retryGeneration += 1;
+        return true;
+      }
+      return false;
+    }
+
+    _fallbackErrors += 1;
+    if (_fallbackErrors >= fallbackFailureThreshold && !_showErrorBanner) {
+      _showErrorBanner = true;
+      return true;
+    }
+    return false;
+  }
+
+  /// Resets error counters for a bounded manual retry.
+  /// Returns `true` when a retry was allowed (below [maxManualRetries]).
+  bool retry({bool preferPrimary = true}) {
+    if (!canRetry) return false;
+    _manualRetryAttempts += 1;
+    _primaryErrors = 0;
+    _fallbackErrors = 0;
+    _showErrorBanner = false;
+    _usingFallback = preferPrimary ? !hasPrimaryKey : true;
+    _retryGeneration += 1;
+    return true;
+  }
+}
 

@@ -66,14 +66,15 @@ jobs:
           GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
           GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         run: |
-          if [ -z "${GEOAPIFY_API_KEY:-}" ]; then
+          clean_geoapify_key="$(printf '%s' "${GEOAPIFY_API_KEY:-}" | tr -d '[:space:]')"
+          if [ -z "${clean_geoapify_key}" ]; then
             echo "::warning::GEOAPIFY_API_KEY secret is empty."
           else
-            echo "GEOAPIFY_API_KEY secret present (len=${#GEOAPIFY_API_KEY})."
+            echo "GEOAPIFY_API_KEY secret present (len=${#clean_geoapify_key})."
           fi
           geoapify_define=""
-          if [ -n "${GEOAPIFY_API_KEY:-}" ]; then
-            geoapify_define="--dart-define=GEOAPIFY_API_KEY=${GEOAPIFY_API_KEY}"
+          if [ -n "${clean_geoapify_key}" ]; then
+            geoapify_define="--dart-define=GEOAPIFY_API_KEY=${clean_geoapify_key}"
           fi
           maps_define=""
           if [ -n "${GOOGLE_MAPS_ANDROID_API_KEY:-}" ]; then
@@ -120,17 +121,18 @@ jobs:
           GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         shell: bash
         run: |
-          if [ -z "${GEOAPIFY_API_KEY:-}" ]; then
+          clean_geoapify_key="$(printf '%s' "${GEOAPIFY_API_KEY:-}" | tr -d '[:space:]')"
+          if [ -z "${clean_geoapify_key}" ]; then
             echo "::warning::GEOAPIFY_API_KEY secret is empty."
           else
-            echo "GEOAPIFY_API_KEY secret present (len=${#GEOAPIFY_API_KEY})."
+            echo "GEOAPIFY_API_KEY secret present (len=${#clean_geoapify_key})."
           fi
           build_partner_app() {
             local app="$1"
             local pkg_id="com.gaonbazaar.${app}"
             local geoapify_define=""
-            if [ -n "${GEOAPIFY_API_KEY:-}" ]; then
-              geoapify_define="--dart-define=GEOAPIFY_API_KEY=${GEOAPIFY_API_KEY}"
+            if [ -n "${clean_geoapify_key}" ]; then
+              geoapify_define="--dart-define=GEOAPIFY_API_KEY=${clean_geoapify_key}"
             fi
             local maps_define=""
             if [ "${app}" == "runner" ]; then
