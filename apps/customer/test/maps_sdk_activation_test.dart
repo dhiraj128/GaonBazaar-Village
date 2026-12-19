@@ -173,7 +173,8 @@ void main() {
         expect(find.byKey(const Key('customer_geoapify_map')), findsOneWidget);
         expect(find.byKey(const Key('google_maps_unavailable_panel')), findsNothing);
         expect(find.byKey(const Key('btn_recenter_gps')), findsOneWidget);
-        expect(find.text('Satellite'), findsNothing);
+        expect(find.byKey(const Key('btn_toggle_map_satellite')), findsOneWidget);
+        expect(find.text('Satellite'), findsOneWidget);
         expect(find.text('Standard'), findsNothing);
         expect(find.text('Chaturshi'), findsOneWidget);
         expect(find.text('PIN: 843128'), findsOneWidget);
@@ -333,6 +334,41 @@ void main() {
       expect(find.byKey(const Key('btn_step1_change_location')), findsOneWidget);
       expect(find.text('Save Address'), findsOneWidget);
       expect(find.text('Minapur'), findsWidgets);
+    }, createHttpClient: (_) => _FakeHttpClient());
+  });
+
+  testWidgets('Step 0 location choice buttons start with matching neutral style and Satellite toggle exists on map',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.currentUser = GBUser(id: 'c1', phone: '9800000000', name: 'Asha', role: 'customer');
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(_wrapCustomer(state, const MapPickerScreen()));
+      await tester.pumpAndSettle();
+
+      final manualBtn = tester.widget<OutlinedButton>(find.byKey(const Key('btn_choose_another_location')));
+      final gpsBtn = tester.widget<OutlinedButton>(find.byKey(const Key('btn_use_current_location')));
+      expect(
+        manualBtn.style?.backgroundColor?.resolve({}),
+        equals(gpsBtn.style?.backgroundColor?.resolve({})),
+      );
+      expect(manualBtn.style?.backgroundColor?.resolve({}), equals(Colors.white));
+
+      await tester.tap(find.byKey(const Key('btn_choose_another_location')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('btn_toggle_map_satellite')), findsOneWidget);
+      expect(find.text('Satellite'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_toggle_map_satellite')));
+      await tester.pump();
+      expect(find.text('Map'), findsOneWidget);
     }, createHttpClient: (_) => _FakeHttpClient());
   });
 }

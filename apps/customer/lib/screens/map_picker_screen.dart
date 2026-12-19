@@ -45,6 +45,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   final fmap.MapController _flutterMapController = fmap.MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   bool _programmaticFlutterMove = false;
+  bool _satelliteMode = false;
+  String? _selectedLocationChoice; // null | 'manual' | 'gps'
   bool _hasManifestGoogleMapsKey = false;
   bool _shouldFocusSearchOnMapOpen = false;
   bool _isMapPanning = false;
@@ -525,8 +527,15 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           }
         }
       }
+      // Client-side multi-stage fallback if backend returned empty or errored
+      if (list.isEmpty) {
+        final fallbackList = await _searchPlacesClientFallback(q);
+        if (fallbackList.isNotEmpty) {
+          list = fallbackList;
+        }
+      }
       if (!mounted) return;
-      if (res.isSuccess) {
+      if (res.isSuccess || list.isNotEmpty) {
         final cleaned = list.map((raw) {
           final item = Map<String, dynamic>.from(raw);
           final blk = (item['block'] ?? '').toString().trim();
@@ -543,8 +552,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           _searchResults = cleaned;
           if (_searchResults.isEmpty) {
             _searchWarning = GBLocalizations.of(context).isHindi
-                ? 'कोई स्थान नहीं मिला। मानचित्र पर पिन ले जाएँ या पता संपादित करें।'
-                : 'No matching location found. Adjust the map pin or edit manually.';
+                ? 'कोई सटीक मिलान नहीं मिला। नक्शे पर पिन खिसकाकर स्थान चुनें।'
+                : 'No exact match found. Move the map pin directly to drop your location.';
           }
         });
       } else {
@@ -559,6 +568,99 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       }
     } finally {
       if (mounted) setState(() => _isSearching = false);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _searchPlacesClientFallback(String query) async {
+    final biasLat = hasValidCoordinates(_currentLat, _currentLng) ? _currentLat : 26.32;
+    final biasLng = hasValidCoordinates(_currentLat, _currentLng) ? _currentLng : 85.26;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 7);
+    try {
+      // Stage 1: Geoapify Autocomplete (countrycode=in, soft proximity bias)
+      if (hasGeoapifyApiKey) {
+        final autoUrl = buildGeoapifyAutocompleteUrl(query, biasLat: biasLat, biasLng: biasLng);
+        final autoRes = await _fetchGeoapifyResults(client, autoUrl);
+        if (autoRes.isNotEmpty) return autoRes;
+
+        // Stage 2: Relaxed Geoapify Geocode search
+        final geoUrl = buildGeoapifyGeocodeUrl(query, biasLat: biasLat, biasLng: biasLng);
+        final geoRes = await _fetchGeoapifyResults(client, geoUrl);
+        if (geoRes.isNotEmpty) return geoRes;
+      }
+
+      // Stage 3: OSM Nominatim (countrycodes=in, soft viewbox without bounded=1)
+      final nomUri = Uri.https('nominatim.openstreetmap.org', '/search', {
+        'q': query,
+        'format': 'jsonv2',
+        'addressdetails': '1',
+        'countrycodes': 'in',
+        'limit': '6',
+        'viewbox': '${biasLng - 0.6},${biasLat + 0.6},${biasLng + 0.6},${biasLat - 0.6}',
+        'bounded': '0',
+      });
+      final req = await client.getUrl(nomUri);
+      req.headers.set('User-Agent', 'ApnaGaonBazaar/1.0 (com.gaonbazaar.customer)');
+      req.headers.set('Accept', 'application/json');
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final body = await resp.transform(utf8.decoder).join();
+        final decoded = jsonDecode(body);
+        if (decoded is List) {
+          return decoded.whereType<Map>().map((raw) {
+            final addr = raw['address'] is Map
+                ? Map<String, dynamic>.from(raw['address'] as Map)
+                : <String, dynamic>{};
+            final lat = double.tryParse((raw['lat'] ?? '').toString());
+            final lng = double.tryParse((raw['lon'] ?? '').toString());
+            return <String, dynamic>{
+              'display_name': (raw['display_name'] ?? '').toString(),
+              'latitude': lat,
+              'longitude': lng,
+              'village': (addr['village'] ?? addr['hamlet'] ?? addr['suburb'] ?? addr['town'] ?? addr['city'] ?? '').toString(),
+              'block': (addr['county'] ?? addr['state_district'] ?? '').toString(),
+              'district': (addr['state_district'] ?? addr['district'] ?? '').toString(),
+              'state': (addr['state'] ?? '').toString(),
+              'pin_code': (addr['postcode'] ?? '').toString(),
+              'source': 'nominatim_fallback',
+            };
+          }).where((m) => m['latitude'] != null && m['longitude'] != null).toList();
+        }
+      }
+    } catch (_) {
+    } finally {
+      client.close(force: true);
+    }
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchGeoapifyResults(HttpClient client, String url) async {
+    if (url.isEmpty) return const [];
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('User-Agent', 'ApnaGaonBazaar/1.0 (com.gaonbazaar.customer)');
+      req.headers.set('Accept', 'application/json');
+      final resp = await req.close().timeout(const Duration(seconds: 7));
+      if (resp.statusCode != 200) return const [];
+      final body = await resp.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body);
+      final rawList = decoded is Map ? decoded['results'] : null;
+      if (rawList is! List) return const [];
+      return rawList.whereType<Map>().map((item) {
+        final m = Map<String, dynamic>.from(item);
+        return <String, dynamic>{
+          'display_name': (m['formatted'] ?? m['address_line1'] ?? '').toString(),
+          'latitude': (m['lat'] as num?)?.toDouble(),
+          'longitude': (m['lon'] as num?)?.toDouble(),
+          'village': (m['village'] ?? m['hamlet'] ?? m['suburb'] ?? m['city'] ?? m['name'] ?? '').toString(),
+          'block': (m['county'] ?? '').toString(),
+          'district': (m['state_district'] ?? m['district'] ?? '').toString(),
+          'state': (m['state'] ?? '').toString(),
+          'pin_code': (m['postcode'] ?? '').toString(),
+          'source': 'geoapify_fallback',
+        };
+      }).where((m) => m['latitude'] != null && m['longitude'] != null).toList();
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -1233,115 +1335,127 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
             const SizedBox(height: 24),
 
-            // Option 1: Choose Another Location
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                key: const Key('btn_choose_another_location'),
-                onPressed: _isLocating ? null : _openMapForManualSearch,
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                  backgroundColor: isDark ? GBColors.cardDark : Colors.white,
-                  side: BorderSide(color: isDark ? GBColors.borderDark : Colors.grey.shade300),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.search, color: GBColors.primary, size: 22),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            loc.tr('choose_another_location'),
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            isHi
-                                ? 'गाँव, टोला, दुकान या लैंडमार्क खोजें और पिन सेट करें'
-                                : 'Search village, locality or landmark on map',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: isDark ? Colors.grey.shade400 : Colors.grey.shade700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right, color: Colors.grey),
-                  ],
-                ),
-              ),
+            // Option 1: Choose Another Location (neutral by default; green when tapped)
+            _buildLocationChoiceCard(
+              key: const Key('btn_choose_another_location'),
+              isSelected: _selectedLocationChoice == 'manual',
+              isDark: isDark,
+              icon: Icons.search,
+              isLoading: false,
+              title: loc.tr('choose_another_location'),
+              subtitle: isHi
+                  ? 'गाँव, टोला, दुकान या लैंडमार्क खोजें और पिन सेट करें'
+                  : 'Search village, locality or landmark on map',
+              onPressed: _isLocating
+                  ? null
+                  : () {
+                      setState(() => _selectedLocationChoice = 'manual');
+                      _openMapForManualSearch();
+                    },
             ),
             const SizedBox(height: 14),
 
-            // Option 2: Use My Current Location
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                key: const Key('btn_use_current_location'),
-                onPressed: _isLocating ? null : () => _fetchDeviceGpsLocation(openMapOnSuccess: true),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: GBColors.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  elevation: 2,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: _isLocating
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                            )
-                          : const Icon(Icons.my_location, color: Colors.white, size: 22),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _isLocating
-                                ? (isHi ? 'आपकी लोकेशन खोजी जा रही है...' : 'Detecting current location...')
-                                : loc.tr('use_my_current_location'),
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            isHi
-                                ? 'फोन के GPS से अपने सटीक स्थान पर पिन लगाएं'
-                                : 'Automatically detect your GPS position and open map',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.white.withValues(alpha: 0.9),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right, color: Colors.white),
-                  ],
-                ),
+            // Option 2: Use My Current Location (matching neutral default; green only when tapped)
+            _buildLocationChoiceCard(
+              key: const Key('btn_use_current_location'),
+              isSelected: _selectedLocationChoice == 'gps',
+              isDark: isDark,
+              icon: Icons.my_location,
+              isLoading: _isLocating && _selectedLocationChoice == 'gps',
+              title: (_isLocating && _selectedLocationChoice == 'gps')
+                  ? (isHi ? 'आपकी लोकेशन खोजी जा रही है...' : 'Detecting current location...')
+                  : loc.tr('use_my_current_location'),
+              subtitle: isHi
+                  ? 'फोन के GPS से अपने सटीक स्थान पर पिन लगाएं'
+                  : 'Automatically detect your GPS position and open map',
+              onPressed: _isLocating
+                  ? null
+                  : () {
+                      setState(() => _selectedLocationChoice = 'gps');
+                      _fetchDeviceGpsLocation(openMapOnSuccess: true);
+                    },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocationChoiceCard({
+    required Key key,
+    required bool isSelected,
+    required bool isDark,
+    required IconData icon,
+    required bool isLoading,
+    required String title,
+    required String subtitle,
+    required VoidCallback? onPressed,
+  }) {
+    final bgColor = isSelected
+        ? GBColors.primary
+        : (isDark ? GBColors.cardDark : Colors.white);
+    final borderColor = isSelected
+        ? GBColors.primary
+        : (isDark ? GBColors.borderDark : Colors.grey.shade300);
+    final fgColor = isSelected
+        ? Colors.white
+        : (isDark ? Colors.white : Colors.black87);
+    final subColor = isSelected
+        ? Colors.white.withValues(alpha: 0.9)
+        : (isDark ? Colors.grey.shade400 : Colors.grey.shade700);
+    final iconBg = isSelected
+        ? Colors.white.withValues(alpha: 0.18)
+        : Colors.grey.withValues(alpha: 0.12);
+    final iconColor = isSelected ? Colors.white : GBColors.primary;
+    final chevronColor = isSelected ? Colors.white : Colors.grey;
+
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton(
+        key: key,
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          backgroundColor: bgColor,
+          foregroundColor: fgColor,
+          side: BorderSide(color: borderColor, width: isSelected ? 1.5 : 1.0),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          elevation: isSelected ? 2 : 0,
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: iconBg,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: isLoading
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: iconColor),
+                    )
+                  : Icon(icon, color: iconColor, size: 22),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: fgColor),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: subColor),
+                  ),
+                ],
               ),
             ),
+            Icon(Icons.chevron_right, color: chevronColor),
           ],
         ),
       ),
@@ -1410,9 +1524,31 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               if (_searchWarning != null && _searchResults.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    _searchWarning!,
-                    style: const TextStyle(fontSize: 12, color: Colors.orange),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _searchWarning!,
+                          style: const TextStyle(fontSize: 12, color: Colors.orange),
+                        ),
+                      ),
+                      TextButton(
+                        key: const Key('btn_drop_pin_on_map'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () {
+                          FocusScope.of(context).unfocus();
+                          setState(() => _searchWarning = null);
+                        },
+                        child: Text(
+                          isHi ? 'पिन सेट करें' : 'Drop Pin',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: GBColors.primary),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
             ],
@@ -1430,7 +1566,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   initialCenter: osm.LatLng(_currentLat, _currentLng),
                   initialZoom: 13.0,
                   minZoom: 5.0,
-                  maxZoom: _tileState.maxNativeZoom.toDouble(),
+                  maxZoom: 18.0,
                   backgroundColor: const Color(0xFFF2EFE9),
                   onTap: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
                   onPositionChanged: (camera, hasGesture) {
@@ -1459,28 +1595,30 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                 ),
                 children: [
                   fmap.TileLayer(
-                    key: ValueKey('cust_map_tile_${_tileState.activeStyleName}_${_tileState.retryGeneration}'),
-                    urlTemplate: _tileState.activeUrlTemplate,
-                    fallbackUrl: _tileState.fallbackUrlTemplate,
-                    maxNativeZoom: _tileState.maxNativeZoom,
+                    key: ValueKey('cust_map_tile_${_satelliteMode ? 'sat' : _tileState.activeStyleName}_${_tileState.retryGeneration}'),
+                    urlTemplate: _satelliteMode ? kEsriSatelliteTileUrl : _tileState.activeUrlTemplate,
+                    fallbackUrl: _satelliteMode ? null : _tileState.fallbackUrlTemplate,
+                    maxNativeZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom,
                     evictErrorTileStrategy: fmap.EvictErrorTileStrategy.dispose,
                     userAgentPackageName: 'com.gaonbazaar.customer',
                     keepBuffer: 2,
                     panBuffer: 1,
-                    errorTileCallback: (tile, error, stackTrace) {
-                      final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
-                      debugPrint('[GBMap:CustomerPicker] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
-                      if (_tileState.recordTileError()) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) setState(() {});
-                        });
-                        WidgetsBinding.instance.ensureVisualUpdate();
-                      }
-                    },
+                    errorTileCallback: _satelliteMode
+                        ? null
+                        : (tile, error, stackTrace) {
+                            final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                            debugPrint('[GBMap:CustomerPicker] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
+                            if (_tileState.recordTileError()) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) setState(() {});
+                              });
+                              WidgetsBinding.instance.ensureVisualUpdate();
+                            }
+                          },
                   ),
                 ],
               ),
-              if (_tileState.showErrorBanner)
+              if (!_satelliteMode && _tileState.showErrorBanner)
                 Positioned(
                   left: 10,
                   right: 10,
@@ -1540,7 +1678,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
-                      _tileState.activeAttribution,
+                      _satelliteMode ? kEsriSatelliteAttribution : _tileState.activeAttribution,
                       style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
                     ),
                   ),
@@ -1565,6 +1703,42 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                     ),
                   ),
                 ),
+
+              // Compact Map / Satellite toggle (reuses Vendor Esri World Imagery pattern; Geoapify default)
+              Positioned(
+                right: 12,
+                bottom: 68,
+                child: Material(
+                  key: const Key('btn_toggle_map_satellite'),
+                  elevation: 3,
+                  borderRadius: BorderRadius.circular(20),
+                  color: isDark ? GBColors.cardDark : Colors.white,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => setState(() => _satelliteMode = !_satelliteMode),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _satelliteMode ? Icons.map_outlined : Icons.satellite_alt,
+                            size: 16,
+                            color: GBColors.primary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _satelliteMode
+                                ? (isHi ? 'मैप' : 'Map')
+                                : (isHi ? 'सैटेलाइट' : 'Satellite'),
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
 
               // Single Clean My Location Recenter Button
               if (useGoogleSdk)

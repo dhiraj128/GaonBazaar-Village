@@ -84,6 +84,11 @@ const String kCompiledGeoapifyApiKey = String.fromEnvironment('GEOAPIFY_API_KEY'
 const String kGeoapifyAttribution =
     'Powered by Geoapify | © OpenMapTiles © OpenStreetMap contributors';
 
+const String kEsriSatelliteTileUrl =
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+
+const String kEsriSatelliteAttribution = '© Esri World Imagery';
+
 const String kOsmFallbackTileUrl =
     'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
@@ -105,9 +110,41 @@ bool get hasGeoapifyApiKey => isValidGeoapifyApiKey(kCompiledGeoapifyApiKey);
 String buildGeoapifyTileUrlTemplate({String? apiKey}) {
   final key = (apiKey ?? kCompiledGeoapifyApiKey).trim();
   if (isValidGeoapifyApiKey(key)) {
-    return 'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${Uri.encodeQueryComponent(key)}';
+    return 'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}@2x.png?apiKey=${Uri.encodeQueryComponent(key)}';
   }
   return kOsmFallbackTileUrl;
+}
+
+String buildGeoapifyAutocompleteUrl(String query, {double? biasLat, double? biasLng, String? apiKey}) {
+  final key = (apiKey ?? kCompiledGeoapifyApiKey).trim();
+  if (!isValidGeoapifyApiKey(key)) return '';
+  final params = <String, String>{
+    'text': query.trim(),
+    'filter': 'countrycode:in',
+    'limit': '6',
+    'format': 'json',
+    'apiKey': key,
+  };
+  if (biasLat != null && biasLng != null && hasValidCoordinates(biasLat, biasLng)) {
+    params['bias'] = 'proximity:$biasLng,$biasLat';
+  }
+  return Uri.https('api.geoapify.com', '/v1/geocode/autocomplete', params).toString();
+}
+
+String buildGeoapifyGeocodeUrl(String query, {double? biasLat, double? biasLng, String? apiKey}) {
+  final key = (apiKey ?? kCompiledGeoapifyApiKey).trim();
+  if (!isValidGeoapifyApiKey(key)) return '';
+  final params = <String, String>{
+    'text': query.trim(),
+    'filter': 'countrycode:in',
+    'limit': '6',
+    'format': 'json',
+    'apiKey': key,
+  };
+  if (biasLat != null && biasLng != null && hasValidCoordinates(biasLat, biasLng)) {
+    params['bias'] = 'proximity:$biasLng,$biasLat';
+  }
+  return Uri.https('api.geoapify.com', '/v1/geocode/search', params).toString();
 }
 
 String get activeMapAttribution =>
@@ -157,7 +194,7 @@ class MapTileFallbackState {
 
   String get activeStyleName => _usingFallback ? 'osm-fallback' : 'osm-bright';
 
-  int get maxNativeZoom => _usingFallback ? 19 : 20;
+  int get maxNativeZoom => _usingFallback ? 19 : 18;
 
   /// Records a tile load failure. Returns `true` when UI state changed
   /// (switched from Geoapify to OSM fallback, or toggled the retry banner).

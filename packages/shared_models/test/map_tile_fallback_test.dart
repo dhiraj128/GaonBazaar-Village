@@ -8,6 +8,8 @@ void main() {
     expect(state.isUsingFallback, isFalse);
     expect(state.activeStyleName, 'osm-bright');
     expect(state.activeUrlTemplate, contains('maps.geoapify.com/v1/tile/osm-bright'));
+    expect(state.activeUrlTemplate, contains('@2x.png'));
+    expect(state.maxNativeZoom, 18);
     expect(state.fallbackUrlTemplate, kOsmFallbackTileUrl);
     expect(state.activeAttribution, kGeoapifyAttribution);
     expect(state.showErrorBanner, isFalse);
