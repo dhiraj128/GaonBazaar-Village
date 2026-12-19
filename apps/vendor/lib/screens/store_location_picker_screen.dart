@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
-import 'package:api_client/api_client.dart';
-import 'package:maplibre_gl/maplibre_gl.dart' as maplibre;
 import 'package:shared_models/shared_models.dart';
 import '../state/vendor_state.dart';
 
@@ -66,8 +64,6 @@ class VendorStoreLocationPickerScreen extends StatefulWidget {
 
 class _VendorStoreLocationPickerScreenState
     extends State<VendorStoreLocationPickerScreen> {
-  maplibre.MapLibreMapController? _maplibreController;
-  String? _olaStyleJson;
   final MapController _mapController = MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   final TextEditingController _searchCtrl = TextEditingController();
@@ -92,16 +88,11 @@ class _VendorStoreLocationPickerScreenState
 
   late double _lat;
   late double _lng;
-  double _zoom = 12.2;
+  double _zoom = 13.5;
 
   @override
   void initState() {
     super.initState();
-    if (hasOlaMapsApiKey) {
-      loadResolvedOlaMapsStyleJson().then((json) {
-        if (mounted) setState(() => _olaStyleJson = json);
-      }, onError: (_) {});
-    }
     final hasInit = widget.initialLat != null &&
         widget.initialLng != null &&
         !(widget.initialLat == 0.0 && widget.initialLng == 0.0);
@@ -195,11 +186,9 @@ class _VendorStoreLocationPickerScreenState
     if (moveMap) {
       _programmaticMove = true;
       try {
-        _maplibreController?.animateCamera(
-          maplibre.CameraUpdate.newLatLngZoom(maplibre.LatLng(lat, lng), _zoom),
-        );
+        _mapController.move(osm.LatLng(lat, lng), _zoom);
       } catch (_) {}
-      Future.delayed(const Duration(milliseconds: 500), () {
+      Future.delayed(const Duration(milliseconds: 220), () {
         _programmaticMove = false;
       });
     }
@@ -465,47 +454,123 @@ class _VendorStoreLocationPickerScreenState
           Expanded(
             child: Stack(
               children: [
-                if (_olaStyleJson != null && _olaStyleJson!.isNotEmpty)
-                  maplibre.MapLibreMap(
-                    key: const Key('vendor_ola_map'),
-                    styleString: _olaStyleJson!,
-                    initialCameraPosition: maplibre.CameraPosition(
-                      target: maplibre.LatLng(_lat, _lng),
-                      zoom: _zoom,
-                    ),
-                    minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
-                    trackCameraPosition: true,
-                    compassEnabled: false,
-                    onMapCreated: (controller) {
-                      _maplibreController = controller;
-                    },
-                    onMapClick: (_, point) => _movePin(
+                FlutterMap(
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCenter: osm.LatLng(_lat, _lng),
+                    initialZoom: _zoom,
+                    minZoom: 5,
+                    maxZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom.toDouble(),
+                    backgroundColor: const Color(0xFFF2EFE9),
+                    onTap: (_, point) => _movePin(
                       point.latitude,
                       point.longitude,
                       moveMap: true,
                     ),
-                    onCameraIdle: () {
-                      final cam = _maplibreController?.cameraPosition;
-                      if (cam == null) return;
-                      _zoom = cam.zoom;
-                      if (!_programmaticMove) {
-                        final dLat = (cam.target.latitude - _lat).abs();
-                        final dLng = (cam.target.longitude - _lng).abs();
-                        if (dLat > 0.00010 || dLng > 0.00010) {
-                          _movePin(
-                            cam.target.latitude,
-                            cam.target.longitude,
-                            moveMap: false,
-                          );
-                        }
+                    onPositionChanged: (camera, hasGesture) {
+                      _zoom = camera.zoom;
+                      if (hasGesture && !_programmaticMove) {
+                        _movePin(
+                          camera.center.latitude,
+                          camera.center.longitude,
+                          moveMap: false,
+                        );
                       }
                     },
-                  )
-                else
-                  Container(
-                    key: const Key('vendor_ola_map'),
-                    color: const Color(0xFFF2EFE9),
                   ),
+                  children: [
+                    TileLayer(
+                      key: ValueKey('vendor_tile_${_satelliteMode ? 'sat' : _tileState.activeStyleName}_${_tileState.retryGeneration}'),
+                      urlTemplate: tileUrl,
+                      fallbackUrl: _satelliteMode ? null : _tileState.fallbackUrlTemplate,
+                      maxNativeZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom,
+                      evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
+                      userAgentPackageName: 'com.gaonbazaar.vendor',
+                      keepBuffer: 2,
+                      panBuffer: 1,
+                      errorTileCallback: _satelliteMode
+                          ? null
+                          : (tile, error, stackTrace) {
+                              final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                              debugPrint('[GBMap:VendorPicker] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
+                              if (_tileState.recordTileError()) {
+                                WidgetsBinding.instance.addPostFrameCallback((_) {
+                                  if (mounted) setState(() {});
+                                });
+                                WidgetsBinding.instance.ensureVisualUpdate();
+                              }
+                            },
+                    ),
+                  ],
+                ),
+
+                if (!_satelliteMode && _tileState.showErrorBanner)
+                  Positioned(
+                    left: 10,
+                    right: 10,
+                    top: 10,
+                    child: Material(
+                      key: const Key('map_tile_error_banner'),
+                      elevation: 2,
+                      borderRadius: BorderRadius.circular(10),
+                      color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        child: Row(
+                          children: [
+                            Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange.shade800),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isHi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
+                                ),
+                              ),
+                            ),
+                            if (_tileState.canRetry)
+                              TextButton(
+                                key: const Key('btn_retry_map_tiles'),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  if (_tileState.retry()) {
+                                    setState(() {});
+                                  }
+                                },
+                                child: Text(
+                                  isHi ? 'पुनः प्रयास' : 'Retry',
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GBColors.primary),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                Positioned(
+                  left: 8,
+                  bottom: 6,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
+                        style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                  ),
+                ),
 
                 // Fixed Center Store Pin
                 const IgnorePointer(
@@ -602,9 +667,7 @@ class _VendorStoreLocationPickerScreenState
                             InkWell(
                               onTap: () {
                                 _zoom = (_zoom + 1).clamp(5.0, 18.0);
-                                _maplibreController?.animateCamera(
-                                  maplibre.CameraUpdate.newLatLngZoom(maplibre.LatLng(_lat, _lng), _zoom),
-                                );
+                                _mapController.move(osm.LatLng(_lat, _lng), _zoom);
                               },
                               child: const Padding(
                                 padding: EdgeInsets.all(8),
@@ -615,9 +678,7 @@ class _VendorStoreLocationPickerScreenState
                             InkWell(
                               onTap: () {
                                 _zoom = (_zoom - 1).clamp(5.0, 18.0);
-                                _maplibreController?.animateCamera(
-                                  maplibre.CameraUpdate.newLatLngZoom(maplibre.LatLng(_lat, _lng), _zoom),
-                                );
+                                _mapController.move(osm.LatLng(_lat, _lng), _zoom);
                               },
                               child: const Padding(
                                 padding: EdgeInsets.all(8),

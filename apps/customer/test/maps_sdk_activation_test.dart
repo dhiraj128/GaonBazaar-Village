@@ -170,7 +170,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('customer_ola_map')), findsOneWidget);
+        expect(find.byKey(const Key('customer_geoapify_map')), findsOneWidget);
         expect(find.byKey(const Key('google_maps_unavailable_panel')), findsNothing);
         expect(find.byKey(const Key('btn_recenter_gps')), findsOneWidget);
         expect(find.text('Satellite'), findsNothing);
@@ -213,7 +213,7 @@ void main() {
         await tester.tap(find.byKey(const Key('btn_choose_another_location')));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('customer_ola_map')), findsOneWidget);
+        expect(find.byKey(const Key('customer_geoapify_map')), findsOneWidget);
         expect(find.byKey(const Key('google_maps_unavailable_panel')), findsNothing);
         expect(find.byType(gmaps.GoogleMap), findsNothing);
       }, createHttpClient: (_) => _FakeHttpClient());

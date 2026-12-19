@@ -31,11 +31,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '17'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -59,24 +59,13 @@ jobs:
             echo "::notice::ANDROID_KEYSTORE_BASE64 and ANDROID_KEY_PROPERTIES secrets are not configured in GitHub Secrets."
           fi
 
-      # Build Customer APK or AAB (injecting OLA_MAPS_API_KEY & GEOAPIFY_API_KEY exclusively at build time)
+      # Build Customer APK or AAB (injecting GEOAPIFY_API_KEY exclusively at build time)
       - name: Build Customer Release Package
         if: ${{ inputs.target_app == 'all' || inputs.target_app == 'customer' }}
         env:
-          OLA_MAPS_API_KEY: ${{ secrets.OLA_MAPS_API_KEY }}
           GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
           GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         run: |
-          clean_ola_key="$(printf '%s' "${OLA_MAPS_API_KEY:-}" | tr -d '[:space:]')"
-          if [ -z "${clean_ola_key}" ]; then
-            echo "::warning::OLA_MAPS_API_KEY secret is empty."
-          else
-            echo "OLA_MAPS_API_KEY secret present (len=${#clean_ola_key})."
-          fi
-          ola_define=""
-          if [ -n "${clean_ola_key}" ]; then
-            ola_define="--dart-define=OLA_MAPS_API_KEY=${clean_ola_key}"
-          fi
           clean_geoapify_key="$(printf '%s' "${GEOAPIFY_API_KEY:-}" | tr -d '[:space:]')"
           if [ -z "${clean_geoapify_key}" ]; then
             echo "::warning::GEOAPIFY_API_KEY secret is empty."
@@ -94,15 +83,15 @@ jobs:
           cd apps/customer
           flutter pub get
           if [ "${{ inputs.build_mode }}" == "appbundle" ]; then
-            flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${ola_define} ${geoapify_define} ${maps_define}
+            flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
             echo "=== Customer AAB Size ==="
             ls -lh build/app/outputs/bundle/release/*.aab
           elif [ "${{ inputs.build_mode }}" == "universal" ]; then
-            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${ola_define} ${geoapify_define} ${maps_define}
+            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
             echo "=== Customer APK Sizes ==="
             ls -lh build/app/outputs/flutter-apk/*.apk
           else
-            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${ola_define} ${geoapify_define} ${maps_define}
+            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
             echo "=== Customer APK Sizes ==="
             ls -lh build/app/outputs/flutter-apk/*.apk
           fi
@@ -123,22 +112,15 @@ jobs:
           path: apps/customer/build/app/outputs/bundle/release/*.aab
           retention-days: 7
 
-      # Build Vendor & Runner APK or AAB (injecting OLA_MAPS_API_KEY & GEOAPIFY_API_KEY exclusively at build time)
+      # Build Vendor / Runner APK or AAB (injecting GEOAPIFY_API_KEY exclusively at build time)
       - name: Build Vendor & Runner Release Packages
         if: ${{ inputs.target_app == 'all' || inputs.target_app == 'vendor' || inputs.target_app == 'runner' }}
         env:
-          OLA_MAPS_API_KEY: ${{ secrets.OLA_MAPS_API_KEY }}
           GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
           GOOGLE_MAPS_RUNNER_API_KEY: ${{ secrets.GOOGLE_MAPS_RUNNER_API_KEY }}
           GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         shell: bash
         run: |
-          clean_ola_key="$(printf '%s' "${OLA_MAPS_API_KEY:-}" | tr -d '[:space:]')"
-          if [ -z "${clean_ola_key}" ]; then
-            echo "::warning::OLA_MAPS_API_KEY secret is empty."
-          else
-            echo "OLA_MAPS_API_KEY secret present (len=${#clean_ola_key})."
-          fi
           clean_geoapify_key="$(printf '%s' "${GEOAPIFY_API_KEY:-}" | tr -d '[:space:]')"
           if [ -z "${clean_geoapify_key}" ]; then
             echo "::warning::GEOAPIFY_API_KEY secret is empty."
@@ -148,10 +130,6 @@ jobs:
           build_partner_app() {
             local app="$1"
             local pkg_id="com.gaonbazaar.${app}"
-            local ola_define=""
-            if [ -n "${clean_ola_key}" ]; then
-              ola_define="--dart-define=OLA_MAPS_API_KEY=${clean_ola_key}"
-            fi
             local geoapify_define=""
             if [ -n "${clean_geoapify_key}" ]; then
               geoapify_define="--dart-define=GEOAPIFY_API_KEY=${clean_geoapify_key}"
@@ -168,7 +146,7 @@ jobs:
             app_ver="$(grep -E '^version:' pubspec.yaml | head -n1 | awk '{print $2}' | tr -d '\r')"
             flutter pub get
             if [ "${{ inputs.build_mode }}" == "appbundle" ]; then
-              flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${ola_define} ${geoapify_define} ${maps_define}
+              flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
               local out_aab="build/app/outputs/bundle/release/${pkg_id}-${app_ver}.aab"
               mv build/app/outputs/bundle/release/app-release.aab "${out_aab}"
               echo "=== ${app} AAB Size ==="
@@ -176,11 +154,11 @@ jobs:
               jarsigner -verify "${out_aab}"
               keytool -printcert -jarfile "${out_aab}" | grep -E "Owner:|Issuer:|SHA1:|SHA256:"
             elif [ "${{ inputs.build_mode }}" == "universal" ]; then
-              flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${ola_define} ${geoapify_define} ${maps_define}
+              flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
               echo "=== ${app} APK Sizes ==="
               ls -lh build/app/outputs/flutter-apk/*.apk
             else
-              flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${ola_define} ${geoapify_define} ${maps_define}
+              flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
               echo "=== ${app} APK Sizes ==="
               ls -lh build/app/outputs/flutter-apk/*.apk
             fi

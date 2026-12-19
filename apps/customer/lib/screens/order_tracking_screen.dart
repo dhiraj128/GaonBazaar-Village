@@ -9,8 +9,6 @@ import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart' as osm;
-import 'package:api_client/api_client.dart';
-import 'package:maplibre_gl/maplibre_gl.dart' as maplibre;
 import 'package:url_launcher/url_launcher.dart';
 import 'order_chat_screen.dart';
 import 'support_hub_screen.dart';
@@ -43,9 +41,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   late GBOrder _order;
   GBOrderTracking? _tracking;
   gmaps.GoogleMapController? _trackingMapController;
-  maplibre.MapLibreMapController? _trackingMaplibreController;
-  String? _olaStyleJson;
-  bool _trackingMaplibreStyleLoaded = false;
   final fmap.MapController _trackingFlutterMapController = fmap.MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   gmaps.BitmapDescriptor? _motorcycleMarkerIcon;
@@ -75,17 +70,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   // without relying on Google Cloud Billing.
   bool get _useNativeGoogleMaps => false;
 
-  void _ensureOlaStyleLoaded() {
-    if (_olaStyleJson != null || !hasOlaMapsApiKey) return;
-    loadResolvedOlaMapsStyleJson().then((json) {
-      if (mounted) setState(() => _olaStyleJson = json);
-    }, onError: (_) {});
-  }
-
   @override
   void initState() {
     super.initState();
-    _ensureOlaStyleLoaded();
     _order = widget.order;
     _secondsRemaining = _order.cancelSecondsRemaining;
     if (_secondsRemaining > 0 && (_order.status.toUpperCase() == 'PLACED' || _order.status.toUpperCase() == 'CONFIRMED')) {
@@ -280,41 +267,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         }
       }
     }
-    if (_trackingMaplibreController != null && osmPoints.isNotEmpty) {
-      try {
-        if (osmPoints.length == 1) {
-          _trackingMaplibreController!.animateCamera(
-            maplibre.CameraUpdate.newLatLngZoom(
-              maplibre.LatLng(osmPoints.first.latitude, osmPoints.first.longitude),
-              14.5,
-            ),
-          );
-        } else {
-          double minLat = osmPoints.first.latitude, maxLat = osmPoints.first.latitude;
-          double minLng = osmPoints.first.longitude, maxLng = osmPoints.first.longitude;
-          for (final p in osmPoints) {
-            if (p.latitude < minLat) minLat = p.latitude;
-            if (p.latitude > maxLat) maxLat = p.latitude;
-            if (p.longitude < minLng) minLng = p.longitude;
-            if (p.longitude > maxLng) maxLng = p.longitude;
-          }
-          _trackingMaplibreController!.animateCamera(
-            maplibre.CameraUpdate.newLatLngBounds(
-              maplibre.LatLngBounds(
-                southwest: maplibre.LatLng(minLat, minLng),
-                northeast: maplibre.LatLng(maxLat, maxLng),
-              ),
-              left: 40,
-              top: 40,
-              right: 40,
-              bottom: 40,
-            ),
-          );
-        }
-      } catch (_) {}
-      return;
-    }
-
     if (osmPoints.isNotEmpty) {
       try {
         if (osmPoints.length == 1) {
@@ -1264,92 +1216,147 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                   if (hasRunnerCoords) osm.LatLng(rLat!, rLng!),
                   ...osmRoute,
                 ];
-                Future<void> syncOlaOverlays() async {
-                  final c = _trackingMaplibreController;
-                  if (c == null || !_trackingMaplibreStyleLoaded) return;
-                  try {
-                    await c.clearLines();
-                    await c.clearCircles();
-                    final route = osmRoute.length >= 2
-                        ? osmRoute.map((p) => maplibre.LatLng(p.latitude, p.longitude)).toList()
-                        : (hasRunnerCoords && hasDestCoords
-                            ? [maplibre.LatLng(rLat!, rLng!), maplibre.LatLng(dLat!, dLng!)]
-                            : (hasStoreCoords && hasDestCoords
-                                ? [maplibre.LatLng(sLat!, sLng!), maplibre.LatLng(dLat!, dLng!)]
-                                : <maplibre.LatLng>[]));
-                    if (route.length >= 2) {
-                      await c.addLine(
-                        maplibre.LineOptions(
-                          geometry: route,
-                          lineColor: '#126B40',
-                          lineWidth: 4.0,
-                        ),
-                      );
-                    }
-                    if (hasStoreCoords) {
-                      await c.addCircle(
-                        maplibre.CircleOptions(
-                          geometry: maplibre.LatLng(sLat!, sLng!),
-                          circleRadius: 8.0,
-                          circleColor: '#F59E0B',
-                          circleStrokeWidth: 2.0,
-                          circleStrokeColor: '#FFFFFF',
-                        ),
-                      );
-                    }
-                    if (hasDestCoords) {
-                      await c.addCircle(
-                        maplibre.CircleOptions(
-                          geometry: maplibre.LatLng(dLat!, dLng!),
-                          circleRadius: 8.5,
-                          circleColor: '#126B40',
-                          circleStrokeWidth: 2.0,
-                          circleStrokeColor: '#FFFFFF',
-                        ),
-                      );
-                    }
-                    if (hasRunnerCoords) {
-                      await c.addCircle(
-                        maplibre.CircleOptions(
-                          geometry: maplibre.LatLng(rLat!, rLng!),
-                          circleRadius: 9.0,
-                          circleColor: '#1D4ED8',
-                          circleStrokeWidth: 2.5,
-                          circleStrokeColor: '#FFFFFF',
-                        ),
-                      );
-                    }
-                  } catch (_) {}
-                }
                 return SizedBox(
                   height: 220,
                   child: Stack(
                     children: [
-                      if (_olaStyleJson != null && _olaStyleJson!.isNotEmpty)
-                        maplibre.MapLibreMap(
-                          key: const Key('live_tracking_ola_map'),
-                          styleString: _olaStyleJson!,
-                          initialCameraPosition: maplibre.CameraPosition(
-                            target: maplibre.LatLng(osmCenter.latitude, osmCenter.longitude),
-                            zoom: 12.5,
-                          ),
-                          minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
-                          trackCameraPosition: true,
-                          compassEnabled: false,
-                          onMapCreated: (controller) {
-                            _trackingMaplibreController = controller;
-                          },
-                          onStyleLoadedCallback: () {
-                            _trackingMaplibreStyleLoaded = true;
-                            unawaited(syncOlaOverlays());
-                            _fitTrackingMapBounds();
-                          },
-                        )
-                      else
-                        Container(
-                          key: const Key('live_tracking_ola_map'),
-                          color: const Color(0xFFF2EFE9),
+                      fmap.FlutterMap(
+                        key: const Key('live_tracking_geoapify_map'),
+                        mapController: _trackingFlutterMapController,
+                        options: fmap.MapOptions(
+                          initialCenter: osmCenter,
+                          initialZoom: 13.5,
+                          initialCameraFit: allOsmPts.length >= 2
+                              ? fmap.CameraFit.bounds(
+                                  bounds: fmap.LatLngBounds.fromPoints(allOsmPts),
+                                  padding: const EdgeInsets.all(38),
+                                  maxZoom: 15.0,
+                                )
+                              : null,
+                          minZoom: 5.0,
+                          maxZoom: _tileState.maxNativeZoom.toDouble(),
+                          backgroundColor: const Color(0xFFF2EFE9),
                         ),
+                        children: [
+                          fmap.TileLayer(
+                            key: ValueKey('cust_trk_tile_${_tileState.activeStyleName}_${_tileState.retryGeneration}'),
+                            urlTemplate: _tileState.activeUrlTemplate,
+                            fallbackUrl: _tileState.fallbackUrlTemplate,
+                            maxNativeZoom: _tileState.maxNativeZoom,
+                            evictErrorTileStrategy: fmap.EvictErrorTileStrategy.dispose,
+                            userAgentPackageName: 'com.gaonbazaar.customer',
+                            keepBuffer: 2,
+                            panBuffer: 1,
+                            errorTileCallback: (tile, error, stackTrace) {
+                              final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                              debugPrint('[GBMap:CustomerTracking] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
+                              if (_tileState.recordTileError()) {
+                                WidgetsBinding.instance.addPostFrameCallback((_) {
+                                  if (mounted) setState(() {});
+                                });
+                                WidgetsBinding.instance.ensureVisualUpdate();
+                              }
+                            },
+                          ),
+                          if (osmRoute.length >= 2)
+                            fmap.PolylineLayer(
+                              polylines: [
+                                fmap.Polyline(
+                                  points: osmRoute,
+                                  color: GBColors.primary,
+                                  strokeWidth: 4.5,
+                                ),
+                              ],
+                            )
+                          else if (hasRunnerCoords && hasDestCoords)
+                            fmap.PolylineLayer(
+                              polylines: [
+                                fmap.Polyline(
+                                  points: [osm.LatLng(rLat!, rLng!), osm.LatLng(dLat!, dLng!)],
+                                  color: GBColors.primary,
+                                  strokeWidth: 3.5,
+                                ),
+                              ],
+                            )
+                          else if (hasStoreCoords && hasDestCoords)
+                            fmap.PolylineLayer(
+                              polylines: [
+                                fmap.Polyline(
+                                  points: [osm.LatLng(sLat!, sLng!), osm.LatLng(dLat!, dLng!)],
+                                  color: GBColors.primary.withValues(alpha: 0.72),
+                                  strokeWidth: 3.5,
+                                ),
+                              ],
+                            ),
+                          fmap.MarkerLayer(markers: osmMarkers),
+                        ],
+                      ),
+                      if (_tileState.showErrorBanner)
+                        Positioned(
+                          left: 8,
+                          right: 8,
+                          top: 8,
+                          child: Material(
+                            key: const Key('map_tile_error_banner'),
+                            elevation: 2,
+                            borderRadius: BorderRadius.circular(8),
+                            color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.wifi_off_rounded, size: 14, color: Colors.orange.shade800),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      isHi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
+                                      ),
+                                    ),
+                                  ),
+                                  if (_tileState.canRetry)
+                                    TextButton(
+                                      key: const Key('btn_retry_map_tiles'),
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      onPressed: () {
+                                        if (_tileState.retry()) {
+                                          setState(() {});
+                                        }
+                                      },
+                                      child: Text(
+                                        isHi ? 'पुनः प्रयास' : 'Retry',
+                                        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: GBColors.primary),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      Positioned(
+                        left: 8,
+                        bottom: 6,
+                        child: IgnorePointer(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.88),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              _tileState.activeAttribution,
+                              style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ),
+                      ),
                       Positioned(
                         right: 10,
                         bottom: 10,

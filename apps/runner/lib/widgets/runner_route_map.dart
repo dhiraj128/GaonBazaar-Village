@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:design_system/design_system.dart';
 import 'package:flutter/foundation.dart';
@@ -7,8 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart' as osm;
-import 'package:api_client/api_client.dart';
-import 'package:maplibre_gl/maplibre_gl.dart' as maplibre;
 import 'package:shared_models/shared_models.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/runner_theme.dart';
@@ -101,9 +98,6 @@ class RunnerRouteOverviewMap extends StatefulWidget {
 }
 
 class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
-  maplibre.MapLibreMapController? _maplibreController;
-  String? _olaStyleJson;
-  bool _maplibreStyleLoaded = false;
   final MapController _osmController = MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   gmaps.GoogleMapController? _googleController;
@@ -119,11 +113,6 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
   @override
   void initState() {
     super.initState();
-    if (hasOlaMapsApiKey) {
-      loadResolvedOlaMapsStyleJson().then((json) {
-        if (mounted) setState(() => _olaStyleJson = json);
-      }, onError: (_) {});
-    }
     _initManifestMapsKey();
     _initMotorcycleMarker();
   }
@@ -269,41 +258,6 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
           48,
         ),
       );
-      return;
-    }
-
-    if (_maplibreController != null && pts.isNotEmpty) {
-      try {
-        if (pts.length == 1) {
-          _maplibreController!.animateCamera(
-            maplibre.CameraUpdate.newLatLngZoom(
-              maplibre.LatLng(pts.first.latitude, pts.first.longitude),
-              14.5,
-            ),
-          );
-        } else {
-          double minLat = pts.first.latitude, maxLat = pts.first.latitude;
-          double minLng = pts.first.longitude, maxLng = pts.first.longitude;
-          for (final p in pts) {
-            if (p.latitude < minLat) minLat = p.latitude;
-            if (p.latitude > maxLat) maxLat = p.latitude;
-            if (p.longitude < minLng) minLng = p.longitude;
-            if (p.longitude > maxLng) maxLng = p.longitude;
-          }
-          _maplibreController!.animateCamera(
-            maplibre.CameraUpdate.newLatLngBounds(
-              maplibre.LatLngBounds(
-                southwest: maplibre.LatLng(minLat, minLng),
-                northeast: maplibre.LatLng(maxLat, maxLng),
-              ),
-              left: 42,
-              top: 42,
-              right: 42,
-              bottom: 42,
-            ),
-          );
-        }
-      } catch (_) {}
       return;
     }
 
@@ -671,76 +625,6 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         ),
     ];
 
-    Future<void> syncOlaOverlays() async {
-      final c = _maplibreController;
-      if (c == null || !_maplibreStyleLoaded) return;
-      try {
-        await c.clearLines();
-        await c.clearCircles();
-        if (roadPts.length >= 2) {
-          await c.addLine(
-            maplibre.LineOptions(
-              geometry: roadPts.map((p) => maplibre.LatLng(p.latitude, p.longitude)).toList(),
-              lineColor: '#1D4ED8',
-              lineWidth: 4.5,
-            ),
-          );
-        } else {
-          if (runnerApproachLine.length == 2) {
-            await c.addLine(
-              maplibre.LineOptions(
-                geometry: runnerApproachLine.map((p) => maplibre.LatLng(p.latitude, p.longitude)).toList(),
-                lineColor: '#1D4ED8',
-                lineWidth: 3.5,
-              ),
-            );
-          }
-          if (runnerDropLine.length == 2) {
-            await c.addLine(
-              maplibre.LineOptions(
-                geometry: runnerDropLine.map((p) => maplibre.LatLng(p.latitude, p.longitude)).toList(),
-                lineColor: '#0F2A56',
-                lineWidth: 4.2,
-              ),
-            );
-          }
-        }
-        if (hasStore) {
-          await c.addCircle(
-            maplibre.CircleOptions(
-              geometry: maplibre.LatLng(widget.order.storeLatitude!, widget.order.storeLongitude!),
-              circleRadius: 8.5,
-              circleColor: '#F59E0B',
-              circleStrokeWidth: 2.0,
-              circleStrokeColor: '#FFFFFF',
-            ),
-          );
-        }
-        if (hasCustomer) {
-          await c.addCircle(
-            maplibre.CircleOptions(
-              geometry: maplibre.LatLng(widget.order.deliveryLatitude!, widget.order.deliveryLongitude!),
-              circleRadius: 8.5,
-              circleColor: '#126B40',
-              circleStrokeWidth: 2.0,
-              circleStrokeColor: '#FFFFFF',
-            ),
-          );
-        }
-        if (hasRunner) {
-          await c.addCircle(
-            maplibre.CircleOptions(
-              geometry: maplibre.LatLng(widget.runnerLatitude!, widget.runnerLongitude!),
-              circleRadius: 9.0,
-              circleColor: '#1D4ED8',
-              circleStrokeWidth: 2.5,
-              circleStrokeColor: '#FFFFFF',
-            ),
-          );
-        }
-      } catch (_) {}
-    }
-
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: Container(
@@ -751,36 +635,137 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
         ),
         child: Stack(
           children: [
-            if (_olaStyleJson != null && _olaStyleJson!.isNotEmpty)
-              maplibre.MapLibreMap(
-                key: const Key('runner_active_ola_map'),
-                styleString: _olaStyleJson!,
-                initialCameraPosition: maplibre.CameraPosition(
-                  target: maplibre.LatLng(initialCenter.latitude, initialCenter.longitude),
-                  zoom: 12.5,
-                ),
-                minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
-                trackCameraPosition: true,
-                compassEnabled: false,
-                onMapCreated: (controller) {
-                  _maplibreController = controller;
-                },
-                onStyleLoadedCallback: () {
-                  _maplibreStyleLoaded = true;
-                  unawaited(syncOlaOverlays());
-                  _fitAllPins();
-                },
-                onCameraIdle: () {
-                  final cam = _maplibreController?.cameraPosition;
-                  if (cam != null) _zoom = cam.zoom;
-                },
-              )
-            else
-              Container(
-                key: const Key('runner_active_ola_map'),
-                color: const Color(0xFFF2EFE9),
+            FlutterMap(
+              key: const Key('runner_active_osm_map'),
+              mapController: _osmController,
+              options: MapOptions(
+                initialCenter: initialCenter,
+                initialZoom: 13.5,
+                initialCameraFit: initialCameraFit,
+                minZoom: 5,
+                maxZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom.toDouble(),
+                backgroundColor: const Color(0xFFF2EFE9),
+                onPositionChanged: (pos, _) => _zoom = pos.zoom,
               ),
+              children: [
+                TileLayer(
+                  key: ValueKey('runner_route_tile_${_satelliteMode ? 'sat' : _tileState.activeStyleName}_${_tileState.retryGeneration}'),
+                  urlTemplate: tileUrl,
+                  fallbackUrl: _satelliteMode ? null : _tileState.fallbackUrlTemplate,
+                  maxNativeZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom,
+                  evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
+                  userAgentPackageName: 'com.gaonbazaar.runner',
+                  keepBuffer: 2,
+                  panBuffer: 1,
+                  errorTileCallback: _satelliteMode
+                      ? null
+                      : (tile, error, stackTrace) {
+                          final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
+                          debugPrint('[GBMap:RunnerRoute] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
+                          if (_tileState.recordTileError()) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) setState(() {});
+                            });
+                            WidgetsBinding.instance.ensureVisualUpdate();
+                          }
+                        },
+                ),
+                if (roadPts.length >= 2 || runnerApproachLine.length == 2 || runnerDropLine.length == 2)
+                  PolylineLayer(
+                    polylines: [
+                      if (roadPts.length >= 2)
+                        Polyline(
+                          points: roadPts,
+                          color: RunnerPalette.royalBlue,
+                          strokeWidth: 4.5,
+                        )
+                      else ...[
+                        if (runnerApproachLine.length == 2)
+                          Polyline(
+                            points: runnerApproachLine,
+                            color: RunnerPalette.royalBlue,
+                            strokeWidth: 3.2,
+                            pattern: StrokePattern.dashed(segments: const [8, 6]),
+                          ),
+                        if (runnerDropLine.length == 2)
+                          Polyline(
+                            points: runnerDropLine,
+                            color: RunnerPalette.navyHeader,
+                            strokeWidth: 4.2,
+                          ),
+                      ],
+                    ],
+                  ),
+                MarkerLayer(markers: markers),
+              ],
+            ),
             _buildLegendPill(isDark, hasStore, hasCustomer, hasRunner),
+            if (!_satelliteMode && _tileState.showErrorBanner)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 28,
+                child: Material(
+                  key: const Key('map_tile_error_banner'),
+                  elevation: 2,
+                  borderRadius: BorderRadius.circular(8),
+                  color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.wifi_off_rounded, size: 14, color: Colors.orange.shade800),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            widget.isHindi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
+                            ),
+                          ),
+                        ),
+                        if (_tileState.canRetry)
+                          TextButton(
+                            key: const Key('btn_retry_map_tiles'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () {
+                              if (_tileState.retry()) {
+                                setState(() {});
+                              }
+                            },
+                            child: Text(
+                              widget.isHindi ? 'पुनः प्रयास' : 'Retry',
+                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: RunnerPalette.royalBlue),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              left: 8,
+              bottom: 6,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    _satelliteMode ? '© Esri World Imagery' : _tileState.activeAttribution,
+                    style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
+                  ),
+                ),
+              ),
+            ),
             Positioned(
               right: 10,
               bottom: 10,
@@ -809,7 +794,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                         InkWell(
                           onTap: () {
                             _zoom = (_zoom + 1).clamp(5.0, 18.0);
-                            _maplibreController?.animateCamera(maplibre.CameraUpdate.zoomTo(_zoom));
+                            _osmController.move(_osmController.camera.center, _zoom);
                           },
                           child: const Padding(
                             padding: EdgeInsets.all(6),
@@ -820,7 +805,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                         InkWell(
                           onTap: () {
                             _zoom = (_zoom - 1).clamp(5.0, 18.0);
-                            _maplibreController?.animateCamera(maplibre.CameraUpdate.zoomTo(_zoom));
+                            _osmController.move(_osmController.camera.center, _zoom);
                           },
                           child: const Padding(
                             padding: EdgeInsets.all(6),
