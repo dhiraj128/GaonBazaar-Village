@@ -437,15 +437,13 @@ void main() {
       // Delivery PIN visible for confirmed paid order
       expect(find.text('4829'), findsOneWidget);
 
-      // Live tracking screen hides Buy Again and View Receipt; Cancel Order remains visible
+      // Live tracking screen renders interactive Geoapify map and hides Buy Again / View Receipt
+      expect(find.byKey(const Key('live_tracking_geoapify_map')), findsOneWidget);
       expect(find.byKey(const Key('btn_order_buy_again')), findsNothing);
       expect(find.byKey(const Key('btn_order_view_receipt')), findsNothing);
-      await tester.dragUntilVisible(
-        find.text('Cancel Order'),
-        find.byType(ListView).first,
-        const Offset(0, -300),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
+      final scrollableState = tester.state<ScrollableState>(find.byType(Scrollable).first);
+      scrollableState.position.jumpTo(scrollableState.position.maxScrollExtent);
+      await tester.pump(const Duration(milliseconds: 150));
       expect(find.text('Cancel Order'), findsOneWidget);
 
       // Buy Again on DELIVERED order card in OrdersTab preserves store coords & distance fee

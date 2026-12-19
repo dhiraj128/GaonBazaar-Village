@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart' as osm;
 import 'package:url_launcher/url_launcher.dart';
 import 'order_chat_screen.dart';
 import 'support_hub_screen.dart';
@@ -39,6 +41,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   late GBOrder _order;
   GBOrderTracking? _tracking;
   gmaps.GoogleMapController? _trackingMapController;
+  final fmap.MapController _trackingFlutterMapController = fmap.MapController();
   gmaps.BitmapDescriptor? _motorcycleMarkerIcon;
   bool _hasManifestMapsKey = false;
   int _secondsRemaining = 0;
@@ -62,10 +65,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       _order.paymentMethod.trim().toUpperCase() == 'COD' ||
       const {'PAID', 'REFUNDED', 'PARTIALLY_REFUNDED'}.contains(_order.paymentStatus.trim().toUpperCase());
 
-  bool get _useNativeGoogleMaps =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS) &&
-      (_hasValidTrackingMapsKey || _hasManifestMapsKey);
+  // Geoapify OSM Bright via FlutterMap handles live tracking map display
+  // without relying on Google Cloud Billing.
+  bool get _useNativeGoogleMaps => false;
 
   @override
   void initState() {
@@ -245,9 +247,6 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
   }
 
   void _fitTrackingMapBounds() {
-    final ctrl = _trackingMapController;
-    if (ctrl == null || !_useNativeGoogleMaps) return;
-    final points = <gmaps.LatLng>[];
     final t = _tracking;
     final rLat = t?.runnerLatitude;
     final rLng = t?.runnerLongitude;
@@ -255,6 +254,36 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     final dLng = t?.destinationLongitude ?? _order.deliveryLongitude;
     final sLat = t?.storeLatitude ?? _order.storeLatitude;
     final sLng = t?.storeLongitude ?? _order.storeLongitude;
+
+    final osmPoints = <osm.LatLng>[];
+    if (hasValidCoordinates(rLat, rLng)) osmPoints.add(osm.LatLng(rLat!, rLng!));
+    if (hasValidCoordinates(dLat, dLng)) osmPoints.add(osm.LatLng(dLat!, dLng!));
+    if (hasValidCoordinates(sLat, sLng)) osmPoints.add(osm.LatLng(sLat!, sLng!));
+    if (t != null) {
+      for (final pt in t.routePoints) {
+        if (pt.length >= 2 && hasValidCoordinates(pt[0], pt[1])) {
+          osmPoints.add(osm.LatLng(pt[0], pt[1]));
+        }
+      }
+    }
+    if (osmPoints.isNotEmpty) {
+      try {
+        if (osmPoints.length == 1) {
+          _trackingFlutterMapController.move(osmPoints.first, 15.0);
+        } else {
+          _trackingFlutterMapController.fitCamera(
+            fmap.CameraFit.bounds(
+              bounds: fmap.LatLngBounds.fromPoints(osmPoints),
+              padding: const EdgeInsets.all(40),
+            ),
+          );
+        }
+      } catch (_) {}
+    }
+
+    final ctrl = _trackingMapController;
+    if (ctrl == null || !_useNativeGoogleMaps) return;
+    final points = <gmaps.LatLng>[];
 
     if (hasValidCoordinates(rLat, rLng)) points.add(gmaps.LatLng(rLat!, rLng!));
     if (hasValidCoordinates(dLat, dLng)) points.add(gmaps.LatLng(dLat!, dLng!));
@@ -1123,71 +1152,161 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
           if (hasStoreCoords || hasDestCoords || hasRunnerCoords) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: _useNativeGoogleMaps && initialCenter != null
-                  ? SizedBox(
-                      height: 210,
-                      child: Stack(
-                        children: [
-                          gmaps.GoogleMap(
-                            key: const Key('live_tracking_google_map'),
-                            initialCameraPosition: gmaps.CameraPosition(target: initialCenter, zoom: 14.5),
-                            mapType: gmaps.MapType.normal,
-                            liteModeEnabled: false,
-                            markers: markers,
-                            polylines: polylines,
-                            myLocationEnabled: false,
-                            myLocationButtonEnabled: false,
-                            zoomControlsEnabled: true,
-                            zoomGesturesEnabled: true,
-                            scrollGesturesEnabled: true,
-                            mapToolbarEnabled: false,
-                            onMapCreated: (ctrl) {
-                              _trackingMapController = ctrl;
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (mounted) _fitTrackingMapBounds();
-                              });
-                            },
-                          ),
-                          Positioned(
-                            right: 10,
-                            bottom: 10,
-                            child: FloatingActionButton.small(
-                              key: const Key('btn_recenter_tracking_map'),
-                              heroTag: 'recenter_tracking_map',
-                              backgroundColor: isDark ? GBColors.cardDark : Colors.white,
-                              foregroundColor: GBColors.primary,
-                              onPressed: _fitTrackingMapBounds,
-                              child: const Icon(Icons.center_focus_strong, size: 18),
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Container(
-                      key: const Key('live_tracking_map_unavailable'),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF3F8F4),
-                        border: Border.all(color: isDark ? GBColors.borderDark : GBColors.borderLight),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.map_outlined, size: 20, color: GBColors.primary),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              isHi
-                                  ? '${_tracking?.storeName ?? _order.storeName} → ${_tracking?.destinationAddress ?? _order.deliveryAddress}'
-                                  : '${_tracking?.storeName ?? _order.storeName} → ${_tracking?.destinationAddress ?? _order.deliveryAddress}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ],
+              child: Builder(builder: (context) {
+                final osmCenter = initialCenter != null
+                    ? osm.LatLng(initialCenter.latitude, initialCenter.longitude)
+                    : (hasRunnerCoords
+                        ? osm.LatLng(rLat!, rLng!)
+                        : (hasDestCoords ? osm.LatLng(dLat!, dLng!) : osm.LatLng(sLat!, sLng!)));
+                final osmRoute = (_tracking?.routePoints ?? const <List<double>>[])
+                    .where((pt) => pt.length >= 2 && hasValidCoordinates(pt[0], pt[1]))
+                    .map((pt) => osm.LatLng(pt[0], pt[1]))
+                    .toList();
+                final osmMarkers = <fmap.Marker>[
+                  if (hasStoreCoords)
+                    fmap.Marker(
+                      point: osm.LatLng(sLat!, sLng!),
+                      width: 38,
+                      height: 38,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEA580C),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                        ),
+                        child: const Icon(Icons.storefront_rounded, color: Colors.white, size: 18),
                       ),
                     ),
+                  if (hasDestCoords)
+                    fmap.Marker(
+                      point: osm.LatLng(dLat!, dLng!),
+                      width: 38,
+                      height: 38,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: GBColors.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                        ),
+                        child: const Icon(Icons.home_rounded, color: Colors.white, size: 19),
+                      ),
+                    ),
+                  if (hasRunnerCoords)
+                    fmap.Marker(
+                      point: osm.LatLng(rLat!, rLng!),
+                      width: 42,
+                      height: 42,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1D4ED8),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6)],
+                        ),
+                        child: const Icon(Icons.two_wheeler_rounded, color: Colors.white, size: 22),
+                      ),
+                    ),
+                ];
+                final allOsmPts = <osm.LatLng>[
+                  if (hasStoreCoords) osm.LatLng(sLat!, sLng!),
+                  if (hasDestCoords) osm.LatLng(dLat!, dLng!),
+                  if (hasRunnerCoords) osm.LatLng(rLat!, rLng!),
+                  ...osmRoute,
+                ];
+                return SizedBox(
+                  height: 220,
+                  child: Stack(
+                    children: [
+                      fmap.FlutterMap(
+                        key: const Key('live_tracking_geoapify_map'),
+                        mapController: _trackingFlutterMapController,
+                        options: fmap.MapOptions(
+                          initialCenter: osmCenter,
+                          initialZoom: 14.5,
+                          initialCameraFit: allOsmPts.length >= 2
+                              ? fmap.CameraFit.bounds(
+                                  bounds: fmap.LatLngBounds.fromPoints(allOsmPts),
+                                  padding: const EdgeInsets.all(38),
+                                )
+                              : null,
+                          minZoom: 5.0,
+                          maxZoom: hasGeoapifyApiKey ? 20.0 : 18.0,
+                        ),
+                        children: [
+                          fmap.TileLayer(
+                            urlTemplate: buildGeoapifyTileUrlTemplate(),
+                            userAgentPackageName: 'com.gaonbazaar.customer',
+                            keepBuffer: 2,
+                            panBuffer: 1,
+                          ),
+                          if (osmRoute.length >= 2)
+                            fmap.PolylineLayer(
+                              polylines: [
+                                fmap.Polyline(
+                                  points: osmRoute,
+                                  color: GBColors.primary,
+                                  strokeWidth: 4.5,
+                                ),
+                              ],
+                            )
+                          else if (hasRunnerCoords && hasDestCoords)
+                            fmap.PolylineLayer(
+                              polylines: [
+                                fmap.Polyline(
+                                  points: [osm.LatLng(rLat!, rLng!), osm.LatLng(dLat!, dLng!)],
+                                  color: GBColors.primary,
+                                  strokeWidth: 3.5,
+                                ),
+                              ],
+                            )
+                          else if (hasStoreCoords && hasDestCoords)
+                            fmap.PolylineLayer(
+                              polylines: [
+                                fmap.Polyline(
+                                  points: [osm.LatLng(sLat!, sLng!), osm.LatLng(dLat!, dLng!)],
+                                  color: GBColors.primary.withValues(alpha: 0.72),
+                                  strokeWidth: 3.5,
+                                ),
+                              ],
+                            ),
+                          fmap.MarkerLayer(markers: osmMarkers),
+                        ],
+                      ),
+                      Positioned(
+                        left: 8,
+                        bottom: 6,
+                        child: IgnorePointer(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.88),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              activeMapAttribution,
+                              style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        right: 10,
+                        bottom: 10,
+                        child: FloatingActionButton.small(
+                          key: const Key('btn_recenter_tracking_map'),
+                          heroTag: 'recenter_tracking_map',
+                          backgroundColor: isDark ? GBColors.cardDark : Colors.white,
+                          foregroundColor: GBColors.primary,
+                          onPressed: _fitTrackingMapBounds,
+                          child: const Icon(Icons.center_focus_strong, size: 18),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
             ),
             const SizedBox(height: 12),
           ],

@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart' as osm;
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
@@ -40,6 +42,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   int _step = 0;
 
   gmaps.GoogleMapController? _googleMapController;
+  final fmap.MapController _flutterMapController = fmap.MapController();
+  bool _programmaticFlutterMove = false;
   bool _hasManifestGoogleMapsKey = false;
   bool _shouldFocusSearchOnMapOpen = false;
   bool _isMapPanning = false;
@@ -598,6 +602,16 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       _currentLng = lng;
     });
 
+    if (animateCamera) {
+      try {
+        _programmaticFlutterMove = true;
+        final nextZoom = targetZoom ?? _flutterMapController.camera.zoom;
+        _flutterMapController.move(osm.LatLng(lat, lng), nextZoom);
+        Future.microtask(() => _programmaticFlutterMove = false);
+      } catch (_) {
+        _programmaticFlutterMove = false;
+      }
+    }
     if (animateCamera && _googleMapController != null) {
       try {
         _suppressNextCameraIdle = true;
@@ -1345,100 +1359,73 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ),
         ),
 
-        // MAIN SECTION: Large interactive Native Google Map
+        // MAIN SECTION: Interactive Geoapify OSM Bright Map (no Google Cloud Billing dependency)
         Expanded(
           child: Stack(
             children: [
-              if (useGoogleSdk)
-                gmaps.GoogleMap(
-                  initialCameraPosition: gmaps.CameraPosition(
-                    target: gmaps.LatLng(_currentLat, _currentLng),
-                    zoom: 16.0,
-                  ),
-                  mapType: gmaps.MapType.normal,
-                  buildingsEnabled: true,
-                  compassEnabled: false,
-                  mapToolbarEnabled: false,
-                  zoomControlsEnabled: false,
-                  zoomGesturesEnabled: true,
-                  scrollGesturesEnabled: true,
-                  rotateGesturesEnabled: false,
-                  tiltGesturesEnabled: false,
-                  myLocationEnabled: true,
-                  myLocationButtonEnabled: false,
-                  onMapCreated: (ctrl) => _googleMapController = ctrl,
-                  onCameraMoveStarted: () {
-                    if (!_suppressNextCameraIdle) {
-                      setState(() => _isMapPanning = true);
+              fmap.FlutterMap(
+                key: const Key('customer_geoapify_map'),
+                mapController: _flutterMapController,
+                options: fmap.MapOptions(
+                  initialCenter: osm.LatLng(_currentLat, _currentLng),
+                  initialZoom: 16.0,
+                  minZoom: 5.0,
+                  maxZoom: hasGeoapifyApiKey ? 20.0 : 18.0,
+                  onTap: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
+                  onPositionChanged: (camera, hasGesture) {
+                    if (hasGesture && !_programmaticFlutterMove) {
+                      _pendingCameraLat = camera.center.latitude;
+                      _pendingCameraLng = camera.center.longitude;
+                      if (!_isMapPanning) setState(() => _isMapPanning = true);
                     }
                   },
-                  onCameraMove: (pos) {
-                    _pendingCameraLat = pos.target.latitude;
-                    _pendingCameraLng = pos.target.longitude;
-                  },
-                  onCameraIdle: () {
-                    if (_suppressNextCameraIdle) {
-                      _suppressNextCameraIdle = false;
+                  onMapEvent: (event) {
+                    if (event is fmap.MapEventMoveEnd && !_programmaticFlutterMove) {
                       if (_isMapPanning) setState(() => _isMapPanning = false);
-                      return;
-                    }
-                    if (_isMapPanning) {
-                      setState(() => _isMapPanning = false);
-                    }
-                    if (_pendingCameraLat != null && _pendingCameraLng != null) {
-                      final dLat = (_pendingCameraLat! - _currentLat).abs();
-                      final dLng = (_pendingCameraLng! - _currentLng).abs();
+                      final targetLat = _pendingCameraLat ?? event.camera.center.latitude;
+                      final targetLng = _pendingCameraLng ?? event.camera.center.longitude;
+                      final dLat = (targetLat - _currentLat).abs();
+                      final dLng = (targetLng - _currentLng).abs();
                       if (dLat > 0.00010 || dLng > 0.00010) {
                         _movePinToCoordinates(
-                          _pendingCameraLat!,
-                          _pendingCameraLng!,
+                          targetLat,
+                          targetLng,
                           animateCamera: false,
                         );
                       }
                     }
                   },
-                  onTap: (pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
-                )
-              else
-                Container(
-                  key: const Key('google_maps_unavailable_panel'),
-                  color: isDark ? GBColors.surfaceDark : Colors.grey.shade100,
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.map_outlined, size: 48, color: Colors.grey),
-                      const SizedBox(height: 12),
-                      Text(
-                        isHi
-                            ? 'इस बिल्ड में Google Maps SDK लोड नहीं हो सका'
-                            : 'Google Maps could not initialize on this build',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        isHi
-                            ? 'आप ऊपर स्थान खोज सकते हैं, GPS का उपयोग कर सकते हैं, या नीचे पता बदल सकते हैं।'
-                            : 'You can search places above, detect GPS location, or edit address details below.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                      ),
-                      const SizedBox(height: 14),
-                      OutlinedButton.icon(
-                        onPressed: _isLocating ? null : () => _fetchDeviceGpsLocation(),
-                        icon: const Icon(Icons.my_location, size: 18),
-                        label: Text(loc.tr('use_my_current_location')),
-                      ),
-                    ],
+                ),
+                children: [
+                  fmap.TileLayer(
+                    urlTemplate: buildGeoapifyTileUrlTemplate(),
+                    userAgentPackageName: 'com.gaonbazaar.customer',
+                    keepBuffer: 2,
+                    panBuffer: 1,
+                  ),
+                ],
+              ),
+              Positioned(
+                left: 8,
+                bottom: 8,
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.88),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      activeMapAttribution,
+                      style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+                    ),
                   ),
                 ),
+              ),
 
-              // Fixed Center Pin for Flipkart-style Map Adjustment (only when Google Map is active)
-              if (useGoogleSdk)
-                IgnorePointer(
-                  child: Center(
+              // Fixed Center Pin for Flipkart-style Map Adjustment over Geoapify Map
+              IgnorePointer(
+                child: Center(
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 34),
                       child: AnimatedScale(

@@ -169,7 +169,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(gmaps.GoogleMap), findsOneWidget);
+        expect(find.byKey(const Key('customer_geoapify_map')), findsOneWidget);
+        expect(find.byKey(const Key('google_maps_unavailable_panel')), findsNothing);
         expect(find.byKey(const Key('btn_recenter_gps')), findsOneWidget);
         expect(find.text('Satellite'), findsNothing);
         expect(find.text('Standard'), findsNothing);
@@ -184,7 +185,7 @@ void main() {
     }
   });
 
-  testWidgets('MapPickerScreen shows honest unavailable notice when Android manifest key is absent (no OSM masquerade)',
+  testWidgets('MapPickerScreen renders interactive Geoapify map even without Google Maps manifest key',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -211,7 +212,8 @@ void main() {
         await tester.tap(find.byKey(const Key('btn_choose_another_location')));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('google_maps_unavailable_panel')), findsOneWidget);
+        expect(find.byKey(const Key('customer_geoapify_map')), findsOneWidget);
+        expect(find.byKey(const Key('google_maps_unavailable_panel')), findsNothing);
         expect(find.byType(gmaps.GoogleMap), findsNothing);
       }, createHttpClient: (_) => _FakeHttpClient());
     } finally {

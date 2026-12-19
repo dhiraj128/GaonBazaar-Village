@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../state/vendor_state.dart';
 import '../theme/vendor_theme.dart';
 import '../widgets/vendor_branding.dart';
+import '../widgets/vendor_dashboard_banner.dart';
 import '../widgets/vendor_media_tools.dart';
 import 'account_subpages.dart';
 import 'add_product_sheet.dart';
@@ -505,6 +506,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
 
     return Column(
       children: [
+        VendorDashboardBanner(
+          isStoreOnline: state.isStoreOnline,
+          isHindi: isHi,
+          isVisible: _navIndex == 0,
+        ),
         // Today's Shop Snapshot KPI bar (Orders dashboard)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),

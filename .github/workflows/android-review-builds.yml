@@ -59,29 +59,38 @@ jobs:
             echo "::notice::ANDROID_KEYSTORE_BASE64 and ANDROID_KEY_PROPERTIES secrets are not configured in GitHub Secrets."
           fi
 
-      # Build Customer APK or AAB (with Customer Android-restricted Google Maps API key)
+      # Build Customer APK or AAB (injecting GEOAPIFY_API_KEY exclusively at build time)
       - name: Build Customer Release Package
         if: ${{ inputs.target_app == 'all' || inputs.target_app == 'customer' }}
         env:
+          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
           GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         run: |
-          if [ -z "${GOOGLE_MAPS_ANDROID_API_KEY:-}" ]; then
-            echo "::warning::GOOGLE_MAPS_ANDROID_API_KEY secret is empty."
+          if [ -z "${GEOAPIFY_API_KEY:-}" ]; then
+            echo "::warning::GEOAPIFY_API_KEY secret is empty."
           else
-            echo "GOOGLE_MAPS_ANDROID_API_KEY secret present (len=${#GOOGLE_MAPS_ANDROID_API_KEY})."
+            echo "GEOAPIFY_API_KEY secret present (len=${#GEOAPIFY_API_KEY})."
+          fi
+          geoapify_define=""
+          if [ -n "${GEOAPIFY_API_KEY:-}" ]; then
+            geoapify_define="--dart-define=GEOAPIFY_API_KEY=${GEOAPIFY_API_KEY}"
+          fi
+          maps_define=""
+          if [ -n "${GOOGLE_MAPS_ANDROID_API_KEY:-}" ]; then
+            maps_define="--dart-define=GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_ANDROID_API_KEY}"
           fi
           cd apps/customer
           flutter pub get
           if [ "${{ inputs.build_mode }}" == "appbundle" ]; then
-            flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 --dart-define=GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+            flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
             echo "=== Customer AAB Size ==="
             ls -lh build/app/outputs/bundle/release/*.aab
           elif [ "${{ inputs.build_mode }}" == "universal" ]; then
-            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 --dart-define=GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+            flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
             echo "=== Customer APK Sizes ==="
             ls -lh build/app/outputs/flutter-apk/*.apk
           else
-            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 --dart-define=GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+            flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
             echo "=== Customer APK Sizes ==="
             ls -lh build/app/outputs/flutter-apk/*.apk
           fi
@@ -102,17 +111,27 @@ jobs:
           path: apps/customer/build/app/outputs/bundle/release/*.aab
           retention-days: 7
 
-      # Build Vendor / Runner APK or AAB
+      # Build Vendor / Runner APK or AAB (injecting GEOAPIFY_API_KEY exclusively at build time)
       - name: Build Vendor & Runner Release Packages
         if: ${{ inputs.target_app == 'all' || inputs.target_app == 'vendor' || inputs.target_app == 'runner' }}
         env:
+          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
           GOOGLE_MAPS_RUNNER_API_KEY: ${{ secrets.GOOGLE_MAPS_RUNNER_API_KEY }}
           GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
         shell: bash
         run: |
+          if [ -z "${GEOAPIFY_API_KEY:-}" ]; then
+            echo "::warning::GEOAPIFY_API_KEY secret is empty."
+          else
+            echo "GEOAPIFY_API_KEY secret present (len=${#GEOAPIFY_API_KEY})."
+          fi
           build_partner_app() {
             local app="$1"
             local pkg_id="com.gaonbazaar.${app}"
+            local geoapify_define=""
+            if [ -n "${GEOAPIFY_API_KEY:-}" ]; then
+              geoapify_define="--dart-define=GEOAPIFY_API_KEY=${GEOAPIFY_API_KEY}"
+            fi
             local maps_define=""
             if [ "${app}" == "runner" ]; then
               local runner_maps_key="${GOOGLE_MAPS_RUNNER_API_KEY:-${GOOGLE_MAPS_ANDROID_API_KEY:-}}"
@@ -125,7 +144,7 @@ jobs:
             app_ver="$(grep -E '^version:' pubspec.yaml | head -n1 | awk '{print $2}' | tr -d '\r')"
             flutter pub get
             if [ "${{ inputs.build_mode }}" == "appbundle" ]; then
-              flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${maps_define}
+              flutter build appbundle --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
               local out_aab="build/app/outputs/bundle/release/${pkg_id}-${app_ver}.aab"
               mv build/app/outputs/bundle/release/app-release.aab "${out_aab}"
               echo "=== ${app} AAB Size ==="
@@ -133,11 +152,11 @@ jobs:
               jarsigner -verify "${out_aab}"
               keytool -printcert -jarfile "${out_aab}" | grep -E "Owner:|Issuer:|SHA1:|SHA256:"
             elif [ "${{ inputs.build_mode }}" == "universal" ]; then
-              flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${maps_define}
+              flutter build apk --release --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
               echo "=== ${app} APK Sizes ==="
               ls -lh build/app/outputs/flutter-apk/*.apk
             else
-              flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${maps_define}
+              flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://gaonbazaar-village.onrender.com/api/v1 ${geoapify_define} ${maps_define}
               echo "=== ${app} APK Sizes ==="
               ls -lh build/app/outputs/flutter-apk/*.apk
             fi

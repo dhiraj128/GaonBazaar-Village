@@ -105,10 +105,9 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
   bool _satelliteMode = false;
   double _zoom = 14.2;
 
-  bool get _useNativeGoogleMaps =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS) &&
-      (_hasValidRunnerMapsKey || _hasManifestMapsKey);
+  // Geoapify OSM Bright via FlutterMap handles all in-app interactive map display
+  // (no dependency on Google Cloud Billing); external Google Maps handles turn-by-turn navigation.
+  bool get _useNativeGoogleMaps => false;
 
   @override
   void initState() {
@@ -438,6 +437,23 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
             ),
             _buildLegendPill(isDark, hasStore, hasCustomer, hasRunner),
             Positioned(
+              left: 8,
+              bottom: 6,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    _satelliteMode ? '© Esri World Imagery' : activeMapAttribution,
+                    style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
               right: 10,
               top: 10,
               child: Column(
@@ -480,7 +496,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
 
     final tileUrl = _satelliteMode
         ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+        : buildGeoapifyTileUrlTemplate();
 
     final roadPts = widget.routePoints
         .where((p) => p.length >= 2 && hasValidCoordinates(p[0], p[1]))
@@ -584,6 +600,8 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                 TileLayer(
                   urlTemplate: tileUrl,
                   userAgentPackageName: 'com.gaonbazaar.runner',
+                  keepBuffer: 2,
+                  panBuffer: 1,
                 ),
                 if (roadPts.length >= 2 || runnerApproachLine.length == 2 || runnerDropLine.length == 2)
                   PolylineLayer(
@@ -615,6 +633,23 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
               ],
             ),
             _buildLegendPill(isDark, hasStore, hasCustomer, hasRunner),
+            Positioned(
+              left: 8,
+              bottom: 6,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    _satelliteMode ? '© Esri World Imagery' : activeMapAttribution,
+                    style: const TextStyle(fontSize: 8, color: Colors.black87, fontWeight: FontWeight.w500),
+                  ),
+                ),
+              ),
+            ),
             Positioned(
               right: 10,
               bottom: 10,

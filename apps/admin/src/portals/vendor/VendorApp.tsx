@@ -79,6 +79,7 @@ import {
 } from '../shared/components';
 import LeafletMap from '../shared/LeafletMap';
 import PayoutStep, { type PayoutDraft } from '../shared/PayoutStep';
+import VendorDashboardBanner from './VendorDashboardBanner';
 import VendorOnboardingWizard from './VendorOnboardingWizard';
 import {
   VendorBarcodeScannerModal,
@@ -1494,6 +1495,13 @@ export const VendorApp: React.FC = () => {
           {/* TAB 1: ORDERS (HOME) */}
           {tab === 'orders' && (
             <div className="flex flex-col space-y-3 md:space-y-5">
+              {/* ONE Continuous 4-Scene Animated Village Shop Banner */}
+              <VendorDashboardBanner
+                isStoreOnline={Boolean(store.is_online)}
+                isHindi={isHi}
+                isVisible={tab === 'orders'}
+              />
+
               {/* Mobile + Desktop Shop KPI Strip */}
               <div className="px-3 pt-2.5 md:px-0 md:pt-0 grid grid-cols-3 md:grid-cols-4 gap-2 md:gap-3.5">
                 <div className={`rounded-2xl border p-3 md:p-4 shadow-2xs ${isDarkTheme ? 'bg-[#193227] border-[#284B3C]' : 'bg-[#E6F3EB] border-[#E0D5BC]'}`}>

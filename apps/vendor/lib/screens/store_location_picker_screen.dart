@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
+import 'package:shared_models/shared_models.dart';
 import '../state/vendor_state.dart';
 
 class VendorPickedStoreLocation {
@@ -382,7 +383,7 @@ class _VendorStoreLocationPickerScreenState
 
     final tileUrl = _satelliteMode
         ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+        : buildGeoapifyTileUrlTemplate();
 
     return Scaffold(
       appBar: AppBar(
@@ -479,8 +480,28 @@ class _VendorStoreLocationPickerScreenState
                     TileLayer(
                       urlTemplate: tileUrl,
                       userAgentPackageName: 'com.gaonbazaar.vendor',
+                      keepBuffer: 2,
+                      panBuffer: 1,
                     ),
                   ],
+                ),
+
+                Positioned(
+                  left: 8,
+                  bottom: 6,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        _satelliteMode ? '© Esri World Imagery' : activeMapAttribution,
+                        style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                  ),
                 ),
 
                 // Fixed Center Store Pin

@@ -76,3 +76,31 @@ Uri buildGoogleMapsPinUri(double lat, double lng) {
     'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
   );
 }
+
+/// Geoapify API key injected exclusively at CI/build time via `--dart-define=GEOAPIFY_API_KEY=...`.
+/// Never hardcoded or stored locally.
+const String kCompiledGeoapifyApiKey = String.fromEnvironment('GEOAPIFY_API_KEY');
+
+const String kGeoapifyAttribution =
+    'Powered by Geoapify | © OpenMapTiles © OpenStreetMap contributors';
+
+const String kOsmFallbackAttribution = '© OpenStreetMap contributors';
+
+bool get hasGeoapifyApiKey {
+  final k = kCompiledGeoapifyApiKey.trim();
+  return k.isNotEmpty && k.length >= 16 && !k.toLowerCase().contains('your_');
+}
+
+String buildGeoapifyTileUrlTemplate({String? apiKey}) {
+  final key = (apiKey ?? kCompiledGeoapifyApiKey).trim();
+  if (key.isNotEmpty && key.length >= 16 && !key.toLowerCase().contains('your_')) {
+    return 'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${Uri.encodeQueryComponent(key)}';
+  }
+  return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+}
+
+String get activeMapAttribution =>
+    hasGeoapifyApiKey ? kGeoapifyAttribution : kOsmFallbackAttribution;
+
+String get activeMapStyleName => hasGeoapifyApiKey ? 'osm-bright' : 'osm-fallback';
+

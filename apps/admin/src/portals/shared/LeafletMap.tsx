@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import { getGeoapifyTileConfig } from './mapConfig';
 
 export interface MapMarkerPoint {
   lat: number;
@@ -59,6 +60,9 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const fallbackSwitchedRef = useRef(false);
+  const errorCountRef = useRef(0);
   const onSelectRef = useRef(onSelectPosition);
   const [tileError, setTileError] = useState(false);
 
@@ -68,6 +72,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
     const el = containerRef.current;
     if (!el || mapRef.current) return;
 
+    const tileCfg = getGeoapifyTileConfig();
     const map = L.map(el, {
       center,
       zoom,
@@ -75,12 +80,28 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
       attributionControl: true,
     });
 
-    const tile = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '© OpenStreetMap',
+    const tile = L.tileLayer(tileCfg.url, {
+      maxZoom: tileCfg.maxZoom,
+      attribution: tileCfg.attribution,
+      crossOrigin: true,
+      keepBuffer: 2,
+      updateWhenZooming: false,
+      updateWhenIdle: true,
     });
-    tile.on('tileerror', () => setTileError(true));
+    tile.on('tileerror', () => {
+      errorCountRef.current += 1;
+      if (tileCfg.provider === 'geoapify' && !fallbackSwitchedRef.current && errorCountRef.current >= 3) {
+        // Gracefully fall back without blocking address selection or order completion
+        fallbackSwitchedRef.current = true;
+        tile.setUrl(tileCfg.fallbackUrl);
+        map.attributionControl?.removeAttribution(tileCfg.attribution);
+        map.attributionControl?.addAttribution(tileCfg.fallbackAttribution);
+      } else if (errorCountRef.current >= 6) {
+        setTileError(true);
+      }
+    });
     tile.addTo(map);
+    tileLayerRef.current = tile;
 
     const group = L.layerGroup().addTo(map);
     mapRef.current = map;
