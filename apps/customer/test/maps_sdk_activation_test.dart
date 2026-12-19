@@ -170,7 +170,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('customer_geoapify_map')), findsOneWidget);
+        expect(find.byKey(const Key('customer_mappls_map')), findsOneWidget);
         expect(find.byKey(const Key('google_maps_unavailable_panel')), findsNothing);
         expect(find.byKey(const Key('btn_recenter_gps')), findsOneWidget);
         expect(find.text('Satellite'), findsNothing);
@@ -213,7 +213,7 @@ void main() {
         await tester.tap(find.byKey(const Key('btn_choose_another_location')));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('customer_geoapify_map')), findsOneWidget);
+        expect(find.byKey(const Key('customer_mappls_map')), findsOneWidget);
         expect(find.byKey(const Key('google_maps_unavailable_panel')), findsNothing);
         expect(find.byType(gmaps.GoogleMap), findsNothing);
       }, createHttpClient: (_) => _FakeHttpClient());
@@ -223,7 +223,7 @@ void main() {
     }
   });
 
-  testWidgets('MapPickerScreen shows non-blocking retry banner when map tiles fail and keeps Confirm Address working',
+  testWidgets('MapPickerScreen Edit Address keeps Post Office as clean free-text without preset chips',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400);
@@ -241,7 +241,7 @@ void main() {
           state,
           MapPickerScreen(
             existingAddress: GBAddress(
-              id: 'addr_fail',
+              id: 'addr_po',
               userId: 'c1',
               title: 'Home',
               recipientName: 'Asha',
@@ -249,6 +249,7 @@ void main() {
               latitude: 26.32455,
               longitude: 85.26390,
               village: 'Chaturshi',
+              postOffice: 'Chaturshi',
               block: 'Minapur',
               district: 'Muzaffarpur',
               state: 'Bihar',
@@ -259,34 +260,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Trigger tile failures via the real errorTileCallback wired onto TileLayer
-      final tileLayer = tester.widget<fmap.TileLayer>(find.byType(fmap.TileLayer));
-      expect(tileLayer.evictErrorTileStrategy, fmap.EvictErrorTileStrategy.dispose);
-      expect(tileLayer.errorTileCallback, isNotNull);
+      await tester.tap(find.byKey(const Key('btn_edit_address_manually')));
+      await tester.pumpAndSettle();
 
-      final dummyTile = fmap.TileImage(
-        vsync: const TestVSync(),
-        coordinates: const fmap.TileCoordinates(0, 0, 0),
-        imageProvider: MemoryImage(_kTransparentPng),
-        onLoadComplete: (_) {},
-        onLoadError: (_, __, ___) {},
-        tileDisplay: const fmap.TileDisplay.instantaneous(),
-        errorImage: null,
-        cancelLoading: Completer<void>(),
-      );
-      for (int i = 0; i < MapTileFallbackState.fallbackFailureThreshold; i++) {
-        tileLayer.errorTileCallback!(dummyTile, Exception('network down'), null);
-      }
-      await tester.pump();
-      await tester.pump();
-
-      expect(find.byKey(const Key('map_tile_error_banner')), findsOneWidget);
-      expect(find.text(kMapTilesLoadErrorEn), findsOneWidget);
-      expect(find.byKey(const Key('btn_confirm_save_address')), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('btn_retry_map_tiles')));
-      await tester.pump();
-      expect(find.byKey(const Key('map_tile_error_banner')), findsNothing);
+      expect(find.text('Post Office'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, 'Barhanda'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, 'Brindawan'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, 'Aura'), findsNothing);
     }, createHttpClient: (_) => _FakeHttpClient());
   });
 }

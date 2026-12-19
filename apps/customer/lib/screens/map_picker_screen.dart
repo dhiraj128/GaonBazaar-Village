@@ -8,6 +8,7 @@ import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
+import 'package:mappls_gl/mappls_gl.dart' as mappls;
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
@@ -42,6 +43,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   int _step = 0;
 
   gmaps.GoogleMapController? _googleMapController;
+  mappls.MapplsMapController? _mapplsController;
+  bool _suppressNextMapplsIdle = false;
   final fmap.MapController _flutterMapController = fmap.MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   bool _programmaticFlutterMove = false;
@@ -603,6 +606,19 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       _currentLng = lng;
     });
 
+    if (animateCamera && _mapplsController != null) {
+      try {
+        _suppressNextMapplsIdle = true;
+        _mapplsController!.animateCamera(
+          targetZoom != null
+              ? mappls.CameraUpdate.newLatLngZoom(mappls.LatLng(lat, lng), targetZoom)
+              : mappls.CameraUpdate.newLatLng(mappls.LatLng(lat, lng)),
+        );
+        Future.delayed(const Duration(milliseconds: 600), () => _suppressNextMapplsIdle = false);
+      } catch (_) {
+        _suppressNextMapplsIdle = false;
+      }
+    }
     if (animateCamera) {
       try {
         _programmaticFlutterMove = true;
@@ -1360,132 +1376,43 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
           ),
         ),
 
-        // MAIN SECTION: Interactive Geoapify OSM Bright Map (no Google Cloud Billing dependency)
+        // MAIN SECTION: Official Mappls (MapmyIndia) Interactive Map
         Expanded(
           child: Stack(
             children: [
-              fmap.FlutterMap(
-                key: const Key('customer_geoapify_map'),
-                mapController: _flutterMapController,
-                options: fmap.MapOptions(
-                  initialCenter: osm.LatLng(_currentLat, _currentLng),
-                  initialZoom: 13.0,
-                  minZoom: 5.0,
-                  maxZoom: _tileState.maxNativeZoom.toDouble(),
-                  backgroundColor: const Color(0xFFF2EFE9),
-                  onTap: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
-                  onPositionChanged: (camera, hasGesture) {
-                    if (hasGesture && !_programmaticFlutterMove) {
-                      _pendingCameraLat = camera.center.latitude;
-                      _pendingCameraLng = camera.center.longitude;
-                      if (!_isMapPanning) setState(() => _isMapPanning = true);
-                    }
-                  },
-                  onMapEvent: (event) {
-                    if (event is fmap.MapEventMoveEnd && !_programmaticFlutterMove) {
-                      if (_isMapPanning) setState(() => _isMapPanning = false);
-                      final targetLat = _pendingCameraLat ?? event.camera.center.latitude;
-                      final targetLng = _pendingCameraLng ?? event.camera.center.longitude;
-                      final dLat = (targetLat - _currentLat).abs();
-                      final dLng = (targetLng - _currentLng).abs();
-                      if (dLat > 0.00010 || dLng > 0.00010) {
-                        _movePinToCoordinates(
-                          targetLat,
-                          targetLng,
-                          animateCamera: false,
-                        );
-                      }
-                    }
-                  },
+              mappls.MapplsMap(
+                key: const Key('customer_mappls_map'),
+                initialCameraPosition: mappls.CameraPosition(
+                  target: mappls.LatLng(_currentLat, _currentLng),
+                  zoom: 14.0,
                 ),
-                children: [
-                  fmap.TileLayer(
-                    key: ValueKey('cust_map_tile_${_tileState.activeStyleName}_${_tileState.retryGeneration}'),
-                    urlTemplate: _tileState.activeUrlTemplate,
-                    fallbackUrl: _tileState.fallbackUrlTemplate,
-                    maxNativeZoom: _tileState.maxNativeZoom,
-                    evictErrorTileStrategy: fmap.EvictErrorTileStrategy.dispose,
-                    userAgentPackageName: 'com.gaonbazaar.customer',
-                    keepBuffer: 2,
-                    panBuffer: 1,
-                    errorTileCallback: (tile, error, stackTrace) {
-                      final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
-                      debugPrint('[GBMap:CustomerPicker] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
-                      if (_tileState.recordTileError()) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) setState(() {});
-                        });
-                        WidgetsBinding.instance.ensureVisualUpdate();
-                      }
-                    },
-                  ),
-                ],
-              ),
-              if (_tileState.showErrorBanner)
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  top: 10,
-                  child: Material(
-                    key: const Key('map_tile_error_banner'),
-                    elevation: 2,
-                    borderRadius: BorderRadius.circular(10),
-                    color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      child: Row(
-                        children: [
-                          Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange.shade800),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              isHi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
-                              ),
-                            ),
-                          ),
-                          if (_tileState.canRetry)
-                            TextButton(
-                              key: const Key('btn_retry_map_tiles'),
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              onPressed: () {
-                                if (_tileState.retry()) {
-                                  setState(() {});
-                                }
-                              },
-                              child: Text(
-                                isHi ? 'पुनः प्रयास' : 'Retry',
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GBColors.primary),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              Positioned(
-                left: 8,
-                bottom: 8,
-                child: IgnorePointer(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.88),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      _tileState.activeAttribution,
-                      style: const TextStyle(fontSize: 8.5, color: Colors.black87, fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                ),
+                minMaxZoomPreference: const mappls.MinMaxZoomPreference(5.0, 18.0),
+                trackCameraPosition: true,
+                compassEnabled: false,
+                onMapCreated: (controller) {
+                  _mapplsController = controller;
+                },
+                onMapError: (code, message) {
+                  debugPrint('[Mappls:CustomerPicker] error code=$code msg=$message');
+                },
+                onMapClick: (_, pos) => _movePinToCoordinates(pos.latitude, pos.longitude),
+                onCameraIdle: () {
+                  if (_suppressNextMapplsIdle) {
+                    _suppressNextMapplsIdle = false;
+                    return;
+                  }
+                  final target = _mapplsController?.cameraPosition?.target;
+                  if (target == null) return;
+                  final dLat = (target.latitude - _currentLat).abs();
+                  final dLng = (target.longitude - _currentLng).abs();
+                  if (dLat > 0.00010 || dLng > 0.00010) {
+                    _movePinToCoordinates(
+                      target.latitude,
+                      target.longitude,
+                      animateCamera: false,
+                    );
+                  }
+                },
               ),
 
               // Fixed Center Pin for Flipkart-style Map Adjustment over Geoapify Map

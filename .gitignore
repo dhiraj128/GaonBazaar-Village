@@ -57,6 +57,12 @@ packages/*/build/
 *.keystore
 key.properties
 **/key.properties
+*.a.conf
+*.a.olf
+apps/*/android/app/*.conf
+apps/*/android/app/*.olf
+apps/*/android/app/src/main/assets/*.conf
+apps/*/android/app/src/main/assets/*.olf
 
 # Environment Variables & Secrets (Strictly Ignored)
 .env

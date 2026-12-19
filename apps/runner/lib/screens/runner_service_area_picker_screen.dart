@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
+import 'package:mappls_gl/mappls_gl.dart' as mappls;
 import 'package:shared_models/shared_models.dart';
 import '../state/runner_state.dart';
 
@@ -60,6 +62,8 @@ class RunnerServiceAreaPickerScreen extends StatefulWidget {
 
 class _RunnerServiceAreaPickerScreenState
     extends State<RunnerServiceAreaPickerScreen> {
+  mappls.MapplsMapController? _mapplsController;
+  bool _mapplsStyleLoaded = false;
   final MapController _mapController = MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   final TextEditingController _searchCtrl = TextEditingController();
@@ -158,6 +162,44 @@ class _RunnerServiceAreaPickerScreenState
     }
   }
 
+  List<mappls.LatLng> _buildServiceRadiusRing(double lat, double lng, double radiusKm, {int segments = 48}) {
+    const earthRadiusKm = 6371.0;
+    final latRad = lat * math.pi / 180.0;
+    final dLat = radiusKm / earthRadiusKm;
+    final dLng = radiusKm / (earthRadiusKm * math.cos(latRad));
+    return List.generate(segments + 1, (i) {
+      final theta = 2 * math.pi * (i % segments) / segments;
+      final pLat = lat + (dLat * math.sin(theta) * 180.0 / math.pi);
+      final pLng = lng + (dLng * math.cos(theta) * 180.0 / math.pi);
+      return mappls.LatLng(pLat, pLng);
+    });
+  }
+
+  Future<void> _syncMapplsRadiusCircle() async {
+    final c = _mapplsController;
+    if (c == null || !_mapplsStyleLoaded || !mounted) return;
+    final radiusKm = RunnerStateProvider.of(context).serviceAreaRadiusKm;
+    final ring = _buildServiceRadiusRing(_lat, _lng, radiusKm);
+    try {
+      await c.clearFills();
+      await c.clearLines();
+      await c.addFill(
+        mappls.FillOptions(
+          geometry: [ring],
+          fillColor: '#1E3A8A',
+          fillOpacity: 0.14,
+        ),
+      );
+      await c.addLine(
+        mappls.LineOptions(
+          geometry: ring,
+          lineColor: '#1E3A8A',
+          lineWidth: 2.0,
+        ),
+      );
+    } catch (_) {}
+  }
+
   void _moveCenter(double lat, double lng, {bool triggerReverseGeocode = true, bool moveMap = true}) {
     if (!hasValidCoordinates(lat, lng)) return;
     setState(() {
@@ -167,12 +209,15 @@ class _RunnerServiceAreaPickerScreenState
     if (moveMap) {
       _programmaticMove = true;
       try {
-        _mapController.move(osm.LatLng(lat, lng), _zoom);
+        _mapplsController?.animateCamera(
+          mappls.CameraUpdate.newLatLngZoom(mappls.LatLng(lat, lng), _zoom),
+        );
       } catch (_) {}
-      Future.delayed(const Duration(milliseconds: 220), () {
+      Future.delayed(const Duration(milliseconds: 500), () {
         _programmaticMove = false;
       });
     }
+    unawaited(_syncMapplsRadiusCircle());
     if (triggerReverseGeocode) {
       _reverseDebounce?.cancel();
       _reverseDebounce = Timer(const Duration(milliseconds: 450), () {
@@ -433,109 +478,39 @@ class _RunnerServiceAreaPickerScreenState
           Expanded(
             child: Stack(
               children: [
-                FlutterMap(
-                  mapController: _mapController,
-                  options: MapOptions(
-                    initialCenter: osm.LatLng(_lat, _lng),
-                    initialZoom: _zoom,
-                    minZoom: 5,
-                    maxZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom.toDouble(),
-                    backgroundColor: const Color(0xFFF2EFE9),
-                    onTap: (_, point) => _moveCenter(point.latitude, point.longitude, moveMap: true),
-                    onPositionChanged: (camera, hasGesture) {
-                      _zoom = camera.zoom;
-                      if (hasGesture && !_programmaticMove) {
-                        _moveCenter(camera.center.latitude, camera.center.longitude, moveMap: false);
+                mappls.MapplsMap(
+                  key: const Key('runner_area_mappls_map'),
+                  initialCameraPosition: mappls.CameraPosition(
+                    target: mappls.LatLng(_lat, _lng),
+                    zoom: _zoom,
+                  ),
+                  minMaxZoomPreference: const mappls.MinMaxZoomPreference(5.0, 18.0),
+                  trackCameraPosition: true,
+                  compassEnabled: false,
+                  onMapCreated: (controller) {
+                    _mapplsController = controller;
+                  },
+                  onStyleLoadedCallback: () {
+                    _mapplsStyleLoaded = true;
+                    unawaited(_syncMapplsRadiusCircle());
+                  },
+                  onMapError: (code, message) {
+                    debugPrint('[Mappls:RunnerArea] error code=$code msg=$message');
+                  },
+                  onMapClick: (_, point) => _moveCenter(point.latitude, point.longitude, moveMap: true),
+                  onCameraIdle: () {
+                    final cam = _mapplsController?.cameraPosition;
+                    if (cam == null) return;
+                    _zoom = cam.zoom;
+                    if (!_programmaticMove) {
+                      final dLat = (cam.target.latitude - _lat).abs();
+                      final dLng = (cam.target.longitude - _lng).abs();
+                      if (dLat > 0.00010 || dLng > 0.00010) {
+                        _moveCenter(cam.target.latitude, cam.target.longitude, moveMap: false);
                       }
-                    },
-                  ),
-                  children: [
-                    TileLayer(
-                      key: ValueKey('runner_area_tile_${_satelliteMode ? 'sat' : _tileState.activeStyleName}_${_tileState.retryGeneration}'),
-                      urlTemplate: tileUrl,
-                      fallbackUrl: _satelliteMode ? null : _tileState.fallbackUrlTemplate,
-                      maxNativeZoom: _satelliteMode ? 18 : _tileState.maxNativeZoom,
-                      evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
-                      userAgentPackageName: 'com.gaonbazaar.runner',
-                      keepBuffer: 2,
-                      panBuffer: 1,
-                      errorTileCallback: _satelliteMode
-                          ? null
-                          : (tile, error, stackTrace) {
-                              final safeErr = error.toString().replaceAll(RegExp(r'apiKey=[^&\s]+', caseSensitive: false), 'apiKey=REDACTED');
-                              debugPrint('[GBMap:RunnerArea] tile_error style=${_tileState.activeStyleName} z=${tile.coordinates.z}/${tile.coordinates.x}/${tile.coordinates.y} err=$safeErr');
-                              if (_tileState.recordTileError()) {
-                                WidgetsBinding.instance.addPostFrameCallback((_) {
-                                  if (mounted) setState(() {});
-                                });
-                                WidgetsBinding.instance.ensureVisualUpdate();
-                              }
-                            },
-                    ),
-                    CircleLayer(
-                      circles: [
-                        CircleMarker(
-                          point: osm.LatLng(_lat, _lng),
-                          radius: RunnerStateProvider.of(context).serviceAreaRadiusKm * 1000.0,
-                          useRadiusInMeter: true,
-                          color: const Color(0xFF1E3A8A).withValues(alpha: 0.14),
-                          borderColor: const Color(0xFF1E3A8A),
-                          borderStrokeWidth: 2.0,
-                        ),
-                      ],
-                    ),
-                  ],
+                    }
+                  },
                 ),
-
-                if (!_satelliteMode && _tileState.showErrorBanner)
-                  Positioned(
-                    left: 10,
-                    right: 10,
-                    top: 10,
-                    child: Material(
-                      key: const Key('map_tile_error_banner'),
-                      elevation: 2,
-                      borderRadius: BorderRadius.circular(10),
-                      color: isDark ? const Color(0xFF3B240C) : const Color(0xFFFFF7ED),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        child: Row(
-                          children: [
-                            Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange.shade800),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                isHi ? kMapTilesLoadErrorHi : kMapTilesLoadErrorEn,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412),
-                                ),
-                              ),
-                            ),
-                            if (_tileState.canRetry)
-                              TextButton(
-                                key: const Key('btn_retry_map_tiles'),
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: () {
-                                  if (_tileState.retry()) {
-                                    setState(() {});
-                                  }
-                                },
-                                child: Text(
-                                  isHi ? 'पुनः प्रयास' : 'Retry',
-                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GBColors.primary),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
 
                 Positioned(
                   left: 8,

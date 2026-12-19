@@ -23,6 +23,7 @@ dependencies:
     path: ../../packages/api_client
   speech_to_text: ^7.5.0
   google_maps_flutter: ^2.19.0
+  mappls_gl: ^2.0.7
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
   geolocator: ^14.1.2
