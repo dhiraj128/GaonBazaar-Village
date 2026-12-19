@@ -405,6 +405,18 @@ class StoreLocationUpdateRequest(BaseModel):
     pin_code: Optional[str] = None
 
 
+import time as _store_time
+
+_APPROVED_STORES_CACHE: Optional[tuple] = None
+_APPROVED_STORES_CACHE_TTL_SEC = 30.0
+
+
+def invalidate_approved_stores_cache() -> None:
+    """Clears the short-lived approved stores cache after any store mutation."""
+    global _APPROVED_STORES_CACHE
+    _APPROVED_STORES_CACHE = None
+
+
 @router.put("/stores/location", response_model=StoreResponse)
 async def update_store_location(
     req: StoreLocationUpdateRequest,
@@ -436,6 +448,7 @@ async def update_store_location(
         st.pin_code = req.pin_code.strip() or None
     await db.commit()
     await db.refresh(st)
+    invalidate_approved_stores_cache()
     pa_res = await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == owner_id, PayoutAccount.is_active == True))
     pa = pa_res.scalars().first()
     return _serialize_store_response(st, payout_rec=pa, owner_user=owner_user)
@@ -449,13 +462,21 @@ async def get_nearby_stores(
     payload: Optional[dict] = Depends(get_optional_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    global _APPROVED_STORES_CACHE
     is_rev = is_reviewer_payload(payload)
     viewer_is_pilot = is_pilot_payload(payload)
     explicit_tighter_radius = float(radius_km) if (radius_km is not None and float(radius_km) < float(settings.MAX_DELIVERY_RADIUS_KM)) else None
-    result = await db.execute(
-        select(Store).options(selectinload(Store.owner)).where(Store.is_approved == True)
-    )
-    all_stores = result.scalars().all()
+    use_cache = not getattr(settings, "TESTING", False) and str(getattr(settings, "ENVIRONMENT", "")).lower() != "test"
+    now_ts = _store_time.time()
+    if use_cache and _APPROVED_STORES_CACHE and (now_ts - _APPROVED_STORES_CACHE[0]) < _APPROVED_STORES_CACHE_TTL_SEC:
+        all_stores = _APPROVED_STORES_CACHE[1]
+    else:
+        result = await db.execute(
+            select(Store).options(selectinload(Store.owner)).where(Store.is_approved == True)
+        )
+        all_stores = result.scalars().all()
+        if use_cache:
+            _APPROVED_STORES_CACHE = (now_ts, all_stores)
     
     nearby = []
     if has_valid_coordinates(latitude, longitude):
@@ -536,6 +557,7 @@ async def update_store_status(
         except Exception:
             pass
     await db.commit()
+    invalidate_approved_stores_cache()
     return {"message": f"Store is now {'online' if st.is_online else 'offline'}", "is_online": st.is_online}
 
 @router.get("/stores/{store_id}", response_model=StoreResponse)
@@ -566,7 +588,7 @@ async def get_store_details(
     return _serialize_store_response(st, owner_user=st.owner)
 
 _CATEGORIES_CACHE: dict = {}
-_CATEGORIES_CACHE_TTL_SEC = 120.0
+_CATEGORIES_CACHE_TTL_SEC = 300.0
 
 @router.get("/categories", response_model=List[CategoryResponse])
 async def get_public_categories(
@@ -899,6 +921,7 @@ async def update_my_store_profile(
 
     await db.commit()
     await db.refresh(st)
+    invalidate_approved_stores_cache()
     pa = (
         await db.execute(select(PayoutAccount).where(PayoutAccount.user_id == owner_id, PayoutAccount.is_active == True))
     ).scalars().first()

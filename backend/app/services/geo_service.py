@@ -1,7 +1,9 @@
+import asyncio
 import logging
 import math
 import re
 import time
+import unicodedata
 import httpx
 from typing import Tuple, Optional, List, Dict, Any
 from app.core.config import settings
@@ -9,6 +11,56 @@ from app.core.config import settings
 _ROUTE_CACHE: Dict[Tuple[float, float, float, float], Tuple[float, float, str]] = {}
 _ROUTE_DETAILS_CACHE: Dict[Tuple[float, float, float, float], Tuple[float, float, Optional[int], str, List[List[float]]]] = {}
 _ROUTE_CACHE_TTL_SECONDS = 300.0
+_PINCODE_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_PINCODE_CACHE_TTL_SECONDS = 86400.0
+_POSTOFFICE_NAME_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+_SEARCH_CACHE: Dict[Tuple[str, Optional[float], Optional[float]], Tuple[float, Dict[str, Any]]] = {}
+_SEARCH_CACHE_TTL_SECONDS = 300.0
+_NEARBY_CACHE: Dict[Tuple[float, float, str], Tuple[float, Dict[str, Any]]] = {}
+_NEARBY_CACHE_TTL_SECONDS = 600.0
+_SHARED_HTTP_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=40, keepalive_expiry=60.0)
+
+
+def _geo_cache_enabled() -> bool:
+    return (
+        not getattr(settings, "TESTING", False)
+        and str(getattr(settings, "ENVIRONMENT", "")).lower() != "test"
+    )
+
+
+def _strip_accents(text: Optional[str]) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    norm = unicodedata.normalize("NFKD", raw)
+    return "".join(ch for ch in norm if not unicodedata.combining(ch))
+
+
+def _is_same_place_name(a: Optional[str], b: Optional[str]) -> bool:
+    na = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", _strip_accents(a).lower()).strip()
+    nb = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", _strip_accents(b).lower()).strip()
+    return bool(na and nb and na == nb)
+
+
+def _is_known_district_alias(value: Optional[str], district: Optional[str]) -> bool:
+    if not value or not district:
+        return False
+    if _is_same_place_name(value, district):
+        return True
+    v_norm = _strip_accents(value).lower().strip()
+    d_norm = _strip_accents(district).lower().strip()
+    equiv_pairs = (
+        ({"purba champaran", "east champaran", "purvi champaran"}, {"purba champaran", "east champaran", "purvi champaran"}),
+        ({"paschim champaran", "west champaran", "pashchim champaran"}, {"paschim champaran", "west champaran", "pashchim champaran"}),
+        ({"prayagraj", "allahabad"}, {"prayagraj", "allahabad"}),
+        ({"bengaluru", "bangalore"}, {"bengaluru", "bangalore"}),
+        ({"gurugram", "gurgaon"}, {"gurugram", "gurgaon"}),
+        ({"ahmednagar", "ahilyanagar"}, {"ahmednagar", "ahilyanagar"}),
+    )
+    for g1, _ in equiv_pairs:
+        if v_norm in g1 and d_norm in g1:
+            return True
+    return False
 
 _logger = logging.getLogger(__name__)
 
@@ -653,26 +705,48 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
     addr = item.get("address") or {}
     lat = float(item.get("lat") or 0.0)
     lng = float(item.get("lon") or 0.0)
-    raw_village = (
-        addr.get("village")
-        or addr.get("hamlet")
-        or addr.get("village_district")
-        or addr.get("suburb")
-        or addr.get("neighbourhood")
-        or addr.get("town")
-        or addr.get("city")
-        or addr.get("municipality")
-        or ""
-    ).strip()
+    block = (addr.get("county") or addr.get("subdistrict") or "").strip()
+    district = (addr.get("state_district") or addr.get("city_district") or addr.get("district") or "").strip()
+    state = (addr.get("state") or "").strip()
+    if _is_division_label(district):
+        district = block if block and not _is_division_label(block) else ""
+        block = ""
+    if _is_division_label(block):
+        block = ""
+
+    def _is_admin_or_district(val: str) -> bool:
+        if not val:
+            return True
+        if _is_division_label(val) or _is_highway_label(val):
+            return True
+        if _is_same_place_name(val, block) or _is_same_place_name(val, state):
+            return True
+        if _is_known_district_alias(val, district):
+            return True
+        # Bordering district tag (e.g. OSM county='Pūrba Champāran' when state_district='Muzaffarpur')
+        if _strip_accents(val).lower().strip() in {"purba champaran", "east champaran", "paschim champaran", "west champaran"}:
+            return True
+        return False
+
+    raw_village = ""
+    for k in ("village", "hamlet", "village_district", "suburb", "neighbourhood", "town", "city", "municipality"):
+        cand = str(addr.get(k) or "").strip()
+        if cand and not _is_admin_or_district(cand):
+            raw_village = cand
+            break
     if not raw_village:
         for poi_key in ("healthcare", "amenity", "place", "school", "office", "building"):
             candidate = _extract_village_from_poi(addr.get(poi_key))
-            if candidate:
+            if candidate and not _is_admin_or_district(candidate):
                 raw_village = candidate
                 break
     if not raw_village:
-        raw_village = _extract_village_from_poi(item.get("name"))
+        cand_name = _extract_village_from_poi(item.get("name"))
+        if cand_name and not _is_admin_or_district(cand_name):
+            raw_village = cand_name
     village = _normalize_rural_village_spelling(raw_village)
+    if village and _is_admin_or_district(village):
+        village = ""
     tola = (
         addr.get("neighbourhood")
         or addr.get("quarter")
@@ -680,19 +754,17 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
         or addr.get("isolated_dwelling")
         or ""
     )
-    if tola and tola.lower() == village.lower():
+    if tola and (_is_same_place_name(tola, village) or _is_admin_or_district(tola)):
         tola = ""
     if not tola and addr.get("hamlet") and addr.get("village"):
-        tola = addr.get("hamlet") or ""
-    block = addr.get("county") or addr.get("subdistrict") or ""
-    district = addr.get("state_district") or addr.get("city_district") or addr.get("county") or ""
-    panchayat = (
-        _normalize_rural_village_spelling(addr.get("village") or addr.get("suburb") or "")
-        or (village if addr.get("village") else "")
-    )
-    post_office = addr.get("suburb") or addr.get("town") or ""
-    state = addr.get("state") or ""
-    pin_code = addr.get("postcode") or ""
+        h_cand = str(addr.get("hamlet") or "").strip()
+        if not _is_admin_or_district(h_cand):
+            tola = h_cand
+    raw_pan = _normalize_rural_village_spelling(addr.get("village") or addr.get("suburb") or "")
+    panchayat = raw_pan if (raw_pan and not _is_admin_or_district(raw_pan)) else ""
+    raw_po = str(addr.get("suburb") or addr.get("town") or "").strip()
+    post_office = raw_po if (raw_po and not _is_admin_or_district(raw_po)) else ""
+    pin_code = (addr.get("postcode") or "").strip()
     raw_road = (addr.get("road") or addr.get("pedestrian") or addr.get("street") or addr.get("residential") or "").strip()
     raw_landmark = (
         addr.get("amenity")
@@ -732,12 +804,17 @@ def _parse_nominatim_address(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def lookup_indian_pincode(pin_code: str) -> Dict[str, Any]:
-    """Queries India Post official directory for post offices, block, district, and state matching a 6-digit PIN."""
+    """Queries India Post official directory for post offices, block, district, and state matching a 6-digit PIN (24h cached)."""
     pin = re.sub(r"\D", "", pin_code or "")
     if len(pin) != 6:
         return {"pin_code": pin, "post_offices": [], "verified": False}
+    use_cache = _geo_cache_enabled()
+    now_ts = time.time()
+    hit = _PINCODE_CACHE.get(pin) if use_cache else None
+    if hit and (now_ts - hit[0]) < _PINCODE_CACHE_TTL_SECONDS:
+        return hit[1]
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=4.0, limits=_SHARED_HTTP_LIMITS) as client:
             resp = await client.get(f"https://api.postalpincode.in/pincode/{pin}")
         if resp.status_code == 200:
             payload = resp.json()
@@ -756,10 +833,52 @@ async def lookup_indian_pincode(pin_code: str) -> Dict[str, Any]:
                         for po in entry["PostOffice"]
                         if po.get("Name")
                     ]
-                    return {"pin_code": pin, "post_offices": offices, "verified": bool(offices)}
+                    out = {"pin_code": pin, "post_offices": offices, "verified": bool(offices)}
+                    if use_cache:
+                        _PINCODE_CACHE[pin] = (now_ts, out)
+                    return out
     except Exception:
         pass
     return {"pin_code": pin, "post_offices": [], "verified": False}
+
+
+async def lookup_indian_postoffices_by_name(name: str) -> List[Dict[str, Any]]:
+    """Queries India Post official directory by post office / village name (24h cached)."""
+    clean = re.sub(r"\s+", " ", (name or "").strip())
+    if len(clean) < 3 or re.fullmatch(r"\d+", clean):
+        return []
+    use_cache = _geo_cache_enabled()
+    key = clean.lower()
+    now_ts = time.time()
+    hit = _POSTOFFICE_NAME_CACHE.get(key) if use_cache else None
+    if hit and (now_ts - hit[0]) < _PINCODE_CACHE_TTL_SECONDS:
+        return hit[1]
+    try:
+        async with httpx.AsyncClient(timeout=3.8, limits=_SHARED_HTTP_LIMITS) as client:
+            resp = await client.get(f"https://api.postalpincode.in/postoffice/{clean}")
+        if resp.status_code == 200:
+            payload = resp.json()
+            if isinstance(payload, list) and payload:
+                entry = payload[0]
+                if entry.get("Status") == "Success" and isinstance(entry.get("PostOffice"), list):
+                    offices = [
+                        {
+                            "name": str(po.get("Name") or "").strip(),
+                            "branch_type": str(po.get("BranchType") or "").strip(),
+                            "block": ("" if str(po.get("Block") or "").strip().upper() == "NA" else str(po.get("Block") or "").strip()),
+                            "district": str(po.get("District") or "").strip(),
+                            "state": str(po.get("State") or "").strip(),
+                            "pincode": re.sub(r"\D", "", str(po.get("Pincode") or "")),
+                        }
+                        for po in entry["PostOffice"]
+                        if po.get("Name")
+                    ]
+                    if use_cache:
+                        _POSTOFFICE_NAME_CACHE[key] = (now_ts, offices)
+                    return offices
+    except Exception:
+        pass
+    return []
 
 
 async def lookup_indian_pincode_by_locality(
@@ -836,6 +955,14 @@ async def fetch_nearby_references(
     using Google Places API (New) SearchNearby and OSM Overpass coordinate fallbacks.
     Never invents places or promotes administrative blocks.
     """
+    # Check 10-minute ~55m grid cache for nearby references
+    use_nb_cache = _geo_cache_enabled()
+    nb_key = (round(float(lat) * 2000.0) / 2000.0, round(float(lng) * 2000.0) / 2000.0, (current_village or "").strip().lower())
+    now_ts = time.time()
+    cached_nb = _NEARBY_CACHE.get(nb_key) if use_nb_cache else None
+    if cached_nb and (now_ts - cached_nb[0]) < _NEARBY_CACHE_TTL_SECONDS:
+        return dict(cached_nb[1])
+
     excluded = {
         v.strip().lower()
         for v in (current_village, current_block, current_district, current_state, "india")
@@ -870,7 +997,7 @@ async def fetch_nearby_references(
                     }
                 },
             }
-            async with httpx.AsyncClient(timeout=6.0) as client:
+            async with httpx.AsyncClient(timeout=3.8, limits=_SHARED_HTTP_LIMITS) as client:
                 resp = await client.post(
                     "https://places.googleapis.com/v1/places:searchNearby",
                     json=v1_body,
@@ -972,10 +1099,11 @@ async def fetch_nearby_references(
     else:
         _record_geo_diagnostic("places_nearby", "google", "MISSING_KEY", None)
 
-    if not landmark_candidates or len(village_candidates) < 2:
+    # Skip slow Overpass call when Google already gave us a landmark and caller already knows the village
+    if (not landmark_candidates) or (not current_village and len(village_candidates) < 2):
         headers = {"User-Agent": "GaonBazaarVillageApp/1.0 (+https://www.apnagaonbazaar.in)"}
         try:
-            async with httpx.AsyncClient(timeout=4.0, headers=headers) as client:
+            async with httpx.AsyncClient(timeout=3.2, headers=headers, limits=_SHARED_HTTP_LIMITS) as client:
                 if hasattr(client, "post"):
                     ov_q = (
                         "[out:json][timeout:4];("
@@ -1029,11 +1157,14 @@ async def fetch_nearby_references(
         if len(nearby_villages) >= 2:
             break
 
-    return {
+    nb_out = {
         "near_landmark": near_landmark,
         "nearby_landmark_distance_m": near_dist_m,
         "nearby_villages": nearby_villages,
     }
+    if use_nb_cache:
+        _NEARBY_CACHE[nb_key] = (now_ts, dict(nb_out))
+    return nb_out
 
 
 def _extract_google_components(comps: List[Dict[str, Any]], *types: str) -> str:
@@ -1083,7 +1214,7 @@ def _parse_google_result(
     lat = float(geom.get("lat") if geom.get("lat") is not None else (loc_v1.get("latitude") or 0.0))
     lng = float(geom.get("lng") if geom.get("lng") is not None else (loc_v1.get("longitude") or 0.0))
 
-    result_stack = [result] + list(extra_results or [])[:4]
+    result_stack = [result] + list(extra_results or [])[:6]
     combined_comps: List[Dict[str, Any]] = []
     for item in result_stack:
         combined_comps.extend(item.get("addressComponents") or item.get("address_components") or [])
@@ -1091,22 +1222,61 @@ def _parse_google_result(
     def _find(*types: str) -> str:
         return _extract_google_components(combined_comps, *types)
 
-    block = _find("administrative_area_level_3")
-    district = _find("administrative_area_level_2")
+    raw_block = _find("administrative_area_level_3")
+    raw_district = _find("administrative_area_level_2")
     state = _find("administrative_area_level_1")
     pin_code = _find("postal_code")
+
+    # Detect Division shift FIRST (e.g. Bihar: level_2='Tirhut Division', level_3='Muzaffarpur', locality='Minapur')
+    division_shifted = _is_division_label(raw_district)
+    if division_shifted:
+        district = raw_block if (raw_block and not _is_division_label(raw_block)) else ""
+        block = ""
+    else:
+        district = raw_district
+        block = raw_block if not _is_division_label(raw_block) else ""
+    if block and district and _is_same_place_name(block, district):
+        block = ""
+
+    raw_locality = _find("locality")
+    admin_reject = {
+        s.lower()
+        for s in (
+            "india",
+            state,
+            district,
+            raw_district if division_shifted else "",
+            raw_block if division_shifted else "",
+            block,
+        )
+        if s and s.strip()
+    }
+
+    def _is_admin_tok(tok: str) -> bool:
+        clean = (tok or "").strip()
+        if not clean:
+            return True
+        if _PLUS_CODE_RE.match(clean) or _is_highway_label(clean) or _is_division_label(clean):
+            return True
+        if re.match(r"^\d{6}$", clean):
+            return True
+        low = _strip_accents(clean).lower()
+        if low in admin_reject:
+            return True
+        if _is_known_district_alias(clean, district):
+            return True
+        if re.search(r"\b(?:unnamed\s+road|road|marg|lane|gali|highway)\b", low):
+            return True
+        return False
+
     tola = _find("sublocality_level_2", "neighborhood", "sublocality_level_3")
-    if tola and (tola.lower() == block.lower() or tola.lower() == district.lower()):
+    if tola and _is_admin_tok(tola):
         tola = ""
 
-    # Never allow administrative_area_level_3 (block/tehsil like Minapur) to replace missing village.
+    # 1. Most reliable structured rural settlement component
     village = _find("sublocality_level_1", "administrative_area_level_4", "sublocality")
-    if village and block and village.lower() == block.lower():
+    if village and _is_admin_tok(village):
         village = ""
-    if not village:
-        loc_cand = _find("locality")
-        if loc_cand and loc_cand.lower() not in {block.lower(), district.lower()}:
-            village = loc_cand
 
     formatted = str(result.get("formattedAddress") or result.get("formatted_address") or result.get("name") or "").strip()
     display_name_raw = result.get("displayName")
@@ -1116,30 +1286,81 @@ def _parse_google_result(
         else str(result.get("name") or "")
     ).strip()
 
-    if not village and place_name and not _PLUS_CODE_RE.match(place_name):
-        extracted = _extract_village_from_poi(place_name)
-        if extracted and extracted.lower() not in {block.lower(), district.lower(), state.lower()}:
-            village = extracted
+    # 2. On Google Places searchText results (e.g. 'Raghai', 'Siwaipatti', 'Barhanda', 'Chaturshi'),
+    # displayName.text holds the actual village/settlement name whereas 'locality' is often the Block ('Minapur')!
+    res_types = set(result.get("types") or [])
+    is_geo_or_place = bool(
+        res_types & {
+            "locality",
+            "sublocality",
+            "sublocality_level_1",
+            "sublocality_level_2",
+            "administrative_area_level_4",
+            "neighborhood",
+            "political",
+            "postal_code",
+            "route",
+            "plus_code",
+        }
+    )
+    if not village and place_name and not _is_admin_tok(place_name):
+        if is_geo_or_place or not (res_types & {"store", "grocery_store", "restaurant", "point_of_interest", "establishment"}):
+            cand_pn = _extract_village_from_poi(place_name)
+            if cand_pn and not _is_admin_tok(cand_pn):
+                village = cand_pn
 
-    if not village and formatted:
-        for raw_tok in formatted.split(","):
-            tok = raw_tok.strip()
-            if not tok or _PLUS_CODE_RE.match(tok) or _is_highway_label(tok) or re.match(r"^\d{6}$", tok):
+    # 3. Inspect formatted_address across political/sublocality/plus_code results BEFORE falling back to locality
+    # (critical in rural Bihar/India where locality='Minapur' hides the actual village like 'Chaturshi'/'Raghai'/'Tengrari')
+    if not village:
+        preferred_results = [
+            it for it in result_stack
+            if set(it.get("types") or []) & {"sublocality", "sublocality_level_1", "administrative_area_level_4", "neighborhood", "political", "plus_code"}
+            and not (set(it.get("types") or []) & {"administrative_area_level_1", "administrative_area_level_2", "administrative_area_level_3", "country"})
+        ] + result_stack
+        for it in preferred_results:
+            fmt = str(it.get("formattedAddress") or it.get("formatted_address") or "").strip()
+            if not fmt:
                 continue
-            tok_lower = tok.lower()
-            if tok_lower in {"india", state.lower(), district.lower(), block.lower()}:
-                continue
-            extracted = _extract_village_from_poi(tok)
-            if extracted and extracted.lower() not in {block.lower(), district.lower(), state.lower()}:
-                village = extracted
+            for raw_tok in fmt.split(","):
+                tok = raw_tok.strip()
+                if _is_admin_tok(tok):
+                    continue
+                if raw_locality and _is_same_place_name(tok, raw_locality):
+                    continue
+                # Strip trailing state/pin glued to token e.g. 'Bihar 843128'
+                tok_no_pin = re.sub(r"\s+\d{6}$", "", tok).strip()
+                if _is_admin_tok(tok_no_pin):
+                    continue
+                extracted = _extract_village_from_poi(tok_no_pin)
+                if extracted and not _is_admin_tok(extracted) and not (raw_locality and _is_same_place_name(extracted, raw_locality)):
+                    # Skip obvious shop/house/store names from formatted_address tokens
+                    low_ex = extracted.lower()
+                    if any(w in low_ex for w in ("store", "kirana", "dukan", "dukaan", "shop", "mart", "medical", "pharmacy", "xerox", "mandir", "temple", "mosque", "masjid", "vidyalaya", "vidalya", "school", "college", "hospital", "clinic", "bank", "atm", "house", "villa")):
+                        continue
+                    village = extracted
+                    break
+            if village:
                 break
 
+    # 4. Only fall back to 'locality' if no finer settlement token existed AND we are NOT masking a Division-shifted block
+    if not village and raw_locality and not _is_admin_tok(raw_locality):
+        # If Division-shifted and raw_locality looks like the block while place_name was something else, leave village blank for Nominatim/India Post enrichment
+        if not division_shifted:
+            village = raw_locality
+        elif not place_name or _is_same_place_name(place_name, raw_locality):
+            village = raw_locality
+
     village = _normalize_rural_village_spelling(village)
-    if village and block and village.lower() == block.lower():
+    if village and (block and _is_same_place_name(village, block)):
         village = ""
 
+    # On Division-shifted responses, if raw_locality != village and block is still blank, raw_locality is usually the Block (e.g. 'Minapur')
+    if division_shifted and not block and raw_locality and not _is_admin_tok(raw_locality):
+        if not village or not _is_same_place_name(village, raw_locality):
+            block = raw_locality
+
     post_office = _find("sublocality_level_1")
-    if post_office and block and post_office.lower() == block.lower():
+    if post_office and (block and _is_same_place_name(post_office, block)):
         post_office = ""
 
     parsed = {
@@ -1329,9 +1550,29 @@ async def _finalize_reverse_geocode(parsed: Dict[str, Any], lat: float, lng: flo
     parsed["landmark"] = _sanitize_landmark(parsed.get("landmark"))
 
     pin = re.sub(r"\D", "", (parsed.get("pin_code") or "").strip())
-    postal: Dict[str, Any] = {"pin_code": pin, "post_offices": [], "verified": False}
+    # Run India Post PIN lookup (24h cached) and nearby landmark/village lookup (10m cached) in parallel
     if len(pin) == 6:
-        postal = await lookup_indian_pincode(pin)
+        postal, nearby = await asyncio.gather(
+            lookup_indian_pincode(pin),
+            fetch_nearby_references(
+                lat,
+                lng,
+                current_village=parsed.get("village") or "",
+                current_block=parsed.get("block") or "",
+                current_district=parsed.get("district") or "",
+                current_state=parsed.get("state") or "",
+            ),
+        )
+    else:
+        postal = {"pin_code": pin, "post_offices": [], "verified": False}
+        nearby = await fetch_nearby_references(
+            lat,
+            lng,
+            current_village=parsed.get("village") or "",
+            current_block=parsed.get("block") or "",
+            current_district=parsed.get("district") or "",
+            current_state=parsed.get("state") or "",
+        )
 
     detected_v = (parsed.get("village") or "").strip().lower()
     block_lower = (parsed.get("block") or "").strip().lower()
@@ -1386,27 +1627,32 @@ async def _finalize_reverse_geocode(parsed: Dict[str, Any], lat: float, lng: flo
             parsed["block"] = first_po["block"]
         if (not (parsed.get("district") or "").strip() or _is_division_label(parsed.get("district"))) and first_po.get("district"):
             parsed["district"] = first_po["district"]
-        # Final guard: never leave a Division or shifted Block/Village
+        # Final guard: never leave a Division or shifted Block/District in village/panchayat/post_office
         _strip_division_and_fix_hierarchy(parsed)
         if not (parsed.get("block") or "").strip() and first_po.get("block") and first_po.get("block") != "NA":
             parsed["block"] = first_po["block"]
         if not (parsed.get("district") or "").strip() and first_po.get("district"):
             parsed["district"] = first_po["district"]
-        # Never promote Block name (e.g. Minapur) into Gram Panchayat or Village
-        blk_now = (parsed.get("block") or "").strip().lower()
-        if blk_now and (parsed.get("panchayat") or "").strip().lower() == blk_now:
-            parsed["panchayat"] = ""
-        if blk_now and (parsed.get("village") or "").strip().lower() == blk_now and (parsed.get("source") or "") == "google":
-            parsed["village"] = ""
 
-    nearby = await fetch_nearby_references(
-        lat,
-        lng,
-        current_village=parsed.get("village") or "",
-        current_block=parsed.get("block") or "",
-        current_district=parsed.get("district") or "",
-        current_state=parsed.get("state") or "",
-    )
+    # Always enforce clean village/panchayat/post_office hierarchy regardless of provider source
+    _strip_division_and_fix_hierarchy(parsed)
+    blk_now = (parsed.get("block") or "").strip()
+    dist_now = (parsed.get("district") or "").strip()
+    if blk_now and _is_same_place_name(parsed.get("panchayat"), blk_now):
+        parsed["panchayat"] = ""
+    if dist_now and _is_known_district_alias(parsed.get("panchayat"), dist_now):
+        parsed["panchayat"] = ""
+    if _is_division_label(parsed.get("panchayat")):
+        parsed["panchayat"] = ""
+    if blk_now and _is_same_place_name(parsed.get("village"), blk_now):
+        parsed["village"] = ""
+    if dist_now and _is_known_district_alias(parsed.get("village"), dist_now):
+        parsed["village"] = ""
+    if _is_division_label(parsed.get("village")):
+        parsed["village"] = ""
+    if blk_now and _is_same_place_name(parsed.get("post_office"), blk_now) and not (parsed.get("village") or "").strip():
+        parsed["post_office"] = ""
+
     near_lm = (nearby.get("near_landmark") or "").strip()
     if not near_lm and (parsed.get("landmark") or "").strip():
         cand_lm = (parsed.get("landmark") or "").strip()
@@ -1533,19 +1779,43 @@ async def search_places(
     if len(q) < 2:
         return {"results": [], "source": "none"}
 
+    has_bias = has_valid_coordinates(lat, lng)
+    use_sc_cache = _geo_cache_enabled()
+    sc_key = (
+        _normalize_search_key(q),
+        round(float(lat), 1) if has_bias else None,
+        round(float(lng), 1) if has_bias else None,
+    )
+    now_ts = time.time()
+    cached_sc = _SEARCH_CACHE.get(sc_key) if use_sc_cache else None
+    if not directory_matches and cached_sc and (now_ts - cached_sc[0]) < _SEARCH_CACHE_TTL_SECONDS:
+        return cached_sc[1]
+
     google_key = settings.RESOLVED_GOOGLE_MAPS_API_KEY
     headers = {"User-Agent": "GaonBazaarVillageApp/1.0 (+https://www.apnagaonbazaar.in)"}
     collected: List[Dict[str, Any]] = []
     sources_used: List[str] = []
-    has_bias = has_valid_coordinates(lat, lng)
 
     # 0. Real verified village_directory entries passed from DB (never synthetic coords)
     if directory_matches:
         collected.extend(directory_matches)
         sources_used.append("village_directory")
 
-    # 1. Google Places API (New) when configured
-    if google_key:
+    digits_only = re.sub(r"\D", "", q)
+    is_pincode_query = len(digits_only) == 6 and q == digits_only
+
+    search_queries = [q]
+    for token, replacements in _SEARCH_VARIANT_EXPANSIONS.items():
+        if token in q.lower():
+            for rep in replacements:
+                expanded = re.sub(re.escape(token), rep, q, flags=re.IGNORECASE)
+                if expanded not in search_queries:
+                    search_queries.append(expanded)
+
+    async def _query_google() -> List[Dict[str, Any]]:
+        if not google_key:
+            _record_geo_diagnostic("places_search", "google", "MISSING_KEY", None)
+            return []
         try:
             v1_headers = {
                 "Content-Type": "application/json",
@@ -1568,7 +1838,7 @@ async def search_places(
                         "radius": 50000.0,
                     }
                 }
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=4.0, limits=_SHARED_HTTP_LIMITS) as client:
                 resp = await client.post(
                     "https://places.googleapis.com/v1/places:searchText",
                     json=v1_body,
@@ -1578,62 +1848,31 @@ async def search_places(
                 payload = resp.json() or {}
                 places = payload.get("places") or []
                 g_results = [_parse_google_v1_place(p) for p in places[:10]]
-                if g_results:
-                    _record_geo_diagnostic("places_search", "google", "OK", 200)
-                    collected.extend(g_results)
-                    sources_used.append("google")
-                else:
-                    _record_geo_diagnostic("places_search", "google", "ZERO_RESULTS", 200)
-            else:
-                try:
-                    err_status, err_detail, err_reason, caller_ip = _extract_google_v1_error(
-                        resp.json(), resp.status_code
-                    )
-                except Exception:
-                    err_status, err_detail, err_reason, caller_ip = f"HTTP_{resp.status_code}", "", None, None
-                _record_geo_diagnostic(
-                    "places_search",
-                    "google",
-                    err_status,
-                    resp.status_code,
-                    detail=err_detail,
-                    reason=err_reason,
-                    caller_ip=caller_ip,
-                )
-                _logger.warning(
-                    "Google Places API (New) non-200 status=%s http=%s reason=%s detail=%s",
-                    err_status,
-                    resp.status_code,
-                    err_reason,
-                    err_detail,
-                )
+                _record_geo_diagnostic("places_search", "google", "OK" if g_results else "ZERO_RESULTS", 200)
+                return g_results
+            try:
+                err_status, err_detail, err_reason, caller_ip = _extract_google_v1_error(resp.json(), resp.status_code)
+            except Exception:
+                err_status, err_detail, err_reason, caller_ip = f"HTTP_{resp.status_code}", "", None, None
+            _record_geo_diagnostic(
+                "places_search", "google", err_status, resp.status_code,
+                detail=err_detail, reason=err_reason, caller_ip=caller_ip,
+            )
+            _logger.warning(
+                "Google Places API (New) non-200 status=%s http=%s reason=%s detail=%s",
+                err_status, resp.status_code, err_reason, err_detail,
+            )
         except Exception as exc:
             _record_geo_diagnostic("places_search", "google", f"ERROR_{type(exc).__name__}", None)
             _logger.warning("Google Places API (New) failed exc=%s", type(exc).__name__)
-    else:
-        _record_geo_diagnostic("places_search", "google", "MISSING_KEY", None)
+        return []
 
-    # 2. OSM Nominatim + alternate spelling variants + Photon (India-filtered, soft dynamic bias)
-    digits_only = re.sub(r"\D", "", q)
-    is_pincode_query = len(digits_only) == 6 and q == digits_only
-    pin_post_offices: List[Dict[str, Any]] = []
-
-    try:
-        search_queries = [q]
-        for token, replacements in _SEARCH_VARIANT_EXPANSIONS.items():
-            if token in q.lower():
-                for rep in replacements:
-                    expanded = re.sub(re.escape(token), rep, q, flags=re.IGNORECASE)
-                    if expanded not in search_queries:
-                        search_queries.append(expanded)
-
-        async with httpx.AsyncClient(timeout=8.0, headers=headers) as client:
-            if is_pincode_query:
-                po_info = await lookup_indian_pincode(digits_only)
-                pin_post_offices = list(po_info.get("post_offices") or [])
-
-            if len(collected) < 6:
-                for candidate_q in search_queries[:3]:
+    async def _query_nominatim() -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        try:
+            async with httpx.AsyncClient(timeout=3.8, headers=headers, limits=_SHARED_HTTP_LIMITS) as client:
+                nom_tasks = []
+                for candidate_q in search_queries[:2]:
                     params: Dict[str, Any] = {
                         "q": candidate_q,
                         "format": "jsonv2",
@@ -1648,107 +1887,172 @@ async def search_places(
                             f"{float(lng) + 1.0},{float(lat) - 1.0}"
                         )
                         params["bounded"] = 0
-                    resp = await client.get("https://nominatim.openstreetmap.org/search", params=params)
-                    if resp.status_code == 200:
+                    nom_tasks.append(client.get("https://nominatim.openstreetmap.org/search", params=params))
+                resps = await asyncio.gather(*nom_tasks, return_exceptions=True)
+                for resp in resps:
+                    if resp is not None and not isinstance(resp, BaseException) and getattr(resp, "status_code", None) == 200:
                         items = resp.json()
                         if isinstance(items, list) and items:
-                            nom_results = [_parse_nominatim_address(item) for item in items[:10]]
-                            for item in nom_results[:2]:
-                                v_nm = _normalize_rural_village_spelling(item.get("village"))
-                                blk_nm = (item.get("block") or "").strip()
-                                dist_nm = (item.get("district") or "").strip()
-                                cur_pin = re.sub(r"\D", "", str(item.get("pin_code") or ""))
-                                if v_nm and blk_nm and len(cur_pin) == 6:
-                                    po_info = await lookup_indian_pincode(cur_pin)
-                                    blocks = {
-                                        str(po.get("block") or "").strip().lower()
-                                        for po in po_info.get("post_offices") or []
-                                        if str(po.get("block") or "").strip() not in ("", "na")
-                                    }
-                                    if blocks and blk_nm.lower() not in blocks:
-                                        rec = await lookup_indian_pincode_by_locality(v_nm, block=blk_nm, district=dist_nm)
-                                        if rec and rec.get("pin_code"):
-                                            item["pin_code"] = rec["pin_code"]
-                                            item["pin_verified"] = True
-                                            item["village"] = v_nm
-                                            parts = [p for p in [v_nm, blk_nm, dist_nm, item.get("state"), rec["pin_code"]] if p]
-                                            item["display_name"] = ", ".join(parts)
-                                            item["formatted_address"] = item["display_name"]
-                            collected.extend(nom_results)
-                            if "nominatim" not in sources_used:
-                                sources_used.append("nominatim")
-                            if _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("provider") != "google" or _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("status") != "OK":
-                                _record_geo_diagnostic("places_search", "nominatim", "OK", 200)
-                            if len(nom_results) >= 5 and not is_pincode_query:
-                                break
+                            out.extend(_parse_nominatim_address(item) for item in items[:10])
+        except Exception:
+            pass
+        return out
 
-            if len(collected) < 8:
-                try:
-                    ph_params: Dict[str, Any] = {"q": q, "limit": 10, "lang": "en"}
-                    if has_bias:
-                        ph_params["lat"] = float(lat)
-                        ph_params["lon"] = float(lng)
-                    ph_resp = await client.get("https://photon.komoot.io/api", params=ph_params)
-                    if ph_resp.status_code == 200:
-                        feats = (ph_resp.json() or {}).get("features") or []
-                        ph_results: List[Dict[str, Any]] = []
-                        for f in feats[:10]:
-                            if not isinstance(f, dict):
-                                continue
-                            props = f.get("properties") or {}
-                            if str(props.get("countrycode") or "").upper() != "IN":
-                                continue
-                            coords = (f.get("geometry") or {}).get("coordinates") or []
-                            if len(coords) < 2:
-                                continue
-                            p_lng, p_lat = float(coords[0]), float(coords[1])
-                            v_cand = (
-                                _extract_village_from_poi(props.get("locality"))
-                                or _extract_village_from_poi(props.get("name"))
-                                or _normalize_rural_village_spelling(props.get("city") or "")
-                            )
-                            blk = str(props.get("county") or props.get("district") or "").strip()
-                            if v_cand.lower() == blk.lower():
-                                v_cand = ""
-                            disp_parts = [p for p in [v_cand, blk, props.get("state"), props.get("postcode")] if p]
-                            ph_results.append({
-                                "display_name": ", ".join(disp_parts) if disp_parts else str(props.get("name") or ""),
-                                "formatted_address": ", ".join(disp_parts),
-                                "latitude": p_lat,
-                                "longitude": p_lng,
-                                "village": v_cand,
-                                "tola": "",
-                                "panchayat": "",
-                                "post_office": "",
-                                "block": blk,
-                                "district": str(props.get("district") or props.get("county") or "").strip(),
-                                "state": str(props.get("state") or "").strip(),
-                                "pin_code": str(props.get("postcode") or "").strip(),
-                                "street": str(props.get("street") or "").strip(),
-                                "landmark": _sanitize_landmark(props.get("name")),
-                                "source": "photon",
-                            })
-                        if ph_results:
-                            collected.extend(ph_results)
-                            if "photon" not in sources_used:
-                                sources_used.append("photon")
-                except Exception:
-                    pass
-
-            # For 6-digit PIN code queries, attach real India Post office names around the PIN center
-            # (never inventing fake per-office coordinates).
-            if is_pincode_query and pin_post_offices and collected:
-                center = collected[0]
-                c_lat = float(center["latitude"])
-                c_lng = float(center["longitude"])
-                for po in pin_post_offices[:8]:
-                    po_name = str(po.get("name") or "").strip()
-                    if not po_name:
+    async def _query_photon() -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        try:
+            ph_params: Dict[str, Any] = {"q": q, "limit": 10, "lang": "en"}
+            if has_bias:
+                ph_params["lat"] = float(lat)
+                ph_params["lon"] = float(lng)
+            async with httpx.AsyncClient(timeout=3.2, headers=headers, limits=_SHARED_HTTP_LIMITS) as client:
+                ph_resp = await client.get("https://photon.komoot.io/api", params=ph_params)
+            if ph_resp.status_code == 200:
+                feats = (ph_resp.json() or {}).get("features") or []
+                for f in feats[:10]:
+                    if not isinstance(f, dict):
                         continue
-                    po_blk = str(po.get("block") or center.get("block") or "").strip()
-                    po_dist = str(po.get("district") or center.get("district") or "").strip()
-                    po_state = str(po.get("state") or center.get("state") or "").strip()
-                    parts = [p for p in [po_name, po_blk, po_dist, po_state, digits_only] if p]
+                    props = f.get("properties") or {}
+                    if str(props.get("countrycode") or "").upper() != "IN":
+                        continue
+                    coords = (f.get("geometry") or {}).get("coordinates") or []
+                    if len(coords) < 2:
+                        continue
+                    p_lng, p_lat = float(coords[0]), float(coords[1])
+                    blk = str(props.get("county") or "").strip()
+                    dist = str(props.get("district") or props.get("county") or "").strip()
+                    if _is_division_label(dist):
+                        dist = blk if blk and not _is_division_label(blk) else ""
+                        blk = ""
+                    v_cand = (
+                        _extract_village_from_poi(props.get("locality"))
+                        or _extract_village_from_poi(props.get("name"))
+                        or _normalize_rural_village_spelling(props.get("city") or "")
+                    )
+                    if blk and _is_same_place_name(v_cand, blk):
+                        v_cand = ""
+                    if dist and _is_known_district_alias(v_cand, dist):
+                        v_cand = ""
+                    disp_parts = [p for p in [v_cand, blk, dist, props.get("state"), props.get("postcode")] if p]
+                    dedup_disp: List[str] = []
+                    for dp in disp_parts:
+                        if not any(dp.lower() == x.lower() for x in dedup_disp):
+                            dedup_disp.append(dp)
+                    out.append({
+                        "display_name": ", ".join(dedup_disp) if dedup_disp else str(props.get("name") or ""),
+                        "formatted_address": ", ".join(dedup_disp),
+                        "latitude": p_lat,
+                        "longitude": p_lng,
+                        "village": v_cand,
+                        "tola": "",
+                        "panchayat": "",
+                        "post_office": "",
+                        "block": blk,
+                        "district": dist,
+                        "state": str(props.get("state") or "").strip(),
+                        "pin_code": str(props.get("postcode") or "").strip(),
+                        "street": str(props.get("street") or "").strip(),
+                        "landmark": _sanitize_landmark(props.get("name")),
+                        "source": "photon",
+                    })
+        except Exception:
+            pass
+        return out
+
+    async def _query_india_post() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        if is_pincode_query:
+            po_info = await lookup_indian_pincode(digits_only)
+            return list(po_info.get("post_offices") or []), []
+        first_tok = q.split(",")[0].strip()
+        if len(first_tok) >= 3 and re.match(r"^[A-Za-z\s.\-]+$", first_tok):
+            offices = await lookup_indian_postoffices_by_name(first_tok)
+            return [], offices
+        return [], []
+
+    # Run all providers in PARALLEL (cuts search from 7-8s down to ~1-2.5s!)
+    g_results, nom_results, ph_results, (pin_post_offices, name_post_offices) = await asyncio.gather(
+        _query_google(),
+        _query_nominatim(),
+        _query_photon(),
+        _query_india_post(),
+    )
+
+    if g_results:
+        collected.extend(g_results)
+        sources_used.append("google")
+    if nom_results:
+        # Reconcile wrong bordering PIN codes on top 2 Nominatim results (India Post is 24h cached!)
+        for item in nom_results[:2]:
+            v_nm = _normalize_rural_village_spelling(item.get("village"))
+            blk_nm = (item.get("block") or "").strip()
+            dist_nm = (item.get("district") or "").strip()
+            cur_pin = re.sub(r"\D", "", str(item.get("pin_code") or ""))
+            if v_nm and blk_nm and len(cur_pin) == 6:
+                po_info = await lookup_indian_pincode(cur_pin)
+                blocks = {
+                    str(po.get("block") or "").strip().lower()
+                    for po in po_info.get("post_offices") or []
+                    if str(po.get("block") or "").strip() not in ("", "na")
+                }
+                if blocks and blk_nm.lower() not in blocks:
+                    rec = await lookup_indian_pincode_by_locality(v_nm, block=blk_nm, district=dist_nm)
+                    if rec and rec.get("pin_code"):
+                        item["pin_code"] = rec["pin_code"]
+                        item["pin_verified"] = True
+                        item["village"] = v_nm
+                        parts = [p for p in [v_nm, blk_nm, dist_nm, item.get("state"), rec["pin_code"]] if p]
+                        item["display_name"] = ", ".join(parts)
+                        item["formatted_address"] = item["display_name"]
+        collected.extend(nom_results)
+        sources_used.append("nominatim")
+        if _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("provider") != "google" or _LAST_GEO_DIAGNOSTICS.get("places_search", {}).get("status") != "OK":
+            _record_geo_diagnostic("places_search", "nominatim", "OK", 200)
+    if ph_results:
+        collected.extend(ph_results)
+        sources_used.append("photon")
+
+    # Enrich real Indian village/BO matches from India Post when Google/Nominatim masked the village with a Block name (e.g. 'Minapur')
+    if name_post_offices and not is_pincode_query:
+        q_norm = _normalize_search_key(q.split(",")[0])
+        matched_pos = [
+            po for po in name_post_offices
+            if q_norm in _normalize_search_key(po.get("name") or "")
+            or _normalize_search_key(po.get("name") or "") in q_norm
+        ] or name_post_offices[:6]
+        pin_seen = set()
+        for po in matched_pos[:8]:
+            po_name = _normalize_rural_village_spelling(po.get("name") or "")
+            po_dist = str(po.get("district") or "").strip()
+            po_state = str(po.get("state") or "").strip()
+            po_pin = str(po.get("pincode") or "").strip()
+            po_blk = str(po.get("block") or "").strip()
+            if not po_name or len(po_pin) != 6:
+                continue
+            # Try to reuse real coordinates from Google/Nominatim/Photon matching the same district/PIN
+            coord_src = None
+            for existing in collected:
+                ex_dist = str(existing.get("district") or "").strip()
+                ex_pin = re.sub(r"\D", "", str(existing.get("pin_code") or ""))
+                if (ex_pin and ex_pin == po_pin) or (po_dist and _is_known_district_alias(ex_dist, po_dist)):
+                    if has_valid_coordinates(existing.get("latitude"), existing.get("longitude")):
+                        coord_src = existing
+                        break
+            if coord_src is not None:
+                c_lat = float(coord_src["latitude"])
+                c_lng = float(coord_src["longitude"])
+                # Resolve block from existing result or India Post PIN directory if empty
+                if not po_blk and coord_src.get("block") and not _is_same_place_name(coord_src.get("block"), po_name):
+                    po_blk = str(coord_src["block"]).strip()
+                if not po_blk and coord_src.get("village") and not _is_same_place_name(coord_src.get("village"), po_name):
+                    # When Google put the Block ('Minapur') in 'village' field, rescue it into 'block'!
+                    if not _is_known_district_alias(coord_src.get("village"), po_dist):
+                        po_blk = str(coord_src["village"]).strip()
+                if po_blk and _is_same_place_name(po_blk, po_name):
+                    po_blk = ""
+                dedup_tag = f"{po_name.lower()}|{po_dist.lower()}|{po_pin}"
+                if dedup_tag not in pin_seen:
+                    pin_seen.add(dedup_tag)
+                    parts = [p for p in [po_name, po_blk, po_dist, po_state, po_pin] if p]
                     collected.append({
                         "display_name": ", ".join(parts),
                         "formatted_address": ", ".join(parts),
@@ -1757,19 +2061,50 @@ async def search_places(
                         "village": po_name,
                         "tola": "",
                         "panchayat": "",
-                        "post_office": po_name,
+                        "post_office": po.get("name") or po_name,
                         "block": po_blk,
                         "district": po_dist,
                         "state": po_state,
-                        "pin_code": digits_only,
+                        "pin_code": po_pin,
                         "street": "",
-                        "landmark": f"PO {po_name}",
-                        "source": "india_post_pin",
+                        "landmark": "",
+                        "source": "india_post_verified",
                     })
-                if "india_post" not in sources_used:
-                    sources_used.append("india_post")
-    except Exception:
-        pass
+        if pin_seen and "india_post" not in sources_used:
+            sources_used.append("india_post")
+
+    # For 6-digit PIN code queries, attach real India Post office names around the PIN center
+    if is_pincode_query and pin_post_offices and collected:
+        center = collected[0]
+        c_lat = float(center["latitude"])
+        c_lng = float(center["longitude"])
+        for po in pin_post_offices[:8]:
+            po_name = str(po.get("name") or "").strip()
+            if not po_name:
+                continue
+            po_blk = str(po.get("block") or center.get("block") or "").strip()
+            po_dist = str(po.get("district") or center.get("district") or "").strip()
+            po_state = str(po.get("state") or center.get("state") or "").strip()
+            parts = [p for p in [po_name, po_blk, po_dist, po_state, digits_only] if p]
+            collected.append({
+                "display_name": ", ".join(parts),
+                "formatted_address": ", ".join(parts),
+                "latitude": c_lat,
+                "longitude": c_lng,
+                "village": po_name,
+                "tola": "",
+                "panchayat": "",
+                "post_office": po_name,
+                "block": po_blk,
+                "district": po_dist,
+                "state": po_state,
+                "pin_code": digits_only,
+                "street": "",
+                "landmark": f"PO {po_name}",
+                "source": "india_post_pin",
+            })
+        if "india_post" not in sources_used:
+            sources_used.append("india_post")
 
     final_results = _deduplicate_and_rank_places(
         collected,
@@ -1778,12 +2113,26 @@ async def search_places(
         bias_lng=lng if has_bias else None,
         limit=10,
     )
+    # If we have exact/prefix matches to the user's village query, drop unrelated block-only fallback rows (e.g. 'Minapur' when user typed 'Raghai')
+    q_norm_final = _normalize_search_key(q.split(",")[0])
+    if not is_pincode_query and q_norm_final:
+        exact_or_prefix = [
+            r for r in final_results
+            if _normalize_search_key(r.get("village") or "").startswith(q_norm_final)
+            or q_norm_final in _normalize_search_key(r.get("village") or "")
+        ]
+        if exact_or_prefix:
+            final_results = exact_or_prefix[:10]
+
     if final_results:
-        return {
+        out = {
             "results": final_results,
             "source": "+".join(sources_used) if sources_used else "nominatim",
             "post_offices": pin_post_offices if is_pincode_query else [],
         }
+        if use_sc_cache and not directory_matches:
+            _SEARCH_CACHE[sc_key] = (now_ts, out)
+        return out
 
     return {
         "results": [],
@@ -1795,9 +2144,10 @@ async def search_places(
 
 async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
     # ~55m rounded grid cache to eliminate repeated external geocoder calls & cut latency
+    use_rg_cache = _geo_cache_enabled()
     rg_key = (round(float(lat) * 2000.0) / 2000.0, round(float(lng) * 2000.0) / 2000.0)
     now_ts = time.time()
-    cached_rg = _REVERSE_GEOCODE_CACHE.get(rg_key)
+    cached_rg = _REVERSE_GEOCODE_CACHE.get(rg_key) if use_rg_cache else None
     if cached_rg and (now_ts - cached_rg[0]) < _REVERSE_CACHE_TTL_SECONDS:
         out = dict(cached_rg[1])
         out["latitude"] = lat
@@ -1809,102 +2159,128 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
 
     if google_key:
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.get(
-                    "https://maps.googleapis.com/maps/api/geocode/json",
-                    params={"latlng": f"{lat},{lng}", "language": "en", "key": google_key},
-                )
-                if resp.status_code == 200:
-                    payload = resp.json() or {}
-                    g_status = str(payload.get("status") or "UNKNOWN")
-                    if g_status == "OK" and payload.get("results"):
-                        g_results = payload["results"]
-                        parsed = _parse_google_result(g_results[0], extra_results=g_results[1:5])
-                        parsed["source"] = "google"
-                        _record_geo_diagnostic("reverse_geocode", "google", "OK", 200)
-                        # Always cross-check with Nominatim when village, block, or PIN is missing or village == block
-                        v_clean = (parsed.get("village") or "").strip().lower()
-                        b_clean = (parsed.get("block") or "").strip().lower()
-                        need_rural_enrich = (
-                            not v_clean
-                            or not b_clean
-                            or not (parsed.get("pin_code") or "").strip()
-                            or (v_clean and b_clean and v_clean == b_clean)
+            async def _rg_google():
+                async with httpx.AsyncClient(timeout=4.5, limits=_SHARED_HTTP_LIMITS) as client:
+                    return await client.get(
+                        "https://maps.googleapis.com/maps/api/geocode/json",
+                        params={"latlng": f"{lat},{lng}", "language": "en", "key": google_key},
+                    )
+
+            async def _rg_nominatim():
+                try:
+                    async with httpx.AsyncClient(timeout=4.0, headers=headers, limits=_SHARED_HTTP_LIMITS) as ec:
+                        return await _enrich_nominatim_rural_fields(ec, None, lat, lng, headers)
+                except Exception:
+                    return None
+
+            # Run Google Geocoding and Nominatim rural cross-check in PARALLEL for fast exact village detection
+            resp, nom_res = await asyncio.gather(_rg_google(), _rg_nominatim(), return_exceptions=True)
+            if isinstance(nom_res, BaseException):
+                nom_res = None
+            if resp is not None and not isinstance(resp, BaseException) and getattr(resp, "status_code", None) == 200:
+                payload = resp.json() or {}
+                g_status = str(payload.get("status") or "UNKNOWN")
+                if g_status == "OK" and payload.get("results"):
+                    g_results = payload["results"]
+                    parsed = _parse_google_result(g_results[0], extra_results=g_results[1:6])
+                    parsed["source"] = "google"
+                    _record_geo_diagnostic("reverse_geocode", "google", "OK", 200)
+                    if nom_res:
+                        used_nom = False
+                        blk_c = (parsed.get("block") or nom_res.get("block") or "").strip()
+                        dist_c = (parsed.get("district") or nom_res.get("district") or "").strip()
+                        nom_v = _normalize_rural_village_spelling(nom_res.get("village"))
+                        nom_v_valid = bool(
+                            nom_v
+                            and not _is_same_place_name(nom_v, blk_c)
+                            and not _is_known_district_alias(nom_v, dist_c)
+                            and not _is_division_label(nom_v)
                         )
-                        if need_rural_enrich:
-                            try:
-                                async with httpx.AsyncClient(timeout=6.0, headers=headers) as enrich_client:
-                                    nom_res = await _enrich_nominatim_rural_fields(enrich_client, None, lat, lng, headers)
-                                    if nom_res:
-                                        nom_v = _normalize_rural_village_spelling(nom_res.get("village"))
-                                        if nom_v and nom_v.lower() != b_clean:
-                                            parsed["village"] = nom_v
-                                        if not (parsed.get("block") or "").strip() and (nom_res.get("block") or "").strip():
-                                            parsed["block"] = nom_res["block"]
-                                        if not (parsed.get("district") or "").strip() and (nom_res.get("district") or "").strip():
-                                            parsed["district"] = nom_res["district"]
-                                        if not (parsed.get("pin_code") or "").strip() and (nom_res.get("pin_code") or "").strip():
-                                            parsed["pin_code"] = nom_res["pin_code"]
-                                parsed["source"] = "google+nominatim"
-                            except Exception:
-                                pass
-                        final_out = await _finalize_reverse_geocode(parsed, lat, lng)
-                        # Second-pass: if finalize cleared a promoted block name, prefer Nominatim village
-                        if not (final_out.get("village") or "").strip():
-                            try:
-                                async with httpx.AsyncClient(timeout=5.0, headers=headers) as enrich_client:
-                                    nom_only = await _enrich_nominatim_rural_fields(enrich_client, None, lat, lng, headers)
-                                    if nom_only and (nom_only.get("village") or "").strip():
-                                        final_out["village"] = _normalize_rural_village_spelling(nom_only["village"])
-                            except Exception:
-                                pass
+                        cur_v = (parsed.get("village") or "").strip()
+                        if nom_v_valid and (
+                            not cur_v
+                            or _is_same_place_name(cur_v, blk_c)
+                            or _is_known_district_alias(cur_v, dist_c)
+                        ):
+                            parsed["village"] = nom_v
+                            used_nom = True
+                        if not (parsed.get("block") or "").strip() and (nom_res.get("block") or "").strip() and not _is_division_label(nom_res.get("block")):
+                            parsed["block"] = nom_res["block"]
+                            used_nom = True
+                        if not (parsed.get("district") or "").strip() and (nom_res.get("district") or "").strip() and not _is_division_label(nom_res.get("district")):
+                            parsed["district"] = nom_res["district"]
+                            used_nom = True
+                        if not (parsed.get("pin_code") or "").strip() and (nom_res.get("pin_code") or "").strip():
+                            parsed["pin_code"] = nom_res["pin_code"]
+                            used_nom = True
+                        if not (parsed.get("post_office") or "").strip() and (nom_res.get("post_office") or "").strip():
+                            po_n = nom_res["post_office"]
+                            if not _is_same_place_name(po_n, parsed.get("block")):
+                                parsed["post_office"] = po_n
+                                used_nom = True
+                        if not (parsed.get("tola") or "").strip() and (nom_res.get("tola") or "").strip():
+                            parsed["tola"] = nom_res["tola"]
+                            used_nom = True
+                        if used_nom:
+                            parsed["source"] = "google+nominatim"
+                    final_out = await _finalize_reverse_geocode(parsed, lat, lng)
+                    if use_rg_cache:
                         _REVERSE_GEOCODE_CACHE[rg_key] = (now_ts, dict(final_out))
-                        return final_out
-                    err_detail = _sanitize_provider_error(payload.get("error_message"))
-                    err_ip_match = _IP_IN_MSG_RE.search(err_detail)
-                    _record_geo_diagnostic(
-                        "reverse_geocode",
-                        "google",
-                        g_status,
-                        200,
-                        detail=err_detail,
-                        caller_ip=err_ip_match.group(1) if err_ip_match else None,
-                    )
-                    _logger.warning("Google Geocoding API non-OK status=%s detail=%s", g_status, err_detail)
-                else:
-                    err_status = f"HTTP_{resp.status_code}"
-                    err_detail = ""
-                    err_reason = None
-                    caller_ip = None
-                    try:
-                        err_payload = resp.json() or {}
-                        if isinstance(err_payload.get("error"), dict):
-                            err_status, err_detail, err_reason, caller_ip = _extract_google_v1_error(
-                                err_payload, resp.status_code
-                            )
-                        else:
-                            err_status = str(err_payload.get("status") or err_status)
-                            err_detail = _sanitize_provider_error(err_payload.get("error_message"))
-                            m_ip = _IP_IN_MSG_RE.search(err_detail)
-                            caller_ip = m_ip.group(1) if m_ip else None
-                    except Exception:
-                        pass
-                    _record_geo_diagnostic(
-                        "reverse_geocode",
-                        "google",
-                        err_status,
-                        resp.status_code,
-                        detail=err_detail,
-                        reason=err_reason,
-                        caller_ip=caller_ip,
-                    )
-                    _logger.warning(
-                        "Google Geocoding API HTTP status=%s provider_status=%s reason=%s detail=%s",
-                        resp.status_code,
-                        err_status,
-                        err_reason,
-                        err_detail,
-                    )
+                    return final_out
+                err_detail = _sanitize_provider_error(payload.get("error_message"))
+                err_ip_match = _IP_IN_MSG_RE.search(err_detail)
+                _record_geo_diagnostic(
+                    "reverse_geocode", "google", g_status, 200,
+                    detail=err_detail, caller_ip=err_ip_match.group(1) if err_ip_match else None,
+                )
+                _logger.warning("Google Geocoding API non-OK status=%s detail=%s", g_status, err_detail)
+                if nom_res:
+                    _record_geo_diagnostic("reverse_geocode", nom_res.get("source") or "nominatim", "OK", 200)
+                    final_out = await _finalize_reverse_geocode(nom_res, lat, lng)
+                    if use_rg_cache:
+                        _REVERSE_GEOCODE_CACHE[rg_key] = (now_ts, dict(final_out))
+                    return final_out
+            elif resp is not None and not isinstance(resp, BaseException) and hasattr(resp, "status_code"):
+                err_status = f"HTTP_{resp.status_code}"
+                err_detail = ""
+                err_reason = None
+                caller_ip = None
+                try:
+                    err_payload = resp.json() or {}
+                    if isinstance(err_payload.get("error"), dict):
+                        err_status, err_detail, err_reason, caller_ip = _extract_google_v1_error(
+                            err_payload, resp.status_code
+                        )
+                    else:
+                        err_status = str(err_payload.get("status") or err_status)
+                        err_detail = _sanitize_provider_error(err_payload.get("error_message"))
+                        m_ip = _IP_IN_MSG_RE.search(err_detail)
+                        caller_ip = m_ip.group(1) if m_ip else None
+                except Exception:
+                    pass
+                _record_geo_diagnostic(
+                    "reverse_geocode", "google", err_status, resp.status_code,
+                    detail=err_detail, reason=err_reason, caller_ip=caller_ip,
+                )
+                _logger.warning(
+                    "Google Geocoding API HTTP status=%s provider_status=%s reason=%s detail=%s",
+                    resp.status_code, err_status, err_reason, err_detail,
+                )
+                if nom_res:
+                    _record_geo_diagnostic("reverse_geocode", nom_res.get("source") or "nominatim", "OK", 200)
+                    final_out = await _finalize_reverse_geocode(nom_res, lat, lng)
+                    if use_rg_cache:
+                        _REVERSE_GEOCODE_CACHE[rg_key] = (now_ts, dict(final_out))
+                    return final_out
+            elif isinstance(resp, BaseException):
+                _record_geo_diagnostic("reverse_geocode", "google", f"ERROR_{type(resp).__name__}", None)
+                _logger.warning("Google Geocoding API failed exc=%s", type(resp).__name__)
+                if nom_res:
+                    _record_geo_diagnostic("reverse_geocode", nom_res.get("source") or "nominatim", "OK", 200)
+                    final_out = await _finalize_reverse_geocode(nom_res, lat, lng)
+                    if use_rg_cache:
+                        _REVERSE_GEOCODE_CACHE[rg_key] = (now_ts, dict(final_out))
+                    return final_out
         except Exception as exc:
             _record_geo_diagnostic("reverse_geocode", "google", f"ERROR_{type(exc).__name__}", None)
             _logger.warning("Google Geocoding API failed exc=%s", type(exc).__name__)
