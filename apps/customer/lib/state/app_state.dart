@@ -1239,6 +1239,26 @@ class CustomerAppState extends ChangeNotifier {
   Future<bool> deleteAddress(String addressId) async {
     final res = await apiClient.deleteAddress(addressId);
     if (res.isSuccess) {
+      savedAddresses = savedAddresses.where((a) => a.id != addressId).toList();
+      if (selectedAddress.id == addressId) {
+        selectedAddress = savedAddresses.isNotEmpty
+            ? savedAddresses.firstWhere(
+                (a) => a.isDefault,
+                orElse: () => savedAddresses.first,
+              )
+            : _emptyAddress();
+        _browseAddressKey = null;
+      }
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('gb_saved_addresses', jsonEncode(savedAddresses.map((e) => e.toJson()).toList()));
+        if (selectedAddress.id != 'addr_unset') {
+          await prefs.setString('gb_selected_address', jsonEncode(selectedAddress.toJson()));
+        } else {
+          await prefs.remove('gb_selected_address');
+        }
+      } catch (_) {}
+      notifyListeners();
       await fetchAddresses();
       return true;
     }

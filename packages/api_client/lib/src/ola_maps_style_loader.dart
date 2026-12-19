@@ -108,10 +108,99 @@ Future<String> _fetchAndResolveOlaStyle(String apiKey, http.Client? client) asyn
       }
     }
 
+    _enhanceOlaStyleContrast(decoded);
     return jsonEncode(decoded);
   } catch (_) {
     return buildOlaMapsStyleUrl(apiKey: apiKey);
   } finally {
     if (ownsClient) httpClient.close();
+  }
+}
+
+/// Patches Ola Maps `default-light-standard` style JSON to:
+/// 1. Fix invalid single-element `line-dasharray: [1]` layers flagged by MapLibre.
+/// 2. Raise road, casing, waterway, and rural village/locality label contrast so
+///    roads and labels stand out clearly on Android instead of faint white lines.
+void _enhanceOlaStyleContrast(Map<String, dynamic> style) {
+  final layers = style['layers'];
+  if (layers is! List) return;
+
+  for (final rawLayer in layers) {
+    if (rawLayer is! Map<String, dynamic>) continue;
+    final id = (rawLayer['id'] ?? '').toString().toLowerCase();
+    final type = (rawLayer['type'] ?? '').toString();
+    final srcLayer = (rawLayer['source-layer'] ?? '').toString();
+    final paint = (rawLayer['paint'] is Map<String, dynamic>)
+        ? rawLayer['paint'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    rawLayer['paint'] = paint;
+
+    // 1. Fix invalid single-element line-dasharray ([1] -> [1, 1])
+    final da = paint['line-dasharray'];
+    if (da is List && da.length == 1) {
+      paint['line-dasharray'] = [da.first, da.first];
+    }
+
+    // 2. Soft warm map canvas so roads stand out clearly
+    if (type == 'background') {
+      paint['background-color'] = '#F1EFEA';
+      continue;
+    }
+
+    // 3. Roads & casings contrast + earlier minzoom for rural readability
+    if (srcLayer == 'transportation' && type == 'line') {
+      if (id.contains('casing')) {
+        if (id.contains('motorway') || id.contains('trunk')) {
+          paint['line-color'] = '#B45309';
+        } else if (id.contains('primary')) {
+          paint['line-color'] = '#C2410C';
+        } else if (id.contains('secondary') || id.contains('tertiary')) {
+          paint['line-color'] = '#64748B';
+        } else {
+          paint['line-color'] = '#94A3B8';
+          if ((rawLayer['minzoom'] is num) && (rawLayer['minzoom'] as num) > 11) {
+            rawLayer['minzoom'] = 11;
+          }
+        }
+      } else {
+        if (id.contains('motorway') || id.contains('trunk')) {
+          paint['line-color'] = '#FBBF24';
+        } else if (id.contains('primary')) {
+          paint['line-color'] = '#FCD34D';
+        } else if (id.contains('secondary') || id.contains('tertiary')) {
+          paint['line-color'] = '#FEF08A';
+        } else if (id.contains('minor') || id.contains('service') || id.contains('street') || id.contains('residential')) {
+          paint['line-color'] = '#FFFFFF';
+          if ((rawLayer['minzoom'] is num) && (rawLayer['minzoom'] as num) > 11) {
+            rawLayer['minzoom'] = 11;
+          }
+        }
+      }
+    }
+
+    // 4. Waterways clearer blue
+    if ((srcLayer == 'waterway' && type == 'line') || (srcLayer == 'water' && type == 'fill')) {
+      if (type == 'line') paint['line-color'] = '#60A5FA';
+      if (type == 'fill') paint['fill-color'] = '#93C5FD';
+    }
+
+    // 5. Village / locality / neighbourhood labels sharper & visible earlier
+    if (srcLayer == 'place' && type == 'symbol') {
+      if (id.contains('village')) {
+        rawLayer['minzoom'] = 11;
+        paint['text-color'] = '#1E293B';
+        paint['text-halo-color'] = '#FFFFFF';
+        paint['text-halo-width'] = 1.6;
+      } else if (id.contains('locality') || id.contains('neighbourhood') || id.contains('quarter')) {
+        rawLayer['minzoom'] = 12;
+        paint['text-color'] = '#334155';
+        paint['text-halo-color'] = '#FFFFFF';
+        paint['text-halo-width'] = 1.4;
+      } else if (id.contains('town') || id.contains('city')) {
+        paint['text-color'] = '#0F172A';
+        paint['text-halo-color'] = '#FFFFFF';
+        paint['text-halo-width'] = 1.8;
+      }
+    }
   }
 }

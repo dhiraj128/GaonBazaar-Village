@@ -1331,7 +1331,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                           styleString: _olaStyleJson!,
                           initialCameraPosition: maplibre.CameraPosition(
                             target: maplibre.LatLng(osmCenter.latitude, osmCenter.longitude),
-                            zoom: 14.0,
+                            zoom: 12.5,
                           ),
                           minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
                           trackCameraPosition: true,

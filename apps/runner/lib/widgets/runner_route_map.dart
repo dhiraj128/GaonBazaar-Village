@@ -757,7 +757,7 @@ class _RunnerRouteOverviewMapState extends State<RunnerRouteOverviewMap> {
                 styleString: _olaStyleJson!,
                 initialCameraPosition: maplibre.CameraPosition(
                   target: maplibre.LatLng(initialCenter.latitude, initialCenter.longitude),
-                  zoom: 14.0,
+                  zoom: 12.5,
                 ),
                 minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
                 trackCameraPosition: true,

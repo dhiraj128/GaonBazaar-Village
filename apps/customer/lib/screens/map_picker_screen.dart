@@ -616,7 +616,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       _nearbyVillages = [];
       _syncFormControllersFromState(force: true);
     });
-    _movePinToCoordinates(lat, lng, triggerReverseGeocode: true, targetZoom: 13.5);
+    _movePinToCoordinates(lat, lng, triggerReverseGeocode: true, targetZoom: 12.5);
   }
 
   void _movePinToCoordinates(
@@ -755,7 +755,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         pos.latitude,
         pos.longitude,
         triggerReverseGeocode: false,
-        targetZoom: 13.5,
+        targetZoom: 12.5,
       );
       await _reverseGeocodePin(pos.latitude, pos.longitude);
       return true;
@@ -953,7 +953,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
   void _showSavedAddressesSheet(GBLocalizations loc, bool isDark) {
     final state = AppStateProvider.of(context);
-    final saved = state.savedAddresses;
 
     showModalBottomSheet(
       context: context,
@@ -963,138 +962,198 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            final saved = state.savedAddresses;
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.bookmark_outline, color: GBColors.primary),
-                  const SizedBox(width: 8),
-                  Text(
-                    loc.isHindi ? 'सहेजे गए पते (${saved.length})' : 'Saved Addresses (${saved.length})',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  Row(
+                    children: [
+                      const Icon(Icons.bookmark_outline, color: GBColors.primary),
+                      const SizedBox(width: 8),
+                      Text(
+                        loc.isHindi ? 'सहेजे गए पते (${saved.length})' : 'Saved Addresses (${saved.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
                   ),
-                  const Spacer(),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                  ),
+                  const Divider(height: 20),
+                  if (saved.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Center(
+                        child: Text(
+                          loc.isHindi ? 'कोई सहेजा गया पता नहीं है।' : 'No saved addresses yet.',
+                          style: const TextStyle(color: Colors.grey),
+                        ),
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: saved.length,
+                        itemBuilder: (context, idx) {
+                          final item = saved[idx];
+                          final isSelected = item.id == state.selectedAddress.id;
+                          return Container(
+                            key: Key('saved_addr_item_${item.id}'),
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: isSelected ? GBColors.primary : Colors.grey.shade300,
+                                width: isSelected ? 2 : 1,
+                              ),
+                              color: isSelected ? GBColors.primary.withValues(alpha: 0.05) : null,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  item.title.toLowerCase() == 'work' ? Icons.work_outline : Icons.home_outlined,
+                                  color: GBColors.primary,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${item.title} · ${item.village}',
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        item.readableAddress,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  key: Key('btn_edit_saved_addr_${item.id}'),
+                                  tooltip: loc.isHindi ? 'संपादित करें' : 'Edit',
+                                  icon: const Icon(Icons.edit_outlined, size: 18),
+                                  onPressed: () {
+                                    Navigator.of(ctx).pop();
+                                    _loadAddressIntoState(item, editExisting: true);
+                                    _syncFormControllersFromState(force: true);
+                                    setState(() => _step = 2);
+                                  },
+                                ),
+                                IconButton(
+                                  key: Key('btn_delete_saved_addr_${item.id}'),
+                                  tooltip: loc.isHindi ? 'हटाएं' : 'Delete',
+                                  icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                                  onPressed: () async {
+                                    final confirmed = await showDialog<bool>(
+                                      context: modalCtx,
+                                      builder: (dCtx) => AlertDialog(
+                                        title: Text(loc.isHindi ? 'पता हटाएं?' : 'Delete Address?'),
+                                        content: Text(
+                                          loc.isHindi
+                                              ? 'क्या आप "${item.title} · ${item.village}" को स्थायी रूप से हटाना चाहते हैं?'
+                                              : 'Permanently delete "${item.title} · ${item.village}"?',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () => Navigator.of(dCtx).pop(false),
+                                            child: Text(loc.isHindi ? 'रद्द करें' : 'Cancel'),
+                                          ),
+                                          TextButton(
+                                            key: const Key('btn_confirm_delete_addr'),
+                                            onPressed: () => Navigator.of(dCtx).pop(true),
+                                            child: Text(
+                                              loc.isHindi ? 'हटाएं' : 'Delete',
+                                              style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirmed != true) return;
+                                    final ok = await state.deleteAddress(item.id);
+                                    if (!mounted) return;
+                                    if (ok) {
+                                      setModalState(() {});
+                                      setState(() {});
+                                      ScaffoldMessenger.of(this.context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(loc.isHindi ? 'पता हटाया गया' : 'Address deleted'),
+                                          backgroundColor: GBColors.success,
+                                        ),
+                                      );
+                                    } else {
+                                      ScaffoldMessenger.of(this.context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(loc.isHindi ? 'पता हटाया नहीं जा सका' : 'Could not delete address'),
+                                          backgroundColor: GBColors.error,
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                                TextButton(
+                                  onPressed: () async {
+                                    final updatedDefault = GBAddress(
+                                      id: item.id,
+                                      userId: item.userId,
+                                      title: item.title,
+                                      recipientName: item.recipientName,
+                                      phone: item.phone,
+                                      latitude: item.latitude,
+                                      longitude: item.longitude,
+                                      village: item.village,
+                                      tola: item.tola,
+                                      landmark: item.landmark,
+                                      houseNumber: item.houseNumber,
+                                      street: item.street,
+                                      panchayat: item.panchayat,
+                                      postOffice: item.postOffice,
+                                      pinCode: item.pinCode,
+                                      block: item.block,
+                                      district: item.district,
+                                      state: item.state,
+                                      isDefault: true,
+                                    );
+                                    state.setAddress(updatedDefault);
+                                    if (state.authToken != null) {
+                                      await state.apiClient.setDefaultAddress(item.id);
+                                    }
+                                    if (ctx.mounted) {
+                                      Navigator.of(ctx).pop();
+                                    }
+                                    if (mounted) {
+                                      Navigator.of(this.context).pop(true);
+                                    }
+                                  },
+                                  child: Text(
+                                    loc.isHindi ? 'चुनें' : 'Select',
+                                    style: const TextStyle(fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                 ],
               ),
-              const Divider(height: 20),
-              if (saved.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Center(
-                    child: Text(
-                      loc.isHindi ? 'कोई सहेजा गया पता नहीं है।' : 'No saved addresses yet.',
-                      style: const TextStyle(color: Colors.grey),
-                    ),
-                  ),
-                )
-              else
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: saved.length,
-                    itemBuilder: (context, idx) {
-                      final item = saved[idx];
-                      final isSelected = item.id == state.selectedAddress.id;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isSelected ? GBColors.primary : Colors.grey.shade300,
-                            width: isSelected ? 2 : 1,
-                          ),
-                          color: isSelected ? GBColors.primary.withValues(alpha: 0.05) : null,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              item.title.toLowerCase() == 'work' ? Icons.work_outline : Icons.home_outlined,
-                              color: GBColors.primary,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${item.title} · ${item.village}',
-                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    item.readableAddress,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 11, color: Colors.grey),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: loc.isHindi ? 'संपादित करें' : 'Edit',
-                              icon: const Icon(Icons.edit_outlined, size: 18),
-                              onPressed: () {
-                                Navigator.of(ctx).pop();
-                                _loadAddressIntoState(item, editExisting: true);
-                                setState(() => _step = 1);
-                              },
-                            ),
-                            TextButton(
-                              onPressed: () async {
-                                final updatedDefault = GBAddress(
-                                  id: item.id,
-                                  userId: item.userId,
-                                  title: item.title,
-                                  recipientName: item.recipientName,
-                                  phone: item.phone,
-                                  latitude: item.latitude,
-                                  longitude: item.longitude,
-                                  village: item.village,
-                                  tola: item.tola,
-                                  landmark: item.landmark,
-                                  houseNumber: item.houseNumber,
-                                  street: item.street,
-                                  panchayat: item.panchayat,
-                                  postOffice: item.postOffice,
-                                  pinCode: item.pinCode,
-                                  block: item.block,
-                                  district: item.district,
-                                  state: item.state,
-                                  isDefault: true,
-                                );
-                                state.setAddress(updatedDefault);
-                                if (state.authToken != null) {
-                                  await state.apiClient.setDefaultAddress(item.id);
-                                }
-                                if (ctx.mounted) {
-                                  Navigator.of(ctx).pop();
-                                }
-                                if (mounted) {
-                                  Navigator.of(this.context).pop(true);
-                                }
-                              },
-                              child: Text(
-                                loc.isHindi ? 'चुनें' : 'Select',
-                                style: const TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -1411,7 +1470,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   styleString: _olaStyleJson!,
                   initialCameraPosition: maplibre.CameraPosition(
                     target: maplibre.LatLng(_currentLat, _currentLng),
-                    zoom: 14.0,
+                    zoom: 12.2,
                   ),
                   minMaxZoomPreference: const maplibre.MinMaxZoomPreference(5.0, 18.0),
                   trackCameraPosition: true,

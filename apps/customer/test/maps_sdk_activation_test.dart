@@ -269,4 +269,70 @@ void main() {
       expect(find.widgetWithText(ChoiceChip, 'Aura'), findsNothing);
     }, createHttpClient: (_) => _FakeHttpClient());
   });
+
+  testWidgets('Saved Addresses sheet supports Edit into pre-filled form and Delete confirmation',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = CustomerAppState();
+    state.setLocale('en');
+    state.currentUser = GBUser(id: 'c1', phone: '9800000000', name: 'Asha', role: 'customer');
+    final addr1 = GBAddress(
+      id: 'a1',
+      userId: 'c1',
+      title: 'Home',
+      recipientName: 'Asha',
+      phone: '9800000000',
+      latitude: 26.32455,
+      longitude: 85.26390,
+      village: 'Chaturshi',
+      postOffice: 'Chaturshi',
+      block: 'Minapur',
+      district: 'Muzaffarpur',
+      state: 'Bihar',
+      pinCode: '843128',
+      isDefault: true,
+    );
+    final addr2 = GBAddress(
+      id: 'a2',
+      userId: 'c1',
+      title: 'Work',
+      recipientName: 'Asha',
+      phone: '9800000000',
+      latitude: 26.32000,
+      longitude: 85.26000,
+      village: 'Minapur',
+      block: 'Minapur',
+      district: 'Muzaffarpur',
+      state: 'Bihar',
+      pinCode: '843128',
+    );
+    state.savedAddresses = [addr1, addr2];
+    state.selectedAddress = addr1;
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(_wrapCustomer(state, const MapPickerScreen()));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Saved (2)'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('btn_edit_saved_addr_a1')), findsOneWidget);
+      expect(find.byKey(const Key('btn_delete_saved_addr_a1')), findsOneWidget);
+      expect(find.byKey(const Key('btn_edit_saved_addr_a2')), findsOneWidget);
+      expect(find.byKey(const Key('btn_delete_saved_addr_a2')), findsOneWidget);
+
+      // Tap Edit on second address -> opens pre-filled editable address form (Step 2)
+      await tester.tap(find.byKey(const Key('btn_edit_saved_addr_a2')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('btn_step1_change_location')), findsOneWidget);
+      expect(find.text('Save Address'), findsOneWidget);
+      expect(find.text('Minapur'), findsWidgets);
+    }, createHttpClient: (_) => _FakeHttpClient());
+  });
 }

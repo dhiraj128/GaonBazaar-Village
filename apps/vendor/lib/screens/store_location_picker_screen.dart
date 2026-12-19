@@ -92,7 +92,7 @@ class _VendorStoreLocationPickerScreenState
 
   late double _lat;
   late double _lng;
-  double _zoom = 13.5;
+  double _zoom = 12.2;
 
   @override
   void initState() {
