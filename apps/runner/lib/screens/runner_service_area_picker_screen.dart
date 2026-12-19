@@ -721,23 +721,12 @@ class _RunnerServiceAreaPickerScreenState
                 children: [
                   ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.25,
+                      maxHeight: MediaQuery.of(context).size.height * 0.34,
                     ),
                     child: SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          TextField(
-                            key: const Key('runner_picker_village_field'),
-                            controller: _villageCtrl,
-                            onChanged: (_) => _userEditedFields.add('village'),
-                            decoration: InputDecoration(
-                              labelText: isHi ? 'मुख्य गाँव / ग्राम पंचायत *' : 'Center Village / Panchayat *',
-                              isDense: true,
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
                           Row(
                             children: [
                               Expanded(
@@ -766,6 +755,28 @@ class _RunnerServiceAreaPickerScreenState
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('runner_picker_village_field'),
+                            controller: _villageCtrl,
+                            onChanged: (_) => _userEditedFields.add('village'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'मुख्य गाँव / बाज़ार *' : 'Village / Market *',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('runner_picker_panchayat_field'),
+                            controller: _panchayatCtrl,
+                            onChanged: (_) => _userEditedFields.add('panchayat'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'ग्राम पंचायत' : 'Gram Panchayat',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
                           ),
                           const SizedBox(height: 8),
                           Row(

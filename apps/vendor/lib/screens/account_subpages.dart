@@ -2463,9 +2463,9 @@ class VendorAboutScreen extends StatelessWidget {
     },
     {
       'titleEn': '3. 0% Vendor Commission Policy',
-      'bodyEn': 'Vendors receive 100% of their selling price without platform commission; customers contribute a flat ₹3 platform fee per order.',
+      'bodyEn': 'Vendors receive 100% of their selling price with 0% seller commission on every order.',
       'titleHi': '3. 0% विक्रेता कमीशन नियम',
-      'bodyHi': 'दुकानदार से कोई कमीशन नहीं लिया जाता; ग्राहक प्रति ऑर्डर केवल ₹3 प्लेटफ़ॉर्म शुल्क देते हैं।',
+      'bodyHi': 'दुकानदार से कोई कमीशन नहीं लिया जाता; प्रत्येक ऑर्डर पर बिक्री मूल्य का 100% आपको मिलता है।',
     },
     {
       'titleEn': '4. Live Stock Status Indicators',

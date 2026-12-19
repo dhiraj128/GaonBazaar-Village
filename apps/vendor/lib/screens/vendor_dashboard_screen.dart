@@ -1673,7 +1673,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                             ),
                             Text(
-                              isHi ? '0% कमीशन नियम • ग्राहक चार्ज ₹3/ऑर्डर' : '0% Vendor Commission • ₹3 Customer Platform Fee',
+                              isHi ? '0% कमीशन नियम' : '0% Vendor Commission Policy',
                               style: const TextStyle(fontSize: 11, color: Colors.grey),
                             ),
                           ],

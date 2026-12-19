@@ -409,8 +409,8 @@ class _VendorStoreLocationPickerScreenState
                   },
                   decoration: InputDecoration(
                     hintText: isHi
-                        ? 'दुकान का स्थान खोजें (गाँव, चौक, पिन)...'
-                        : 'Search Store Location (village, chowk, PIN)...',
+                        ? 'गाँव, चौक या पिन कोड खोजें...'
+                        : 'Search village, chowk, or PIN...',
                     prefixIcon: const Icon(Icons.search, color: GBColors.primary),
                     suffixIcon: _isSearching
                         ? const Padding(
@@ -765,53 +765,12 @@ class _VendorStoreLocationPickerScreenState
                 children: [
                   ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.25,
+                      maxHeight: MediaQuery.of(context).size.height * 0.34,
                     ),
                     child: SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          TextField(
-                            key: const Key('vendor_picker_village_field'),
-                            controller: _villageCtrl,
-                            onChanged: (_) => _userEditedFields.add('village'),
-                            decoration: InputDecoration(
-                              labelText: isHi ? 'गाँव / बाज़ार *' : 'Village / Market *',
-                              isDense: true,
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('vendor_picker_panchayat_field'),
-                                  controller: _panchayatCtrl,
-                                  onChanged: (_) => _userEditedFields.add('panchayat'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'ग्राम पंचायत' : 'Gram Panchayat',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('vendor_picker_landmark_field'),
-                                  controller: _landmarkCtrl,
-                                  onChanged: (_) => _userEditedFields.add('landmark'),
-                                  decoration: InputDecoration(
-                                    labelText: isHi ? 'प्रमुख पहचान' : 'Landmark',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
                           Row(
                             children: [
                               Expanded(
@@ -840,6 +799,39 @@ class _VendorStoreLocationPickerScreenState
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('vendor_picker_village_field'),
+                            controller: _villageCtrl,
+                            onChanged: (_) => _userEditedFields.add('village'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'गाँव / बाज़ार *' : 'Village / Market *',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('vendor_picker_panchayat_field'),
+                            controller: _panchayatCtrl,
+                            onChanged: (_) => _userEditedFields.add('panchayat'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'ग्राम पंचायत' : 'Gram Panchayat',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            key: const Key('vendor_picker_landmark_field'),
+                            controller: _landmarkCtrl,
+                            onChanged: (_) => _userEditedFields.add('landmark'),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'प्रमुख पहचान' : 'Landmark',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
                           ),
                           const SizedBox(height: 8),
                           Row(
