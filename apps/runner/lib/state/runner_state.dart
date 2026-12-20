@@ -1283,17 +1283,31 @@ class RunnerAppState extends ChangeNotifier {
     }
   }
 
-  Future<void> sendLocationUpdate(double lat, double lng) async {
+  Future<void> sendLocationUpdate(
+    double lat,
+    double lng, {
+    double? heading,
+    double? speed,
+    DateTime? updatedAt,
+  }) async {
     if (!hasValidCoordinates(lat, lng)) return;
     final updated = Map<String, dynamic>.from(runnerProfile ?? <String, dynamic>{});
     updated['current_latitude'] = lat;
     updated['current_longitude'] = lng;
     updated['latitude'] = lat;
     updated['longitude'] = lng;
-    lastLocationUpdatedAt = DateTime.now();
+    if (heading != null && heading.isFinite) updated['heading'] = heading;
+    if (speed != null && speed.isFinite) updated['speed'] = speed;
+    lastLocationUpdatedAt = updatedAt ?? DateTime.now();
     runnerProfile = updated;
     notifyListeners();
-    await apiClient.updateRunnerLocation(latitude: lat, longitude: lng);
+    await apiClient.updateRunnerLocation(
+      latitude: lat,
+      longitude: lng,
+      heading: heading,
+      speed: speed,
+      updatedAt: updatedAt ?? DateTime.now(),
+    );
     unawaited(_maybeReverseGeocodeLocation(lat, lng));
   }
 }

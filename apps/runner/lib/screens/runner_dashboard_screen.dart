@@ -93,7 +93,13 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
               timeLimit: Duration(seconds: 5),
             ),
           );
-          await state.sendLocationUpdate(pos.latitude, pos.longitude);
+          await state.sendLocationUpdate(
+            pos.latitude,
+            pos.longitude,
+            heading: pos.heading.isFinite ? pos.heading : null,
+            speed: pos.speed.isFinite ? pos.speed : null,
+            updatedAt: pos.timestamp,
+          );
         }
       }
     } catch (_) {}

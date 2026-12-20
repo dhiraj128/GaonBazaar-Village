@@ -2337,6 +2337,9 @@ class GBApiClient {
   Future<ApiResponse<Map<String, dynamic>>> updateRunnerLocation({
     required double latitude,
     required double longitude,
+    double? heading,
+    double? speed,
+    DateTime? updatedAt,
   }) async {
     try {
       final response = await _authedHttp.put(
@@ -2345,6 +2348,9 @@ class GBApiClient {
         body: jsonEncode({
           'latitude': latitude,
           'longitude': longitude,
+          if (heading != null && heading.isFinite) 'heading': heading,
+          if (speed != null && speed.isFinite) 'speed': speed,
+          if (updatedAt != null) 'updated_at': updatedAt.toUtc().toIso8601String(),
         }),
       ).timeout(const Duration(seconds: 5));
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -37,13 +38,21 @@ class OrderTrackingScreen extends StatefulWidget {
   State<OrderTrackingScreen> createState() => _OrderTrackingScreenState();
 }
 
-class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
+class _OrderTrackingScreenState extends State<OrderTrackingScreen>
+    with SingleTickerProviderStateMixin {
   late GBOrder _order;
   GBOrderTracking? _tracking;
   gmaps.GoogleMapController? _trackingMapController;
   final fmap.MapController _trackingFlutterMapController = fmap.MapController();
   final MapTileFallbackState _tileState = MapTileFallbackState();
   gmaps.BitmapDescriptor? _motorcycleMarkerIcon;
+  gmaps.BitmapDescriptor? _storeMarkerIcon;
+  gmaps.BitmapDescriptor? _homeMarkerIcon;
+  late final AnimationController _bikeAnimController;
+  gmaps.LatLng? _bikeStartPos;
+  gmaps.LatLng? _bikeTargetPos;
+  gmaps.LatLng? _bikeDisplayPos;
+  double _bikeBearing = 0.0;
   bool _hasManifestMapsKey = false;
   int _secondsRemaining = 0;
   Timer? _timer;
@@ -88,8 +97,23 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         }
       });
     }
+    _bikeAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..addListener(() {
+        final start = _bikeStartPos;
+        final target = _bikeTargetPos;
+        if (start == null || target == null || !mounted) return;
+        final t = Curves.easeInOut.transform(_bikeAnimController.value);
+        setState(() {
+          _bikeDisplayPos = gmaps.LatLng(
+            start.latitude + (target.latitude - start.latitude) * t,
+            start.longitude + (target.longitude - start.longitude) * t,
+          );
+        });
+      });
     _initManifestMapsKey();
-    _initMotorcycleMarker();
+    _initCustomTrackingMarkers();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _refreshOrderDetails();
@@ -101,59 +125,102 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     });
   }
 
+  double _computeBearingDegrees(gmaps.LatLng from, gmaps.LatLng to) {
+    final lat1 = from.latitude * math.pi / 180.0;
+    final lat2 = to.latitude * math.pi / 180.0;
+    final dLng = (to.longitude - from.longitude) * math.pi / 180.0;
+    final y = math.sin(dLng) * math.cos(lat2);
+    final x = math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLng);
+    final brng = math.atan2(y, x) * 180.0 / math.pi;
+    return (brng + 360.0) % 360.0;
+  }
+
+  void _updateAnimatedBikeTarget(gmaps.LatLng newPos, {gmaps.LatLng? destPos}) {
+    final prev = _bikeDisplayPos ?? _bikeTargetPos;
+    if (prev == null) {
+      _bikeStartPos = newPos;
+      _bikeTargetPos = newPos;
+      _bikeDisplayPos = newPos;
+      if (destPos != null) {
+        _bikeBearing = _computeBearingDegrees(newPos, destPos);
+      }
+      return;
+    }
+    final moved = (newPos.latitude - prev.latitude).abs() > 1e-6 ||
+        (newPos.longitude - prev.longitude).abs() > 1e-6;
+    if (!moved) return;
+    _bikeBearing = _computeBearingDegrees(prev, newPos);
+    _bikeStartPos = prev;
+    _bikeTargetPos = newPos;
+    _bikeAnimController.forward(from: 0.0);
+  }
+
+  Future<void> _initCustomTrackingMarkers() async {
+    await Future.wait([
+      _initMotorcycleMarker(),
+      _initStoreMarker(),
+      _initHomeMarker(),
+    ]);
+  }
+
   Future<void> _initMotorcycleMarker() async {
     try {
-      const double sz = 112.0;
+      const double sz = 128.0;
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
-      final bgPaint = Paint()..color = const Color(0xFF126B40);
-      final borderPaint = Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 6.0;
       const center = Offset(sz / 2, sz / 2);
-      canvas.drawCircle(center, sz * 0.44, bgPaint);
-      canvas.drawCircle(center, sz * 0.44, borderPaint);
 
-      final iconPaint = Paint()
+      // Drop shadow halo
+      canvas.drawCircle(
+        center + const Offset(0, 3),
+        sz * 0.43,
+        Paint()..color = Colors.black.withValues(alpha: 0.22),
+      );
+      // Outer white badge ring
+      canvas.drawCircle(center, sz * 0.42, Paint()..color = Colors.white);
+      // Inner deep green disc
+      canvas.drawCircle(center, sz * 0.36, Paint()..color = const Color(0xFF126B40));
+
+      final strokeWhite = Paint()
         ..color = Colors.white
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 4.6
+        ..strokeWidth = 5.0
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
-      final fillPaint = Paint()
+      final fillWhite = Paint()
         ..color = Colors.white
         ..style = PaintingStyle.fill;
 
-      // Delivery box behind rider
+      // Top-down / angled scooter facing UP (0° north) for clean bearing rotation
+      // Wheels (front & rear aligned vertically)
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(27, 41, 16, 15),
-          const Radius.circular(3),
-        ),
-        fillPaint,
+        RRect.fromRectAndRadius(const Rect.fromLTWH(59, 25, 10, 18), const Radius.circular(5)),
+        fillWhite,
       );
-      // Rider helmet & head
-      canvas.drawCircle(const Offset(66, 33), 6.5, fillPaint);
-      // Rider torso & arms gripping handlebar
-      final riderPath = Path()
-        ..moveTo(49, 55)
-        ..lineTo(59, 43)
-        ..lineTo(68, 49)
-        ..lineTo(76, 49);
-      canvas.drawPath(riderPath, iconPaint);
-      // Motorcycle frame, seat & front fork
-      final bikePath = Path()
-        ..moveTo(35, 68)
-        ..lineTo(44, 59)
-        ..lineTo(67, 59)
-        ..lineTo(75, 48)
-        ..moveTo(67, 59)
-        ..lineTo(78, 70);
-      canvas.drawPath(bikePath, iconPaint);
-      // Front & rear motorcycle wheels
-      canvas.drawCircle(const Offset(36, 71), 8.5, iconPaint);
-      canvas.drawCircle(const Offset(77, 71), 8.5, iconPaint);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(const Rect.fromLTWH(59, 83, 10, 18), const Radius.circular(5)),
+        fillWhite,
+      );
+      // Scooter body / chassis
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(const Rect.fromLTWH(52, 40, 24, 48), const Radius.circular(10)),
+        fillWhite,
+      );
+      // Handlebars
+      canvas.drawLine(const Offset(42, 42), const Offset(86, 42), strokeWhite);
+      // Delivery bag (rear)
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(const Rect.fromLTWH(49, 67, 30, 21), const Radius.circular(4)),
+        Paint()..color = const Color(0xFFF59E0B),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(const Rect.fromLTWH(49, 67, 30, 21), const Radius.circular(4)),
+        strokeWhite..strokeWidth = 2.6,
+      );
+      // Rider helmet
+      canvas.drawCircle(const Offset(64, 52), 11, Paint()..color = const Color(0xFF0B4729));
+      canvas.drawCircle(const Offset(64, 52), 11, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 3.0);
 
       final img = await recorder.endRecording().toImage(sz.toInt(), sz.toInt());
       final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
@@ -161,8 +228,96 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         setState(() {
           _motorcycleMarkerIcon = gmaps.BitmapDescriptor.bytes(
             byteData.buffer.asUint8List(),
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
+          );
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _initStoreMarker() async {
+    try {
+      const double sz = 112.0;
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      const center = Offset(sz / 2, sz / 2);
+      canvas.drawCircle(center + const Offset(0, 3), 46, Paint()..color = Colors.black.withValues(alpha: 0.22));
+      canvas.drawCircle(center, 45, Paint()..color = Colors.white);
+      canvas.drawCircle(center, 39, Paint()..color = const Color(0xFF15803D));
+      final p = Paint()..color = Colors.white..style = PaintingStyle.fill;
+      // Store roof awning
+      final awning = Path()
+        ..moveTo(31, 46)
+        ..lineTo(38, 32)
+        ..lineTo(74, 32)
+        ..lineTo(81, 46)
+        ..close();
+      canvas.drawPath(awning, p);
+      // Store body
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(const Rect.fromLTWH(35, 49, 42, 28), const Radius.circular(4)),
+        p,
+      );
+      // Store door
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(const Rect.fromLTWH(49, 57, 14, 20), const Radius.circular(2)),
+        Paint()..color = const Color(0xFF15803D),
+      );
+      final img = await recorder.endRecording().toImage(sz.toInt(), sz.toInt());
+      final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData != null && mounted) {
+        setState(() {
+          _storeMarkerIcon = gmaps.BitmapDescriptor.bytes(
+            byteData.buffer.asUint8List(),
+            width: 42,
+            height: 42,
+          );
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _initHomeMarker() async {
+    try {
+      const double w = 104.0;
+      const double h = 124.0;
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      // Pin teardrop shape
+      final pinPath = Path()
+        ..moveTo(52, 114)
+        ..quadraticBezierTo(16, 74, 16, 48)
+        ..arcToPoint(const Offset(88, 48), radius: const Radius.circular(36), clockwise: true)
+        ..quadraticBezierTo(88, 74, 52, 114)
+        ..close();
+      canvas.drawPath(pinPath.shift(const Offset(0, 3)), Paint()..color = Colors.black.withValues(alpha: 0.24));
+      canvas.drawPath(pinPath, Paint()..color = const Color(0xFFDC2626));
+      canvas.drawPath(
+        pinPath,
+        Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 5.0,
+      );
+      // Inner white circle
+      canvas.drawCircle(const Offset(52, 48), 23, Paint()..color = Colors.white);
+      // Home icon silhouette
+      final roof = Path()
+        ..moveTo(36, 48)
+        ..lineTo(52, 34)
+        ..lineTo(68, 48)
+        ..close();
+      canvas.drawPath(roof, Paint()..color = const Color(0xFFDC2626));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(const Rect.fromLTWH(41, 47, 22, 15), const Radius.circular(2)),
+        Paint()..color = const Color(0xFFDC2626),
+      );
+      final img = await recorder.endRecording().toImage(w.toInt(), h.toInt());
+      final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData != null && mounted) {
+        setState(() {
+          _homeMarkerIcon = gmaps.BitmapDescriptor.bytes(
+            byteData.buffer.asUint8List(),
+            width: 38,
+            height: 46,
           );
         });
       }
@@ -187,6 +342,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
     _liveLocationTimer = null;
     _liveExpiryTimer = null;
     _isSharingLiveLocation = false;
+    _bikeAnimController.dispose();
     _trackingMapController?.dispose();
     _trackingMapController = null;
     _razorpayHelper.dispose();
@@ -238,6 +394,16 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       });
       if (res.isSuccess && res.data != null) {
         state.upsertOrder(_order);
+      }
+      final newRLat = nextTracking?.runnerLatitude;
+      final newRLng = nextTracking?.runnerLongitude;
+      if (hasValidCoordinates(newRLat, newRLng)) {
+        final dLat = nextTracking?.destinationLatitude ?? nextOrder.deliveryLatitude;
+        final dLng = nextTracking?.destinationLongitude ?? nextOrder.deliveryLongitude;
+        _updateAnimatedBikeTarget(
+          gmaps.LatLng(newRLat!, newRLng!),
+          destPos: hasValidCoordinates(dLat, dLng) ? gmaps.LatLng(dLat!, dLng!) : null,
+        );
       }
       _fitTrackingMapBounds();
       if (_isOrderClosed && _isSharingLiveLocation) {
@@ -467,7 +633,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              isHi ? 'अभी कोई डिलीवरी पार्टनर असाइन नहीं हुआ है।' : 'Assigned runner not available yet.',
+              isHi ? 'अभी कोई डिलीवरी पार्टनर नियुक्त नहीं हुआ है।' : 'Delivery Partner not assigned yet.',
             ),
           ),
         );
@@ -946,10 +1112,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
           ? '$dateTimeStr ($ageSeconds सेकंड पहले)'
           : '$dateTimeStr (${ageSeconds}s ago)';
     }
-    final mins = (ageSeconds / 60).round();
+    final mins = math.max(1, (ageSeconds / 60).round());
     return isHi
-        ? '$dateTimeStr ($mins मिनट पहले)'
-        : '$dateTimeStr (${mins}m ago)';
+        ? 'लोकेशन रुकी हुई है • $mins मिनट पहले अपडेट'
+        : 'Location paused • last updated $mins min ago';
   }
 
   Widget _buildDynamicLiveTrackingCard(GBLocalizations loc, bool isDark, bool isOutForDelivery) {
@@ -1009,7 +1175,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       badgeText = loc.tr('awaiting_pickup_tracking');
     } else {
       badgeColor = Colors.grey;
-      badgeText = isHi ? 'रनर असाइनमेंट प्रतीक्षित' : 'Awaiting runner assignment';
+      badgeText = isHi ? 'डिलीवरी पार्टनर की प्रतीक्षा है' : 'Awaiting Delivery Partner assignment';
     }
 
     final runnerName = _tracking?.runnerName ?? _order.runnerName;
@@ -1028,7 +1194,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         gmaps.Marker(
           markerId: const gmaps.MarkerId('store'),
           position: gmaps.LatLng(sLat!, sLng!),
-          icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueGreen),
+          icon: _storeMarkerIcon ?? gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueGreen),
+          anchor: const Offset(0.5, 0.5),
           infoWindow: gmaps.InfoWindow(title: _tracking?.storeName ?? _order.storeName),
         ),
       );
@@ -1038,7 +1205,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         gmaps.Marker(
           markerId: const gmaps.MarkerId('destination'),
           position: gmaps.LatLng(dLat!, dLng!),
-          icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueRed),
+          icon: _homeMarkerIcon ?? gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueRed),
+          anchor: const Offset(0.5, 0.92),
           infoWindow: gmaps.InfoWindow(
             title: isHi ? 'डिलीवरी स्थान' : 'Delivery Location',
             snippet: _tracking?.destinationAddress ?? _order.deliveryAddress,
@@ -1047,15 +1215,20 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       );
     }
     if (hasRunnerCoords) {
+      final bikePos = _bikeDisplayPos ?? gmaps.LatLng(rLat!, rLng!);
       markers.add(
         gmaps.Marker(
           markerId: const gmaps.MarkerId('runner'),
-          position: gmaps.LatLng(rLat!, rLng!),
+          position: bikePos,
           icon: _motorcycleMarkerIcon ?? gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueOrange),
+          flat: true,
+          rotation: _bikeBearing,
           anchor: const Offset(0.5, 0.5),
           infoWindow: gmaps.InfoWindow(
-            title: runnerName?.isNotEmpty == true ? runnerName! : (isHi ? 'डिलीवरी साथी' : 'Delivery Partner'),
-            snippet: remainingKm != null ? '${remainingKm.toStringAsFixed(1)} km away' : null,
+            title: runnerName?.isNotEmpty == true ? runnerName! : (isHi ? 'डिलीवरी पार्टनर' : 'Delivery Partner'),
+            snippet: remainingKm != null
+                ? (isHi ? '${remainingKm.toStringAsFixed(1)} किमी दूर' : '${remainingKm.toStringAsFixed(1)} km away')
+                : null,
           ),
         ),
       );
@@ -1067,6 +1240,17 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         .map((pt) => gmaps.LatLng(pt[0], pt[1]))
         .toList();
     if (roadPoints.length >= 2) {
+      polylines.add(
+        gmaps.Polyline(
+          polylineId: const gmaps.PolylineId('road_delivery_route_casing'),
+          points: roadPoints,
+          color: Colors.white,
+          width: 9,
+          jointType: gmaps.JointType.round,
+          startCap: gmaps.Cap.roundCap,
+          endCap: gmaps.Cap.roundCap,
+        ),
+      );
       polylines.add(
         gmaps.Polyline(
           polylineId: const gmaps.PolylineId('road_delivery_route'),
@@ -1082,9 +1266,12 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
       polylines.add(
         gmaps.Polyline(
           polylineId: const gmaps.PolylineId('runner_to_customer'),
-          points: [gmaps.LatLng(rLat!, rLng!), gmaps.LatLng(dLat!, dLng!)],
+          points: [_bikeDisplayPos ?? gmaps.LatLng(rLat!, rLng!), gmaps.LatLng(dLat!, dLng!)],
           color: GBColors.primary,
-          width: 4,
+          width: 5,
+          jointType: gmaps.JointType.round,
+          startCap: gmaps.Cap.roundCap,
+          endCap: gmaps.Cap.roundCap,
         ),
       );
     } else if (hasStoreCoords && hasDestCoords) {
@@ -1092,8 +1279,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         gmaps.Polyline(
           polylineId: const gmaps.PolylineId('store_to_customer'),
           points: [gmaps.LatLng(sLat!, sLng!), gmaps.LatLng(dLat!, dLng!)],
-          color: GBColors.primary.withValues(alpha: 0.75),
+          color: GBColors.primary.withValues(alpha: 0.65),
           width: 4,
+          patterns: [gmaps.PatternItem.dash(14), gmaps.PatternItem.gap(8)],
         ),
       );
     }
@@ -1384,13 +1572,34 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                       Positioned(
                         right: 10,
                         bottom: 10,
-                        child: FloatingActionButton.small(
-                          key: const Key('btn_recenter_tracking_map'),
-                          heroTag: 'recenter_tracking_map',
-                          backgroundColor: isDark ? GBColors.cardDark : Colors.white,
-                          foregroundColor: GBColors.primary,
-                          onPressed: _fitTrackingMapBounds,
-                          child: const Icon(Icons.center_focus_strong, size: 18),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_useNativeGoogleMaps) ...[
+                              FloatingActionButton.small(
+                                key: const Key('btn_toggle_tracking_satellite'),
+                                heroTag: 'toggle_tracking_satellite',
+                                tooltip: isHi ? 'सैटेलाइट / मैप बदलें' : 'Toggle Map / Satellite',
+                                backgroundColor: isDark ? GBColors.cardDark : Colors.white,
+                                foregroundColor: GBColors.primary,
+                                onPressed: () => setState(() => _trackingSatelliteMode = !_trackingSatelliteMode),
+                                child: Icon(
+                                  _trackingSatelliteMode ? Icons.map_outlined : Icons.satellite_alt,
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            FloatingActionButton.small(
+                              key: const Key('btn_recenter_tracking_map'),
+                              heroTag: 'recenter_tracking_map',
+                              tooltip: isHi ? 'पूरा मार्ग दिखाएं' : 'Recenter / Fit Route',
+                              backgroundColor: isDark ? GBColors.cardDark : Colors.white,
+                              foregroundColor: GBColors.primary,
+                              onPressed: _fitTrackingMapBounds,
+                              child: const Icon(Icons.center_focus_strong, size: 18),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -1423,8 +1632,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                       children: [
                         Text(
                           runnerName != null && runnerName.trim().isNotEmpty
-                              ? (isHi ? 'डिलीवरी साथी: $runnerName' : 'Delivery Partner: $runnerName')
-                              : (isHi ? 'डिलीवरी साथी असाइन किया गया' : 'Delivery Partner Assigned'),
+                              ? (isHi ? 'डिलीवरी पार्टनर: $runnerName' : 'Delivery Partner: $runnerName')
+                              : (isHi ? 'डिलीवरी पार्टनर नियुक्त हुआ' : 'Delivery Partner Assigned'),
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                         ),
                         const SizedBox(height: 2),
@@ -1535,7 +1744,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
         return isHi ? 'स्टोर से पिकअप हो गया' : 'Picked up from store';
       case 'RUNNER_ASSIGNED':
       case 'ASSIGNED':
-        return isHi ? 'राइडर पिकअप के लिए आ रहे हैं' : 'Rider heading for pickup';
+        return isHi ? 'डिलीवरी पार्टनर पिकअप के लिए आ रहे हैं' : 'Delivery Partner heading for pickup';
       case 'PACKED':
       case 'READY_FOR_PICKUP':
         return isHi ? 'पार्सल पिकअप के लिए तैयार' : 'Ready for pickup';
@@ -2122,10 +2331,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> {
                       _hasAssignedRunner
                           ? (_order.runnerName?.isNotEmpty == true
                               ? _order.runnerName!
-                              : (loc.isHindi ? 'डिलीवरी पार्टनर असाइन किया गया' : 'Assigned Delivery Partner'))
+                              : (loc.isHindi ? 'डिलीवरी पार्टनर नियुक्त हुआ' : 'Assigned Delivery Partner'))
                           : (loc.isHindi
-                              ? 'डिलीवरी पार्टनर असाइन होने के बाद कॉल उपलब्ध होगा'
-                              : 'Direct Call unlocks once a runner is assigned'),
+                              ? 'डिलीवरी पार्टनर नियुक्त होने के बाद कॉल उपलब्ध होगा'
+                              : 'Direct Call unlocks once a delivery partner is assigned'),
                       style: TextStyle(fontSize: 12, color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight),
                     ),
                     const SizedBox(height: 12),

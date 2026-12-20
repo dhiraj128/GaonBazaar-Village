@@ -107,7 +107,13 @@ class _TestRunnerApiClient extends GBApiClient {
       ApiResponse(isSuccess: true, statusCode: 200, data: const []);
 
   @override
-  Future<ApiResponse<Map<String, dynamic>>> updateRunnerLocation({required double latitude, required double longitude}) async =>
+  Future<ApiResponse<Map<String, dynamic>>> updateRunnerLocation({
+    required double latitude,
+    required double longitude,
+    double? heading,
+    double? speed,
+    DateTime? updatedAt,
+  }) async =>
       ApiResponse(isSuccess: true, statusCode: 200, data: {'status': 'ok', 'latitude': latitude, 'longitude': longitude});
 }
 
