@@ -351,22 +351,6 @@ class _RunnerAuthScreenState extends State<RunnerAuthScreen> {
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      const Text('•', style: TextStyle(color: Colors.grey)),
-                      TextButton(
-                        onPressed: () {
-                          _resendTimer?.cancel();
-                          setState(() {
-                            _otpSent = false;
-                            _resendSecondsRemaining = 0;
-                            _otpController.clear();
-                            _errorMessage = null;
-                          });
-                        },
-                        child: Text(
-                          isHi ? 'नंबर बदलें' : 'Edit Number',
-                          style: const TextStyle(color: GBColors.primary, fontWeight: FontWeight.w700),
-                        ),
-                      ),
                     ],
                   ),
                 ),
