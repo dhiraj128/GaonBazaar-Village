@@ -3868,6 +3868,8 @@ async def admin_create_category(
     ))
     await db.commit()
     await db.refresh(new_cat)
+    from app.api.v1.stores import invalidate_categories_cache
+    invalidate_categories_cache()
     return CategoryResponse(**serialize_category(new_cat))
 
 
@@ -3920,6 +3922,8 @@ async def admin_update_category(
 
     await db.commit()
     await db.refresh(cat)
+    from app.api.v1.stores import invalidate_categories_cache
+    invalidate_categories_cache()
     return CategoryResponse(**serialize_category(cat))
 
 
@@ -3935,6 +3939,8 @@ async def admin_delete_category(
         raise HTTPException(status_code=404, detail="Category not found")
     await db.delete(cat)
     await db.commit()
+    from app.api.v1.stores import invalidate_categories_cache
+    invalidate_categories_cache()
     return {"message": f"Category {category_id} deleted successfully"}
 
 

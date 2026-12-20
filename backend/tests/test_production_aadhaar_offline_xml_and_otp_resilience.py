@@ -141,6 +141,46 @@ def _build_zipcrypto_encrypted_zip(filename: str, data: bytes, password: str) ->
     return local_hdr + bytes(encrypted) + central_hdr + eocd
 
 
+def _sign_offline_ekyc_xml_sha1(raw: bytes, key: rsa.RSAPrivateKey, cert: x509.Certificate) -> bytes:
+    """Builds a standard enveloped XML-DSig RSA-SHA1 vector directly using cryptography
+    so tests work on signxml 4.x+ (which blocks SHA-1 inside XMLSigner.sign())."""
+    import base64
+    import hashlib
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    root = LET.fromstring(raw)
+    doc_c14n = LET.tostring(root, method="c14n", exclusive=False, with_comments=False)
+    digest_b64 = base64.b64encode(hashlib.sha1(doc_c14n).digest()).decode("ascii")
+    cert_b64 = base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode("ascii")
+    ds = "http://www.w3.org/2000/09/xmldsig#"
+    signed_info_xml = (
+        f'<SignedInfo xmlns="{ds}">'
+        '<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>'
+        '<SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/>'
+        '<Reference URI="">'
+        '<Transforms>'
+        '<Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>'
+        '</Transforms>'
+        '<DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>'
+        f'<DigestValue>{digest_b64}</DigestValue>'
+        '</Reference>'
+        '</SignedInfo>'
+    ).encode("utf-8")
+    si_c14n = LET.tostring(LET.fromstring(signed_info_xml), method="c14n", exclusive=False, with_comments=False)
+    sig_bytes = key.sign(si_c14n, padding.PKCS1v15(), hashes.SHA1())
+    sig_b64 = base64.b64encode(sig_bytes).decode("ascii")
+    sig_el = LET.fromstring(
+        f'<Signature xmlns="{ds}">'
+        + signed_info_xml.decode("utf-8")
+        + f'<SignatureValue>{sig_b64}</SignatureValue>'
+        + f'<KeyInfo><X509Data><X509Certificate>{cert_b64}</X509Certificate></X509Data></KeyInfo>'
+        + '</Signature>'
+    )
+    root.append(sig_el)
+    return LET.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+
 def _sign_offline_ekyc_xml(
     *,
     key: rsa.RSAPrivateKey,
@@ -157,20 +197,14 @@ def _sign_offline_ekyc_xml(
         f'loc="Ward 4" vtc="Rampur" subdist="Minapur" dist="Muzaffarpur" state="Bihar" pc="843128"/>'
         f'</UidData></OfflinePaperlessKyc>'
     ).encode("utf-8")
-    cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode("utf-8")
     if sha1:
-        signer = _TestAllowSha1Signer(
-            method=methods.enveloped,
-            signature_algorithm=SignatureMethod.RSA_SHA1,
-            digest_algorithm=DigestAlgorithm.SHA1,
-            c14n_algorithm=CanonicalizationMethod.CANONICAL_XML_1_0,
-        )
-    else:
-        signer = XMLSigner(
-            method=methods.enveloped,
-            signature_algorithm=SignatureMethod.RSA_SHA256,
-            digest_algorithm=DigestAlgorithm.SHA256,
-        )
+        return _sign_offline_ekyc_xml_sha1(raw, key, cert)
+    cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode("utf-8")
+    signer = XMLSigner(
+        method=methods.enveloped,
+        signature_algorithm=SignatureMethod.RSA_SHA256,
+        digest_algorithm=DigestAlgorithm.SHA256,
+    )
     signed_root = signer.sign(LET.fromstring(raw), key=key, cert=cert_pem)
     return LET.tostring(signed_root, xml_declaration=True, encoding="UTF-8")
 

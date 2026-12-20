@@ -544,11 +544,6 @@ class _HomeTabState extends State<HomeTab> {
     return headline;
   }
 
-  String _formattedSelectedSubline(CustomerAppState state) {
-    if (!state.hasConfirmedAddress) return '';
-    return state.selectedAddress.displaySubline;
-  }
-
   double? _distanceForStore(CustomerAppState state, GBStore store) {
     if (store.distanceKm != null && store.distanceKm! > 0) {
       return store.distanceKm;
@@ -1395,7 +1390,7 @@ class _HomeTabState extends State<HomeTab> {
                               color: Colors.white.withValues(alpha: 0.14),
                             ),
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 5),
                               child: InkWell(
                                 key: const ValueKey('home_location_selector'),
                                 onTap: _openMapPickerAndReload,
@@ -1407,57 +1402,34 @@ class _HomeTabState extends State<HomeTab> {
                                       const Icon(
                                         Icons.location_on_rounded,
                                         color: Colors.white,
-                                        size: 17,
+                                        size: 16,
                                       ),
-                                      const SizedBox(width: 6),
+                                      const SizedBox(width: 5),
                                       Text(
-                                        '${loc.tr('deliver_to')} • ',
+                                        '${loc.tr('deliver_to')} ',
                                         style: TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w500,
-                                          color: Colors.white.withValues(alpha: 0.92),
+                                          color: Colors.white.withValues(alpha: 0.9),
                                         ),
                                       ),
                                       Expanded(
-                                        child: Builder(
-                                          builder: (context) {
-                                            final headline = _formattedSelectedAddress(state, isHindi);
-                                            final subline = _formattedSelectedSubline(state);
-                                            return Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  headline,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 13.5,
-                                                    fontWeight: FontWeight.w800,
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
-                                                if (subline.isNotEmpty)
-                                                  Text(
-                                                    subline,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 10.5,
-                                                      fontWeight: FontWeight.w500,
-                                                      color: Colors.white.withValues(alpha: 0.84),
-                                                    ),
-                                                  ),
-                                              ],
-                                            );
-                                          },
+                                        child: Text(
+                                          _formattedSelectedAddress(state, isHindi),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white,
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(width: 4),
                                       Icon(
                                         Icons.chevron_right_rounded,
-                                        size: 19,
-                                        color: Colors.white.withValues(alpha: 0.92),
+                                        size: 18,
+                                        color: Colors.white.withValues(alpha: 0.9),
                                       ),
                                     ],
                                   ),

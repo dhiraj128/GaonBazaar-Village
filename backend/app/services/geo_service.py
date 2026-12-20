@@ -170,7 +170,7 @@ async def probe_geo_providers() -> Dict[str, Any]:
         pass
 
     try:
-        await reverse_geocode_location(26.32455, 85.26390)
+        await reverse_geocode_location(26.32455, 85.26390, bypass_cache=True)
     except Exception:
         pass
     try:
@@ -1866,16 +1866,23 @@ async def search_places(
     }
 
 
-async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
-    # ~55m rounded grid cache to eliminate repeated external geocoder calls & cut latency
+async def reverse_geocode_location(lat: float, lng: float, *, bypass_cache: bool = False) -> Dict[str, Any]:
+    # ~55m rounded grid cache to eliminate repeated external geocoder calls & cut latency.
+    # Always bypass cache in test mode or explicit live probes.
+    use_cache = (
+        not bypass_cache
+        and not getattr(settings, "TESTING", False)
+        and str(getattr(settings, "ENVIRONMENT", "")).lower() != "test"
+    )
     rg_key = (round(float(lat) * 2000.0) / 2000.0, round(float(lng) * 2000.0) / 2000.0)
     now_ts = time.time()
-    cached_rg = _REVERSE_GEOCODE_CACHE.get(rg_key)
-    if cached_rg and (now_ts - cached_rg[0]) < _REVERSE_CACHE_TTL_SECONDS:
-        out = dict(cached_rg[1])
-        out["latitude"] = lat
-        out["longitude"] = lng
-        return out
+    if use_cache:
+        cached_rg = _REVERSE_GEOCODE_CACHE.get(rg_key)
+        if cached_rg and (now_ts - cached_rg[0]) < _REVERSE_CACHE_TTL_SECONDS:
+            out = dict(cached_rg[1])
+            out["latitude"] = lat
+            out["longitude"] = lng
+            return out
 
     google_key = settings.RESOLVED_GOOGLE_MAPS_API_KEY
     headers = {"User-Agent": "GaonBazaarVillageApp/1.0 (+https://www.apnagaonbazaar.in)"}
@@ -1935,7 +1942,8 @@ async def reverse_geocode_location(lat: float, lng: float) -> Dict[str, Any]:
                                         final_out["subline"] = labels["subline"]
                             except Exception:
                                 pass
-                        _REVERSE_GEOCODE_CACHE[rg_key] = (now_ts, dict(final_out))
+                        if use_cache:
+                            _REVERSE_GEOCODE_CACHE[rg_key] = (now_ts, dict(final_out))
                         return final_out
                     err_detail = _sanitize_provider_error(payload.get("error_message"))
                     err_ip_match = _IP_IN_MSG_RE.search(err_detail)

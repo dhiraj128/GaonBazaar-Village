@@ -3012,7 +3012,11 @@ def _build_order_response_obj(
         customer_phone=order.customer.phone if (order.customer and (is_cust or is_assigned_runner or is_admin)) else None,
         store_id=order.store_id,
         store_name=order.store.shop_name if order.store else "GaonBazaar Store",
-        store_phone=order.store.owner.phone if (order.store and order.store.owner) else None,
+        store_phone=(
+            order.store.owner.phone
+            if (order.store and order.store.owner and (is_vendor_owner or is_assigned_runner or is_admin))
+            else None
+        ),
         runner_id=order.runner_id,
         runner_name=order.runner.full_name if order.runner else None,
         runner_phone=(
