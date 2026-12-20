@@ -198,6 +198,26 @@ async def _pg_schema_fast_ready() -> bool:
                 WHERE table_schema = 'public' AND table_name = 'orders'
                   AND column_name = 'is_pilot'
             )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'addresses'
+                  AND column_name = 'is_deleted'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'delivery_formatted_address'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'delivery_latitude'
+            )
+            AND EXISTS(
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'orders'
+                  AND column_name = 'delivery_longitude'
+            )
             AND to_regclass('public.platform_settings') IS NOT NULL
             AND EXISTS(
                 SELECT 1 FROM pg_constraint
