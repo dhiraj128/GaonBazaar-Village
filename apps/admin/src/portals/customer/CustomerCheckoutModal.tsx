@@ -403,8 +403,12 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
         amount: rzpOrder.amount,
         currency: rzpOrder.currency || 'INR',
         order_id: rzpOrder.razorpay_order_id,
-        ...(rzpOrder.customer_id && (rzpMethod === 'upi' || rzpMethod === 'card')
-          ? { customer_id: rzpOrder.customer_id }
+        ...(rzpOrder.customer_id
+          ? {
+              customer_id: rzpOrder.customer_id,
+              remember_customer: true,
+              ...(rzpMethod === 'card' ? { save: 1 } : {}),
+            }
           : {}),
         name: 'Apna GaonBazaar',
         description: `Order #${created.order_id || created.id.slice(0, 8)}`,
@@ -420,18 +424,28 @@ export const CustomerCheckoutModal: React.FC<Props> = ({
               chosen_block: {
                 name:
                   rzpMethod === 'card'
-                    ? 'Debit / Credit Card'
+                    ? 'Credit / Debit Card'
                     : rzpMethod === 'netbanking'
                     ? 'Net Banking'
-                    : rzpMethod === 'emi'
-                    ? 'Easy EMI'
-                    : rzpMethod === 'cardless_emi'
-                    ? 'Cardless EMI'
                     : 'UPI',
-                instruments: [{ method: rzpMethod }],
+                instruments: [{ method: rzpMethod === 'emi' || rzpMethod === 'cardless_emi' ? 'card' : rzpMethod }],
               },
+              ...(rzpMethod !== 'upi'
+                ? { upi_block: { name: 'UPI', instruments: [{ method: 'upi' }] } }
+                : {}),
+              ...(rzpMethod !== 'card'
+                ? { card_block: { name: 'Credit / Debit Card', instruments: [{ method: 'card' }] } }
+                : {}),
+              ...(rzpMethod !== 'netbanking'
+                ? { nb_block: { name: 'Net Banking', instruments: [{ method: 'netbanking' }] } }
+                : {}),
             },
-            sequence: ['block.chosen_block'],
+            sequence: [
+              'block.chosen_block',
+              ...(rzpMethod !== 'upi' ? ['block.upi_block'] : []),
+              ...(rzpMethod !== 'card' ? ['block.card_block'] : []),
+              ...(rzpMethod !== 'netbanking' ? ['block.nb_block'] : []),
+            ],
             preferences: { show_default_blocks: false },
           },
         },

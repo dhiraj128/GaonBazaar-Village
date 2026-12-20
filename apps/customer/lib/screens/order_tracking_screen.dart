@@ -1021,9 +1021,22 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen>
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                loc.isHindi
-                                    ? 'भुगतान: ${_order.paymentMethod == "COD" ? "कैश ऑन डिलीवरी (COD)" : _order.paymentMethod}'
-                                    : 'Payment: ${_order.paymentMethod == "COD" ? "Cash on Delivery (COD)" : _order.paymentMethod}',
+                                (() {
+                                  final pm = _order.paymentMethod.trim().toUpperCase();
+                                  final sub = (_order.paymentSubmethod ?? '').trim().toUpperCase();
+                                  if (pm == 'COD') {
+                                    return loc.isHindi ? 'भुगतान: कैश ऑन डिलीवरी (COD)' : 'Payment: Cash on Delivery (COD)';
+                                  }
+                                  String label = _order.paymentMethod;
+                                  if (sub.contains('CARD')) {
+                                    label = loc.isHindi ? 'क्रेडिट / डेबिट कार्ड' : 'Card';
+                                  } else if (sub.contains('NETBANK')) {
+                                    label = loc.isHindi ? 'नेट बैंकिंग' : 'Net Banking';
+                                  } else if (sub.contains('UPI')) {
+                                    label = 'UPI';
+                                  }
+                                  return loc.isHindi ? 'भुगतान: $label' : 'Payment: $label';
+                                })(),
                                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                               ),
                               Flexible(

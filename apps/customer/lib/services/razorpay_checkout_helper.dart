@@ -337,6 +337,8 @@ class RazorpayCheckoutHelper {
           'contact': cleanPhone,
           'email': resolvedEmail,
           if (rzpCustomerId.isNotEmpty) 'customer_id': rzpCustomerId,
+          if (rzpCustomerId.isNotEmpty) 'remember_customer': true,
+          if (rzpCustomerId.isNotEmpty) 'save': 1,
           'method': 'card',
           'card[number]': ephemeralCard['number'],
           'card[name]': cardName.isEmpty ? 'Cardholder' : cardName,
@@ -443,8 +445,10 @@ class RazorpayCheckoutHelper {
       'amount': amountPaise,
       'currency': currency,
       'order_id': rzpOrderId,
-      if (rzpCustomerId.isNotEmpty && (rzpPrefillMethod == 'upi' || rzpPrefillMethod == 'card'))
+      if (rzpCustomerId.isNotEmpty && (rzpPrefillMethod == 'upi' || rzpPrefillMethod == 'card' || rzpPrefillMethod == 'netbanking'))
         'customer_id': rzpCustomerId,
+      if (rzpCustomerId.isNotEmpty) 'remember_customer': true,
+      if (rzpCustomerId.isNotEmpty && rzpPrefillMethod == 'card') 'save': 1,
       'name': 'Apna GaonBazaar',
       'description': description,
       'timeout': 300,
@@ -465,9 +469,39 @@ class RazorpayCheckoutHelper {
                     'flows': ['intent'],
                 }
               ],
-            }
+            },
+            if (instrumentMethod != 'upi')
+              'upi_block': {
+                'name': 'Pay via UPI',
+                'instruments': [
+                  {
+                    'method': 'upi',
+                    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                      'flows': ['intent'],
+                  }
+                ],
+              },
+            if (instrumentMethod != 'card')
+              'card_block': {
+                'name': 'Credit / Debit Card',
+                'instruments': [
+                  {'method': 'card'}
+                ],
+              },
+            if (instrumentMethod != 'netbanking')
+              'nb_block': {
+                'name': 'Net Banking',
+                'instruments': [
+                  {'method': 'netbanking'}
+                ],
+              },
           },
-          'sequence': ['block.$blockKey'],
+          'sequence': [
+            'block.$blockKey',
+            if (instrumentMethod != 'upi') 'block.upi_block',
+            if (instrumentMethod != 'card') 'block.card_block',
+            if (instrumentMethod != 'netbanking') 'block.nb_block',
+          ],
           'preferences': {'show_default_blocks': false},
         }
       },
