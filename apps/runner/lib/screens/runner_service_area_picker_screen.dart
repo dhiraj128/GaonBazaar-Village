@@ -115,19 +115,13 @@ class _RunnerServiceAreaPickerScreenState
     _stateCtrl.text = widget.initialState;
     _pinCtrl.text = widget.initialPinCode;
 
-    final initVillage = widget.initialVillage.trim();
-    final initBlock = widget.initialBlock.trim();
-    final initDist = widget.initialDistrict.trim();
-    final isStale = initDist.toLowerCase().contains('division') ||
-        (initVillage.isNotEmpty && initBlock.isNotEmpty && initVillage.toLowerCase() == initBlock.toLowerCase());
+    if (widget.initialVillage.trim().isNotEmpty) {
+      _userEditedFields.add('village');
+    }
 
     if (!hasInit) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _detectCurrentGps(quietIfUnavailable: true);
-      });
-    } else if (isStale || initVillage.isEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _reverseGeocode(_lat, _lng);
       });
     }
   }
@@ -148,33 +142,31 @@ class _RunnerServiceAreaPickerScreenState
     super.dispose();
   }
 
-  String _cleanAdminValue(String raw, {String blockName = '', String districtName = ''}) {
-    final v = raw.trim();
-    if (v.isEmpty) return '';
-    final low = v.toLowerCase();
-    if (low.contains('division')) return '';
-    if (blockName.isNotEmpty && low == blockName.toLowerCase()) return '';
-    if (districtName.isNotEmpty && low == districtName.toLowerCase()) return '';
-    return v;
-  }
-
   void _applyFields(Map<String, dynamic> data, {bool forceOverwrite = false}) {
+    bool isDiv(String s) => s.toLowerCase().contains('division');
     final rawBlock = (data['block'] ?? '').toString().trim();
+    final block = isDiv(rawBlock) ? '' : rawBlock;
     final rawDistrict = (data['district'] ?? '').toString().trim();
-    final block = rawBlock.toLowerCase().contains('division') ? '' : rawBlock;
-    final district = rawDistrict.toLowerCase().contains('division') ? '' : rawDistrict;
-    final village = _cleanAdminValue((data['village'] ?? '').toString(), blockName: block, districtName: district);
-    final panchayat = _cleanAdminValue((data['panchayat'] ?? data['gram_panchayat'] ?? '').toString(), blockName: block, districtName: district);
+    final district = isDiv(rawDistrict) ? '' : rawDistrict;
+    final rawShort = (data['short_label'] ?? data['headline'] ?? '').toString().trim();
+    final rawVillage = (data['village'] ?? '').toString().trim();
+    final village = (!isDiv(rawVillage) && rawVillage.isNotEmpty)
+        ? rawVillage
+        : (!isDiv(rawShort) && rawShort.isNotEmpty ? rawShort : '');
+    final panchayat = (data['panchayat'] ?? data['gram_panchayat'] ?? '').toString().trim();
     final landmark = (data['landmark'] ?? data['near_landmark'] ?? '').toString().trim();
     final stateName = (data['state'] ?? '').toString().trim();
     final pinCode = (data['pin_code'] ?? data['pincode'] ?? '').toString().trim();
 
     if (forceOverwrite) _userEditedFields.clear();
-    if (forceOverwrite || !_userEditedFields.contains('village')) {
-      if (village.isNotEmpty || forceOverwrite) _villageCtrl.text = village;
+    if (village.isNotEmpty &&
+        (forceOverwrite ||
+            (!_userEditedFields.contains('village') &&
+                (block.isEmpty || village.toLowerCase() != block.toLowerCase())))) {
+      _villageCtrl.text = village;
     }
-    if (forceOverwrite || !_userEditedFields.contains('panchayat')) {
-      if (panchayat.isNotEmpty || forceOverwrite) _panchayatCtrl.text = panchayat;
+    if (panchayat.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('panchayat'))) {
+      _panchayatCtrl.text = panchayat;
     }
     if (landmark.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('landmark'))) {
       _landmarkCtrl.text = landmark;
@@ -195,13 +187,9 @@ class _RunnerServiceAreaPickerScreenState
 
   void _moveCenter(double lat, double lng, {bool triggerReverseGeocode = true, bool moveMap = true}) {
     if (!hasValidCoordinates(lat, lng)) return;
-    final moved = (lat - _lat).abs() > 0.00010 || (lng - _lng).abs() > 0.00010;
     setState(() {
       _lat = lat;
       _lng = lng;
-      if (triggerReverseGeocode && moved) {
-        _userEditedFields.clear();
-      }
     });
     if (moveMap) {
       if (_useNativeGoogleMaps && _googleMapController != null) {

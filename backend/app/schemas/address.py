@@ -59,6 +59,9 @@ class AddressResponse(BaseModel):
     state: str
     pin_code: Optional[str] = None
     is_default: bool
+    short_label: Optional[str] = None
+    headline: Optional[str] = None
+    subline: Optional[str] = None
 
 class ServiceabilityCheckRequest(BaseModel):
     latitude: float

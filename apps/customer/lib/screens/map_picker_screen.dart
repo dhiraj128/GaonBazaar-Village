@@ -180,25 +180,6 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     _checkAndroidManifestMapsKey();
   }
 
-  bool _isDivisionText(String s) => s.toLowerCase().contains('division');
-
-  bool _isStaleOrShiftedAddress(String village, String block, String district) {
-    final v = village.trim().toLowerCase();
-    final b = block.trim().toLowerCase();
-    final d = district.trim().toLowerCase();
-    if (d.contains('division')) return true;
-    if (v.isNotEmpty && b.isNotEmpty && v == b) return true;
-    if (v.isNotEmpty && d.isNotEmpty && v == d) return true;
-    return false;
-  }
-
-  void _clearAutoLocationLocks() {
-    _userEditedFields.removeAll(const [
-      'village', 'street', 'tola', 'landmark', 'panchayat',
-      'post_office', 'block', 'district', 'state', 'pin_code',
-    ]);
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -209,27 +190,13 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     if (widget.existingAddress != null) {
       _loadAddressIntoState(widget.existingAddress!, editExisting: true);
       _step = 1;
-      final stale = _isStaleOrShiftedAddress(_selectedVillage, _block, _district) ||
-          _isStaleOrShiftedAddress(_panchayat, _block, _district);
-      if (stale) {
-        _clearAutoLocationLocks();
-      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (stale || _selectedVillage.isEmpty) {
-          _reverseGeocodePin(_currentLat, _currentLng);
-        } else {
+        if (mounted && _selectedVillage.isNotEmpty) {
           _reverseGeocodePin(_currentLat, _currentLng, onlyNearby: true);
         }
       });
     } else if (state.hasConfirmedAddress) {
       _loadAddressIntoState(state.selectedAddress, editExisting: false);
-      final stale = _isStaleOrShiftedAddress(_selectedVillage, _block, _district);
-      if (stale) {
-        _selectedVillage = '';
-        _panchayat = '';
-        _clearAutoLocationLocks();
-      }
       _step = 0;
     } else {
       _step = 0;
@@ -340,27 +307,16 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
       if (!mounted || seq != _reverseSeq) return;
       if (res.isSuccess && res.data != null) {
         final d = res.data!;
-        final block = _isDivisionText((d['block'] ?? '').toString())
-            ? ''
-            : (d['block'] ?? '').toString().trim();
-        final rawDistrict = (d['district'] ?? '').toString().trim();
-        final district = _isDivisionText(rawDistrict) ? '' : rawDistrict;
+        final block = (d['block'] ?? '').toString().trim();
+        final district = (d['district'] ?? '').toString().trim();
         final rawFormatted = (d['formatted_address'] ?? d['display_name'] ?? '').toString().trim();
 
         var village = _normalizeVillageName((d['village'] ?? '').toString());
-        if (village.isNotEmpty &&
-            ((block.isNotEmpty && village.toLowerCase() == block.toLowerCase()) ||
-                (district.isNotEmpty && village.toLowerCase() == district.toLowerCase()) ||
-                _isDivisionText(village))) {
+        if (village.isNotEmpty && block.isNotEmpty && village.toLowerCase() == block.toLowerCase()) {
           village = '';
         }
         if (village.isEmpty) {
-          final hint = _extractVillageHintFromDisplay(rawFormatted, block, district);
-          if (hint.isNotEmpty &&
-              (block.isEmpty || hint.toLowerCase() != block.toLowerCase()) &&
-              !_isDivisionText(hint)) {
-            village = hint;
-          }
+          village = _extractVillageHintFromDisplay(rawFormatted, block, district);
         }
 
         final nearLmRaw = (d['near_landmark'] ?? '').toString().trim();
@@ -396,13 +352,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         }
 
         final tola = (d['tola'] ?? '').toString().trim();
-        final rawPanchayat = (d['panchayat'] ?? '').toString().trim();
-        final panchayat = (rawPanchayat.isNotEmpty &&
-                (block.isEmpty || rawPanchayat.toLowerCase() != block.toLowerCase()) &&
-                (district.isEmpty || rawPanchayat.toLowerCase() != district.toLowerCase()) &&
-                !_isDivisionText(rawPanchayat))
-            ? rawPanchayat
-            : '';
+        final panchayat = (d['panchayat'] ?? '').toString().trim();
         final postOffice = (d['post_office'] ?? '').toString().trim();
         final st = (d['state'] ?? '').toString().trim();
         final pin = (d['pin_code'] ?? '').toString().trim();
@@ -413,7 +363,19 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             : <Map<String, dynamic>>[];
 
         setState(() {
-          if (!_userEditedFields.contains('village')) {
+          final backendHeadline = (d['short_label'] ?? d['headline'] ?? '').toString().trim();
+          final effectiveVillage = (village.isNotEmpty &&
+                  !village.toLowerCase().contains('division') &&
+                  (block.isEmpty || village.toLowerCase() != block.toLowerCase()))
+              ? village
+              : ((backendHeadline.isNotEmpty &&
+                      !backendHeadline.toLowerCase().contains('division') &&
+                      (block.isEmpty || backendHeadline.toLowerCase() != block.toLowerCase()))
+                  ? backendHeadline
+                  : village);
+          if (effectiveVillage.isNotEmpty && !_userEditedFields.contains('village')) {
+            _selectedVillage = effectiveVillage;
+          } else if (!_userEditedFields.contains('village') && village.isNotEmpty) {
             _selectedVillage = village;
           }
           if (!_userEditedFields.contains('tola')) _tola = tola;
@@ -874,29 +836,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     bool triggerReverseGeocode = true,
     double? targetZoom,
     bool animateCamera = true,
-    bool clearLocks = false,
   }) {
-    final movedSignificantly =
-        (lat - _currentLat).abs() > 0.00010 || (lng - _currentLng).abs() > 0.00010;
     setState(() {
       _currentLat = lat;
       _currentLng = lng;
-      if (clearLocks || (triggerReverseGeocode && movedSignificantly)) {
-        _clearAutoLocationLocks();
-        _selectedVillage = '';
-        _tola = '';
-        _street = '';
-        _nearLandmark = '';
-        _landmark = '';
-        _nearbyVillages = [];
-        _panchayat = '';
-        _postOffice = '';
-        _block = '';
-        _district = '';
-        _pinCode = '';
-        _postalOffices = [];
-        _isReverseGeocoding = triggerReverseGeocode;
-      }
     });
 
     if (animateCamera) {
@@ -1005,7 +948,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         return false;
       }
 
-      _clearAutoLocationLocks();
+      _userEditedFields.clear();
       if (openMapOnSuccess && mounted) {
         setState(() => _step = 1);
       }
@@ -1013,15 +956,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
         pos.latitude,
         pos.longitude,
         triggerReverseGeocode: false,
-        targetZoom: 15.0,
-        clearLocks: true,
+        targetZoom: 13.5,
       );
-      if (mounted) {
-        setState(() {
-          _isLocating = false;
-          _isReverseGeocoding = true;
-        });
-      }
+      if (mounted) setState(() => _isLocating = false);
       unawaited(_reverseGeocodePin(pos.latitude, pos.longitude));
       return true;
     } catch (_) {
@@ -1294,12 +1231,16 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        '${item.title} · ${item.village}',
+                                        item.displayHeadline.isNotEmpty
+                                            ? '${item.title} · ${item.displayHeadline}'
+                                            : item.title,
                                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                                       ),
                                       const SizedBox(height: 3),
                                       Text(
-                                        item.readableAddress,
+                                        item.displaySubline.isNotEmpty
+                                            ? item.displaySubline
+                                            : item.readableAddress,
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontSize: 11, color: Colors.grey),
@@ -1425,17 +1366,18 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   }
 
   String _compactHeading(GBLocalizations loc) {
-    if (_isLocating || (_isReverseGeocoding && _selectedVillage.trim().isEmpty)) {
+    bool isDiv(String s) => s.toLowerCase().contains('division');
+    final v = _selectedVillage.trim();
+    if (v.isNotEmpty && !isDiv(v)) return v;
+    final t = _tola.trim();
+    if (t.isNotEmpty && !isDiv(t)) return t;
+    if (_isLocating || _isReverseGeocoding) {
       return loc.isHindi ? 'स्थान खोजा जा रहा है...' : 'Detecting location...';
     }
-    final v = _selectedVillage.trim();
-    if (v.isNotEmpty) return v;
-    final t = _tola.trim();
-    if (t.isNotEmpty) return t;
-    final po = _postOffice.trim();
-    if (po.isNotEmpty) return po;
-    final blk = _block.trim();
-    if (blk.isNotEmpty) return blk;
+    final b = _block.trim();
+    if (b.isNotEmpty && !isDiv(b)) return b;
+    final d = _district.trim();
+    if (d.isNotEmpty && !isDiv(d)) return d;
     return loc.isHindi ? 'चयनित स्थान' : 'Selected Location';
   }
 
@@ -2263,34 +2205,24 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                               ),
                             ),
                           ],
-                          Builder(builder: (_) {
-                            final areaParts = _dedupeParts([
-                              if (_block.trim().isNotEmpty &&
-                                  _block.trim().toLowerCase() != headingText.toLowerCase())
-                                _block.trim(),
-                              if (_district.trim().isNotEmpty &&
-                                  !_isDivisionText(_district) &&
-                                  _district.trim().toLowerCase() != headingText.toLowerCase())
-                                _district.trim(),
-                            ]);
-                            if (areaParts.isEmpty) return const SizedBox.shrink();
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Text(
-                                areaParts.join(', '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: isDark ? Colors.grey.shade400 : Colors.grey.shade700,
-                                ),
-                              ),
-                            );
-                          }),
                           if (_nearbyVillages.isNotEmpty) ...[
                             const SizedBox(height: 2),
                             Text(
                               isHi ? 'नजदीकी: $villagesText' : 'Nearby: $villagesText',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: isDark ? Colors.grey.shade400 : Colors.grey.shade700,
+                              ),
+                            ),
+                          ],
+                          if (_district.trim().isNotEmpty &&
+                              !_district.toLowerCase().contains('division') &&
+                              _district.trim().toLowerCase() != headingText.trim().toLowerCase()) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              _district.trim(),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

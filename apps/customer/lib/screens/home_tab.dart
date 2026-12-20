@@ -537,18 +537,16 @@ class _HomeTabState extends State<HomeTab> {
     if (!state.hasConfirmedAddress) {
       return isHindi ? 'डिलीवरी पता चुनें' : 'Select delivery location';
     }
-    final addr = state.selectedAddress;
-    final parts = <String>[
-      addr.village.trim(),
-      if ((addr.block).trim().isNotEmpty &&
-          addr.block.trim().toLowerCase() != addr.village.trim().toLowerCase())
-        addr.block.trim(),
-      if ((addr.pinCode ?? '').trim().isNotEmpty) addr.pinCode!.trim(),
-    ].where((e) => e.isNotEmpty).toList();
-    if (parts.isEmpty) {
+    final headline = state.selectedAddress.displayHeadline;
+    if (headline.isEmpty) {
       return isHindi ? 'डिलीवरी पता चुनें' : 'Select delivery location';
     }
-    return parts.join(', ');
+    return headline;
+  }
+
+  String _formattedSelectedSubline(CustomerAppState state) {
+    if (!state.hasConfirmedAddress) return '';
+    return state.selectedAddress.displaySubline;
   }
 
   double? _distanceForStore(CustomerAppState state, GBStore store) {
@@ -1421,15 +1419,38 @@ class _HomeTabState extends State<HomeTab> {
                                         ),
                                       ),
                                       Expanded(
-                                        child: Text(
-                                          _formattedSelectedAddress(state, isHindi),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white,
-                                          ),
+                                        child: Builder(
+                                          builder: (context) {
+                                            final headline = _formattedSelectedAddress(state, isHindi);
+                                            final subline = _formattedSelectedSubline(state);
+                                            return Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  headline,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                                if (subline.isNotEmpty)
+                                                  Text(
+                                                    subline,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontWeight: FontWeight.w500,
+                                                      color: Colors.white.withValues(alpha: 0.84),
+                                                    ),
+                                                  ),
+                                              ],
+                                            );
+                                          },
                                         ),
                                       ),
                                       const SizedBox(width: 4),

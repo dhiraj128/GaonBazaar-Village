@@ -41,6 +41,41 @@ class GBAddress {
     this.isDefault = false,
   });
 
+  /// Generic all-India headline: finest village/hamlet FIRST; only falls back to
+  /// tola, block, or district when village is empty. Never displays a "Division".
+  String get displayHeadline {
+    bool isDiv(String s) => s.toLowerCase().contains('division');
+    final v = village.trim();
+    if (v.isNotEmpty && !isDiv(v)) return v;
+    final t = (tola ?? '').trim();
+    if (t.isNotEmpty && !isDiv(t)) return t;
+    final b = block.trim();
+    if (b.isNotEmpty && !isDiv(b)) return b;
+    final d = district.trim();
+    if (d.isNotEmpty && !isDiv(d)) return d;
+    return '';
+  }
+
+  /// Generic subline shown underneath [displayHeadline]: Near <landmark>,
+  /// <district if different from headline>, <PIN>.
+  String get displaySubline {
+    final headLow = displayHeadline.toLowerCase();
+    final parts = <String>[];
+    final lm = (landmark ?? '').trim();
+    if (lm.isNotEmpty && lm.toLowerCase() != headLow) {
+      parts.add(lm.toLowerCase().startsWith('near ') ? lm : 'Near $lm');
+    }
+    final d = district.trim();
+    if (d.isNotEmpty && !d.toLowerCase().contains('division') && d.toLowerCase() != headLow) {
+      parts.add(d);
+    }
+    final p = (pinCode ?? '').trim();
+    if (p.isNotEmpty) {
+      parts.add(p);
+    }
+    return parts.join(', ');
+  }
+
   String get readableAddress {
     final parts = <String>[];
     if (houseNumber != null && houseNumber!.isNotEmpty) parts.add(houseNumber!);

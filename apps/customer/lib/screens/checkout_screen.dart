@@ -1005,13 +1005,32 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
                       ),
                       const SizedBox(height: 2),
                     ],
-                    Text(
-                      state.selectedAddress.readableAddress,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                    if (state.selectedAddress.displayHeadline.isNotEmpty) ...[
+                      Text(
+                        state.selectedAddress.displayHeadline,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                       ),
-                    ),
+                      if (state.selectedAddress.displaySubline.isNotEmpty)
+                        Text(
+                          state.selectedAddress.displaySubline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                          ),
+                        ),
+                      const SizedBox(height: 2),
+                    ] else
+                      Text(
+                        state.selectedAddress.readableAddress,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? GBColors.textSecondaryDark : GBColors.textSecondaryLight,
+                        ),
+                      ),
                   ],
                 ],
               ),

@@ -117,19 +117,13 @@ class _VendorStoreLocationPickerScreenState
     _stateCtrl.text = widget.initialState;
     _pinCtrl.text = widget.initialPinCode;
 
-    final initVillage = widget.initialVillage.trim();
-    final initBlock = widget.initialBlock.trim();
-    final initDist = widget.initialDistrict.trim();
-    final isStale = initDist.toLowerCase().contains('division') ||
-        (initVillage.isNotEmpty && initBlock.isNotEmpty && initVillage.toLowerCase() == initBlock.toLowerCase());
+    if (widget.initialVillage.trim().isNotEmpty) {
+      _userEditedFields.add('village');
+    }
 
     if (!hasInit) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _detectCurrentGps(quietIfUnavailable: true);
-      });
-    } else if (isStale || initVillage.isEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _reverseGeocode(_lat, _lng);
       });
     }
   }
@@ -150,35 +144,48 @@ class _VendorStoreLocationPickerScreenState
     super.dispose();
   }
 
-  String _cleanRuralField(String? raw, {String blockName = '', String districtName = ''}) {
+  String _cleanRuralField(String? raw, {String blockName = ''}) {
     final val = (raw ?? '').trim();
     if (val.isEmpty) return '';
-    final low = val.toLowerCase();
-    if (low.contains('division')) return '';
-    if (blockName.isNotEmpty && low == blockName.toLowerCase()) return '';
-    if (districtName.isNotEmpty && low == districtName.toLowerCase()) return '';
+    if (val.toLowerCase().contains('division')) return '';
+    if (blockName.isNotEmpty && val.toLowerCase() == blockName.toLowerCase()) {
+      return '';
+    }
     return val;
+  }
+
+  String _headlineLabel() {
+    bool isDiv(String s) => s.toLowerCase().contains('division');
+    final v = _villageCtrl.text.trim();
+    if (v.isNotEmpty && !isDiv(v)) return v;
+    final b = _blockCtrl.text.trim();
+    if (b.isNotEmpty && !isDiv(b)) return b;
+    final d = _districtCtrl.text.trim();
+    if (d.isNotEmpty && !isDiv(d)) return d;
+    return '${_lat.toStringAsFixed(5)}, ${_lng.toStringAsFixed(5)}';
   }
 
   void _applyLocationFields(Map<String, dynamic> data, {bool forceOverwrite = false}) {
     final rawBlock = (data['block'] ?? '').toString().trim();
-    final rawDistrict = (data['district'] ?? '').toString().trim();
     final block = rawBlock.toLowerCase().contains('division') ? '' : rawBlock;
+    final rawDistrict = (data['district'] ?? '').toString().trim();
     final district = rawDistrict.toLowerCase().contains('division') ? '' : rawDistrict;
-    final village = _cleanRuralField(data['village']?.toString(), blockName: block, districtName: district);
-    final panchayat = _cleanRuralField((data['panchayat'] ?? data['gram_panchayat'])?.toString(), blockName: block, districtName: district);
-    final landmark = (data['landmark'] ?? data['near_landmark'] ?? '').toString().trim();
+    final shortLabel = _cleanRuralField((data['short_label'] ?? data['headline'])?.toString(), blockName: block);
+    final rawVillage = _cleanRuralField(data['village']?.toString(), blockName: block);
+    final village = rawVillage.isNotEmpty ? rawVillage : shortLabel;
+    final panchayat = _cleanRuralField((data['panchayat'] ?? data['gram_panchayat'])?.toString(), blockName: block);
+    final landmark = (data['landmark'] ?? '').toString().trim();
     final stateName = (data['state'] ?? '').toString().trim();
     final pinCode = (data['pin_code'] ?? data['pincode'] ?? '').toString().trim();
 
     if (forceOverwrite) {
       _userEditedFields.clear();
     }
-    if (forceOverwrite || !_userEditedFields.contains('village')) {
-      if (village.isNotEmpty || forceOverwrite) _villageCtrl.text = village;
+    if (village.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('village'))) {
+      _villageCtrl.text = village;
     }
-    if (forceOverwrite || !_userEditedFields.contains('panchayat')) {
-      if (panchayat.isNotEmpty || forceOverwrite) _panchayatCtrl.text = panchayat;
+    if (panchayat.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('panchayat'))) {
+      _panchayatCtrl.text = panchayat;
     }
     if (block.isNotEmpty && (forceOverwrite || !_userEditedFields.contains('block'))) {
       _blockCtrl.text = block;
@@ -199,13 +206,9 @@ class _VendorStoreLocationPickerScreenState
 
   void _movePin(double lat, double lng, {bool triggerReverseGeocode = true, bool moveMap = true}) {
     if (lat == 0.0 && lng == 0.0) return;
-    final moved = (lat - _lat).abs() > 0.00010 || (lng - _lng).abs() > 0.00010;
     setState(() {
       _lat = lat;
       _lng = lng;
-      if (triggerReverseGeocode && moved) {
-        _userEditedFields.clear();
-      }
     });
     if (moveMap) {
       if (_useNativeGoogleMaps && _googleMapController != null) {
@@ -675,11 +678,7 @@ class _VendorStoreLocationPickerScreenState
                         const Icon(Icons.storefront, size: 15, color: GBColors.primary),
                         const SizedBox(width: 6),
                         Text(
-                          _isReverseGeocoding
-                              ? (isHi ? 'स्थान खोजा जा रहा है...' : 'Detecting location...')
-                              : (_villageCtrl.text.trim().isNotEmpty
-                                  ? _villageCtrl.text.trim()
-                                  : '${_lat.toStringAsFixed(5)}, ${_lng.toStringAsFixed(5)}'),
+                          _headlineLabel(),
                           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                         ),
                         if (_isReverseGeocoding) ...[
@@ -742,17 +741,8 @@ class _VendorStoreLocationPickerScreenState
                           children: [
                             InkWell(
                               onTap: () {
-                                _zoom = (_zoom + 1).clamp(5.0, 19.0);
-                                if (_useNativeGoogleMaps && _googleMapController != null) {
-                                  _suppressNextCameraIdle = true;
-                                  try {
-                                    _googleMapController!.animateCamera(gmaps.CameraUpdate.zoomTo(_zoom));
-                                  } catch (_) {}
-                                } else {
-                                  try {
-                                    _mapController.move(osm.LatLng(_lat, _lng), _zoom);
-                                  } catch (_) {}
-                                }
+                                _zoom = (_zoom + 1).clamp(5.0, 18.0);
+                                _mapController.move(osm.LatLng(_lat, _lng), _zoom);
                               },
                               child: const Padding(
                                 padding: EdgeInsets.all(8),
@@ -762,17 +752,8 @@ class _VendorStoreLocationPickerScreenState
                             const Divider(height: 1),
                             InkWell(
                               onTap: () {
-                                _zoom = (_zoom - 1).clamp(5.0, 19.0);
-                                if (_useNativeGoogleMaps && _googleMapController != null) {
-                                  _suppressNextCameraIdle = true;
-                                  try {
-                                    _googleMapController!.animateCamera(gmaps.CameraUpdate.zoomTo(_zoom));
-                                  } catch (_) {}
-                                } else {
-                                  try {
-                                    _mapController.move(osm.LatLng(_lat, _lng), _zoom);
-                                  } catch (_) {}
-                                }
+                                _zoom = (_zoom - 1).clamp(5.0, 18.0);
+                                _mapController.move(osm.LatLng(_lat, _lng), _zoom);
                               },
                               child: const Padding(
                                 padding: EdgeInsets.all(8),

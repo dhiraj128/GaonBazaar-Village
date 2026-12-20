@@ -12,6 +12,7 @@ from app.core.security import get_current_user_payload, get_optional_user_payloa
 from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
 from app.services.pilot_isolation import can_viewer_access_cohort, is_pilot_payload, is_pilot_record
 from app.services.geo_service import (
+    build_location_labels,
     calculate_road_route_distance,
     has_valid_coordinates,
     is_within_service_radius,
@@ -30,6 +31,14 @@ router = APIRouter(prefix="/addresses", tags=["Addresses & Geolocation"])
 
 
 def _serialize_address(a: Address) -> AddressResponse:
+    labels = build_location_labels({
+        "village": a.village,
+        "tola": a.tola,
+        "block": a.block,
+        "district": a.district,
+        "landmark": a.landmark,
+        "pin_code": a.pin_code,
+    })
     return AddressResponse(
         id=a.id,
         user_id=a.user_id,
@@ -50,6 +59,9 @@ def _serialize_address(a: Address) -> AddressResponse:
         state=a.state or "",
         pin_code=a.pin_code,
         is_default=bool(a.is_default),
+        short_label=labels["short_label"],
+        headline=labels["headline"],
+        subline=labels["subline"],
     )
 
 
@@ -77,11 +89,6 @@ async def get_public_delivery_config():
     }
 
 
-import time as _addr_time
-
-_VILLAGE_DIR_EMPTY_UNTIL = 0.0
-
-
 @router.get("/search")
 async def search_address_places(
     q: str = Query(..., min_length=2, max_length=150),
@@ -90,16 +97,9 @@ async def search_address_places(
     db: AsyncSession = Depends(get_db),
 ):
     """Search real Indian towns, villages, wards, landmarks, and PIN codes."""
-    global _VILLAGE_DIR_EMPTY_UNTIL
     dir_matches = []
     cleaned = q.strip()
-    now_ts = _addr_time.time()
-    skip_db = (
-        now_ts < _VILLAGE_DIR_EMPTY_UNTIL
-        and not getattr(settings, "TESTING", False)
-        and str(getattr(settings, "ENVIRONMENT", "")).lower() != "test"
-    )
-    if len(cleaned) >= 2 and not skip_db:
+    if len(cleaned) >= 2:
         try:
             like_q = f"%{cleaned}%"
             stmt = (
@@ -116,8 +116,6 @@ async def search_address_places(
                 .limit(10)
             )
             rows = (await db.execute(stmt)).scalars().all()
-            if not rows and not getattr(settings, "TESTING", False):
-                _VILLAGE_DIR_EMPTY_UNTIL = now_ts + 60.0
             for r in rows:
                 if has_valid_coordinates(r.lat, r.lng):
                     parts = [p for p in [r.name, r.block, r.district, r.state, r.pincode] if p]
