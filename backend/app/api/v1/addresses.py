@@ -77,6 +77,11 @@ async def get_public_delivery_config():
     }
 
 
+import time as _addr_time
+
+_VILLAGE_DIR_EMPTY_UNTIL = 0.0
+
+
 @router.get("/search")
 async def search_address_places(
     q: str = Query(..., min_length=2, max_length=150),
@@ -85,9 +90,16 @@ async def search_address_places(
     db: AsyncSession = Depends(get_db),
 ):
     """Search real Indian towns, villages, wards, landmarks, and PIN codes."""
+    global _VILLAGE_DIR_EMPTY_UNTIL
     dir_matches = []
     cleaned = q.strip()
-    if len(cleaned) >= 2:
+    now_ts = _addr_time.time()
+    skip_db = (
+        now_ts < _VILLAGE_DIR_EMPTY_UNTIL
+        and not getattr(settings, "TESTING", False)
+        and str(getattr(settings, "ENVIRONMENT", "")).lower() != "test"
+    )
+    if len(cleaned) >= 2 and not skip_db:
         try:
             like_q = f"%{cleaned}%"
             stmt = (
@@ -104,6 +116,8 @@ async def search_address_places(
                 .limit(10)
             )
             rows = (await db.execute(stmt)).scalars().all()
+            if not rows and not getattr(settings, "TESTING", False):
+                _VILLAGE_DIR_EMPTY_UNTIL = now_ts + 60.0
             for r in rows:
                 if has_valid_coordinates(r.lat, r.lng):
                     parts = [p for p in [r.name, r.block, r.district, r.state, r.pincode] if p]

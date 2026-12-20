@@ -408,7 +408,7 @@ class StoreLocationUpdateRequest(BaseModel):
 import time as _store_time
 
 _APPROVED_STORES_CACHE: Optional[tuple] = None
-_APPROVED_STORES_CACHE_TTL_SEC = 30.0
+_APPROVED_STORES_CACHE_TTL_SEC = 60.0
 
 
 def invalidate_approved_stores_cache() -> None:

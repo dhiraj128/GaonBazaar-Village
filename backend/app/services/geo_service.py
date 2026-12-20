@@ -1,4 +1,5 @@
 import asyncio
+import difflib
 import logging
 import math
 import re
@@ -1273,10 +1274,14 @@ def _parse_google_result(
     if tola and _is_admin_tok(tola):
         tola = ""
 
-    # 1. Most reliable structured rural settlement component
-    village = _find("sublocality_level_1", "administrative_area_level_4", "sublocality")
-    if village and _is_admin_tok(village):
-        village = ""
+    # 1. Structured rural settlement component vs Division-shifted India layout:
+    # In India (e.g. Bihar 'Tirhut Division', Maharashtra 'Nashik Division'), Google geocoding
+    # puts District in level_3, Block/Taluka ('Minapur'/'Rahata') in sublocality_level_1 or admin_level_4,
+    # and the ACTUAL Village/Town ('Chatursi'/'Surjan Pakri'/'Puran Pakri'/'Saghari'/'Shirdi') in locality!
+    subloc_cand = _find("sublocality_level_1", "administrative_area_level_4", "sublocality")
+    if subloc_cand and _is_admin_tok(subloc_cand):
+        subloc_cand = ""
+    loc_cand = raw_locality if (raw_locality and not _is_admin_tok(raw_locality)) else ""
 
     formatted = str(result.get("formattedAddress") or result.get("formatted_address") or result.get("name") or "").strip()
     display_name_raw = result.get("displayName")
@@ -1285,6 +1290,15 @@ def _parse_google_result(
         if isinstance(display_name_raw, dict)
         else str(result.get("name") or "")
     ).strip()
+
+    village = ""
+    if division_shifted and loc_cand and subloc_cand and not _is_same_place_name(loc_cand, subloc_cand):
+        # Verified real Google India pattern: locality=Village/Town, sublocality_level_1/level_4=Block/Taluka
+        village = loc_cand
+        if not block:
+            block = subloc_cand
+    elif subloc_cand:
+        village = subloc_cand
 
     # 2. On Google Places searchText results (e.g. 'Raghai', 'Siwaipatti', 'Barhanda', 'Chaturshi'),
     # displayName.text holds the actual village/settlement name whereas 'locality' is often the Block ('Minapur')!
@@ -1360,7 +1374,10 @@ def _parse_google_result(
             block = raw_locality
 
     post_office = _find("sublocality_level_1")
-    if post_office and (block and _is_same_place_name(post_office, block)):
+    if post_office and (
+        (block and _is_same_place_name(post_office, block))
+        or _is_division_label(post_office)
+    ):
         post_office = ""
 
     parsed = {
@@ -1611,6 +1628,32 @@ async def _finalize_reverse_geocode(parsed: Dict[str, Any], lat: float, lng: flo
 
     if postal.get("post_offices"):
         parsed["postal_post_offices"] = postal["post_offices"]
+        # Official India Post Block-vs-Village swap guard (works across all 600k+ Indian villages):
+        # If Google reversed them (e.g. village='Minapur', block='Chatursi' while India Post says block='Minapur',
+        # or village='Rahata', block='Shirdi' while India Post says block='Rahta'), swap them back!
+        known_blocks_norm = {
+            _strip_accents(str(po.get("block") or "")).lower().strip()
+            for po in postal["post_offices"]
+            if str(po.get("block") or "").strip().lower() not in ("", "na")
+        }
+
+        def _matches_known_block(name_val: str) -> bool:
+            nv = _strip_accents(name_val).lower().strip()
+            if not nv or not known_blocks_norm:
+                return False
+            if nv in known_blocks_norm:
+                return True
+            return any(difflib.SequenceMatcher(None, nv, kb).ratio() >= 0.84 for kb in known_blocks_norm)
+
+        cur_v_raw = (parsed.get("village") or "").strip()
+        cur_b_raw = (parsed.get("block") or "").strip()
+        if cur_v_raw and cur_b_raw and _matches_known_block(cur_v_raw) and not _matches_known_block(cur_b_raw):
+            parsed["village"] = _normalize_rural_village_spelling(cur_b_raw)
+            parsed["block"] = cur_v_raw
+            if _is_same_place_name(parsed.get("post_office"), cur_v_raw):
+                parsed["post_office"] = ""
+            detected_v = (parsed.get("village") or "").strip().lower()
+
         matched_po = None
         if len(postal["post_offices"]) == 1:
             matched_po = postal["post_offices"][0]
@@ -1729,22 +1772,25 @@ def _deduplicate_and_rank_places(
         key = f"{p_key}|{d_key}|{s_key}"
         existing = dedup.get(key)
         if existing is not None:
+            ex_v = str(existing.get("village") or "").strip()
+            new_v = str(raw.get("village") or "").strip()
             ex_pin = re.sub(r"\D", "", str(existing.get("pin_code") or ""))
             ex_src = str(existing.get("source") or "")
             new_src = str(raw.get("source") or "")
             replace = (
-                (new_src == "village_directory" and ex_src != "village_directory")
-                or (len(pin) == 6 and len(ex_pin) != 6)
+                (bool(new_v) and not bool(ex_v))
+                or (new_src == "village_directory" and ex_src != "village_directory")
+                or (len(pin) == 6 and len(ex_pin) != 6 and bool(new_v))
             )
             if not replace:
                 continue
         dedup[key] = raw
 
-    def _score(item: Dict[str, Any]) -> Tuple[int, int, float]:
+    def _score(item: Dict[str, Any]) -> Tuple[int, int, int, float]:
         village = _normalize_search_key(item.get("village") or "")
         disp = _normalize_search_key(item.get("display_name") or "")
         pin = re.sub(r"\D", "", str(item.get("pin_code") or ""))
-        if q_key and (village == q_key or (len(q_key) == 6 and q_key.isdigit() and pin == q_key)):
+        if q_key and (village == q_key or (len(q_key) == 6 and q_key.isdigit() and pin == q_key and village)):
             tier = 0
         elif q_key and village.startswith(q_key):
             tier = 1
@@ -1756,14 +1802,14 @@ def _deduplicate_and_rank_places(
             tier = 3
         else:
             tier = 4
-        # Prefer entries with verified 6-digit PIN code within the same tier
+        empty_v_penalty = 0 if village else 1
         pin_penalty = 0 if len(pin) == 6 else 1
         dist_km = (
             calculate_haversine_distance(float(bias_lat), float(bias_lng), float(item["latitude"]), float(item["longitude"]))
             if has_bias
             else 0.0
         )
-        return (tier, pin_penalty, dist_km)
+        return (tier, empty_v_penalty, pin_penalty, dist_km)
 
     ranked = sorted(dedup.values(), key=_score)
     return ranked[:limit]
@@ -2042,12 +2088,25 @@ async def search_places(
                 c_lng = float(coord_src["longitude"])
                 # Resolve block from existing result or India Post PIN directory if empty
                 if not po_blk and coord_src.get("block") and not _is_same_place_name(coord_src.get("block"), po_name):
-                    po_blk = str(coord_src["block"]).strip()
+                    cand_blk = str(coord_src["block"]).strip()
+                    if difflib.SequenceMatcher(None, _strip_accents(cand_blk).lower(), _strip_accents(po_name).lower()).ratio() < 0.72:
+                        po_blk = cand_blk
                 if not po_blk and coord_src.get("village") and not _is_same_place_name(coord_src.get("village"), po_name):
-                    # When Google put the Block ('Minapur') in 'village' field, rescue it into 'block'!
-                    if not _is_known_district_alias(coord_src.get("village"), po_dist):
-                        po_blk = str(coord_src["village"]).strip()
-                if po_blk and _is_same_place_name(po_blk, po_name):
+                    cand_v = str(coord_src["village"]).strip()
+                    # Avoid stuffing spelling variants (e.g. 'Sewaipatti' for 'Siwaipatti') into block!
+                    if (
+                        not _is_known_district_alias(cand_v, po_dist)
+                        and difflib.SequenceMatcher(None, _strip_accents(cand_v).lower(), _strip_accents(po_name).lower()).ratio() < 0.72
+                    ):
+                        po_blk = cand_v
+                if not po_blk:
+                    pin_info = await lookup_indian_pincode(po_pin)
+                    for ref_po in pin_info.get("post_offices") or []:
+                        rb = str(ref_po.get("block") or "").strip()
+                        if rb and rb.upper() != "NA":
+                            po_blk = rb
+                            break
+                if po_blk and (_is_same_place_name(po_blk, po_name) or difflib.SequenceMatcher(None, _strip_accents(po_blk).lower(), _strip_accents(po_name).lower()).ratio() >= 0.72):
                     po_blk = ""
                 dedup_tag = f"{po_name.lower()}|{po_dist.lower()}|{po_pin}"
                 if dedup_tag not in pin_seen:
