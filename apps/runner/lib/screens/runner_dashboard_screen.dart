@@ -56,6 +56,18 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
     });
   }
 
+  String _shortOrderCode(String rawId) {
+    final clean = rawId.trim();
+    final lower = clean.toLowerCase();
+    if (lower.startsWith('rev_ord_') && clean.length > 10) {
+      return clean.substring(clean.length - 6).toUpperCase();
+    }
+    if (lower.startsWith('rev-') && clean.length > 8) {
+      return clean.substring(clean.length - 6).toUpperCase();
+    }
+    return (clean.length > 8 ? clean.substring(0, 8) : clean).toUpperCase();
+  }
+
   Future<void> _refreshActiveTracking(RunnerAppState state) async {
     final active = state.activeMission;
     if (active == null) {
@@ -907,7 +919,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    '${ret.requestType} • Order #${ret.orderId.length > 8 ? ret.orderId.substring(0, 8) : ret.orderId}',
+                    '${ret.requestType} • Order #${_shortOrderCode(ret.orderId)}',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
@@ -1077,7 +1089,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
   // Alerts: Loud ringing order pop-up with "Accept" button showing pickup/drop distances (PDF Page 3)
   Widget _buildMissionAlertCard(GBOrder order, RunnerAppState state, bool isHi) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final displayId = order.id.length > 8 ? order.id.substring(0, 8) : order.id;
+    final displayId = _shortOrderCode(order.id);
     final hasMaskedSerial = order.items.any((it) => (it.deviceSerialMasked ?? '').isNotEmpty);
     final isCod = order.paymentMethod.toUpperCase() == 'COD';
     final payout = (order.runnerPayout != null && order.runnerPayout! > 0)
@@ -2671,7 +2683,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
           else
             ...trips.map((trip) {
               final orderId = (trip['order_id'] as String?) ?? '';
-              final displayId = orderId.length > 8 ? orderId.substring(0, 8) : orderId;
+              final displayId = _shortOrderCode(orderId);
               final payout = (trip['runner_payout'] as num?)?.toDouble() ??
                   (trip['payout'] as num?)?.toDouble() ??
                   0.0;

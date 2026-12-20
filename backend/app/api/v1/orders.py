@@ -125,6 +125,14 @@ def _format_address_snapshot_text(address: Optional[Address]) -> Optional[str]:
     return ", ".join(parts) if parts else None
 
 
+def _short_order_code(order_id: str) -> str:
+    raw = (order_id or "").strip()
+    low = raw.lower()
+    if (low.startswith("rev_ord_") or low.startswith("rev-")) and len(raw) > 8:
+        return raw[-6:].upper()
+    return raw[:8].upper()
+
+
 def _order_addr_field(order: Order, snap_attr: str, rel_attr: str):
     """Read immutable snapshot column from Order first; fall back to joined Address only for legacy rows."""
     val = getattr(order, snap_attr, None)
@@ -832,8 +840,8 @@ async def create_order(
         create_user_notification(
             db,
             user_id=customer_id,
-            title=f"Order Placed: #{order.id[:8].upper()}",
-            title_hi=f"ऑर्डर दर्ज हुआ: #{order.id[:8].upper()}",
+            title=f"Order Placed: #{_short_order_code(order.id)}",
+            title_hi=f"ऑर्डर दर्ज हुआ: #{_short_order_code(order.id)}",
             body=f"Your COD order from {store.shop_name} (₹{totals['total_amount']:.2f}) has been placed.",
             body_hi=f"{store.shop_name} से आपका ₹{totals['total_amount']:.2f} का COD ऑर्डर दर्ज हो गया है।",
             notif_type="order",
@@ -844,8 +852,8 @@ async def create_order(
             create_user_notification(
                 db,
                 user_id=store.owner_id,
-                title=f"New Order Received: #{order.id[:8].upper()}",
-                title_hi=f"नया ऑर्डर प्राप्त: #{order.id[:8].upper()}",
+                title=f"New Order Received: #{_short_order_code(order.id)}",
+                title_hi=f"नया ऑर्डर प्राप्त: #{_short_order_code(order.id)}",
                 body=f"New COD order of ₹{totals['total_amount']:.2f} ({len(order_items_to_create)} items) awaiting acceptance.",
                 body_hi=f"₹{totals['total_amount']:.2f} ({len(order_items_to_create)} आइटम) का नया COD ऑर्डर स्वीकृति की प्रतीक्षा में है।",
                 notif_type="order",
@@ -1326,8 +1334,8 @@ async def cancel_order(
         create_user_notification(
             db,
             user_id=order.customer_id,
-            title=f"Order Cancelled: #{order.id[:8].upper()}",
-            title_hi=f"ऑर्डर कैंसिल हुआ: #{order.id[:8].upper()}",
+            title=f"Order Cancelled: #{_short_order_code(order.id)}",
+            title_hi=f"ऑर्डर कैंसिल हुआ: #{_short_order_code(order.id)}",
             body="Your order was cancelled within the 2-minute free window. No penalty applies.",
             body_hi="आपका ऑर्डर 2 मिनट की समय-सीमा के अंदर मुफ्त में कैंसिल हो गया है।",
             notif_type="order",
@@ -1338,10 +1346,10 @@ async def cancel_order(
             create_user_notification(
                 db,
                 user_id=order.vendor_id,
-                title=f"Order Cancelled by Customer: #{order.id[:8].upper()}",
-                title_hi=f"ग्राहक द्वारा ऑर्डर रद्द: #{order.id[:8].upper()}",
-                body=f"Customer cancelled Order #{order.id[:8].upper()} within the 2-minute window.",
-                body_hi=f"ग्राहक ने ऑर्डर #{order.id[:8].upper()} को 2 मिनट के भीतर रद्द कर दिया है।",
+                title=f"Order Cancelled by Customer: #{_short_order_code(order.id)}",
+                title_hi=f"ग्राहक द्वारा ऑर्डर रद्द: #{_short_order_code(order.id)}",
+                body=f"Customer cancelled Order #{_short_order_code(order.id)} within the 2-minute window.",
+                body_hi=f"ग्राहक ने ऑर्डर #{_short_order_code(order.id)} को 2 मिनट के भीतर रद्द कर दिया है।",
                 notif_type="order",
                 reference_type="order",
                 reference_id=order.id,
@@ -2631,14 +2639,14 @@ async def vendor_order_action(
         create_user_notification(
             db,
             user_id=order.customer_id,
-            title=f"Order Cancelled by Store: #{order.id[:8].upper()}",
-            title_hi=f"दुकानदार द्वारा ऑर्डर रद्द: #{order.id[:8].upper()}",
+            title=f"Order Cancelled by Store: #{_short_order_code(order.id)}",
+            title_hi=f"दुकानदार द्वारा ऑर्डर रद्द: #{_short_order_code(order.id)}",
             body=(
-                f"Store cancelled Order #{order.id[:8].upper()} ({reject_reason}). "
+                f"Store cancelled Order #{_short_order_code(order.id)} ({reject_reason}). "
                 + ("Full online refund has been initiated automatically." if was_paid_online else "")
             ),
             body_hi=(
-                f"दुकानदार ने ऑर्डर #{order.id[:8].upper()} रद्द कर दिया है। "
+                f"दुकानदार ने ऑर्डर #{_short_order_code(order.id)} रद्द कर दिया है। "
                 + ("आपका पूरा ऑनलाइन रिफंड अपने-आप शुरू कर दिया गया है।" if was_paid_online else "")
             ),
             notif_type="order",
@@ -2663,7 +2671,7 @@ async def vendor_order_action(
         
     db.add(OrderTimeline(order_id=order.id, status=order.status, title=title, timestamp=now))
     if act in ["ACCEPT", "PREPARING", "PREPARE", "FOOD_READY", "PACK", "PACKED", "READY_FOR_PICKUP", "HANDOFF", "HANDED_OFF"]:
-        short_oid = order.id[:8].upper()
+        short_oid = _short_order_code(order.id)
         vendor_notif_copy = {
             "ACCEPTED": (
                 f"Order Accepted: #{short_oid}",
@@ -2944,10 +2952,10 @@ async def runner_job_action(
         create_user_notification(
             db,
             user_id=order.customer_id,
-            title=f"Order Delivered: #{order.id[:8].upper()}",
-            title_hi=f"ऑर्डर डिलीवर हो गया: #{order.id[:8].upper()}",
-            body=f"Your order #{order.id[:8].upper()} has been delivered successfully.",
-            body_hi=f"आपका ऑर्डर #{order.id[:8].upper()} सफलतापूर्वक डिलीवर हो गया है।",
+            title=f"Order Delivered: #{_short_order_code(order.id)}",
+            title_hi=f"ऑर्डर डिलीवर हो गया: #{_short_order_code(order.id)}",
+            body=f"Your order #{_short_order_code(order.id)} has been delivered successfully.",
+            body_hi=f"आपका ऑर्डर #{_short_order_code(order.id)} सफलतापूर्वक डिलीवर हो गया है।",
             notif_type="delivery",
             reference_type="order",
             reference_id=order.id,
@@ -2963,7 +2971,7 @@ async def runner_job_action(
 
     db.add(OrderTimeline(order_id=order.id, status=order.status, title=title, timestamp=now))
     if act in ["ACCEPT", "PICKUP", "PICKED_UP", "OUT_FOR_DELIVERY", "OUT"]:
-        short_oid = order.id[:8].upper()
+        short_oid = _short_order_code(order.id)
         runner_notif_copy = {
             "RUNNER_ASSIGNED": (
                 f"Delivery Partner Assigned: #{short_oid}",
@@ -3020,10 +3028,10 @@ async def runner_job_action(
         create_user_notification(
             db,
             user_id=order.vendor_id,
-            title=f"Order Delivered: #{order.id[:8].upper()}",
-            title_hi=f"ऑर्डर डिलीवर हुआ: #{order.id[:8].upper()}",
-            body=f"Order #{order.id[:8].upper()} was delivered and OTP verified.",
-            body_hi=f"ऑर्डर #{order.id[:8].upper()} सफलतापूर्वक डिलीवर हो गया है।",
+            title=f"Order Delivered: #{_short_order_code(order.id)}",
+            title_hi=f"ऑर्डर डिलीवर हुआ: #{_short_order_code(order.id)}",
+            body=f"Order #{_short_order_code(order.id)} was delivered and OTP verified.",
+            body_hi=f"ऑर्डर #{_short_order_code(order.id)} सफलतापूर्वक डिलीवर हो गया है।",
             notif_type="delivery",
             reference_type="order",
             reference_id=order.id,
