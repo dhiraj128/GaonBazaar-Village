@@ -144,7 +144,7 @@ class BoloToolContext:
             return None, None
         res = await db.execute(
             select(Address)
-            .where(Address.user_id == self.user_id)
+            .where(Address.user_id == self.user_id, Address.is_deleted == False)
             .order_by(Address.is_default.desc(), Address.created_at.desc())
             .limit(1)
         )

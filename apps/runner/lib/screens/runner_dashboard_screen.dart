@@ -43,6 +43,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
       state.fetchJobs().then((_) => _refreshActiveTracking(state));
       state.fetchRunnerReturns();
       state.fetchFinances();
+      state.requestNotificationPermissionIfNeeded();
       state.fetchNotifications();
       _setupGpsTracking(state);
       _jobsPollTimer?.cancel();
@@ -50,6 +51,7 @@ class _RunnerDashboardScreenState extends State<RunnerDashboardScreen> {
         if (!mounted) return;
         state.fetchJobs().then((_) => _refreshActiveTracking(state));
         state.fetchRunnerReturns();
+        state.fetchNotifications();
       });
     });
   }

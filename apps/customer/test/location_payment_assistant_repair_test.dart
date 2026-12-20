@@ -258,7 +258,8 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const MapPickerScreen()));
       await tester.pumpAndSettle();
 
-      expect(find.text('Choose Delivery Location'), findsOneWidget);
+      expect(find.text('Delivery Location'), findsOneWidget);
+      expect(find.byKey(const Key('btn_open_saved_addresses')), findsOneWidget);
       final chooseBtn = find.byKey(const Key('btn_choose_another_location'));
       final currentBtn = find.byKey(const Key('btn_use_current_location'));
       expect(chooseBtn, findsOneWidget);
@@ -348,6 +349,7 @@ void main() {
       await tester.pumpWidget(_wrapWithState(state, const PaymentSettingsScreen()));
       await tester.pumpAndSettle();
 
+      expect(find.text('Payment Settings'), findsOneWidget);
       expect(find.text('Saved Cards'), findsOneWidget);
       expect(find.text('RuPay •••• 1122'), findsOneWidget);
       expect(find.text('Manage UPI'), findsNothing);

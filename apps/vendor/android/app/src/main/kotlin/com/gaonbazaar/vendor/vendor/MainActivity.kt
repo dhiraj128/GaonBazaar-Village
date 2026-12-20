@@ -2,14 +2,22 @@ package com.gaonbazaar.vendor.vendor
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -19,6 +27,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val VOICE_CHANNEL = "com.gaonbazaar.vendor/voice"
         private const val APP_INFO_CHANNEL = "com.gaonbazaar.vendor/app_info"
+        private const val NOTIFICATIONS_CHANNEL = "com.gaonbazaar.vendor/notifications"
         private const val REQ_RECORD_AUDIO = 4102
         private const val REQ_SPEECH_INTENT = 4103
     }
@@ -55,6 +64,39 @@ class MainActivity : FlutterActivity() {
                     } catch (_: Exception) {
                         result.success(mapOf("versionName" to "1.0.6", "versionCode" to 9006))
                     }
+                }
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFICATIONS_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "requestPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                4902
+                            )
+                        }
+                        result.success(granted)
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "showNotification" -> {
+                    val id = call.argument<String>("id") ?: System.currentTimeMillis().toString()
+                    val title = call.argument<String>("title") ?: "Gaon Dukaan"
+                    val body = call.argument<String>("body") ?: ""
+                    val channelId = call.argument<String>("channelId") ?: "gb_vendor_orders"
+                    val channelName = call.argument<String>("channelName") ?: "Store Orders"
+                    val sound = call.argument<Boolean>("sound") != false
+                    val vibrate = call.argument<Boolean>("vibrate") != false
+                    result.success(showStoreNotification(id, title, body, channelId, channelName, sound, vibrate))
                 }
                 else -> result.notImplemented()
             }
@@ -232,6 +274,77 @@ class MainActivity : FlutterActivity() {
         val cb = pendingVoiceResult ?: return
         pendingVoiceResult = null
         runOnUiThread { cb.error(code, msg, null) }
+    }
+
+    private fun showStoreNotification(
+        id: String,
+        title: String,
+        body: String,
+        channelId: String,
+        channelName: String,
+        sound: Boolean,
+        vibrate: Boolean
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val effectiveChannelId = if (sound && vibrate) channelId else "${channelId}_s${if (sound) 1 else 0}_v${if (vibrate) 1 else 0}"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    effectiveChannelId,
+                    channelName,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "New orders and store alerts"
+                    enableVibration(vibrate)
+                    if (vibrate) vibrationPattern = longArrayOf(0, 220, 120, 220)
+                    if (sound) {
+                        setSound(
+                            soundUri,
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                    } else {
+                        setSound(null, null)
+                    }
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(channel)
+            }
+            val launchIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pi = PendingIntent.getActivity(
+                this,
+                id.hashCode(),
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val smallIcon = if (applicationInfo.icon != 0) applicationInfo.icon else android.R.drawable.stat_notify_more
+            val builder = NotificationCompat.Builder(this, effectiveChannelId)
+                .setSmallIcon(smallIcon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            if (sound) builder.setSound(soundUri)
+            if (vibrate) builder.setVibrate(longArrayOf(0, 220, 120, 220))
+            NotificationManagerCompat.from(this).notify(id.hashCode(), builder.build())
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override fun onDestroy() {

@@ -1,3 +1,5 @@
+import logging
+from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +30,7 @@ from app.services.pricing_service import ACTIVE_PRICING_POLICY
 from app.core.config import settings
 
 router = APIRouter(prefix="/addresses", tags=["Addresses & Geolocation"])
+logger = logging.getLogger(__name__)
 
 
 def _serialize_address(a: Address) -> AddressResponse:
@@ -189,7 +192,10 @@ async def list_addresses(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
-    result = await db.execute(select(Address).where(Address.user_id == user_id))
+    result = await db.execute(
+        select(Address).where(Address.user_id == user_id, Address.is_deleted == False)
+        .order_by(Address.is_default.desc(), Address.created_at.desc())
+    )
     return [_serialize_address(a) for a in result.scalars().all()]
 
 
@@ -202,13 +208,16 @@ async def create_address(
     user_id = payload.get("sub")
 
     if data.is_default:
-        result = await db.execute(select(Address).where(Address.user_id == user_id))
+        result = await db.execute(
+            select(Address).where(Address.user_id == user_id, Address.is_deleted == False)
+        )
         for existing in result.scalars().all():
             existing.is_default = False
 
     dup_res = await db.execute(
         select(Address).where(
             Address.user_id == user_id,
+            Address.is_deleted == False,
             Address.village == data.village,
             Address.tola == data.tola,
             Address.house_number == data.house_number,
@@ -268,14 +277,20 @@ async def update_address(
 ):
     user_id = payload.get("sub")
     result = await db.execute(
-        select(Address).where(Address.id == address_id, Address.user_id == user_id)
+        select(Address).where(
+            Address.id == address_id,
+            Address.user_id == user_id,
+            Address.is_deleted == False,
+        )
     )
     address = result.scalars().first()
     if not address:
         raise HTTPException(status_code=404, detail="Address not found")
 
     if data.is_default:
-        all_res = await db.execute(select(Address).where(Address.user_id == user_id))
+        all_res = await db.execute(
+            select(Address).where(Address.user_id == user_id, Address.is_deleted == False)
+        )
         for existing in all_res.scalars().all():
             existing.is_default = False
 
@@ -295,7 +310,9 @@ async def set_default_address(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
-    all_res = await db.execute(select(Address).where(Address.user_id == user_id))
+    all_res = await db.execute(
+        select(Address).where(Address.user_id == user_id, Address.is_deleted == False)
+    )
     all_addrs = all_res.scalars().all()
     target = None
     for a in all_addrs:
@@ -319,17 +336,52 @@ async def delete_address(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
+    """Soft-delete a saved address so historical/active order snapshots stay immutable."""
     user_id = payload.get("sub")
-    result = await db.execute(
-        select(Address).where(Address.id == address_id, Address.user_id == user_id)
-    )
-    address = result.scalars().first()
-    if not address:
-        raise HTTPException(status_code=404, detail="Address not found")
-        
-    await db.delete(address)
-    await db.commit()
-    return None
+    try:
+        result = await db.execute(
+            select(Address).where(
+                Address.id == address_id,
+                Address.user_id == user_id,
+                Address.is_deleted == False,
+            )
+        )
+        address = result.scalars().first()
+        if not address:
+            raise HTTPException(status_code=404, detail="Address not found")
+
+        was_default = bool(address.is_default)
+        address.is_deleted = True
+        address.is_default = False
+        address.deleted_at = datetime.now(timezone.utc)
+        await db.flush()
+
+        # If the user deleted their default address while others remain, promote the newest active address.
+        if was_default:
+            rem_res = await db.execute(
+                select(Address)
+                .where(
+                    Address.user_id == user_id,
+                    Address.is_deleted == False,
+                    Address.id != address_id,
+                )
+                .order_by(Address.created_at.desc())
+            )
+            replacement = rem_res.scalars().first()
+            if replacement is not None:
+                replacement.is_default = True
+
+        await db.commit()
+        return None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        await db.rollback()
+        logger.exception("Failed to soft-delete address %s for user %s", address_id, user_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete address: {exc.__class__.__name__}",
+        )
 
 @router.post("/serviceability/check", response_model=ServiceabilityCheckResponse)
 async def check_serviceability(

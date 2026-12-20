@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
@@ -23,6 +24,29 @@ class _MainNavScreenState extends State<MainNavScreen> {
   bool _boloActive = false;
   String _boloStatusLabel = '';
   VoidCallback? _boloEndCallback;
+  Timer? _notifPollTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = AppStateProvider.of(context);
+      state.requestNotificationPermissionIfNeeded();
+      state.fetchNotifications();
+      _notifPollTimer?.cancel();
+      _notifPollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (!mounted || !state.isAuthenticated) return;
+        state.fetchNotifications();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _notifPollTimer?.cancel();
+    super.dispose();
+  }
 
   void _onTabChange(int index) {
     setState(() {

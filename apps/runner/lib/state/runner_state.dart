@@ -9,6 +9,9 @@ import 'runner_session_store.dart';
 
 const MethodChannel _runnerAppInfoChannel = MethodChannel('com.gaonbazaar.runner/app_info');
 const MethodChannel _runnerAlertChannel = MethodChannel('com.gaonbazaar.runner/alert_feedback');
+const MethodChannel _runnerNotifChannel = MethodChannel('com.gaonbazaar.runner/notifications');
+const String _runnerShownNotifKey = 'gb_runner_shown_notif_ids';
+const String _runnerSeededNotifKey = 'gb_runner_notif_seeded';
 
 class RunnerAppState extends ChangeNotifier {
   final GBApiClient apiClient;
@@ -72,6 +75,9 @@ class RunnerAppState extends ChangeNotifier {
   Map<String, dynamic>? finances;
   List<GBNotification> notifications = [];
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
+  final Set<String> _shownSystemNotifIds = <String>{};
+  bool _notifBaselineSeeded = false;
+  bool _notifPermissionRequested = false;
 
   bool get isHindi => currentLocale == 'hi';
 
@@ -646,6 +652,14 @@ class RunnerAppState extends ChangeNotifier {
     activeJobs = [];
     runnerReturns = [];
     finances = null;
+    notifications = [];
+    _shownSystemNotifIds.clear();
+    _notifBaselineSeeded = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_runnerShownNotifKey);
+      await prefs.remove(_runnerSeededNotifKey);
+    } catch (_) {}
     notifyListeners();
 
     await _clearSessionPrefs();
@@ -1171,11 +1185,70 @@ class RunnerAppState extends ChangeNotifier {
     return {'success': true};
   }
 
+  Future<void> requestNotificationPermissionIfNeeded() async {
+    if (_notifPermissionRequested) return;
+    _notifPermissionRequested = true;
+    try {
+      await _runnerNotifChannel.invokeMethod('requestPermission');
+    } catch (_) {}
+  }
+
+  Future<void> _dispatchNewSystemNotifications(List<GBNotification> fetched) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!_notifBaselineSeeded) {
+        final persistedSeeded = prefs.getBool(_runnerSeededNotifKey) ?? false;
+        final savedIds = prefs.getStringList(_runnerShownNotifKey) ?? const <String>[];
+        _shownSystemNotifIds.addAll(savedIds);
+        if (!persistedSeeded) {
+          for (final n in fetched) {
+            _shownSystemNotifIds.add(n.id);
+          }
+          _notifBaselineSeeded = true;
+          await prefs.setBool(_runnerSeededNotifKey, true);
+          await prefs.setStringList(
+            _runnerShownNotifKey,
+            _shownSystemNotifIds.toList().reversed.take(200).toList(),
+          );
+          return;
+        }
+        _notifBaselineSeeded = true;
+      }
+
+      var changed = false;
+      for (final n in fetched) {
+        if (!n.isRead && !_shownSystemNotifIds.contains(n.id)) {
+          _shownSystemNotifIds.add(n.id);
+          changed = true;
+          try {
+            await _runnerNotifChannel.invokeMethod('showNotification', {
+              'id': n.id,
+              'title': isHindi ? ((n.titleHi ?? '').isNotEmpty ? n.titleHi! : n.title) : n.title,
+              'body': isHindi ? ((n.bodyHi ?? '').isNotEmpty ? n.bodyHi! : n.body) : n.body,
+              'channelId': 'gb_runner_missions',
+              'channelName': isHindi ? 'डिलीवरी मिशन अलर्ट' : 'Delivery Missions',
+              'sound': notifSound,
+              'vibrate': notifVibration,
+            });
+          } catch (_) {}
+        }
+      }
+      if (changed) {
+        await prefs.setStringList(
+          _runnerShownNotifKey,
+          _shownSystemNotifIds.toList().reversed.take(200).toList(),
+        );
+      }
+    } catch (_) {}
+  }
+
   Future<void> fetchNotifications() async {
+    if (authToken == null) return;
     try {
       final res = await apiClient.getNotifications();
       if (res.isSuccess && res.data != null) {
         notifications = res.data!;
+        await _dispatchNewSystemNotifications(notifications);
         notifyListeners();
       }
     } catch (_) {}

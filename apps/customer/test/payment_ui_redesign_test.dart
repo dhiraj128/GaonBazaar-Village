@@ -198,19 +198,20 @@ void main() {
     await tester.pumpWidget(_wrapApp(state, AccountTab(onTabChange: (_) {})));
     await tester.pumpAndSettle();
 
-    // Hidden while COFT is inactive
-    expect(find.text('Saved Cards'), findsNothing);
-    expect(find.text('Payment Settings'), findsNothing);
+    // Always visible in Profile (shows Saved Cards ONLY; never UPI/NetBanking/Preferred Banks)
+    expect(find.text('Payment Settings'), findsOneWidget);
+    expect(find.text('Saved Cards'), findsOneWidget);
     expect(find.text('Manage UPI'), findsNothing);
     expect(find.text('Preferred Banks'), findsNothing);
 
-    // Visible and opens Saved Cards when COFT is activated
+    // Also visible and opens Saved Cards when COFT is activated
     state.paymentCapabilities = const GBPaymentCapabilities(
       onlineEnabled: true,
       savedCardsEnabled: true,
     );
     await tester.pumpWidget(_wrapApp(state, AccountTab(onTabChange: (_) {})));
     await tester.pumpAndSettle();
+    expect(find.text('Payment Settings'), findsOneWidget);
     expect(find.text('Saved Cards'), findsOneWidget);
 
     final cardsList = [

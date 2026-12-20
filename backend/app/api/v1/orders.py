@@ -103,6 +103,37 @@ def _confirmed_order_filter():
     return (Order.payment_method == "COD") | (Order.payment_status.in_(CONFIRMED_ONLINE_PAYMENT_STATUSES))
 
 
+def _format_address_snapshot_text(address: Optional[Address]) -> Optional[str]:
+    if not address:
+        return None
+    parts: List[str] = []
+    village = (getattr(address, "village", None) or "").strip()
+    landmark = (getattr(address, "landmark", None) or "").strip()
+    block = (getattr(address, "block", None) or "").strip()
+    district = (getattr(address, "district", None) or "").strip()
+    pin_code = (getattr(address, "pin_code", None) or "").strip()
+    if village:
+        parts.append(village)
+    if landmark:
+        parts.append(landmark)
+    if block:
+        parts.append(block)
+    if district:
+        parts.append(district)
+    if pin_code:
+        parts.append(pin_code)
+    return ", ".join(parts) if parts else None
+
+
+def _order_addr_field(order: Order, snap_attr: str, rel_attr: str):
+    """Read immutable snapshot column from Order first; fall back to joined Address only for legacy rows."""
+    val = getattr(order, snap_attr, None)
+    if val is not None and (not isinstance(val, str) or val.strip() != ""):
+        return val
+    rel = getattr(order, "delivery_address", None)
+    return getattr(rel, rel_attr, None) if rel is not None else None
+
+
 def _mask_serial_value(serial: Optional[str]) -> Optional[str]:
     if not serial:
         return None
@@ -471,9 +502,13 @@ async def create_order(
             detail="Store is currently closed/offline and not accepting orders right now.",
         )
         
-    # Verify Address
+    # Verify Address (exclude soft-deleted addresses for new orders)
     a_res = await db.execute(
-        select(Address).where(Address.id == data.delivery_address_id, Address.user_id == customer_id)
+        select(Address).where(
+            Address.id == data.delivery_address_id,
+            Address.user_id == customer_id,
+            Address.is_deleted == False,
+        )
     )
     address = a_res.scalars().first()
     if not address:
@@ -731,6 +766,17 @@ async def create_order(
         delivery_village=address.village if address else None,
         store_id=store.id,
         delivery_address_id=address.id,
+        delivery_recipient_name=address.recipient_name if address else None,
+        delivery_phone=address.phone if address else None,
+        delivery_landmark=address.landmark if address else None,
+        delivery_gram_panchayat=address.panchayat if address else None,
+        delivery_block=address.block if address else None,
+        delivery_district=address.district if address else None,
+        delivery_state=address.state if address else None,
+        delivery_pincode=address.pin_code if address else None,
+        delivery_formatted_address=_format_address_snapshot_text(address),
+        delivery_latitude=address.latitude if address else None,
+        delivery_longitude=address.longitude if address else None,
         distance_km=round(dist_km, 2),
         is_pilot=order_is_pilot,
         pilot_tag=(getattr(store, "pilot_tag", None) or getattr(cust_user, "pilot_tag", None) or settings.PILOT_COHORT_TAG) if order_is_pilot else None,
@@ -993,8 +1039,10 @@ async def track_order_delivery(
     elif runner and hasattr(runner, "phone"):
         runner_phone = getattr(runner, "phone", None)
 
-    dest_lat = order.delivery_address.latitude if order.delivery_address else None
-    dest_lng = order.delivery_address.longitude if order.delivery_address else None
+    dest_lat = _order_addr_field(order, "delivery_latitude", "latitude")
+    dest_lng = _order_addr_field(order, "delivery_longitude", "longitude")
+    dest_village = _order_addr_field(order, "delivery_village", "village")
+    dest_landmark = _order_addr_field(order, "delivery_landmark", "landmark")
     store_lat = order.store.latitude if order.store else None
     store_lng = order.store.longitude if order.store else None
 
@@ -1117,9 +1165,9 @@ async def track_order_delivery(
         "route_points": route_points,
         "destination_latitude": dest_lat,
         "destination_longitude": dest_lng,
-        "destination_address": f"{order.delivery_address.village}, Near {order.delivery_address.landmark}" if (order.delivery_address and order.delivery_address.landmark) else (order.delivery_address.village if order.delivery_address else None),
-        "destination_village": order.delivery_address.village if order.delivery_address else None,
-        "destination_landmark": order.delivery_address.landmark if order.delivery_address else None,
+        "destination_address": f"{dest_village}, Near {dest_landmark}" if (dest_village and dest_landmark) else dest_village,
+        "destination_village": dest_village,
+        "destination_landmark": dest_landmark,
         "store_name": order.store.shop_name if order.store else None,
         "store_latitude": store_lat,
         "store_longitude": store_lng,
@@ -1286,6 +1334,18 @@ async def cancel_order(
             reference_type="order",
             reference_id=order.id,
         )
+        if order.vendor_id:
+            create_user_notification(
+                db,
+                user_id=order.vendor_id,
+                title=f"Order Cancelled by Customer: #{order.id[:8].upper()}",
+                title_hi=f"ग्राहक द्वारा ऑर्डर रद्द: #{order.id[:8].upper()}",
+                body=f"Customer cancelled Order #{order.id[:8].upper()} within the 2-minute window.",
+                body_hi=f"ग्राहक ने ऑर्डर #{order.id[:8].upper()} को 2 मिनट के भीतर रद्द कर दिया है।",
+                notif_type="order",
+                reference_type="order",
+                reference_id=order.id,
+            )
         await db.commit()
 
     resp = {"message": "Order successfully cancelled within 120s window", "status": "CANCELLED"}
@@ -1798,7 +1858,7 @@ async def get_runner_finances(
             "order_id": row["order"].id,
             "delivered_at": row["order"].delivered_at.isoformat() if row["order"].delivered_at else (row["order"].placed_at.isoformat() if row["order"].placed_at else None),
             "store_name": row["order"].store.shop_name if row["order"].store else "GaonBazaar Store",
-            "customer_village": row["order"].delivery_address.village if row["order"].delivery_address else "Local Delivery",
+            "customer_village": _order_addr_field(row["order"], "delivery_village", "village") or "Local Delivery",
             "distance_km": getattr(row["order"], "distance_km", None),
             "runner_payout": row["runner_payout"],
             "matured": row["matured"],
@@ -2603,13 +2663,49 @@ async def vendor_order_action(
         
     db.add(OrderTimeline(order_id=order.id, status=order.status, title=title, timestamp=now))
     if act in ["ACCEPT", "PREPARING", "PREPARE", "FOOD_READY", "PACK", "PACKED", "READY_FOR_PICKUP", "HANDOFF", "HANDED_OFF"]:
+        short_oid = order.id[:8].upper()
+        vendor_notif_copy = {
+            "ACCEPTED": (
+                f"Order Accepted: #{short_oid}",
+                f"ऑर्डर स्वीकार हुआ: #{short_oid}",
+                "The store accepted your order and started preparing it.",
+                "दुकान ने आपका ऑर्डर स्वीकार कर लिया है और तैयार कर रही है।",
+            ),
+            "PACKED": (
+                f"Order Packed & Ready: #{short_oid}",
+                f"ऑर्डर पैक और तैयार: #{short_oid}",
+                "Your order is packed and ready for delivery pickup.",
+                "आपका ऑर्डर पैक होकर डिलीवरी पिकअप के लिए तैयार है।",
+            ),
+            "READY_FOR_PICKUP": (
+                f"Order Ready for Pickup: #{short_oid}",
+                f"ऑर्डर पिकअप के लिए तैयार: #{short_oid}",
+                "Your order is ready for our delivery partner to pick up.",
+                "आपका ऑर्डर डिलीवरी पार्टनर के पिकअप के लिए तैयार है।",
+            ),
+            "PICKED_UP": (
+                f"Order Picked Up: #{short_oid}",
+                f"ऑर्डर पिक हो गया: #{short_oid}",
+                "A delivery partner picked up your order from the store.",
+                "डिलीवरी पार्टनर ने दुकान से आपका ऑर्डर पिक कर लिया है।",
+            ),
+        }
+        t_en, t_hi, b_en, b_hi = vendor_notif_copy.get(
+            order.status,
+            (
+                f"Order Update: #{short_oid}",
+                f"ऑर्डर अपडेट: #{short_oid}",
+                f"Your order status is now {order.status.replace('_', ' ').title()}.",
+                f"आपके ऑर्डर की वर्तमान स्थिति: {title}",
+            ),
+        )
         create_user_notification(
             db,
             user_id=order.customer_id,
-            title=f"Order Update: #{order.id[:8].upper()} — {order.status.replace('_', ' ').title()}",
-            title_hi=f"ऑर्डर अपडेट: #{order.id[:8].upper()} — {title}",
-            body=f"Your order status is now {order.status.replace('_', ' ').lower()}.",
-            body_hi=f"आपके ऑर्डर की वर्तमान स्थिति: {title}",
+            title=t_en,
+            title_hi=t_hi,
+            body=b_en,
+            body_hi=b_hi,
             notif_type="order",
             reference_type="order",
             reference_id=order.id,
@@ -2867,17 +2963,59 @@ async def runner_job_action(
 
     db.add(OrderTimeline(order_id=order.id, status=order.status, title=title, timestamp=now))
     if act in ["ACCEPT", "PICKUP", "PICKED_UP", "OUT_FOR_DELIVERY", "OUT"]:
+        short_oid = order.id[:8].upper()
+        runner_notif_copy = {
+            "RUNNER_ASSIGNED": (
+                f"Delivery Partner Assigned: #{short_oid}",
+                f"डिलीवरी पार्टनर तय हुआ: #{short_oid}",
+                f"{runner.full_name if runner else 'A delivery partner'} has been assigned to deliver your order.",
+                f"{runner.full_name if runner else 'डिलीवरी पार्टनर'} आपका ऑर्डर पहुंचाने के लिए तय हो गए हैं।",
+            ),
+            "PICKED_UP": (
+                f"Order Picked Up: #{short_oid}",
+                f"ऑर्डर पिक हो गया: #{short_oid}",
+                "Your order has been picked up and will reach you soon.",
+                "आपका ऑर्डर दुकान से पिक हो गया है और जल्द आप तक पहुंचेगा।",
+            ),
+            "OUT_FOR_DELIVERY": (
+                f"Out for Delivery: #{short_oid}",
+                f"ऑर्डर रास्ते में है: #{short_oid}",
+                "Your delivery partner is on the way with your order.",
+                "डिलीवरी पार्टनर आपका ऑर्डर लेकर रास्ते में हैं।",
+            ),
+        }
+        t_en, t_hi, b_en, b_hi = runner_notif_copy.get(
+            order.status,
+            (
+                f"Delivery Update: #{short_oid}",
+                f"डिलीवरी अपडेट: #{short_oid}",
+                f"Your delivery status is now {order.status.replace('_', ' ').title()}.",
+                f"डिलीवरी स्थिति: {title}",
+            ),
+        )
         create_user_notification(
             db,
             user_id=order.customer_id,
-            title=f"Delivery Update: #{order.id[:8].upper()} — {order.status.replace('_', ' ').title()}",
-            title_hi=f"डिलीवरी अपडेट: #{order.id[:8].upper()} — {title}",
-            body=f"Delivery status updated to {order.status.replace('_', ' ').lower()}.",
-            body_hi=f"डिलीवरी स्थिति: {title}",
+            title=t_en,
+            title_hi=t_hi,
+            body=b_en,
+            body_hi=b_hi,
             notif_type="delivery",
             reference_type="order",
             reference_id=order.id,
         )
+        if act == "ACCEPT" and order.vendor_id:
+            create_user_notification(
+                db,
+                user_id=order.vendor_id,
+                title=f"Delivery Partner Assigned: #{short_oid}",
+                title_hi=f"डिलीवरी पार्टनर तय: #{short_oid}",
+                body=f"{runner.full_name if runner else 'Delivery partner'} accepted Order #{short_oid} for pickup.",
+                body_hi=f"{runner.full_name if runner else 'डिलीवरी पार्टनर'} ने ऑर्डर #{short_oid} पिकअप के लिए स्वीकार किया।",
+                notif_type="delivery",
+                reference_type="order",
+                reference_id=order.id,
+            )
     elif act in ["DELIVER", "DELIVERED"] and order.vendor_id:
         create_user_notification(
             db,
@@ -2983,16 +3121,26 @@ def _build_order_response_obj(
             ("user" in order.runner.__dict__ and order.runner.user and order.runner.user.id == current_user_id)
         )
     )
+    snap_village = _order_addr_field(order, "delivery_village", "village")
+    snap_formatted = getattr(order, "delivery_formatted_address", None)
+    snap_landmark = _order_addr_field(order, "delivery_landmark", "landmark")
+    snap_block = _order_addr_field(order, "delivery_block", "block")
+    snap_district = _order_addr_field(order, "delivery_district", "district")
+    snap_lat = _order_addr_field(order, "delivery_latitude", "latitude")
+    snap_lng = _order_addr_field(order, "delivery_longitude", "longitude")
+    snap_phone = _order_addr_field(order, "delivery_phone", "phone")
     if role == "runner" and not is_assigned_runner and not is_admin:
         deliv_addr = (
-            f"Village: {order.delivery_address.village} (Full address visible upon accepting mission)"
-            if order.delivery_address else "Village: Local (Full address visible upon accepting mission)"
+            f"Village: {snap_village} (Full address visible upon accepting mission)"
+            if snap_village else "Village: Local (Full address visible upon accepting mission)"
         )
     else:
-        deliv_addr = (
-            f"{order.delivery_address.village}, {order.delivery_address.landmark + ', ' if order.delivery_address.landmark else ''}{order.delivery_address.block}, {order.delivery_address.district}"
-            if order.delivery_address else "Delivery address unavailable"
-        )
+        if snap_formatted and str(snap_formatted).strip():
+            deliv_addr = str(snap_formatted).strip()
+        elif snap_village:
+            deliv_addr = f"{snap_village}, {snap_landmark + ', ' if snap_landmark else ''}{snap_block or ''}, {snap_district or ''}".strip(", ")
+        else:
+            deliv_addr = "Delivery address unavailable"
 
     runner_base = getattr(order, "runner_payout", None) if getattr(order, "runner_payout", None) is not None else round((order.delivery_fee or 0.0) * 0.80, 2)
     payout_val = round(runner_base, 2)
@@ -3007,9 +3155,9 @@ def _build_order_response_obj(
         order_id=getattr(order, "order_id", None) or order.id,
         customer_id=order.customer_id,
         vendor_id=getattr(order, "vendor_id", None) or (order.store.owner_id if order.store else None),
-        delivery_village=getattr(order, "delivery_village", None) or (order.delivery_address.village if order.delivery_address else None),
-        customer_name=order.customer.name if order.customer else None,
-        customer_phone=order.customer.phone if (order.customer and (is_cust or is_assigned_runner or is_admin)) else None,
+        delivery_village=snap_village,
+        customer_name=getattr(order, "delivery_recipient_name", None) or (order.customer.name if order.customer else None),
+        customer_phone=(snap_phone or (order.customer.phone if order.customer else None)) if (is_cust or is_assigned_runner or is_admin) else None,
         store_id=order.store_id,
         store_name=order.store.shop_name if order.store else "GaonBazaar Store",
         store_phone=(
@@ -3031,8 +3179,8 @@ def _build_order_response_obj(
             f"{order.store.shop_name}, {order.store.village}" + (f", {order.store.landmark}" if order.store.landmark else "")
             if order.store else None
         ),
-        delivery_latitude=order.delivery_address.latitude if (order.delivery_address and (is_cust or is_assigned_runner or is_admin)) else None,
-        delivery_longitude=order.delivery_address.longitude if (order.delivery_address and (is_cust or is_assigned_runner or is_admin)) else None,
+        delivery_latitude=snap_lat if (is_cust or is_assigned_runner or is_admin) else None,
+        delivery_longitude=snap_lng if (is_cust or is_assigned_runner or is_admin) else None,
         distance_km=getattr(order, "distance_km", None),
         cancellation_reason=getattr(order, "cancellation_reason", None) or getattr(order, "cancel_reason_code", None),
         status=order.status,

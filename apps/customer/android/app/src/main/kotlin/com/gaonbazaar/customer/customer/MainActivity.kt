@@ -1,14 +1,25 @@
 package com.gaonbazaar.customer.customer
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.speech.tts.TextToSpeech
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -22,6 +33,7 @@ class MainActivity : FlutterActivity() {
     private val mapsConfigChannel = "com.gaonbazaar.customer/maps_config"
     private val boloLiveChannel = "com.gaonbazaar.customer/bolo_live"
     private val boloMicEventChannel = "com.gaonbazaar.customer/bolo_mic"
+    private val notificationsChannel = "com.gaonbazaar.customer/notifications"
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
@@ -248,6 +260,135 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, notificationsChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "requestPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                    4901
+                                )
+                            }
+                            result.success(granted)
+                        } else {
+                            result.success(true)
+                        }
+                    }
+                    "showNotification" -> {
+                        val id = call.argument<String>("id") ?: System.currentTimeMillis().toString()
+                        val title = call.argument<String>("title") ?: "Apna GaonBazaar"
+                        val body = call.argument<String>("body") ?: ""
+                        val channelId = call.argument<String>("channelId") ?: "gb_customer_orders"
+                        val channelName = call.argument<String>("channelName") ?: "Order Updates"
+                        val sound = call.argument<Boolean>("sound") != false
+                        val vibrate = call.argument<Boolean>("vibrate") != false
+                        result.success(showOrderNotification(id, title, body, channelId, channelName, sound, vibrate))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun showOrderNotification(
+        id: String,
+        title: String,
+        body: String,
+        channelId: String,
+        channelName: String,
+        sound: Boolean,
+        vibrate: Boolean
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val effectiveChannelId = if (sound && vibrate) channelId else "${channelId}_s${if (sound) 1 else 0}_v${if (vibrate) 1 else 0}"
+                val channel = NotificationChannel(
+                    effectiveChannelId,
+                    channelName,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Real-time order and delivery alerts"
+                    enableVibration(vibrate)
+                    if (vibrate) vibrationPattern = longArrayOf(0, 220, 120, 220)
+                    if (sound) {
+                        setSound(
+                            soundUri,
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                    } else {
+                        setSound(null, null)
+                    }
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(channel)
+                val launchIntent = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val pi = PendingIntent.getActivity(
+                    this,
+                    id.hashCode(),
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val smallIcon = if (applicationInfo.icon != 0) applicationInfo.icon else android.R.drawable.stat_notify_more
+                val builder = NotificationCompat.Builder(this, effectiveChannelId)
+                    .setSmallIcon(smallIcon)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                if (sound) builder.setSound(soundUri)
+                if (vibrate) builder.setVibrate(longArrayOf(0, 220, 120, 220))
+                NotificationManagerCompat.from(this).notify(id.hashCode(), builder.build())
+                true
+            } else {
+                val launchIntent = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val pi = PendingIntent.getActivity(
+                    this,
+                    id.hashCode(),
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val smallIcon = if (applicationInfo.icon != 0) applicationInfo.icon else android.R.drawable.stat_notify_more
+                val builder = NotificationCompat.Builder(this, channelId)
+                    .setSmallIcon(smallIcon)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                if (sound) builder.setSound(soundUri)
+                if (vibrate) builder.setVibrate(longArrayOf(0, 220, 120, 220))
+                NotificationManagerCompat.from(this).notify(id.hashCode(), builder.build())
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     @Suppress("DEPRECATION")

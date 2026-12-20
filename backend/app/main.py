@@ -750,6 +750,19 @@ async def init_db_and_seed(force_full: bool = False):
         f"{add_sp_prefix}pilot_tag VARCHAR(40);",
         f"{add_order_prefix}is_pilot BOOLEAN DEFAULT FALSE;",
         f"{add_order_prefix}pilot_tag VARCHAR(40);",
+        f"{add_addr_prefix}is_deleted BOOLEAN DEFAULT FALSE;",
+        f"{add_addr_prefix}deleted_at TIMESTAMP WITH TIME ZONE;",
+        f"{add_order_prefix}delivery_recipient_name VARCHAR(100);",
+        f"{add_order_prefix}delivery_phone VARCHAR(15);",
+        f"{add_order_prefix}delivery_landmark VARCHAR(150);",
+        f"{add_order_prefix}delivery_gram_panchayat VARCHAR(100);",
+        f"{add_order_prefix}delivery_block VARCHAR(100);",
+        f"{add_order_prefix}delivery_district VARCHAR(100);",
+        f"{add_order_prefix}delivery_state VARCHAR(50);",
+        f"{add_order_prefix}delivery_pincode VARCHAR(12);",
+        f"{add_order_prefix}delivery_formatted_address TEXT;",
+        f"{add_order_prefix}delivery_latitude FLOAT;",
+        f"{add_order_prefix}delivery_longitude FLOAT;",
         """CREATE TABLE IF NOT EXISTS platform_settings (
             key VARCHAR(64) PRIMARY KEY,
             value_json TEXT NOT NULL,
@@ -783,12 +796,88 @@ async def init_db_and_seed(force_full: bool = False):
         "UPDATE stores SET onboarding_submitted = TRUE WHERE onboarding_submitted IS NULL OR (onboarding_submitted = FALSE AND (is_approved = TRUE OR upi_id IS NOT NULL OR bank_account_info IS NOT NULL));",
         "UPDATE runners SET onboarding_submitted = TRUE WHERE onboarding_submitted = FALSE AND (is_approved = TRUE OR upi_id IS NOT NULL OR bank_account_info IS NOT NULL);",
         "UPDATE runners SET service_area_latitude = current_latitude, service_area_longitude = current_longitude WHERE service_area_latitude IS NULL AND current_latitude IS NOT NULL AND current_longitude IS NOT NULL;",
+        "UPDATE addresses SET is_deleted = FALSE WHERE is_deleted IS NULL;",
     ):
         try:
             async with async_engine.begin() as conn:
                 await conn.execute(text(backfill_stmt))
         except Exception as exc:
             logger.debug("Onboarding backfill notice: %s", exc)
+
+    # 3e. Backfill immutable order delivery address snapshots & allow nullable delivery_address_id
+    if is_pg:
+        for pg_stmt in (
+            "ALTER TABLE orders ALTER COLUMN delivery_address_id DROP NOT NULL;",
+            "ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_delivery_address_id_fkey;",
+            "ALTER TABLE orders ADD CONSTRAINT orders_delivery_address_id_fkey FOREIGN KEY (delivery_address_id) REFERENCES addresses(id) ON DELETE SET NULL;",
+            """
+            UPDATE orders o
+            SET
+                delivery_recipient_name = COALESCE(o.delivery_recipient_name, a.recipient_name),
+                delivery_phone = COALESCE(o.delivery_phone, a.phone),
+                delivery_village = COALESCE(o.delivery_village, a.village),
+                delivery_landmark = COALESCE(o.delivery_landmark, a.landmark),
+                delivery_gram_panchayat = COALESCE(o.delivery_gram_panchayat, a.panchayat),
+                delivery_block = COALESCE(o.delivery_block, a.block),
+                delivery_district = COALESCE(o.delivery_district, a.district),
+                delivery_state = COALESCE(o.delivery_state, a.state),
+                delivery_pincode = COALESCE(o.delivery_pincode, a.pin_code),
+                delivery_latitude = COALESCE(o.delivery_latitude, a.latitude),
+                delivery_longitude = COALESCE(o.delivery_longitude, a.longitude),
+                delivery_formatted_address = COALESCE(
+                    o.delivery_formatted_address,
+                    NULLIF(
+                        CONCAT_WS(', ',
+                            NULLIF(BTRIM(COALESCE(a.village, '')), ''),
+                            NULLIF(BTRIM(COALESCE(a.landmark, '')), ''),
+                            NULLIF(BTRIM(COALESCE(a.block, '')), ''),
+                            NULLIF(BTRIM(COALESCE(a.district, '')), ''),
+                            NULLIF(BTRIM(COALESCE(a.pin_code, '')), '')
+                        ),
+                        ''
+                    )
+                )
+            FROM addresses a
+            WHERE o.delivery_address_id = a.id
+              AND (o.delivery_formatted_address IS NULL OR o.delivery_latitude IS NULL OR o.delivery_longitude IS NULL);
+            """,
+        ):
+            try:
+                async with async_engine.begin() as conn:
+                    await conn.execute(text(pg_stmt))
+            except Exception as exc:
+                logger.debug("Order address snapshot PG migration notice: %s", exc)
+    else:
+        try:
+            async with async_engine.begin() as conn:
+                await conn.execute(text("""
+                    UPDATE orders
+                    SET
+                        delivery_recipient_name = COALESCE(delivery_recipient_name, (SELECT a.recipient_name FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_phone = COALESCE(delivery_phone, (SELECT a.phone FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_village = COALESCE(delivery_village, (SELECT a.village FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_landmark = COALESCE(delivery_landmark, (SELECT a.landmark FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_gram_panchayat = COALESCE(delivery_gram_panchayat, (SELECT a.panchayat FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_block = COALESCE(delivery_block, (SELECT a.block FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_district = COALESCE(delivery_district, (SELECT a.district FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_state = COALESCE(delivery_state, (SELECT a.state FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_pincode = COALESCE(delivery_pincode, (SELECT a.pin_code FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_latitude = COALESCE(delivery_latitude, (SELECT a.latitude FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_longitude = COALESCE(delivery_longitude, (SELECT a.longitude FROM addresses a WHERE a.id = orders.delivery_address_id)),
+                        delivery_formatted_address = COALESCE(
+                            delivery_formatted_address,
+                            (SELECT trim(
+                                COALESCE(a.village, '') ||
+                                CASE WHEN a.landmark IS NOT NULL AND trim(a.landmark) != '' THEN ', ' || trim(a.landmark) ELSE '' END ||
+                                CASE WHEN a.block IS NOT NULL AND trim(a.block) != '' THEN ', ' || trim(a.block) ELSE '' END ||
+                                CASE WHEN a.district IS NOT NULL AND trim(a.district) != '' THEN ', ' || trim(a.district) ELSE '' END
+                            ) FROM addresses a WHERE a.id = orders.delivery_address_id)
+                        )
+                    WHERE delivery_address_id IS NOT NULL
+                      AND (delivery_formatted_address IS NULL OR delivery_latitude IS NULL OR delivery_longitude IS NULL);
+                """))
+        except Exception as exc:
+            logger.debug("Order address snapshot SQLite backfill notice: %s", exc)
 
     # 3a. Preserve already settled / historical orders when introducing vendor deduction policy column
     try:

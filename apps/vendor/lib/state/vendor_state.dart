@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
@@ -125,8 +124,15 @@ class VendorAppState extends ChangeNotifier {
   List<GBOrder> storeOrders = [];
   List<GBReturnRequest> vendorReturns = [];
   Map<String, dynamic>? finances;
+  static const MethodChannel _vendorNotifChannel =
+      MethodChannel('com.gaonbazaar.vendor/notifications');
+  static const String _vendorShownNotifKey = 'gb_vendor_shown_notif_ids';
+  static const String _vendorSeededNotifKey = 'gb_vendor_notif_seeded';
   List<GBNotification> notifications = [];
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
+  final Set<String> _shownSystemNotifIds = <String>{};
+  bool _notifBaselineSeeded = false;
+  bool _notifPermissionRequested = false;
 
   bool get isHindi => currentLocale == 'hi';
 
@@ -549,6 +555,14 @@ class VendorAppState extends ChangeNotifier {
     myProducts = [];
     vendorReturns = [];
     finances = null;
+    notifications = [];
+    _shownSystemNotifIds.clear();
+    _notifBaselineSeeded = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_vendorShownNotifKey);
+      await prefs.remove(_vendorSeededNotifKey);
+    } catch (_) {}
     notifyListeners();
 
     await _clearSessionPrefs();
@@ -1217,11 +1231,72 @@ class VendorAppState extends ChangeNotifier {
     return {'success': false, 'error': res.errorMessage};
   }
 
+  Future<void> requestNotificationPermissionIfNeeded() async {
+    if (_notifPermissionRequested) return;
+    _notifPermissionRequested = true;
+    try {
+      await _vendorNotifChannel.invokeMethod('requestPermission');
+    } catch (_) {}
+  }
+
+  Future<void> _dispatchNewSystemNotifications(List<GBNotification> fetched) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!_notifBaselineSeeded) {
+        final persistedSeeded = prefs.getBool(_vendorSeededNotifKey) ?? false;
+        final savedIds = prefs.getStringList(_vendorShownNotifKey) ?? const <String>[];
+        _shownSystemNotifIds.addAll(savedIds);
+        if (!persistedSeeded) {
+          for (final n in fetched) {
+            _shownSystemNotifIds.add(n.id);
+          }
+          _notifBaselineSeeded = true;
+          await prefs.setBool(_vendorSeededNotifKey, true);
+          await prefs.setStringList(
+            _vendorShownNotifKey,
+            _shownSystemNotifIds.toList().reversed.take(200).toList(),
+          );
+          return;
+        }
+        _notifBaselineSeeded = true;
+      }
+
+      var changed = false;
+      final allowSound = getNotificationPref('sound');
+      final allowVibrate = getNotificationPref('vibration');
+      for (final n in fetched) {
+        if (!n.isRead && !_shownSystemNotifIds.contains(n.id)) {
+          _shownSystemNotifIds.add(n.id);
+          changed = true;
+          try {
+            await _vendorNotifChannel.invokeMethod('showNotification', {
+              'id': n.id,
+              'title': isHindi ? ((n.titleHi ?? '').isNotEmpty ? n.titleHi! : n.title) : n.title,
+              'body': isHindi ? ((n.bodyHi ?? '').isNotEmpty ? n.bodyHi! : n.body) : n.body,
+              'channelId': 'gb_vendor_orders',
+              'channelName': isHindi ? 'दुकान ऑर्डर अलर्ट' : 'Store Orders',
+              'sound': allowSound,
+              'vibrate': allowVibrate,
+            });
+          } catch (_) {}
+        }
+      }
+      if (changed) {
+        await prefs.setStringList(
+          _vendorShownNotifKey,
+          _shownSystemNotifIds.toList().reversed.take(200).toList(),
+        );
+      }
+    } catch (_) {}
+  }
+
   Future<void> fetchNotifications() async {
+    if (authToken == null) return;
     try {
       final res = await apiClient.getNotifications();
       if (res.isSuccess && res.data != null) {
         notifications = res.data!;
+        await _dispatchNewSystemNotifications(notifications);
         notifyListeners();
       }
     } catch (_) {}

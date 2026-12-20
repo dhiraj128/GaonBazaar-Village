@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:image_picker/image_picker.dart';
@@ -32,6 +33,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
   final _inventorySearchCtrl = TextEditingController();
   String _inventorySearchQuery = '';
   String _inventoryFilter = 'all';
+  Timer? _vendorPollTimer;
 
   @override
   void initState() {
@@ -53,12 +55,20 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
       state.fetchOrders();
       state.fetchVendorReturns();
       state.fetchFinances();
+      state.requestNotificationPermissionIfNeeded();
       state.fetchNotifications();
+      _vendorPollTimer?.cancel();
+      _vendorPollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (!mounted || state.authToken == null) return;
+        state.fetchOrders();
+        state.fetchNotifications();
+      });
     });
   }
 
   @override
   void dispose() {
+    _vendorPollTimer?.cancel();
     _ordersTabController.dispose();
     _inventorySearchCtrl.dispose();
     super.dispose();

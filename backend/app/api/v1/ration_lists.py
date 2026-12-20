@@ -391,7 +391,7 @@ async def validate_ration_list_for_cart(
     if latitude is None or longitude is None:
         addr_res = await db.execute(
             select(Address)
-            .where(Address.user_id == user_id)
+            .where(Address.user_id == user_id, Address.is_deleted == False)
             .order_by(Address.is_default.desc(), Address.created_at.desc())
         )
         def_addr = addr_res.scalars().first()

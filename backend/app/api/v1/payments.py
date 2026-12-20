@@ -726,8 +726,8 @@ async def create_razorpay_order(
     # Geofence check & Order Total Recalculation (Part 1 & Part 3)
     store_lat = order.store.latitude if order.store else None
     store_lon = order.store.longitude if order.store else None
-    addr_lat = order.delivery_address.latitude if order.delivery_address else None
-    addr_lon = order.delivery_address.longitude if order.delivery_address else None
+    addr_lat = order.delivery_latitude if getattr(order, "delivery_latitude", None) is not None else (order.delivery_address.latitude if order.delivery_address else None)
+    addr_lon = order.delivery_longitude if getattr(order, "delivery_longitude", None) is not None else (order.delivery_address.longitude if order.delivery_address else None)
 
     if store_lat is not None and store_lon is not None and addr_lat is not None and addr_lon is not None:
         from app.services.geo_service import is_within_service_radius, resolve_store_delivery_radius_km

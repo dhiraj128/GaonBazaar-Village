@@ -1656,7 +1656,7 @@ async def get_all_orders(
                 }
                 for it in o.items
             ],
-            "delivery_village": o.delivery_address.village if o.delivery_address else (o.store.village if o.store else ""),
+            "delivery_village": getattr(o, "delivery_village", None) or (o.delivery_address.village if o.delivery_address else (o.store.village if o.store else "")),
             "is_pilot": is_pilot_record(o),
             "pilot_tag": getattr(o, "pilot_tag", None),
             "elapsed_minutes": elapsed_mins,

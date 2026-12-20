@@ -774,7 +774,7 @@ async def process_ai_query(
     if user_id:
         addr_res = await db.execute(
             select(Address)
-            .where(Address.user_id == user_id)
+            .where(Address.user_id == user_id, Address.is_deleted == False)
             .order_by(Address.is_default.desc(), Address.created_at.desc())
         )
         addrs = addr_res.scalars().all()

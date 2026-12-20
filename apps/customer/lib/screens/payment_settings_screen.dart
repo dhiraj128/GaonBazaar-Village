@@ -135,7 +135,7 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(loc.tr('saved_cards_title')),
+        title: Text(loc.tr('payment_settings_title')),
         centerTitle: false,
       ),
       body: _loading
@@ -145,6 +145,13 @@ class _PaymentSettingsScreenState extends State<PaymentSettingsScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      loc.tr('saved_cards_title'),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                  ),
                   if (!tokenizationActive) ...[
                     Container(
                       padding: const EdgeInsets.all(16),

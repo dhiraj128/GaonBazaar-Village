@@ -1192,11 +1192,38 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                   const Divider(height: 20),
                   if (saved.isEmpty)
                     Padding(
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
                       child: Center(
-                        child: Text(
-                          loc.isHindi ? 'कोई सहेजा गया पता नहीं है।' : 'No saved addresses yet.',
-                          style: const TextStyle(color: Colors.grey),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.location_off_outlined, size: 40, color: Colors.grey.shade500),
+                            const SizedBox(height: 10),
+                            Text(
+                              loc.isHindi ? 'कोई सहेजा गया पता नहीं है।' : 'No saved addresses yet.',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              loc.isHindi
+                                  ? 'अगला ऑर्डर देने के लिए अपना डिलीवरी पता जोड़ें।'
+                                  : 'Add a delivery address before placing your next order.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                            ),
+                            const SizedBox(height: 14),
+                            ElevatedButton.icon(
+                              onPressed: () {
+                                Navigator.of(ctx).pop();
+                                setState(() {
+                                  _editingAddressId = null;
+                                  _step = 1;
+                                });
+                              },
+                              icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                              label: Text(loc.isHindi ? 'नया पता जोड़ें' : 'Add Delivery Address'),
+                            ),
+                          ],
                         ),
                       ),
                     )
@@ -1302,9 +1329,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
                                         ),
                                       );
                                     } else {
+                                      final errMsg = state.lastAddressError ??
+                                          (loc.isHindi ? 'पता हटाया नहीं जा सका' : 'Could not delete address');
                                       ScaffoldMessenger.of(this.context).showSnackBar(
                                         SnackBar(
-                                          content: Text(loc.isHindi ? 'पता हटाया नहीं जा सका' : 'Could not delete address'),
+                                          content: Text(errMsg),
                                           backgroundColor: GBColors.error,
                                         ),
                                       );
@@ -1389,11 +1418,11 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
 
     final String appBarTitle;
     if (_step == 0) {
-      appBarTitle = loc.tr('choose_delivery_location');
+      appBarTitle = loc.isHindi ? 'डिलीवरी स्थान' : 'Delivery Location';
     } else if (_step == 1) {
       appBarTitle = _editingAddressId != null
           ? loc.tr('edit_address')
-          : loc.tr('choose_delivery_location');
+          : (loc.isHindi ? 'डिलीवरी स्थान' : 'Delivery Location');
     } else {
       appBarTitle = loc.tr('edit_address');
     }
@@ -1425,8 +1454,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             },
           ),
           actions: [
-            if (_step != 2 && state.savedAddresses.isNotEmpty)
+            if (_step != 2)
               TextButton.icon(
+                key: const Key('btn_open_saved_addresses'),
                 icon: const Icon(Icons.bookmark_outline, size: 18),
                 label: Text(
                   loc.isHindi ? 'सहेजे गए (${state.savedAddresses.length})' : 'Saved (${state.savedAddresses.length})',

@@ -360,22 +360,19 @@ class AccountTab extends StatelessWidget {
                   ),
                   const Divider(height: 1, indent: 56),
 
-                  // 3. Payment Settings (Saved Cards — visible only when Razorpay COFT tokenization is active)
-                  if (state.paymentCapabilities.onlineEnabled &&
-                      state.paymentCapabilities.savedCardsEnabled) ...[
-                    _buildMenuItem(
-                      context: context,
-                      icon: Icons.credit_card_outlined,
-                      title: loc.tr('saved_cards_title'),
-                      subtitle: loc.tr('saved_cards_subtitle'),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const PaymentSettingsScreen()),
-                        );
-                      },
-                    ),
-                    const Divider(height: 1, indent: 56),
-                  ],
+                  // 3. Payment Settings (Saved Cards ONLY — always visible in Profile)
+                  _buildMenuItem(
+                    context: context,
+                    icon: Icons.credit_card_outlined,
+                    title: loc.tr('payment_settings_title'),
+                    subtitle: loc.tr('saved_cards_title'),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const PaymentSettingsScreen()),
+                      );
+                    },
+                  ),
+                  const Divider(height: 1, indent: 56),
 
                   // Help & Support
                   _buildMenuItem(

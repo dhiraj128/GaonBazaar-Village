@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:design_system/design_system.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_models/shared_models.dart';
@@ -100,8 +101,16 @@ class CustomerAppState extends ChangeNotifier {
   }
 
   // Notifications (Part 1 & Part 2.2)
+  static const MethodChannel _custNotifChannel =
+      MethodChannel('com.gaonbazaar.customer/notifications');
+  static const String _custShownNotifKey = 'gb_customer_shown_notif_ids';
+  static const String _custSeededNotifKey = 'gb_customer_notif_seeded';
   List<GBNotification> notifications = [];
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
+  final Set<String> _shownSystemNotifIds = <String>{};
+  bool _notifBaselineSeeded = false;
+  bool _notifPermissionRequested = false;
+  String? lastAddressError;
 
   bool get isHindi => currentLocale == 'hi';
   String get preferredLanguage => currentLocale;
@@ -790,6 +799,14 @@ class CustomerAppState extends ChangeNotifier {
     myOrders.clear();
     pendingVerificationOrders.clear();
     savedAddresses.clear();
+    notifications.clear();
+    _shownSystemNotifIds.clear();
+    _notifBaselineSeeded = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_custShownNotifKey);
+      await prefs.remove(_custSeededNotifKey);
+    } catch (_) {}
     browseStores = [];
     browseProductsByStore = {};
     _browseAddressKey = null;
@@ -1006,6 +1023,12 @@ class CustomerAppState extends ChangeNotifier {
         } catch (_) {}
       } else {
         selectedAddress = _emptyAddress();
+        _browseAddressKey = null;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('gb_saved_addresses', jsonEncode(const []));
+          await prefs.remove('gb_selected_address');
+        } catch (_) {}
       }
       if (_cartItems.isNotEmpty && !hasValidCoordinates(_cartStoreLat, _cartStoreLng)) {
         resolveCartStoreCoordinates();
@@ -1237,6 +1260,7 @@ class CustomerAppState extends ChangeNotifier {
   }
 
   Future<bool> deleteAddress(String addressId) async {
+    lastAddressError = null;
     final res = await apiClient.deleteAddress(addressId);
     if (res.isSuccess) {
       savedAddresses = savedAddresses.where((a) => a.id != addressId).toList();
@@ -1262,6 +1286,9 @@ class CustomerAppState extends ChangeNotifier {
       await fetchAddresses();
       return true;
     }
+    lastAddressError = (res.errorMessage != null && res.errorMessage!.trim().isNotEmpty)
+        ? res.errorMessage!.trim()
+        : null;
     return false;
   }
 
@@ -1786,11 +1813,71 @@ class CustomerAppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> requestNotificationPermissionIfNeeded() async {
+    if (_notifPermissionRequested) return;
+    _notifPermissionRequested = true;
+    try {
+      await _custNotifChannel.invokeMethod('requestPermission');
+    } catch (_) {}
+  }
+
+  Future<void> _dispatchNewSystemNotifications(List<GBNotification> fetched) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!_notifBaselineSeeded) {
+        final persistedSeeded = prefs.getBool(_custSeededNotifKey) ?? false;
+        final savedIds = prefs.getStringList(_custShownNotifKey) ?? const <String>[];
+        _shownSystemNotifIds.addAll(savedIds);
+        if (!persistedSeeded) {
+          // Seed existing notifications silently so old history never spams the user.
+          for (final n in fetched) {
+            _shownSystemNotifIds.add(n.id);
+          }
+          _notifBaselineSeeded = true;
+          await prefs.setBool(_custSeededNotifKey, true);
+          await prefs.setStringList(
+            _custShownNotifKey,
+            _shownSystemNotifIds.toList().reversed.take(200).toList(),
+          );
+          return;
+        }
+        _notifBaselineSeeded = true;
+      }
+
+      var changed = false;
+      for (final n in fetched) {
+        if (!n.isRead && !_shownSystemNotifIds.contains(n.id)) {
+          _shownSystemNotifIds.add(n.id);
+          changed = true;
+          try {
+            await _custNotifChannel.invokeMethod('showNotification', {
+              'id': n.id,
+              'title': isHindi ? ((n.titleHi ?? '').isNotEmpty ? n.titleHi! : n.title) : n.title,
+              'body': isHindi ? ((n.bodyHi ?? '').isNotEmpty ? n.bodyHi! : n.body) : n.body,
+              'channelId': 'gb_customer_orders',
+              'channelName': isHindi ? 'ऑर्डर अपडेट' : 'Order Updates',
+              'sound': true,
+              'vibrate': true,
+            });
+          } catch (_) {}
+        }
+      }
+      if (changed) {
+        await prefs.setStringList(
+          _custShownNotifKey,
+          _shownSystemNotifIds.toList().reversed.take(200).toList(),
+        );
+      }
+    } catch (_) {}
+  }
+
   Future<void> fetchNotifications() async {
+    if (authToken == null) return;
     try {
       final res = await apiClient.getNotifications();
       if (res.isSuccess && res.data != null) {
         notifications = res.data!;
+        await _dispatchNewSystemNotifications(notifications);
         notifyListeners();
       }
     } catch (_) {}
