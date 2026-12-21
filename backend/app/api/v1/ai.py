@@ -53,6 +53,7 @@ from app.services.bolo_provider_manager import (
     synthesize_voice_speech,
     transcribe_audio_with_groq,
 )
+from app.services.bolo_tools import normalize_whisper_shopping_text
 from app.services.bolo_usage_service import (
     build_limit_reached_payload,
     commit_voice_turn_seconds,
@@ -480,7 +481,7 @@ async def _reserve_ai_quota_and_validate_customer(
 
 def _sanitize_conversation_history(items: List[Dict[str, Any]]) -> List[Dict[str, str]]:
     history: List[Dict[str, str]] = []
-    for item in items[-8:]:
+    for item in items[-24:]:
         role = item.get("role")
         text = item.get("text")
         if role in ("user", "assistant") and isinstance(text, str):
@@ -672,6 +673,7 @@ def _finalize_conversation_response(
         gemini_r2_ms=result.get("gemini_r2_ms"),
         tool_names=result.get("tool_names") or None,
         ui_events=ui_events or None,
+        session_state=result.get("session_state") if isinstance(result.get("session_state"), dict) else None,
     )
 
 
@@ -735,6 +737,7 @@ async def process_ai_conversation(
             longitude=data.longitude,
             db=db,
             gemini_generate_fn=generate_conversational_response,
+            session_state=data.session_state,
         )
     return _finalize_conversation_response(
         result=result,
@@ -851,6 +854,8 @@ async def stream_ai_conversation(
                     longitude=data.longitude,
                     db=stream_db,
                     gemini_stream_fn=stream_conversational_response,
+                    session_state=data.session_state,
+                    db_factory=AsyncSessionLocal,
                 ):
                     if ev.get("type") == "delta" and ev.get("delta"):
                         sent_deltas = True
@@ -957,6 +962,7 @@ async def stream_bolo_voice_turn(
     history_json: Optional[str] = Form(default=None),
     cart_items_json: Optional[str] = Form(default=None),
     active_search_json: Optional[str] = Form(default=None),
+    session_state_json: Optional[str] = Form(default=None),
     user_payload: dict = Depends(get_current_user_payload),
 ):
     """
@@ -978,6 +984,7 @@ async def stream_bolo_voice_turn(
     history = _sanitize_conversation_history(_safe_parse_json_list(history_json))
     cart_items = _safe_parse_json_list(cart_items_json)
     active_search = _safe_parse_json_dict(active_search_json)
+    session_state = _safe_parse_json_dict(session_state_json)
 
     # Check voice-pause / daily seconds cap synchronously from in-memory cache.
     usage = await get_voice_usage_status_fast(user_id, db_factory=AsyncSessionLocal)
@@ -1099,7 +1106,7 @@ async def stream_bolo_voice_turn(
         if voice_seconds and int(voice_seconds) > 0:
             schedule_commit_voice_turn_seconds_bg(user_id, int(voice_seconds), db_factory=AsyncSessionLocal)
 
-        spoken = str(stt_res.get("text") or "").strip()
+        spoken = normalize_whisper_shopping_text(str(stt_res.get("text") or "").strip())
         if norm_pref_lang == "hi":
             detected_lang = "hi"
         elif norm_pref_lang == "en":
@@ -1198,6 +1205,7 @@ async def stream_bolo_voice_turn(
             history=history,
             cart_items=cart_items or None,
             active_search=active_search,
+            session_state=session_state,
         )
         shortcut = _fast_path_conversation_shortcut(req_obj, detected_lang)
         if shortcut is not None and shortcut.action in ("open_cart", "conversation"):
@@ -1262,6 +1270,8 @@ async def stream_bolo_voice_turn(
                     longitude=longitude,
                     db=stream_db,
                     gemini_stream_fn=stream_conversational_response,
+                    session_state=session_state,
+                    db_factory=AsyncSessionLocal,
                 ):
                     if ev.get("type") == "delta" and ev.get("delta"):
                         sent_deltas = True

@@ -24,6 +24,7 @@ class _FakeVoiceStreamApiClient extends GBApiClient {
     List<Map<String, dynamic>>? history,
     List<Map<String, dynamic>>? cartItems,
     Map<String, dynamic>? activeSearch,
+    Map<String, dynamic>? sessionState,
   }) {
     if (onStream != null) return onStream!();
     return const Stream.empty();
@@ -168,6 +169,102 @@ void main() {
       // Non-search wait >2s emits zero playMp3Bytes filler calls.
       await tester.pump(const Duration(milliseconds: 2600));
       expect(playedMethods.where((m) => m == 'playMp3Bytes'), isEmpty);
+    });
+  });
+
+  group('Bolo v3 cart_updated sync & session_state reset', () {
+    testWidgets('cart_mutation + cart_updated syncs cart badge once with no double-add',
+        (tester) async {
+      final prod = {
+        'id': 'p_atta_1k',
+        'store_id': 'st_1',
+        'store_name': 'Test Kirana',
+        'name_en': 'Chakki Atta',
+        'name_hi': 'चक्की आटा',
+        'unit': '1 kg',
+        'price': 45.0,
+        'mrp': 50.0,
+        'in_stock': true,
+        'stock_quantity': 10,
+      };
+      final fakeClient = _FakeVoiceStreamApiClient()
+        ..onStream = () async* {
+          yield {
+            'type': 'final',
+            'action': 'conversation',
+            'reply': 'Added 1 kg Chakki Atta to your cart.',
+            'detected_language': 'en',
+            'session_state': {
+              'shopping_list': [
+                {'query': 'atta', 'name_en': 'Chakki Atta', 'status': 'added'},
+              ],
+            },
+            'ui_events': [
+              {'type': 'cart_mutation', 'operation': 'add', 'product': prod, 'quantity': 1},
+              {
+                'type': 'cart_updated',
+                'operation': 'add',
+                'added_items': [
+                  {'product_id': 'p_atta_1k', 'qty': 1, 'product': prod},
+                ],
+              },
+            ],
+          };
+        };
+
+      final state = CustomerAppState(apiClient: fakeClient, skipHostProbe: true);
+      await tester.pumpWidget(
+        AppStateProvider(
+          notifier: state,
+          child: MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: const [GBLocalizations.delegate],
+            supportedLocales: const [Locale('en'), Locale('hi')],
+            home: AiAssistantTab(
+              active: true,
+              onTabChange: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Exercise the real _applyLiveUiEvent path with cart_mutation followed by cart_updated.
+      final dynamic tabState = tester.state(find.byType(AiAssistantTab));
+      tabState.debugBoloSessionState = {
+        'shopping_list': [
+          {'query': 'atta', 'name_en': 'Chakki Atta', 'status': 'added'},
+        ],
+      };
+      for (int i = 0; i < 30; i++) {
+        tabState.debugAddVoiceHistory(i.isEven ? 'user' : 'assistant', 'turn $i');
+      }
+      expect((tabState.debugBuildVoiceHistoryPayload() as List).length, 24);
+
+      expect(state.cartCount, 0);
+      await tabState.debugApplyUiEvent({
+        'type': 'cart_mutation',
+        'operation': 'add',
+        'product': prod,
+        'quantity': 1,
+      });
+      await tabState.debugApplyUiEvent({
+        'type': 'cart_updated',
+        'operation': 'add',
+        'added_items': [
+          {'product_id': 'p_atta_1k', 'qty': 1, 'product': prod},
+        ],
+      });
+      await tester.pump();
+      // Cart badge synced to exactly 1 (zero double-add!).
+      expect(state.cartCount, 1);
+
+      // New Chat clears session memory + voice history cleanly.
+      await tester.tap(find.byKey(const Key('bolo_new_chat_btn')));
+      await tester.pump();
+      expect(tabState.debugBoloSessionState, isNull);
+      expect((tabState.debugBuildVoiceHistoryPayload() as List), isEmpty);
+      expect(tester.takeException(), isNull);
     });
   });
 }

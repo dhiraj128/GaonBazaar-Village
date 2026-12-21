@@ -54,6 +54,7 @@ class AIConversationRequest(BaseModel):
     history: List[Dict[str, Any]] = Field(default_factory=list)
     cart_items: Optional[List[Dict[str, Any]]] = None
     active_search: Optional[Dict[str, Any]] = None
+    session_state: Optional[Dict[str, Any]] = None
 
 
 class AIConversationResponse(BaseModel):
@@ -86,6 +87,7 @@ class AIConversationResponse(BaseModel):
     gemini_r2_ms: Optional[int] = None
     tool_names: Optional[List[str]] = None
     ui_events: Optional[List[Dict[str, Any]]] = None
+    session_state: Optional[Dict[str, Any]] = None
     limit_reached: Optional[bool] = None
     limit_info: Optional[Dict[str, Any]] = None
 

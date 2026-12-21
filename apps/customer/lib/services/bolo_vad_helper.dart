@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 enum BoloVadEvent { none, speechStart, utteranceReady, silenceTimeout }
@@ -7,7 +8,7 @@ enum BoloVadEvent { none, speechStart, utteranceReady, silenceTimeout }
 /// Trims leading and trailing dead air before WAV encoding to reduce upload bytes and latency.
 class BoloVadDetector {
   BoloVadDetector({
-    this.trailingSilenceMs = 1000,
+    this.trailingSilenceMs = 1200,
     this.silenceTimeoutMs = 25000,
     this.minSpeechMs = 250,
     this.maxUtteranceMs = 14000,
@@ -126,9 +127,51 @@ class BoloVadDetector {
     return out;
   }
 
-  /// Returns a trimmed RIFF/WAV byte buffer, active spoken duration, and peak RMS, then resets.
+  /// Applies gentle capped RMS/peak normalization to quiet 16-bit LE mono PCM
+  /// so soft speech is transcribed accurately without amplifying dead silence/hiss.
+  static Uint8List normalizePcm16k(
+    Uint8List pcm, {
+    double targetRms = 0.14,
+    double maxGain = 4.0,
+    double peakLimit = 0.92,
+    double minRmsToBoost = 0.008,
+  }) {
+    final sampleCount = pcm.length ~/ 2;
+    if (sampleCount == 0) return pcm;
+    final view = ByteData.sublistView(pcm);
+    double sumSq = 0.0;
+    int maxAbs = 0;
+    for (int i = 0; i < sampleCount; i++) {
+      final s = view.getInt16(i * 2, Endian.little);
+      final absS = s < 0 ? -s : s;
+      if (absS > maxAbs) maxAbs = absS;
+      final norm = s / 32768.0;
+      sumSq += norm * norm;
+    }
+    final rms = math.sqrt(sumSq / sampleCount);
+    final peak = maxAbs / 32768.0;
+    // Skip dead silence / ambient hiss and audio that is already loud enough.
+    if (rms < minRmsToBoost || rms >= targetRms || peak <= 0.0001) {
+      return pcm;
+    }
+    final desiredGain = targetRms / rms;
+    final peakCapGain = peakLimit / peak;
+    final gain = math.min(maxGain, math.min(desiredGain, peakCapGain));
+    if (gain <= 1.05) {
+      return pcm;
+    }
+    final out = Uint8List(sampleCount * 2);
+    final outView = ByteData.sublistView(out);
+    for (int i = 0; i < sampleCount; i++) {
+      final scaled = (view.getInt16(i * 2, Endian.little) * gain).round().clamp(-32767, 32767);
+      outView.setInt16(i * 2, scaled, Endian.little);
+    }
+    return out;
+  }
+
+  /// Returns a trimmed, loudness-normalized RIFF/WAV byte buffer, active spoken duration, and peak RMS, then resets.
   ({Uint8List wavBytes, int activeSeconds, double peakRms}) takeWavAndReset() {
-    final raw = _trimDeadAirPcm();
+    final raw = normalizePcm16k(_trimDeadAirPcm());
     final trimmedMs = (raw.length / 32.0).round(); // 16kHz * 2 bytes = 32 bytes/ms
     final secs = (trimmedMs / 1000.0).ceil().clamp(1, 30);
     final peak = _peakRms;

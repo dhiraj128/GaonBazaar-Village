@@ -123,7 +123,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   double _liveRms = 0.0;
   int _silenceTimeoutSec = 25;
   int _consecutiveBlankTurns = 0;
-  BoloVadDetector _vad = BoloVadDetector(trailingSilenceMs: 1000, silenceTimeoutMs: 25000);
+  BoloVadDetector _vad = BoloVadDetector(trailingSilenceMs: 1200, silenceTimeoutMs: 25000);
   final Map<String, Uint8List> _staticClipCache = <String, Uint8List>{};
   final Set<String> _warmedSpeakers = <String>{};
   final StringBuffer _liveUserBuf = StringBuffer();
@@ -147,6 +147,23 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   final List<Map<String, dynamic>> _messages = [];
   final List<Map<String, dynamic>> _voiceHistory = [];
+  Map<String, dynamic>? _boloSessionState;
+
+  @visibleForTesting
+  Map<String, dynamic>? get debugBoloSessionState => _boloSessionState;
+
+  @visibleForTesting
+  set debugBoloSessionState(Map<String, dynamic>? v) => _boloSessionState = v;
+
+  @visibleForTesting
+  Future<void> debugApplyUiEvent(Map<String, dynamic> ev) => _applyLiveUiEvent(ev);
+
+  @visibleForTesting
+  List<Map<String, dynamic>> debugBuildVoiceHistoryPayload() => _buildVoiceHistoryPayload();
+
+  @visibleForTesting
+  void debugAddVoiceHistory(String role, String text) =>
+      _voiceHistory.add({'role': role, 'text': text});
 
   @override
   void initState() {
@@ -194,6 +211,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     setState(() {
       _messages.clear();
       _voiceHistory.clear();
+      _boloSessionState = null;
       _voiceSpotlight = null;
       _focusedMatches = const [];
       _search = AssistantSearch();
@@ -222,7 +240,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       if (t != null && t >= 10) {
         _silenceTimeoutSec = t;
         _vad = BoloVadDetector(
-          trailingSilenceMs: 1000,
+          trailingSilenceMs: 1200,
           silenceTimeoutMs: _silenceTimeoutSec * 1000,
         );
       }
@@ -643,7 +661,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   List<Map<String, dynamic>> _buildVoiceHistoryPayload() {
     return _voiceHistory
-        .skip(_voiceHistory.length > 8 ? _voiceHistory.length - 8 : 0)
+        .skip(_voiceHistory.length > 24 ? _voiceHistory.length - 24 : 0)
         .toList();
   }
 
@@ -1545,6 +1563,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         history: history,
         cartItems: cartSnapshot.isNotEmpty ? cartSnapshot : null,
         activeSearch: searchSnapshot,
+        sessionState: _boloSessionState,
       )) {
         if (!_current(id)) return;
         final evType = ev['type']?.toString() ?? '';
@@ -1669,6 +1688,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
       _consecutiveBlankTurns = 0;
       unawaited(_touchBoloActivity());
+      if (finalEv['session_state'] is Map) {
+        _boloSessionState = Map<String, dynamic>.from(finalEv['session_state'] as Map);
+      }
 
       final wf = finalEv['waterfall'] is Map
           ? Map<String, dynamic>.from(finalEv['waterfall'] as Map)
@@ -2334,6 +2356,37 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           final cnt = item.quantity;
           for (int i = 0; i < cnt; i++) {
             state.decrementItem(item.uniqueKey);
+          }
+        }
+      }
+      if (mounted) setState(() {});
+    } else if (evType == 'cart_updated') {
+      // Reconcile verified server cart state without double-adding items already applied by cart_mutation.
+      final rawAdded = ev['added_items'];
+      if (rawAdded is List) {
+        for (final entry in rawAdded) {
+          if (entry is! Map) continue;
+          final pid = entry['product_id']?.toString() ?? '';
+          if (pid.isEmpty) continue;
+          final vid = entry['variant_id']?.toString();
+          final targetQty = (entry['qty'] as num?)?.toInt() ?? 1;
+          final curQty = (vid != null && vid.isNotEmpty)
+              ? state.getVariantQuantity(pid, vid)
+              : state.getItemQuantity(pid);
+          if (curQty == 0 && entry['product'] is Map) {
+            await _addSingleProductMap(Map<String, dynamic>.from(entry['product'] as Map), targetQty, isHi);
+          } else if (curQty > 0 && curQty < targetQty && ev['reconcile'] == true) {
+            final item = state.cartItems.cast<GBCartItem?>().firstWhere(
+                  (c) => c?.product.id == pid && ((vid == null || vid.isEmpty) || c?.selectedVariant?.id == vid),
+                  orElse: () => null,
+                );
+            if (item != null) {
+              while (item.quantity < targetQty) {
+                final prev = item.quantity;
+                state.incrementItem(item.uniqueKey);
+                if (item.quantity == prev) break;
+              }
+            }
           }
         }
       }
@@ -3222,6 +3275,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       history: history,
       cartItems: cartSnapshot.isNotEmpty ? cartSnapshot : null,
       activeSearch: searchSnapshot,
+      sessionState: _boloSessionState,
     )) {
       if (!_current(id)) return;
       final evType = ev['type']?.toString();
@@ -3326,6 +3380,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       return;
     }
     _voiceHistory.add({'role': 'user', 'text': text});
+    if (data['session_state'] is Map) {
+      _boloSessionState = Map<String, dynamic>.from(data['session_state'] as Map);
+    }
 
     if (data['ui_events'] is List) {
       for (final rawEv in (data['ui_events'] as List)) {

@@ -2755,6 +2755,7 @@ class GBApiClient {
     List<Map<String, dynamic>>? history,
     List<Map<String, dynamic>>? cartItems,
     Map<String, dynamic>? activeSearch,
+    Map<String, dynamic>? sessionState,
   }) async* {
     final reqWatch = Stopwatch()..start();
     final reusedHint = _boloKeepAliveBaseUrl == baseUrl;
@@ -2782,6 +2783,9 @@ class GBApiClient {
       }
       if (activeSearch != null) {
         req.fields['active_search_json'] = jsonEncode(activeSearch);
+      }
+      if (sessionState != null && sessionState.isNotEmpty) {
+        req.fields['session_state_json'] = jsonEncode(sessionState);
       }
       req.files.add(http.MultipartFile.fromBytes('file', audioBytes, filename: filename));
       return _httpClient.send(req).timeout(const Duration(seconds: 28));
@@ -2875,6 +2879,7 @@ class GBApiClient {
     List<Map<String, dynamic>>? history,
     List<Map<String, dynamic>>? cartItems,
     Map<String, dynamic>? activeSearch,
+    Map<String, dynamic>? sessionState,
   }) async* {
     final payload = jsonEncode({
       'query': query,
@@ -2887,6 +2892,7 @@ class GBApiClient {
       if (history != null) 'history': history,
       if (cartItems != null) 'cart_items': cartItems,
       if (activeSearch != null) 'active_search': activeSearch,
+      if (sessionState != null && sessionState.isNotEmpty) 'session_state': sessionState,
     });
 
     Future<http.StreamedResponse> sendOnce() {

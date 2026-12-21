@@ -27,6 +27,7 @@ from app.services.bolo_tools import (
     execute_bolo_tool,
     get_tool_declarations_for_gemini,
     get_tool_declarations_for_openai,
+    normalize_whisper_shopping_text,
 )
 from app.services.bolo_usage_service import (
     build_limit_reached_payload,
@@ -69,8 +70,8 @@ REAL_SEARCH_FILLER_TOOLS = frozenset({
 })
 
 # Strict pure-greeting fast lane (zero DB, zero LLM, pre-cached Sarvam MP3).
-_FAST_LANE_EN_GREETINGS = frozenset({"hello", "hi", "hey"})
-_FAST_LANE_HI_GREETINGS = frozenset({"हेलो", "हैलो", "नमस्ते", "namaste", "haan", "हाँ"})
+_FAST_LANE_EN_GREETINGS = frozenset({"hello", "hi", "hey", "halo", "helo", "hallo", "halo halo", "hello hello", "hi hi"})
+_FAST_LANE_HI_GREETINGS = frozenset({"हेलो", "हैलो", "हेल्लो", "नमस्ते", "namaste", "haan", "हाँ"})
 
 FAST_LANE_GREETING_REPLIES = {
     "hi": "नमस्ते जी! बताइए, आज क्या चाहिए?",
@@ -228,7 +229,12 @@ def get_provider_capabilities() -> Dict[str, Any]:
     }
 
 
-def build_bolo_system_instruction(*, preferred_language: str, voice_gender: str) -> str:
+def build_bolo_system_instruction(
+    *,
+    preferred_language: str,
+    voice_gender: str,
+    session_memory_text: str = "",
+) -> str:
     lang_hint = {
         "hi": (
             "Write ALL Hindi words in Devanagari script and English product/app words in Latin script "
@@ -270,9 +276,17 @@ def build_bolo_system_instruction(*, preferred_language: str, voice_gender: str)
         "On the very next turn (even with just 1 filter or 'सब दिखाओ'/'show all'), call `search_products` immediately. "
         "For specific grocery items ('भिंडी', '2 kg Sonam Rice', 'प्याज'), skip audience questions and call `search_products` directly.\n"
         "6) GENTLE COMPANION SUGGESTION (MAX 1): After showing or adding an item, you may optionally suggest at most ONE natural pairing ONLY from verified in-stock items (e.g. pyaaz -> aloo/tamatar). If the customer declines ('नहीं', 'बस इतना ही', 'no thanks'), stop suggesting immediately.\n"
-        "7) LIVE TOOLS ONLY & NO ORDER PLACEMENT: Never invent prices/stock. Use `get_order_status`/`track_order` for order updates (share store/rider names only if present). "
-        "You can add/update/remove cart items, compare, and repeat past orders into cart, "
-        "but you CANNOT place/confirm final orders or take payments — warmly ask the customer to tap Open Cart below."
+        "7) SHOW FIRST, ADD ONLY ON EXPLICIT COMMAND & STRICT CART TRUTH: "
+        "NEVER auto-add when customer merely says 'chahiye', 'dikhao', 'chah raha hoon', or '1 kg atta' — "
+        "ALWAYS call `search_products` FIRST, show matching card(s), and ask warmly whether to add (confirm exact pack size — NEVER substitute 5 kg for 1 kg!). "
+        "Call `add_to_cart` or `add_multiple_to_cart` ONLY when customer explicitly commands adding ('add karo', 'jod do', 'cart mein daalo', 'haan daal do', 'sab add karo', 'ye wala le lun'). "
+        "ONLY say 'cart में जोड़ दिया' / 'added to your cart' when the tool returns `status: \"added\"` with real `cart_item_id`, `pack_size`, `qty`, `unit_price`, and `cart_total`. "
+        "If a tool fails (`out_of_stock`, `pack_mismatch`, `needs_variant_selection`, `not_found`), report that exact honest reason.\n"
+        "8) LIVE TOOLS, SESSION MEMORY & NO ORDER PLACEMENT: Never invent prices/stock. Use `get_order_status`/`track_order` for order updates. "
+        "Use SESSION_SHOPPING_LIST and LAST_SHOWN_PRODUCTS below to answer 'पहला वाला जोड़ दो', 'प्याज वाला add करो', or 'सब cart में जोड़ दो' (via `add_multiple_to_cart`). "
+        "NEVER repeat a question in ALREADY_ASKED_SLOTS. "
+        "You CANNOT place/confirm final orders or take payments — warmly ask the customer to tap Open Cart below."
+        + (f"\n\nSESSION MEMORY:\n{session_memory_text}" if session_memory_text else "")
     )
 
 
@@ -669,9 +683,10 @@ async def transcribe_audio_with_groq(
         data["language"] = language_hint
     else:
         data["prompt"] = (
-            "Apna GaonBazaar, hello, नमस्ते, शर्ट, shirt, kurti, men, women, kids, "
-            "size, साइज़, color, रंग, budget, बजट, bhindi, भिंडी, pyaaz, प्याज़, "
-            "rice, चावल, aata, आटा, cart, order, track"
+            "Apna GaonBazaar, cart, कार्ट, 1 kg, 5 kg, किलो, atta, आटा, shirt, शर्ट, "
+            "kurti, men, women, kids, size, साइज़, color, रंग, budget, बजट, "
+            "bhindi, भिंडी, pyaaz, प्याज़, aloo, आलू, rice, चावल, add, जोड़ दो, सब, "
+            "order, track, hello, नमस्ते"
         )
 
     t0 = time.monotonic()
@@ -695,15 +710,17 @@ async def transcribe_audio_with_groq(
             return {"ok": False, "reason": f"http_{resp.status_code}", "text": "", "stt_ms": stt_ms}
         body = resp.json()
         raw_text = str(body.get("text") or "").strip()
+        norm_text = normalize_whisper_shopping_text(raw_text)
         if language_hint == "hi":
             det_lang = "hi"
         elif language_hint == "en":
             det_lang = "en"
         else:
-            det_lang = detect_turn_language(raw_text, "en")
+            det_lang = detect_turn_language(norm_text, "en")
         return {
             "ok": True,
-            "text": raw_text,
+            "text": norm_text,
+            "raw_text": raw_text,
             "detected_language": det_lang,
             "provider": "groq_whisper",
             "stt_ms": stt_ms,
@@ -723,6 +740,23 @@ def _groq_reasoning_params_for_model(model_id: str) -> Dict[str, Any]:
     return {}
 
 
+def _guard_false_cart_claim(reply: str, *, add_succeeded: bool, last_add_error: str, lang: str) -> str:
+    """Hard truth guard: never let an LLM say 'added to cart' when the tool returned failure."""
+    if add_succeeded or not last_add_error:
+        return reply
+    claims_added = bool(
+        re.search(
+            r"(cart|कार्ट)\s*(में|मे)?\s*(जोड़ दिया|डाल दिया|ऐड कर दिया)|added\s+(?:it|them|.+?)\s+to\s+(?:your\s+)?cart",
+            (reply or "").lower(),
+        )
+    )
+    if not claims_added:
+        return reply
+    if lang in ("hi", "hinglish"):
+        return sanitize_spoken_reply(f"माफ़ कीजिए, यह अभी cart में नहीं जुड़ पाया ({last_add_error[:80]})।")
+    return sanitize_spoken_reply(f"Sorry, I couldn't add that to your cart ({last_add_error[:80]}).")
+
+
 async def run_groq_tool_conversation(
     *,
     query: str,
@@ -735,7 +769,7 @@ async def run_groq_tool_conversation(
 ) -> Optional[Dict[str, Any]]:
     """
     Runs Groq Chat Completions with live tool calling (`qwen/qwen3.8-27b` -> `openai/gpt-oss-20b`),
-    explicit HTTP >=400 diagnostics, and preserved multi-turn context across failover.
+    explicit HTTP >=400 diagnostics, 24-turn memory, and strict cart-truth guard.
     """
     api_key = settings.RESOLVED_BOLO_GROQ_API_KEY
     if not api_key or is_provider_in_cooldown("groq") or is_voice_paused_for_day():
@@ -753,6 +787,7 @@ async def run_groq_tool_conversation(
 
     try:
         client = get_shared_bolo_http_client()
+        mem_txt = ctx.format_memory_prompt()
         for model_id in models_to_try:
             messages: List[Dict[str, Any]] = [
                 {
@@ -760,10 +795,11 @@ async def run_groq_tool_conversation(
                     "content": build_bolo_system_instruction(
                         preferred_language=preferred_language,
                         voice_gender=voice_gender,
+                        session_memory_text=mem_txt,
                     ),
                 }
             ]
-            for h in (history or [])[-8:]:
+            for h in (history or [])[-24:]:
                 r = "assistant" if h.get("role") == "assistant" else "user"
                 t = str(h.get("text") or "").strip()
                 if t:
@@ -775,6 +811,8 @@ async def run_groq_tool_conversation(
             r2_ms = 0
             db_tool_ms = 0
             tool_names: List[str] = []
+            add_succeeded = False
+            last_add_error = ""
             for step in range(3):
                 req_body: Dict[str, Any] = {
                     "model": model_id,
@@ -799,23 +837,12 @@ async def run_groq_tool_conversation(
                 if resp.status_code == 429:
                     saw_429_count += 1
                     err_body = (getattr(resp, "text", "") or "")[:300].replace("\n", " ")
-                    logger.warning(
-                        "[Bolo Groq LLM] HTTP 429 model=%s step=%d body=%s",
-                        model_id,
-                        step,
-                        err_body,
-                    )
+                    logger.warning("[Bolo Groq LLM] HTTP 429 model=%s step=%d body=%s", model_id, step, err_body)
                     model_failed = True
                     break
                 if resp.status_code >= 400:
                     err_body = (getattr(resp, "text", "") or "")[:300].replace("\n", " ")
-                    logger.warning(
-                        "[Bolo Groq LLM] HTTP %d model=%s step=%d body=%s",
-                        resp.status_code,
-                        model_id,
-                        step,
-                        err_body,
-                    )
+                    logger.warning("[Bolo Groq LLM] HTTP %d model=%s step=%d body=%s", resp.status_code, model_id, step, err_body)
                     model_failed = True
                     break
                 data = resp.json()
@@ -824,17 +851,22 @@ async def run_groq_tool_conversation(
                 tool_calls = msg.get("tool_calls") or []
                 if not tool_calls:
                     raw_content = re.sub(r"<think>.*?</think>", " ", str(msg.get("content") or ""), flags=re.DOTALL)
-                    reply = sanitize_spoken_reply(raw_content.strip())
-                    if not reply:
-                        logger.warning("[Bolo Groq LLM] empty content model=%s step=%d", model_id, step)
-                        model_failed = True
-                        break
-                    llm_ms = int((time.monotonic() - t_total) * 1000)
                     det_lang = (
                         "hi"
                         if preferred_language == "hi"
                         else ("en" if preferred_language == "en" else detect_turn_language(query, preferred_language))
                     )
+                    reply = _guard_false_cart_claim(
+                        sanitize_spoken_reply(raw_content.strip()),
+                        add_succeeded=add_succeeded,
+                        last_add_error=last_add_error,
+                        lang=det_lang,
+                    )
+                    if not reply:
+                        logger.warning("[Bolo Groq LLM] empty content model=%s step=%d", model_id, step)
+                        model_failed = True
+                        break
+                    llm_ms = int((time.monotonic() - t_total) * 1000)
                     logger.info(
                         "[Bolo Groq LLM] ok status=%d model=%s step=%d r1_ms=%d db_tool_ms=%d r2_ms=%d llm_ms=%d tools=%s lang=%s reply=%r",
                         resp.status_code,
@@ -860,6 +892,7 @@ async def run_groq_tool_conversation(
                         "db_tool_ms": db_tool_ms,
                         "gemini_r2_ms": r2_ms,
                         "tool_names": tool_names,
+                        "session_state": ctx.export_session_state(),
                         "ui_events": ctx.pop_ui_events(),
                     }
                 messages.append(msg)
@@ -876,6 +909,11 @@ async def run_groq_tool_conversation(
                     t_db = time.monotonic()
                     tool_out = await execute_bolo_tool(name=t_name, args=t_args, ctx=ctx, db=db)
                     db_tool_ms += int((time.monotonic() - t_db) * 1000)
+                    if t_name in ("add_to_cart", "add_multiple_to_cart"):
+                        if tool_out.get("status") == "added" or tool_out.get("success") is True:
+                            add_succeeded = True
+                        else:
+                            last_add_error = str(tool_out.get("error") or tool_out.get("message") or tool_out.get("status") or "unavailable")
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc.get("id") or t_name,
@@ -929,6 +967,7 @@ async def run_gemini_tool_conversation(
     sys_text = build_bolo_system_instruction(
         preferred_language=preferred_language,
         voice_gender=voice_gender,
+        session_memory_text=ctx.format_memory_prompt(),
     )
     tool_decls = _gemini_tool_declarations_rest()
     t_total = time.monotonic()
@@ -938,7 +977,7 @@ async def run_gemini_tool_conversation(
         client = get_shared_bolo_http_client()
         for model_id in models_to_try:
             contents: List[Dict[str, Any]] = []
-            for h in (history or [])[-8:]:
+            for h in (history or [])[-24:]:
                 r = "model" if h.get("role") == "assistant" else "user"
                 t = str(h.get("text") or "").strip()
                 if t:
@@ -950,6 +989,8 @@ async def run_gemini_tool_conversation(
             gemini_r2_ms = 0
             db_tool_ms = 0
             tool_names: List[str] = []
+            add_succeeded = False
+            last_add_error = ""
             for step in range(3):
                 gen_cfg: Dict[str, Any] = {
                     "maxOutputTokens": 160,
@@ -1009,17 +1050,22 @@ async def run_gemini_tool_conversation(
                         for p in parts
                         if isinstance(p, dict) and not p.get("thought") and p.get("text")
                     ).strip()
-                    reply = sanitize_spoken_reply(raw_txt)
-                    if not reply:
-                        logger.warning("[Bolo Gemini Tool] empty text model=%s step=%d", model_id, step)
-                        model_failed = True
-                        break
-                    llm_ms = int((time.monotonic() - t_total) * 1000)
                     det_lang = (
                         "hi"
                         if preferred_language == "hi"
                         else ("en" if preferred_language == "en" else detect_turn_language(query, preferred_language))
                     )
+                    reply = _guard_false_cart_claim(
+                        sanitize_spoken_reply(raw_txt),
+                        add_succeeded=add_succeeded,
+                        last_add_error=last_add_error,
+                        lang=det_lang,
+                    )
+                    if not reply:
+                        logger.warning("[Bolo Gemini Tool] empty text model=%s step=%d", model_id, step)
+                        model_failed = True
+                        break
+                    llm_ms = int((time.monotonic() - t_total) * 1000)
                     logger.info(
                         "[Bolo Gemini Tool] ok status=%d model=%s step=%d gemini_r1_ms=%d db_tool_ms=%d gemini_r2_ms=%d llm_ms=%d tools=%s lang=%s reply=%r",
                         resp.status_code,
@@ -1045,6 +1091,7 @@ async def run_gemini_tool_conversation(
                         "db_tool_ms": db_tool_ms,
                         "gemini_r2_ms": gemini_r2_ms,
                         "tool_names": tool_names,
+                        "session_state": ctx.export_session_state(),
                         "ui_events": ctx.pop_ui_events(),
                     }
                 contents.append({"role": "model", "parts": parts})
@@ -1058,6 +1105,11 @@ async def run_gemini_tool_conversation(
                     t_db = time.monotonic()
                     tool_out = await execute_bolo_tool(name=t_name, args=t_args, ctx=ctx, db=db)
                     db_tool_ms += int((time.monotonic() - t_db) * 1000)
+                    if t_name in ("add_to_cart", "add_multiple_to_cart"):
+                        if tool_out.get("status") == "added" or tool_out.get("success") is True:
+                            add_succeeded = True
+                        else:
+                            last_add_error = str(tool_out.get("error") or tool_out.get("message") or tool_out.get("status") or "unavailable")
                     resp_parts.append({
                         "functionResponse": {
                             "name": t_name,
@@ -1089,10 +1141,11 @@ async def run_conversational_with_failover(
     longitude: Optional[float],
     db: AsyncSession,
     gemini_generate_fn=None,
+    session_state: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], str, List[Dict[str, Any]]]:
     """
     Executes unbilled Bolo Gemini (with `bolo_tools.py`) -> Groq (`qwen/qwen3.8-27b` -> `openai/gpt-oss-20b`)
-    -> grounded deterministic fallback cleanly while preserving context.
+    -> grounded deterministic fallback cleanly while preserving plain-dict session memory.
     """
     ctx = BoloToolContext(
         user_payload=user_payload,
@@ -1101,6 +1154,8 @@ async def run_conversational_with_failover(
         cart_items=cart_items,
         preferred_language=preferred_language,
         history=history,
+        session_state=session_state,
+        latest_user_query=query,
     )
 
     # 1) Dedicated unbilled Bolo Gemini brain with live tool calling (zero billed global key fallback)
@@ -1219,10 +1274,13 @@ async def stream_conversational_with_failover(
     longitude: Optional[float],
     db: AsyncSession,
     gemini_stream_fn=None,
+    session_state: Optional[Dict[str, Any]] = None,
+    db_factory=None,
 ):
     """
-    Executes unbilled Bolo Gemini (with `bolo_tools.py`), failing over automatically on 429/timeout/error
-    to Groq (`qwen/qwen3.8-27b` -> `openai/gpt-oss-20b`), then grounded deterministic fallback.
+    Executes unbilled Bolo Gemini (with `bolo_tools.py`), failing over automatically on 429/503/timeout
+    to Groq (`qwen/qwen3.8-27b` -> `openai/gpt-oss-20b`) on a fresh DB session (zero DetachedInstanceError!),
+    then grounded deterministic fallback. Always cancels/awaits background tasks in `finally:`.
     """
     ctx = BoloToolContext(
         user_payload=user_payload,
@@ -1231,6 +1289,8 @@ async def stream_conversational_with_failover(
         cart_items=cart_items,
         preferred_language=preferred_language,
         history=history,
+        session_state=session_state,
+        latest_user_query=query,
     )
     bolo_gemini_key = settings.RESOLVED_BOLO_GEMINI_API_KEY
     if bolo_gemini_key and not is_voice_paused_for_day() and not is_provider_in_cooldown("gemini_bolo"):
@@ -1284,27 +1344,38 @@ async def stream_conversational_with_failover(
                 )
             )
             sent_filler = False
-            while not task.done():
-                try:
-                    ev_f = await asyncio.wait_for(filler_queue.get(), timeout=0.05)
+            gem_tool_res = None
+            try:
+                while not task.done():
+                    try:
+                        ev_f = await asyncio.wait_for(filler_queue.get(), timeout=0.05)
+                        if not sent_filler:
+                            sent_filler = True
+                            yield ev_f
+                    except asyncio.TimeoutError:
+                        continue
+                while not filler_queue.empty():
+                    ev_f = filler_queue.get_nowait()
                     if not sent_filler:
                         sent_filler = True
                         yield ev_f
-                except asyncio.TimeoutError:
-                    continue
-            while not filler_queue.empty():
-                ev_f = filler_queue.get_nowait()
-                if not sent_filler:
-                    sent_filler = True
-                    yield ev_f
-            gem_tool_res = await task
+                gem_tool_res = await task
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
             if isinstance(gem_tool_res, dict):
                 ui_events = gem_tool_res.pop("ui_events", [])
                 if gem_tool_res.get("reply"):
                     yield {"type": "delta", "delta": gem_tool_res["reply"]}
                 yield {"type": "final", "provider": "gemini", "data": gem_tool_res, "ui_events": ui_events}
                 return
-            # Fall straight through to Groq on Gemini 429/timeout/error!
+            # Roll back any dirty/aborted transaction before failing over to Groq on a fresh DB session.
+            if db.in_transaction():
+                try:
+                    await db.rollback()
+                except Exception:
+                    pass
 
     if settings.RESOLVED_BOLO_GROQ_API_KEY and not is_voice_paused_for_day() and not is_provider_in_cooldown("groq") and turn_type == "user":
         filler_queue_g: asyncio.Queue = asyncio.Queue()
@@ -1312,8 +1383,27 @@ async def stream_conversational_with_failover(
         async def _on_groq_tool_start(t_name: str):
             await filler_queue_g.put({"type": "status", "status": "searching", "kind": "search_filler", "tool": t_name})
 
-        task_g = asyncio.create_task(
-            run_groq_tool_conversation(
+        async def _run_groq_isolated():
+            if db_factory is not None:
+                async with db_factory() as groq_db:
+                    try:
+                        return await run_groq_tool_conversation(
+                            query=query,
+                            preferred_language=preferred_language,
+                            voice_gender=voice_gender,
+                            history=history,
+                            ctx=ctx,
+                            db=groq_db,
+                            on_tool_start=_on_groq_tool_start,
+                        )
+                    finally:
+                        if groq_db.in_transaction():
+                            try:
+                                await groq_db.rollback()
+                            except Exception:
+                                pass
+                        await groq_db.close()
+            return await run_groq_tool_conversation(
                 query=query,
                 preferred_language=preferred_language,
                 voice_gender=voice_gender,
@@ -1322,22 +1412,29 @@ async def stream_conversational_with_failover(
                 db=db,
                 on_tool_start=_on_groq_tool_start,
             )
-        )
+
+        task_g = asyncio.create_task(_run_groq_isolated())
         sent_filler_g = False
-        while not task_g.done():
-            try:
-                ev_f = await asyncio.wait_for(filler_queue_g.get(), timeout=0.05)
+        groq_res = None
+        try:
+            while not task_g.done():
+                try:
+                    ev_f = await asyncio.wait_for(filler_queue_g.get(), timeout=0.05)
+                    if not sent_filler_g:
+                        sent_filler_g = True
+                        yield ev_f
+                except asyncio.TimeoutError:
+                    continue
+            while not filler_queue_g.empty():
+                ev_f = filler_queue_g.get_nowait()
                 if not sent_filler_g:
                     sent_filler_g = True
                     yield ev_f
-            except asyncio.TimeoutError:
-                continue
-        while not filler_queue_g.empty():
-            ev_f = filler_queue_g.get_nowait()
-            if not sent_filler_g:
-                sent_filler_g = True
-                yield ev_f
-        groq_res = await task_g
+            groq_res = await task_g
+        finally:
+            if not task_g.done():
+                task_g.cancel()
+                await asyncio.gather(task_g, return_exceptions=True)
         if isinstance(groq_res, dict):
             ui_events = groq_res.pop("ui_events", [])
             if groq_res.get("reply"):
@@ -1385,11 +1482,11 @@ async def stream_conversational_with_failover(
                 yield {
                     "type": "final",
                     "provider": "bolo_tools",
-                    "data": {**det, "action": "conversation", "reply": reply, "catalog_query": cat_q},
+                    "data": {**det, "action": "conversation", "reply": reply, "catalog_query": cat_q, "session_state": ctx.export_session_state()},
                     "ui_events": ui_evs,
                 }
                 return
     if det.get("reply") and det.get("action") == "conversation":
         det = {**det, "reply": sanitize_spoken_reply(det["reply"])}
         yield {"type": "delta", "delta": det["reply"]}
-    yield {"type": "final", "provider": "fallback", "data": det, "ui_events": []}
+    yield {"type": "final", "provider": "fallback", "data": {**det, "session_state": ctx.export_session_state()}, "ui_events": []}

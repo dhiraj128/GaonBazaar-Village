@@ -214,8 +214,10 @@ async def init_test_db():
         reset_quota_cache,
         reset_sarvam_chars_usage,
     )
+    from app.services.bolo_tools import reset_bolo_inventory_cache
     reset_quota_cache()
     reset_sarvam_chars_usage()
+    reset_bolo_inventory_cache()
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
@@ -227,6 +229,7 @@ async def init_test_db():
 
     await drain_bolo_background_tasks()
     reset_quota_cache()
+    reset_bolo_inventory_cache()
     await async_engine.dispose()
 
 @pytest.fixture
