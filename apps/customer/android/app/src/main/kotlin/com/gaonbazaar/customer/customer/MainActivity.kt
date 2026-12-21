@@ -92,23 +92,23 @@ class MainActivity : FlutterActivity() {
             )
             player.setDataSource(tmp.absolutePath)
             player.setOnPreparedListener {
-                Log.i("BoloTTS", "edge_tts mp3 start bytes=${bytes.size} durationMs=${it.duration}")
+                Log.i("BoloTTS", "mp3_play start bytes=${bytes.size} durationMs=${it.duration}")
                 it.start()
             }
             player.setOnCompletionListener {
                 runOnUiThread {
-                    Log.i("BoloTTS", "edge_tts mp3 complete bytes=${bytes.size}")
+                    Log.i("BoloTTS", "mp3_play complete bytes=${bytes.size}")
                     stopMp3Playback(true)
                 }
             }
             player.setOnErrorListener { _, what, extra ->
-                Log.w("BoloTTS", "edge_tts mp3 error what=$what extra=$extra")
+                Log.w("BoloTTS", "mp3_play error what=$what extra=$extra")
                 runOnUiThread { stopMp3Playback(false) }
                 true
             }
             player.prepareAsync()
         } catch (e: Exception) {
-            Log.w("BoloTTS", "edge_tts mp3 failed: ${e.message}")
+            Log.w("BoloTTS", "mp3_play failed: ${e.message}")
             stopMp3Playback(false)
         }
     }

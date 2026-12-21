@@ -224,6 +224,8 @@ class Settings(BaseSettings):
     BOLO_SARVAM_SPEAKER_EN_FEMALE: str = "simran_en_customer"
     BOLO_SARVAM_SPEAKER_EN_MALE: str = "shubh_enhi_ads"
     BOLO_GEMINI_API_KEY: str = ""
+    BOLO_GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    BOLO_GEMINI_FALLBACK_MODEL: str = "gemini-3.8-flash"
     BOLO_GROQ_API_KEY: str = ""
     BOLO_ALLOW_BILLED_KEY: bool = False
     BOLO_DAILY_VOICE_MINUTES: int = 10
@@ -312,6 +314,18 @@ class Settings(BaseSettings):
             if billed:
                 return billed, "billed_fallback"
         return "", "none"
+
+    @property
+    def RESOLVED_BOLO_GEMINI_MODEL(self) -> str:
+        import os
+        raw = (os.getenv("BOLO_GEMINI_MODEL") or self.BOLO_GEMINI_MODEL or "gemini-3.5-flash-lite").strip()
+        return raw or "gemini-3.5-flash-lite"
+
+    @property
+    def RESOLVED_BOLO_GEMINI_FALLBACK_MODEL(self) -> str:
+        import os
+        raw = (os.getenv("BOLO_GEMINI_FALLBACK_MODEL") or self.BOLO_GEMINI_FALLBACK_MODEL or "gemini-3.8-flash").strip()
+        return raw or "gemini-3.8-flash"
 
     @property
     def RESOLVED_BOLO_GEMINI_API_KEY(self) -> str:

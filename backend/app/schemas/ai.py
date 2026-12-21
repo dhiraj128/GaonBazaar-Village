@@ -70,6 +70,7 @@ class AIConversationResponse(BaseModel):
         "monthly_ration",
         "recommend_products",
         "navigate_checkout",
+        "open_cart",
         "limit_reached",
     ]
     reply: str = Field(default="", max_length=600)
@@ -79,6 +80,7 @@ class AIConversationResponse(BaseModel):
     pack_size: Optional[str] = Field(default=None, max_length=40)
     detected_language: Optional[Literal["en", "hi", "hinglish"]] = None
     ai_provider: Optional[str] = None
+    llm_model: Optional[str] = None
     ui_events: Optional[List[Dict[str, Any]]] = None
     limit_reached: Optional[bool] = None
     limit_info: Optional[Dict[str, Any]] = None

@@ -2550,7 +2550,7 @@ class GBApiClient {
       final uri = Uri.parse('$baseUrl${Endpoints.aiVoicePreview}').replace(
         queryParameters: {'voice': voice, 'lang': lang},
       );
-      final resp = await _authedHttp.get(uri, headers: _headers()).timeout(const Duration(seconds: 15));
+      final resp = await _authedHttp.get(uri, headers: _headers()).timeout(const Duration(seconds: 22));
       if (resp.statusCode == 200) {
         final ct = (resp.headers['content-type'] ?? '').toLowerCase();
         if (ct.contains('audio/mpeg') || ct.contains('audio/mp3') || ct.contains('audio/wav') || ct.contains('audio/')) {
@@ -2612,7 +2612,7 @@ class GBApiClient {
               'language': lang,
             }),
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 22));
       if (resp.statusCode == 200) {
         final ct = (resp.headers['content-type'] ?? '').toLowerCase();
         if (ct.contains('audio/mpeg') || ct.contains('audio/mp3') || ct.contains('audio/wav') || ct.contains('audio/')) {
@@ -2684,7 +2684,7 @@ class GBApiClient {
         req.fields['voice_seconds'] = voiceSeconds.toString();
       }
       req.files.add(http.MultipartFile.fromBytes('file', audioBytes, filename: filename));
-      final streamed = await _httpClient.send(req).timeout(const Duration(seconds: 12));
+      final streamed = await _httpClient.send(req).timeout(const Duration(seconds: 25));
       final body = await streamed.stream.bytesToString();
       if (streamed.statusCode == 200) {
         return ApiResponse(isSuccess: true, data: jsonDecode(body) as Map<String, dynamic>, statusCode: 200);

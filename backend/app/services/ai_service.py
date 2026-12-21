@@ -180,9 +180,11 @@ SUPPORT_REDIRECT_KEYWORDS = {
     "checkout": [
         "place order", "place my order", "place an order", "confirm order", "confirm my order",
         "complete checkout", "checkout now", "start checkout", "proceed to checkout", "checkout karo",
-        "order place", "order book", "pay now", "start payment", "make payment", "complete payment",
+        "order place", "order book", "order kar do", "order karo", "order de do",
+        "pay now", "start payment", "make payment", "complete payment",
         "pay via upi", "pay with upi", "pay by card", "payment karo", "payment kar do",
-        "ऑर्डर बुक", "ऑर्डर कन्फर्म", "ऑर्डर करो", "पेमेंट करो", "चेकआउट करो", "भुगतान करो",
+        "ऑर्डर बुक", "ऑर्डर कन्फर्म", "ऑर्डर करो", "ऑर्डर कर दो", "ऑर्डर दे दो",
+        "ऑर्डर लगा दो", "ऑर्डर प्लेस", "पेमेंट करो", "पेमेंट कर दो", "चेकआउट करो", "भुगतान करो",
     ],
     "account": [
         "otp", "login", "sign in", "delete account", "change address", "edit address",
@@ -258,6 +260,8 @@ def is_voice_checkout_or_payment_attempt(lowered: str) -> bool:
     clean = (lowered or "").strip().lower()
     if not clean:
         return False
+    if re.search(r"\bcheckout\b", clean):
+        return True
     return any(kw in clean for kw in SUPPORT_REDIRECT_KEYWORDS["checkout"])
 
 

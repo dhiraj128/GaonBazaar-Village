@@ -300,10 +300,14 @@ void main() {
     expect(syncCalls.last['items'], isEmpty);
     await finishSpeechAndAwaitNextListen(6);
 
-    // 7. Direct voice payment must never happen, and "Place my order" safely stops at empty-cart/checkout confirmation
+    // 7. Direct voice payment must never happen, and must offer warm cart-only refusal with Open Cart chip
     await sendVoice('Pay via UPI', 8);
-    expect(spoken[7]['text'], 'I can’t place an order.');
+    expect(
+      spoken[7]['text'],
+      "I can add everything to your cart, but I can't confirm final orders or payments. Please tap Open Cart below to review and place your order.",
+    );
     expect(find.text('Open Support Chat'), findsNothing);
+    expect(find.byKey(const Key('bolo_open_cart_chip')), findsOneWidget);
     expect(state.cartItems, isEmpty);
 
     await tester.tap(find.byKey(const Key('assistant_end')));
@@ -643,12 +647,24 @@ void main() {
     expect(find.textContaining('Removed Sonam Rice from your cart'), findsOneWidget);
 
     await submitText('Pay via UPI');
-    expect(find.text('I can’t place an order.'), findsOneWidget);
+    expect(
+      find.text(
+        "I can add everything to your cart, but I can't confirm final orders or payments. Please tap Open Cart below to review and place your order.",
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Open Support Chat'), findsNothing);
-    expect(find.byType(ActionChip), findsNothing);
+    expect(find.byKey(const Key('bolo_open_cart_chip')), findsOneWidget);
 
     await submitText('Place my order');
-    expect(find.text('Your cart is currently empty. Add products first before checking out.'), findsOneWidget);
+    expect(find.text('Place my order'), findsOneWidget);
+    expect(
+      find.text(
+        "I can add everything to your cart, but I can't confirm final orders or payments. Please tap Open Cart below to review and place your order.",
+      ),
+      findsWidgets,
+    );
+    expect(find.byKey(const Key('bolo_open_cart_chip')), findsWidgets);
   });
 
   test('AssistantSearch ordinal helper and local catalog alias matching', () {
@@ -973,5 +989,52 @@ void main() {
     expect(find.text('Items Subtotal'), findsOneWidget);
     expect(find.text('Platform Fee'), findsOneWidget);
     expect(find.text('₹1218'), findsOneWidget);
+  });
+
+  testWidgets('Bolo hard-blocks order placement with warm refusal and clickable Open Cart chip at 390dp', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    int? navigatedTab;
+    final state = CustomerAppState(
+      apiClient: GBApiClient(
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      ),
+    )
+      ..currentLocale = 'hi'
+      ..authToken = 'test-cust-jwt'
+      ..currentUser = GBUser(id: 'cust-1', phone: '9912345678', name: 'Test', role: 'customer');
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('com.gaonbazaar.customer/tts'), (_) async => true);
+
+    await tester.pumpWidget(
+      AppStateProvider(
+        notifier: state,
+        child: MaterialApp(
+          localizationsDelegates: const [GBLocalizations.delegate],
+          home: AiAssistantTab(onTabChange: (idx) => navigatedTab = idx),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('bolo_btn_type')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('assistant_text_input')), 'अरे अभी ऑर्डर कर दो');
+    await tester.tap(find.byKey(const Key('assistant_send_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('bolo_open_cart_chip')), findsOneWidget);
+    expect(find.text('Open Cart'), findsOneWidget);
+    expect(find.textContaining('cart'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const Key('bolo_open_cart_chip')));
+    await tester.pumpAndSettle();
+    expect(navigatedTab, 2);
   });
 }

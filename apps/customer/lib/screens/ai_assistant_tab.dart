@@ -103,6 +103,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   int _lastTurnLlmMs = 0;
   String _lastTurnTranscript = '';
   String _lastTurnLlmProvider = '';
+  String _lastTurnLlmModel = '';
   DateTime? _lastTurnStartAt;
 
   final List<Map<String, dynamic>> _messages = [];
@@ -783,7 +784,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   bool _isPlaceOrderRequest(String text) {
     final low = text.toLowerCase();
     return RegExp(
-      r'\b(place( my| an)? order|confirm( my)? order|complete checkout|checkout|start checkout|proceed to checkout)\b|ऑर्डर (करो|दे|दें|बुक|कन्फर्म)|चेकआउट करो',
+      r'\b(place( my| an)? order|confirm( my)? order|order place|order confirm|order kar\s*do|order karo|order de\s*do|order book|complete checkout|checkout|start checkout|proceed to checkout)\b|ऑर्डर\s*(कर\s*दो|करो|दे\s*दो|दे|दें|बुक|कन्फर्म|लगा\s*दो|लगाओ|प्लेस)|चेकआउट\s*(कर\s*दो|करो)',
       caseSensitive: false,
     ).hasMatch(low);
   }
@@ -791,10 +792,17 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   bool _isDirectPaymentRequest(String text) {
     final low = text.toLowerCase();
     return RegExp(
-      r'\b(pay now|start payment|make payment|complete payment|pay via|pay with|pay by)\b|पेमेंट करो|भुगतान करो',
+      r'\b(pay now|start payment|make payment|complete payment|pay via|pay with|pay by|payment kar\s*do|payment karo)\b|पेमेंट\s*(कर\s*दो|करो)|भुगतान\s*(कर\s*दो|करो)',
       caseSensitive: false,
     ).hasMatch(low);
   }
+
+  String _openCartRefusalReply(TurnLanguage lang) => _localized(
+        lang,
+        "I can add everything to your cart, but I can't confirm final orders or payments. Please tap Open Cart below to review and place your order.",
+        "मैं सामान आपके cart में जोड़ सकता हूँ, लेकिन final order या payment मैं confirm नहीं कर सकता। कृपया नीचे Open Cart दबाकर अपना order review और confirm कर लें।",
+        "मैं सामान आपके cart में जोड़ सकता हूँ, लेकिन final order या payment मैं confirm नहीं कर सकता। कृपया नीचे Open Cart दबाकर अपना order review और confirm कर लें।",
+      );
 
   bool _isTrackOrderRequest(String text) {
     final low = text.toLowerCase();
@@ -859,15 +867,15 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     });
     _scrollToBottom();
 
-    if (_isDirectPaymentRequest(cleanQuery)) {
-      final refusal = _orderNotAllowedReply(detectedLang);
+    if (_isDirectPaymentRequest(cleanQuery) || _isPlaceOrderRequest(cleanQuery)) {
+      final refusal = _openCartRefusalReply(detectedLang);
       _voiceHistory.add({'role': 'assistant', 'text': refusal});
       setState(() {
         _busyState = _AssistantBusyState.idle;
         _messages.add({
           'sender': 'assistant',
           'text': refusal,
-          'type': 'text',
+          'type': 'open_cart',
           'intent': 'CANNOT_PLACE_ORDER',
           'time': DateTime.now(),
         });
@@ -876,12 +884,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       if (widget.active && _voiceOutputEnabled) {
         VoiceService.instance.speak(refusal, isHindi: detectedLang != TurnLanguage.english);
       }
-      return;
-    }
-
-    if (_isPlaceOrderRequest(cleanQuery)) {
-      setState(() => _busyState = _AssistantBusyState.idle);
-      await _handleNavigateCheckoutAction(0, detectedLang, spokenMode: false);
       return;
     }
 
@@ -2040,10 +2042,25 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       } else if (scr == 'support') {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SupportChatScreen()));
       }
+    } else if (evType == 'open_cart') {
+      setState(() {
+        _voiceSpotlight = {
+          'text': _openCartRefusalReply(isHi ? TurnLanguage.hindi : TurnLanguage.english),
+          'type': 'open_cart',
+        };
+      });
     }
   }
 
   Future<void> _startVoiceGreeting(int id) async {
+    _lastTurnStartAt = null;
+    _lastTurnWavBytes = 0;
+    _lastTurnDurationSec = 0;
+    _lastTurnSttMs = 0;
+    _lastTurnLlmMs = 0;
+    _lastTurnTranscript = '';
+    _lastTurnLlmProvider = 'fast_greeting';
+    _lastTurnLlmModel = '';
     final state = AppStateProvider.of(context);
     final language = state.isHindi ? TurnLanguage.hindi : TurnLanguage.english;
     Map<String, dynamic>? finalData;
@@ -2174,7 +2191,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           'candidates': candidates,
           'time': DateTime.now(),
         });
-      } else if (candidates.isNotEmpty || addedItems.isNotEmpty || type == 'cart_summary' || type == 'orders' || type == 'stores') {
+      } else if (candidates.isNotEmpty || addedItems.isNotEmpty || type == 'cart_summary' || type == 'orders' || type == 'stores' || type == 'open_cart') {
         _voiceSpotlight = {
           'text': reply,
           'type': type,
@@ -2496,7 +2513,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           '[BoloTurn] wav_bytes=$_lastTurnWavBytes duration_sec=$_lastTurnDurationSec '
           'stt_ms=$_lastTurnSttMs llm_ms=$_lastTurnLlmMs tts_ms=$usedTtsMs total_turn_ms=$totalTurnMs '
           'stt_transcript="${_lastTurnTranscript.replaceAll('"', "'")}" '
-          'llm_provider=$_lastTurnLlmProvider tts_provider=$usedTtsProvider '
+          'llm_provider=$_lastTurnLlmProvider llm_model=$_lastTurnLlmModel tts_provider=$usedTtsProvider '
           'tts_speaker=$usedTtsSpeaker tts_chars=$usedTtsChars '
           'cost_inr=${usedCostInr.toStringAsFixed(4)} audio_bytes=$usedAudioBytes '
           'fallback=$usedFallback',
@@ -2675,21 +2692,18 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     });
     _emitVoiceSessionState();
 
-    if (_isDirectPaymentRequest(text)) {
+    if (_isDirectPaymentRequest(text) || _isPlaceOrderRequest(text)) {
       _voiceHistory.add({'role': 'user', 'text': text});
+      _lastTurnLlmProvider = 'policy_guard';
+      _lastTurnLlmModel = '';
       await _continueVoiceWithReply(
         id,
-        _orderNotAllowedReply(lang),
+        _openCartRefusalReply(lang),
         lang,
+        type: 'open_cart',
         intent: 'CANNOT_PLACE_ORDER',
         addBubble: false,
       );
-      return;
-    }
-
-    if (_isPlaceOrderRequest(text)) {
-      _voiceHistory.add({'role': 'user', 'text': text});
-      await _handleNavigateCheckoutAction(id, lang, spokenMode: true);
       return;
     }
 
@@ -2763,9 +2777,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     if (!_current(id)) return;
     _lastTurnLlmMs = tLlm.elapsedMilliseconds;
     _lastTurnLlmProvider = data?['ai_provider']?.toString() ?? 'none';
+    _lastTurnLlmModel = data?['llm_model']?.toString() ?? '';
     debugPrint(
       '[BoloDiag] stream query="$text" errStatus=$errStatus llm_ms=$_lastTurnLlmMs '
-      'provider=$_lastTurnLlmProvider action=${data?['action'] ?? "none"} '
+      'provider=$_lastTurnLlmProvider model=$_lastTurnLlmModel action=${data?['action'] ?? "none"} '
       'reply="${(data?['reply']?.toString() ?? '').replaceAll('\n', ' ')}"',
     );
 
@@ -2856,8 +2871,29 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       await _handleRecommendProductsAction(id, effLang, spokenMode: true);
       return;
     }
+    if (action == 'open_cart') {
+      final refusal = (data['reply']?.toString().trim().isNotEmpty == true)
+          ? data['reply'].toString().trim()
+          : _openCartRefusalReply(effLang);
+      await _continueVoiceWithReply(
+        id,
+        refusal,
+        effLang,
+        type: 'open_cart',
+        intent: 'CANNOT_PLACE_ORDER',
+        addBubble: false,
+      );
+      return;
+    }
     if (action == 'navigate_checkout') {
-      await _handleNavigateCheckoutAction(id, effLang, spokenMode: true);
+      await _continueVoiceWithReply(
+        id,
+        _openCartRefusalReply(effLang),
+        effLang,
+        type: 'open_cart',
+        intent: 'CANNOT_PLACE_ORDER',
+        addBubble: false,
+      );
       return;
     }
 
@@ -3128,41 +3164,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     } else {
       setState(() => _messages.add({'sender': 'assistant', 'text': reply, 'type': cards.isEmpty ? 'text' : 'candidates', 'candidates': cards, 'time': DateTime.now()}));
     }
-  }
-
-  Future<void> _handleNavigateCheckoutAction(int id, TurnLanguage lang, {required bool spokenMode}) async {
-    final state = AppStateProvider.of(context);
-    if (state.cartItems.isEmpty) {
-      final msg = _localized(
-        lang,
-        'Your cart is currently empty. Add products first before checking out.',
-        'आपका कार्ट अभी खाली है। चेकआउट से पहले कृपया सामान जोड़ें।',
-        'Aapka cart abhi khali hai. Checkout se pehle items add karein.',
-      );
-      if (spokenMode) {
-        await _continueVoiceWithReply(id, msg, lang, addBubble: false);
-      } else {
-        setState(() => _messages.add({'sender': 'assistant', 'text': msg, 'type': 'text', 'time': DateTime.now()}));
-        if (_voiceOutputEnabled) VoiceService.instance.speak(msg, isHindi: lang != TurnLanguage.english);
-      }
-      return;
-    }
-    final msg = _localized(
-      lang,
-      'Opening Checkout so you can review and confirm your order.',
-      'चेकआउट खोल रहा हूँ ताकि आप ऑर्डर जाँचकर कन्फर्म कर सकें।',
-      'Checkout khol raha hoon taaki aap review karke order confirm kar sakein.',
-    );
-    if (spokenMode) {
-      if (_voiceOutputEnabled) {
-        unawaited(_assistantChannel.invokeMethod<bool>('speak', {'text': msg, 'isHindi': lang != TurnLanguage.english}));
-      }
-      _endVoice();
-    } else {
-      setState(() => _messages.add({'sender': 'assistant', 'text': msg, 'type': 'text', 'time': DateTime.now()}));
-    }
-    if (!mounted) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CheckoutScreen()));
   }
 
   List<Map<String, dynamic>> _cardsFromMatches(
@@ -4753,6 +4754,30 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                   },
                 ),
               ),
+          ],
+          if (type == 'open_cart') ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ElevatedButton.icon(
+                key: const Key('bolo_open_cart_chip'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CustomerPalette.primaryGreen,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                ),
+                onPressed: () {
+                  if (_session) _endVoice();
+                  widget.onTabChange(2);
+                },
+                icon: const Icon(Icons.shopping_cart_outlined, size: 17),
+                label: const Text(
+                  'Open Cart',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
           ],
           if (type == 'redirect_support') ...[
             const SizedBox(height: 10),

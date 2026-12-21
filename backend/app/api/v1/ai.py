@@ -447,31 +447,23 @@ def _sanitize_conversation_history(items: List[Dict[str, Any]]) -> List[Dict[str
 
 def _fast_path_conversation_shortcut(data: AIConversationRequest, detected_lang: str) -> Optional[AIConversationResponse]:
     if data.turn_type == "user" and is_voice_checkout_or_payment_attempt(data.query.lower()):
-        low_cmd = data.query.lower()
-        is_direct_pay_cmd = any(
-            k in low_cmd
-            for k in (
-                "pay now", "pay via", "pay with", "pay by", "start payment",
-                "complete payment", "make payment", "payment karo", "payment kar do",
-                "पेमेंट करो", "भुगतान करो",
+        if detected_lang in ("hi", "hinglish"):
+            refusal = (
+                "मैं सामान आपके cart में जोड़ सकता हूँ, लेकिन final order या payment मैं confirm नहीं कर सकता। "
+                "कृपया नीचे Open Cart दबाकर अपना order review और confirm कर लें।"
             )
+        else:
+            refusal = (
+                "I can add everything to your cart, but I can't confirm final orders or payments. "
+                "Please tap Open Cart below to review and place your order."
+            )
+        return AIConversationResponse(
+            action="open_cart",
+            reply=refusal,
+            detected_language=detected_lang,
+            ai_provider="policy_guard",
+            ui_events=[{"type": "open_cart"}],
         )
-        if is_direct_pay_cmd:
-            if detected_lang == "hi":
-                refusal = "मैं ऑर्डर नहीं दे सकता।"
-            elif detected_lang == "hinglish":
-                refusal = "Main order place nahi kar sakta."
-            else:
-                refusal = "I can’t place an order."
-            return AIConversationResponse(action="conversation", reply=refusal, detected_language=detected_lang)
-        nav_reply = (
-            "मैं चेकआउट खोल रहा हूँ ताकि आप जाँच कर ऑर्डर कन्फर्म कर सकें।"
-            if detected_lang == "hi"
-            else "Main Checkout khol raha hoon taaki aap review karke order confirm kar sakein."
-            if detected_lang == "hinglish"
-            else "Opening Checkout so you can review and confirm your order."
-        )
-        return AIConversationResponse(action="navigate_checkout", reply=nav_reply, detected_language=detected_lang)
 
     if data.turn_type == "user" and re.search(
         r"\b(track(?: my)? order|where is my order|order status|delivery status)\b|ऑर्डर कहाँ|ऑर्डर ट्रैक",
@@ -532,6 +524,7 @@ def _finalize_conversation_response(
         "monthly_ration",
         "recommend_products",
         "navigate_checkout",
+        "open_cart",
     )
     if action not in allowed_actions:
         result = build_deterministic_conversation_response(
@@ -583,9 +576,11 @@ def _finalize_conversation_response(
         "monthly_ration",
         "recommend_products",
         "navigate_checkout",
+        "open_cart",
     ):
         reply = result.get("reply")
         clean_reply = reply.strip()[:600] if isinstance(reply, str) and reply.strip() else ""
+        llm_model = str(result.get("gemini_model") or result.get("groq_model") or "").strip() or None
         return AIConversationResponse(
             action=action,
             reply=clean_reply,
@@ -595,6 +590,8 @@ def _finalize_conversation_response(
             pack_size=clean_pack,
             detected_language=final_lang,
             ai_provider=used_provider,
+            llm_model=llm_model,
+            ui_events=ui_events or None,
         )
 
     reply = result.get("reply")
@@ -606,11 +603,13 @@ def _finalize_conversation_response(
             if final_lang == "hinglish"
             else "Hello! How can I help you today?"
         )
+    llm_model = str(result.get("gemini_model") or result.get("groq_model") or "").strip() or None
     return AIConversationResponse(
         action="conversation",
         reply=sanitize_spoken_reply(reply.strip())[:600],
         detected_language=final_lang,
         ai_provider=used_provider,
+        llm_model=llm_model,
         ui_events=ui_events or None,
     )
 
@@ -817,9 +816,10 @@ async def stream_ai_conversation(
         if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
             yield _sse({"type": "delta", "delta": final_resp.reply})
         logger.info(
-            "[Bolo Turn] turn_type=%s llm_provider=%s llm_ms=%d action=%s lang=%s ui_events=%d query=%r reply=%r",
+            "[Bolo Turn] turn_type=%s llm_provider=%s llm_model=%s llm_ms=%d action=%s lang=%s ui_events=%d query=%r reply=%r",
             data.turn_type,
             final_resp.ai_provider or used_provider,
+            final_resp.llm_model or "",
             llm_ms,
             final_resp.action,
             final_resp.detected_language,

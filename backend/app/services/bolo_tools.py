@@ -26,6 +26,8 @@ from app.services.pricing_service import calculate_delivery_fee, calculate_order
 
 FORBIDDEN_PAYMENT_TOOLS = frozenset({
     "place_order",
+    "confirm_order",
+    "checkout",
     "submit_order",
     "complete_payment",
     "authorize_payment",

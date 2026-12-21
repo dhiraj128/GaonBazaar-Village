@@ -688,3 +688,150 @@ async def test_sarvam_bulbul_v4_flash_cap_fallback_groq_models_and_hindi_mirrori
         ]
 
     reset_sarvam_chars_usage()
+
+
+@pytest.mark.asyncio
+async def test_gemini_tool_primary_groq_fallback_hinglish_rule_and_open_cart_refusal(monkeypatch):
+    from app.services.bolo_provider_manager import build_bolo_system_instruction
+    from app.services.bolo_tools import get_tool_declarations_for_gemini, get_tool_declarations_for_openai
+
+    _PROVIDER_COOLDOWN_UNTIL.clear()
+    clear_voice_daily_pause()
+
+    # 1) Hard-block check: ZERO place_order / confirm_order / checkout mutation tools exposed to any LLM
+    gem_tool_names = {t["name"] for t in get_tool_declarations_for_gemini()}
+    oai_tool_names = {t["function"]["name"] for t in get_tool_declarations_for_openai()}
+    for forbidden in ("place_order", "confirm_order", "checkout", "submit_order", "complete_payment"):
+        assert forbidden not in gem_tool_names
+        assert forbidden not in oai_tool_names
+
+    # 2) Devanagari+Latin Hinglish rule & factual Apna GaonBazaar overview in system prompt
+    prompt_hi = build_bolo_system_instruction(preferred_language="hi", voice_gender="female")
+    assert "Devanagari" in prompt_hi
+    assert "Latin" in prompt_hi
+    assert "apnagaonbazaar.in" in prompt_hi
+    assert "Gaon Dukaan" in prompt_hi
+    assert "Gaon Mitra" in prompt_hi
+
+    # 3) BOLO_ALLOW_BILLED_KEY=false strictly isolates Bolo from global GEMINI_API_KEY
+    monkeypatch.setenv("BOLO_ALLOW_BILLED_KEY", "false")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza_global_billed_must_not_leak")
+    monkeypatch.setenv("GOOGLE_API_KEY", "AIza_global_google_must_not_leak")
+    monkeypatch.delenv("BOLO_GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(settings, "BOLO_GEMINI_API_KEY", "")
+    assert settings.RESOLVED_BOLO_GEMINI_API_KEY == ""
+
+    # 4) Dedicated BOLO_GEMINI_API_KEY runs primary tool brain (`gemini-3.5-flash-lite`),
+    #    and HTTP 429 fails over cleanly to Groq (`qwen/qwen3.8-27b`) instead of pausing voice!
+    monkeypatch.setenv("BOLO_GEMINI_API_KEY", "AIza_unbilled_bolo_only_key")
+    monkeypatch.setenv("BOLO_GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("BOLO_GROQ_API_KEY", "gsk_test_fallback_key")
+    monkeypatch.setenv("BOLO_GROQ_MODEL", "qwen/qwen3.8-27b")
+
+    import httpx as _httpx
+    _orig_post = _httpx.AsyncClient.post
+    gemini_status = {"code": 200}
+    seen_calls = []
+
+    async def mock_llm_post(self, url, **kwargs):
+        url_s = str(url)
+        if "generativelanguage.googleapis.com" in url_s:
+            assert kwargs["headers"]["x-goog-api-key"] == "AIza_unbilled_bolo_only_key"
+            assert "gemini-2.0-flash" not in url_s
+            assert "gemini-2.5-pro" not in url_s
+            seen_calls.append(("gemini", gemini_status["code"]))
+            if gemini_status["code"] == 429:
+                class G429:
+                    status_code = 429
+                    text = '{"error":{"code":429,"message":"quota exhausted"}}'
+                    headers = {}
+                return G429()
+            class GOk:
+                status_code = 200
+                text = ""
+                headers = {}
+                def json(self):
+                    return {
+                        "candidates": [{
+                            "content": {
+                                "parts": [{
+                                    "text": "अपना गाँवबाज़ार (apnagaonbazaar.in) आपके पास की Gaon Dukaan और Gaon Mitra को जोड़ता है।"
+                                }]
+                            }
+                        }]
+                    }
+            return GOk()
+        if "api.groq.com/openai/v1/chat/completions" in url_s:
+            seen_calls.append(("groq", kwargs["json"]["model"]))
+            class GroqOk:
+                status_code = 200
+                text = ""
+                headers = {}
+                def json(self):
+                    return {
+                        "choices": [{
+                            "message": {
+                                "role": "assistant",
+                                "content": "जी बिल्कुल! अभी बताइए कौन-सी चीज़ चाहिए?",
+                            }
+                        }]
+                    }
+            return GroqOk()
+        return await _orig_post(self, url, **kwargs)
+
+    monkeypatch.setattr("httpx.AsyncClient.post", mock_llm_post)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            headers = await issue_and_verify_test_token(client, "9912340012", "customer")
+
+            # Primary Gemini succeeds
+            r1 = await client.post(
+                "/api/v1/ai/conversation",
+                json={"turn_type": "user", "query": "नमस्ते, अपना गांव बाज़ार क्या है?", "preferred_language": "auto"},
+                headers=headers,
+            )
+            assert r1.status_code == 200
+            b1 = r1.json()
+            assert b1["ai_provider"] == "gemini"
+            assert b1["llm_model"] == "gemini-3.5-flash-lite"
+            assert "Gaon Dukaan" in b1["reply"]
+
+            # Gemini 429 falls over cleanly to Groq (never pauses Groq!)
+            gemini_status["code"] = 429
+            r2 = await client.post(
+                "/api/v1/ai/conversation",
+                json={"turn_type": "user", "query": "नमस्ते", "preferred_language": "hi"},
+                headers=headers,
+            )
+            assert r2.status_code == 200
+            b2 = r2.json()
+            assert b2["ai_provider"] == "groq"
+            assert b2["llm_model"] == "qwen/qwen3.8-27b"
+            assert b2["detected_language"] == "hi"
+            assert ("groq", "qwen/qwen3.8-27b") in seen_calls
+
+            # Hard-blocked order placement returns warm refusal + open_cart action (Hindi & English)
+            for q, expected_lang in (
+                ("अरे अभी ऑर्डर कर दो", "hi"),
+                ("order place karo", "hinglish"),
+                ("checkout", "en"),
+            ):
+                ro = await client.post(
+                    "/api/v1/ai/conversation",
+                    json={"turn_type": "user", "query": q, "preferred_language": "auto"},
+                    headers=headers,
+                )
+                assert ro.status_code == 200
+                ob = ro.json()
+                assert ob["action"] == "open_cart"
+                assert ob["ui_events"] == [{"type": "open_cart"}]
+                assert "Open Cart" in ob["reply"]
+                if expected_lang in ("hi", "hinglish"):
+                    assert "cart" in ob["reply"].lower()
+                    assert "confirm" in ob["reply"].lower()
+                else:
+                    assert "cart" in ob["reply"].lower()
+    finally:
+        _PROVIDER_COOLDOWN_UNTIL.clear()
+        clear_voice_daily_pause()

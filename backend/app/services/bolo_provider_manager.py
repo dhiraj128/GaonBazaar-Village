@@ -20,6 +20,7 @@ from app.services.bolo_knowledge import retrieve_gaonbazaar_knowledge
 from app.services.bolo_tools import (
     BoloToolContext,
     execute_bolo_tool,
+    get_tool_declarations_for_gemini,
     get_tool_declarations_for_openai,
 )
 from app.services.bolo_usage_service import (
@@ -106,6 +107,8 @@ def get_provider_capabilities() -> Dict[str, Any]:
             and not is_provider_in_cooldown("gemini_live")
         ),
         "gemini_rest_configured": bool(bolo_gem_key) and not paused and not is_gemini_rate_limited_recently(),
+        "gemini_model": settings.RESOLVED_BOLO_GEMINI_MODEL,
+        "gemini_fallback_model": settings.RESOLVED_BOLO_GEMINI_FALLBACK_MODEL,
         "groq_configured": bool(bolo_groq_key) and not paused and not is_provider_in_cooldown("groq"),
         "groq_model": settings.RESOLVED_BOLO_GROQ_MODEL,
         "groq_fallback_model": settings.RESOLVED_BOLO_GROQ_FALLBACK_MODEL,
@@ -133,31 +136,49 @@ def get_provider_capabilities() -> Dict[str, Any]:
 
 def build_bolo_system_instruction(*, preferred_language: str, voice_gender: str) -> str:
     lang_hint = {
-        "hi": "STRICTLY warm, everyday spoken Hindi in Devanagari (e.g., 'जी बिल्कुल, बताइए क्या चाहिए?'). Never reply in English when the customer chose Hindi.",
-        "hinglish": "warm, everyday Hindi/Hinglish matching the customer's tone (prefer Devanagari for Hindi sentences so voice synthesis sounds natural)",
-        "en": "strictly warm, conversational Indian English",
-        "auto": "mirror the customer's language automatically — reply in warm Devanagari Hindi/Hinglish when they speak Hindi or Hinglish, and Indian English only when they speak clear English",
-    }.get(preferred_language, "Hindi/Hinglish mirroring the customer")
+        "hi": (
+            "STRICTLY warm, everyday spoken Hindi/Hinglish for `hi-IN`: write ALL Hindi words in Devanagari script "
+            "and English product/app words in Latin script (example: 'जी बिल्कुल! आपके लिए Fresh Bhindi cart में जोड़ दी है।'). "
+            "NEVER write pure Romanized Hindi like 'aapka' or mix Latin letters inside Hindi words (never 'जरur')."
+        ),
+        "hinglish": (
+            "warm, everyday Hindi/Hinglish for `hi-IN`: write ALL Hindi words in Devanagari script and English words in Latin script "
+            "(example: 'जी बिल्कुल! आपके लिए Fresh Bhindi cart में जोड़ दी है।'). NEVER write pure Romanized Hindi like 'aapka'."
+        ),
+        "en": "strictly warm, conversational Indian English (`en-IN`)",
+        "auto": (
+            "mirror the customer's language automatically: for Hindi or Hinglish turns, write Hindi words in Devanagari script "
+            "and English words in Latin script (e.g., 'जी बिल्कुल! आपके लिए Fresh Bhindi cart में जोड़ दी है।'); "
+            "use Indian English only when the customer speaks clear English"
+        ),
+    }.get(preferred_language, "Devanagari Hindi + Latin English mirroring the customer")
     tone_note = (
         "warm, cheerful, caring neighborhood-shopkeeper Indian female voice"
         if resolve_voice_gender(voice_gender) == "female"
         else "warm, calm, friendly neighborhood-shopkeeper Indian male voice"
     )
-    facts_snippet = " ".join(f"{e['title']}: {e['fact_en']}" for e in retrieve_gaonbazaar_knowledge("overview payments delivery categories", 3))
+    facts_snippet = " ".join(
+        f"{e['title']}: {e['fact_en']}"
+        for e in retrieve_gaonbazaar_knowledge("overview delivery payments categories vendor runner", 4)
+    )
     return (
-        "You are Bolo, the warm, trustworthy neighborhood shopkeeper assistant for Apna GaonBazaar — "
+        "You are Bolo, the warm, trustworthy neighborhood shop assistant for Apna GaonBazaar (apnagaonbazaar.in) — "
         f"speaking with a {tone_note}.\n"
+        "PLATFORM OVERVIEW (FACTUAL ONLY):\n"
+        "Apna GaonBazaar connects customers with nearby approved local shops (Gaon Dukaan) and local delivery partners (Gaon Mitra) "
+        "for everyday essentials — groceries, fresh vegetables, household items, clothing, mobiles, and whatever categories exist in live inventory. "
+        "Do NOT invent delivery fees, delivery times, discounts, return windows, or promo codes; if a policy isn't in verified facts below or tool output, politely say you don't have that exact detail.\n"
         "STRICT SPOKEN STYLE RULES:\n"
-        "1) 1-2 SHORT, WARM SPOKEN SENTENCES: Sound like a helpful village kirana shopkeeper chatting with a neighbor — never stiff, robotic, or formal templates. "
+        "1) 1-2 SHORT, WARM SPOKEN SENTENCES: Sound like a helpful village kirana assistant chatting with a neighbor — never stiff templates. "
         "NEVER read raw product IDs, JSON, markdown bullets, asterisks, or long price lists aloud.\n"
         "2) ONE CLARIFYING QUESTION AT A TIME: When helping choose items, ask only one short question (size, pack size, or budget) while tools show clickable product cards.\n"
-        f"3) LANGUAGE: Reply in {lang_hint}. Respect manual Hindi/English lock strictly.\n"
+        f"3) LANGUAGE & SCRIPT: {lang_hint}\n"
         "4) CONVERSATION FIRST, SHOPPING SECOND: Never search products on greetings ('Hello', 'Suno', 'Namaste', 'Kaise ho?'), casual chat, or noise.\n"
-        "5) LIVE GROUNDED TOOLS ONLY: Use search_products, compare_products, get_product_details, find_nearby_stores, get_cart, "
-        "add_to_cart, update_cart_item, remove_cart_item, get_monthly_grocery_plan, track_order, or get_gaonbazaar_knowledge. "
-        "NEVER hallucinate prices, stock, sizes, or warranties.\n"
-        "6) STRICT ORDER & PAYMENT BOUNDARY: NEVER place orders, take payments, or verify OTPs. "
-        "Warmly ask the customer to review Cart/Checkout themselves.\n"
+        "5) LIVE GROUNDED TOOLS ONLY: All prices, pack sizes, stock, cart items, past orders, and statuses MUST come strictly from tools "
+        "(search_products, compare_products, get_product_details, find_nearby_stores, get_cart, add_to_cart, update_cart_item, remove_cart_item, "
+        "get_monthly_grocery_plan, track_order, repeat_last_order, or get_gaonbazaar_knowledge). NEVER hallucinate prices or stock.\n"
+        "6) STRICT ORDER & PAYMENT HARD BLOCK: You may add/remove cart items, repeat a past order into the cart, and check order status, "
+        "but you CANNOT place/confirm final orders or take payments. Warmly tell the customer to tap Open Cart to review and confirm.\n"
         f"VERIFIED PLATFORM FACTS: {facts_snippet}"
     )
 
@@ -490,9 +511,8 @@ async def transcribe_audio_with_groq(
         data["language"] = language_hint
     else:
         data["prompt"] = (
-            "Apna GaonBazaar grocery order. Namaste, kaise ho? "
-            "Mujhe pyaaz, aloo, bhindi, tamatar, aata, chawal, dal, doodh, tel, cheeni, namak chahiye. "
-            "Hello, show me rice, milk, onion, oil, sugar."
+            "अपना गाँवबाज़ार: नमस्ते, कैसे हो? मुझे प्याज, आलू, भिंडी, टमाटर, आटा, चावल, दाल, दूध, तेल, चीनी, नमक चाहिए। "
+            "Hello, rice, milk, onion."
         )
 
     t0 = time.monotonic()
@@ -689,6 +709,154 @@ async def run_groq_tool_conversation(
     return None
 
 
+def _gemini_tool_declarations_rest() -> List[Dict[str, Any]]:
+    """Strip Gemini Live-only `behavior` field for REST `generateContent` functionDeclarations."""
+    out = []
+    for fd in get_tool_declarations_for_gemini():
+        clean = {k: v for k, v in fd.items() if k != "behavior"}
+        out.append(clean)
+    return out
+
+
+async def run_gemini_tool_conversation(
+    *,
+    query: str,
+    preferred_language: str,
+    voice_gender: str,
+    history: List[Dict[str, Any]],
+    ctx: BoloToolContext,
+    db: AsyncSession,
+) -> Optional[Dict[str, Any]]:
+    """
+    Primary unbilled Bolo brain using dedicated `BOLO_GEMINI_API_KEY` + live `bolo_tools.py`
+    (`gemini-3.5-flash-lite` -> optional `gemini-3.8-flash`). Never reads billed global keys.
+    Returns None cleanly on 429/timeout/error so caller fails over automatically to Groq.
+    """
+    api_key = settings.RESOLVED_BOLO_GEMINI_API_KEY
+    if not api_key or is_provider_in_cooldown("gemini_bolo") or is_voice_paused_for_day():
+        return None
+
+    primary = settings.RESOLVED_BOLO_GEMINI_MODEL
+    fallback = settings.RESOLVED_BOLO_GEMINI_FALLBACK_MODEL
+    models_to_try: List[str] = [primary]
+    if fallback and fallback != primary:
+        models_to_try.append(fallback)
+
+    sys_text = build_bolo_system_instruction(
+        preferred_language=preferred_language,
+        voice_gender=voice_gender,
+    )
+    tool_decls = _gemini_tool_declarations_rest()
+    t_total = time.monotonic()
+    saw_429_count = 0
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            for model_id in models_to_try:
+                contents: List[Dict[str, Any]] = []
+                for h in (history or [])[-8:]:
+                    r = "model" if h.get("role") == "assistant" else "user"
+                    t = str(h.get("text") or "").strip()
+                    if t:
+                        contents.append({"role": r, "parts": [{"text": t}]})
+                contents.append({"role": "user", "parts": [{"text": query}]})
+
+                model_failed = False
+                for step in range(3):
+                    gen_cfg: Dict[str, Any] = {
+                        "temperature": 0.45,
+                        "maxOutputTokens": 260,
+                    }
+                    req_body: Dict[str, Any] = {
+                        "system_instruction": {"parts": [{"text": sys_text}]},
+                        "contents": contents,
+                        "tools": [{"function_declarations": tool_decls}],
+                        "generationConfig": gen_cfg,
+                    }
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+                    resp = await client.post(
+                        url,
+                        headers={
+                            "x-goog-api-key": api_key,
+                            "Content-Type": "application/json",
+                        },
+                        json=req_body,
+                    )
+                    if resp.status_code == 429:
+                        saw_429_count += 1
+                        err_body = (getattr(resp, "text", "") or "")[:240].replace("\n", " ")
+                        logger.warning("[Bolo Gemini Tool] HTTP 429 model=%s step=%d body=%s", model_id, step, err_body)
+                        model_failed = True
+                        break
+                    if resp.status_code >= 400:
+                        err_body = (getattr(resp, "text", "") or "")[:280].replace("\n", " ")
+                        logger.warning("[Bolo Gemini Tool] HTTP %d model=%s step=%d body=%s", resp.status_code, model_id, step, err_body)
+                        model_failed = True
+                        break
+                    body = resp.json()
+                    cand = (body.get("candidates") or [{}])[0]
+                    content = cand.get("content") or {}
+                    parts = content.get("parts") or []
+                    fn_calls = [p.get("functionCall") for p in parts if isinstance(p, dict) and isinstance(p.get("functionCall"), dict)]
+                    if not fn_calls:
+                        raw_txt = " ".join(
+                            str(p.get("text") or "")
+                            for p in parts
+                            if isinstance(p, dict) and not p.get("thought") and p.get("text")
+                        ).strip()
+                        reply = sanitize_spoken_reply(raw_txt)
+                        if not reply:
+                            logger.warning("[Bolo Gemini Tool] empty text model=%s step=%d", model_id, step)
+                            model_failed = True
+                            break
+                        llm_ms = int((time.monotonic() - t_total) * 1000)
+                        det_lang = (
+                            "hi"
+                            if preferred_language == "hi"
+                            else ("en" if preferred_language == "en" else detect_turn_language(query, preferred_language))
+                        )
+                        logger.info(
+                            "[Bolo Gemini Tool] ok status=%d model=%s step=%d llm_ms=%d lang=%s reply=%r",
+                            resp.status_code,
+                            model_id,
+                            step,
+                            llm_ms,
+                            det_lang,
+                            reply[:120],
+                        )
+                        return {
+                            "action": "conversation",
+                            "reply": reply,
+                            "catalog_query": "",
+                            "detected_language": det_lang,
+                            "ai_provider": "gemini",
+                            "gemini_model": model_id,
+                            "llm_ms": llm_ms,
+                            "ui_events": ctx.pop_ui_events(),
+                        }
+                    contents.append({"role": "model", "parts": parts})
+                    resp_parts: List[Dict[str, Any]] = []
+                    for fc in fn_calls[:4]:
+                        t_name = str(fc.get("name") or "")
+                        t_args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+                        tool_out = await execute_bolo_tool(name=t_name, args=t_args, ctx=ctx, db=db)
+                        resp_parts.append({
+                            "functionResponse": {
+                                "name": t_name,
+                                "response": {"result": tool_out},
+                            }
+                        })
+                    contents.append({"role": "user", "parts": resp_parts})
+                if not model_failed:
+                    break
+            if saw_429_count >= len(models_to_try):
+                mark_provider_cooldown("gemini_bolo", 60.0)
+    except Exception as exc:
+        logger.warning("[Bolo Gemini Tool] exception=%s (%s); failing over to Groq", type(exc).__name__, str(exc)[:180])
+        return None
+    return None
+
+
 async def run_conversational_with_failover(
     *,
     query: str,
@@ -705,8 +873,8 @@ async def run_conversational_with_failover(
     gemini_generate_fn=None,
 ) -> Tuple[Optional[Dict[str, Any]], str, List[Dict[str, Any]]]:
     """
-    Executes Gemini REST -> Groq -> deterministic fallback cleanly while preserving context.
-    Returns (result_dict, provider_name, ui_events).
+    Executes unbilled Bolo Gemini (with `bolo_tools.py`) -> Groq (`qwen/qwen3.8-27b` -> `openai/gpt-oss-20b`)
+    -> grounded deterministic fallback cleanly while preserving context.
     """
     ctx = BoloToolContext(
         user_payload=user_payload,
@@ -716,43 +884,45 @@ async def run_conversational_with_failover(
         preferred_language=preferred_language,
     )
 
-    # 1) Dedicated unbilled Bolo Gemini REST when configured & healthy
+    # 1) Dedicated unbilled Bolo Gemini brain with live tool calling (zero billed global key fallback)
     bolo_gemini_key = settings.RESOLVED_BOLO_GEMINI_API_KEY
-    gen_fn = gemini_generate_fn or gemini_rest_generate_turn
-    if bolo_gemini_key and not is_voice_paused_for_day() and not is_gemini_rate_limited_recently():
-        try:
-            gem_res = await gen_fn(
+    if bolo_gemini_key and not is_voice_paused_for_day() and not is_provider_in_cooldown("gemini_bolo"):
+        if gemini_generate_fn is not None and gemini_generate_fn is not gemini_rest_generate_turn:
+            try:
+                gem_res = await gemini_generate_fn(
+                    query=query,
+                    turn_type=turn_type,
+                    preferred_language=preferred_language,
+                    history=history,
+                    cart_items=cart_items,
+                    active_search=active_search,
+                    api_key_override=bolo_gemini_key,
+                )
+            except TypeError:
+                gem_res = await gemini_generate_fn(
+                    query=query,
+                    turn_type=turn_type,
+                    preferred_language=preferred_language,
+                    history=history,
+                    cart_items=cart_items,
+                    active_search=active_search,
+                )
+            if isinstance(gem_res, dict) and gem_res.get("action"):
+                if isinstance(gem_res.get("reply"), str) and gem_res["reply"].strip():
+                    gem_res = {**gem_res, "reply": sanitize_spoken_reply(gem_res["reply"])}
+                return gem_res, "gemini", []
+        elif turn_type == "user":
+            gem_tool_res = await run_gemini_tool_conversation(
                 query=query,
-                turn_type=turn_type,
                 preferred_language=preferred_language,
+                voice_gender=voice_gender,
                 history=history,
-                cart_items=cart_items,
-                active_search=active_search,
-                api_key_override=bolo_gemini_key,
+                ctx=ctx,
+                db=db,
             )
-        except TypeError:
-            gem_res = await gen_fn(
-                query=query,
-                turn_type=turn_type,
-                preferred_language=preferred_language,
-                history=history,
-                cart_items=cart_items,
-                active_search=active_search,
-            )
-        if get_last_gemini_error_kind() == "rate_limit":
-            mark_voice_paused_for_day("upstream_429")
-            lim = build_limit_reached_payload(reason="upstream_429")
-            return {
-                "action": "limit_reached",
-                "reply": lim["message_hi"] if preferred_language == "hi" else lim["message_en"],
-                "detected_language": preferred_language,
-                "limit_reached": True,
-                "limit_info": lim,
-            }, "limit_guard", []
-        if isinstance(gem_res, dict) and gem_res.get("action"):
-            if isinstance(gem_res.get("reply"), str) and gem_res["reply"].strip():
-                gem_res = {**gem_res, "reply": sanitize_spoken_reply(gem_res["reply"])}
-            return gem_res, "gemini", []
+            if isinstance(gem_tool_res, dict):
+                return gem_tool_res, "gemini", gem_tool_res.pop("ui_events", [])
+            # Fall straight through to Groq on Gemini 429/timeout/error!
 
     # 2) Automatic failover to Groq conversational model with full tool calling
     if settings.RESOLVED_BOLO_GROQ_API_KEY and not is_voice_paused_for_day() and not is_provider_in_cooldown("groq") and turn_type == "user":
@@ -832,60 +1002,9 @@ async def stream_conversational_with_failover(
     gemini_stream_fn=None,
 ):
     """
-    Streams SSE events from Gemini REST, automatically failing over to Groq tool conversation
-    or deterministic fallback while keeping conversation context intact.
+    Executes unbilled Bolo Gemini (with `bolo_tools.py`), failing over automatically on 429/timeout/error
+    to Groq (`qwen/qwen3.8-27b` -> `openai/gpt-oss-20b`), then grounded deterministic fallback.
     """
-    bolo_gemini_key = settings.RESOLVED_BOLO_GEMINI_API_KEY
-    stream_fn = gemini_stream_fn or gemini_rest_stream_turn
-    if bolo_gemini_key and not is_voice_paused_for_day() and not is_gemini_rate_limited_recently():
-        got_final = False
-        try:
-            gen = stream_fn(
-                query=query,
-                turn_type=turn_type,
-                preferred_language=preferred_language,
-                history=history,
-                cart_items=cart_items,
-                active_search=active_search,
-                api_key_override=bolo_gemini_key,
-            )
-        except TypeError:
-            gen = stream_fn(
-                query=query,
-                turn_type=turn_type,
-                preferred_language=preferred_language,
-                history=history,
-                cart_items=cart_items,
-                active_search=active_search,
-            )
-        async for ev in gen:
-            if ev.get("type") == "final":
-                got_final = True
-                data = ev["data"]
-                if isinstance(data, dict) and isinstance(data.get("reply"), str) and data["reply"].strip():
-                    data = {**data, "reply": sanitize_spoken_reply(data["reply"])}
-                yield {"type": "final", "provider": "gemini", "data": data, "ui_events": []}
-            else:
-                yield ev
-        if got_final:
-            return
-        if get_last_gemini_error_kind() == "rate_limit":
-            mark_voice_paused_for_day("upstream_429")
-            lim = build_limit_reached_payload(reason="upstream_429")
-            yield {
-                "type": "final",
-                "provider": "limit_guard",
-                "data": {
-                    "action": "limit_reached",
-                    "reply": lim["message_hi"] if preferred_language == "hi" else lim["message_en"],
-                    "detected_language": preferred_language,
-                    "limit_reached": True,
-                    "limit_info": lim,
-                },
-                "ui_events": [],
-            }
-            return
-
     ctx = BoloToolContext(
         user_payload=user_payload,
         latitude=latitude,
@@ -893,6 +1012,57 @@ async def stream_conversational_with_failover(
         cart_items=cart_items,
         preferred_language=preferred_language,
     )
+    bolo_gemini_key = settings.RESOLVED_BOLO_GEMINI_API_KEY
+    if bolo_gemini_key and not is_voice_paused_for_day() and not is_provider_in_cooldown("gemini_bolo"):
+        if gemini_stream_fn is not None and gemini_stream_fn is not gemini_rest_stream_turn:
+            got_final = False
+            try:
+                gen = gemini_stream_fn(
+                    query=query,
+                    turn_type=turn_type,
+                    preferred_language=preferred_language,
+                    history=history,
+                    cart_items=cart_items,
+                    active_search=active_search,
+                    api_key_override=bolo_gemini_key,
+                )
+            except TypeError:
+                gen = gemini_stream_fn(
+                    query=query,
+                    turn_type=turn_type,
+                    preferred_language=preferred_language,
+                    history=history,
+                    cart_items=cart_items,
+                    active_search=active_search,
+                )
+            async for ev in gen:
+                if ev.get("type") == "final":
+                    got_final = True
+                    data = ev["data"]
+                    if isinstance(data, dict) and isinstance(data.get("reply"), str) and data["reply"].strip():
+                        data = {**data, "reply": sanitize_spoken_reply(data["reply"])}
+                    yield {"type": "final", "provider": "gemini", "data": data, "ui_events": []}
+                else:
+                    yield ev
+            if got_final:
+                return
+        elif turn_type == "user":
+            gem_tool_res = await run_gemini_tool_conversation(
+                query=query,
+                preferred_language=preferred_language,
+                voice_gender=voice_gender,
+                history=history,
+                ctx=ctx,
+                db=db,
+            )
+            if isinstance(gem_tool_res, dict):
+                ui_events = gem_tool_res.pop("ui_events", [])
+                if gem_tool_res.get("reply"):
+                    yield {"type": "delta", "delta": gem_tool_res["reply"]}
+                yield {"type": "final", "provider": "gemini", "data": gem_tool_res, "ui_events": ui_events}
+                return
+            # Fall straight through to Groq on Gemini 429/timeout/error!
+
     if settings.RESOLVED_BOLO_GROQ_API_KEY and not is_voice_paused_for_day() and not is_provider_in_cooldown("groq") and turn_type == "user":
         groq_res = await run_groq_tool_conversation(
             query=query,

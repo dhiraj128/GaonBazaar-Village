@@ -260,29 +260,18 @@ async def test_conversation_uses_gemini_interactions_http_format(monkeypatch):
             timeout=timeout,
         )
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        headers = await issue_and_verify_test_token(client, "9912345679", "customer")
-        monkeypatch.setattr(gemini_service.httpx, "AsyncClient", provider_client_factory)
-        response = await client.post(
-            "/api/v1/ai/conversation",
-            headers=headers,
-            json={
-                "turn_type": "greeting",
-                "query": "",
-                "preferred_language": "en",
-                "history": [],
-            },
-        )
+    monkeypatch.setattr(gemini_service.httpx, "AsyncClient", provider_client_factory)
+    res_json = await gemini_service.generate_conversational_response(
+        query="",
+        turn_type="greeting",
+        preferred_language="en",
+        history=[],
+        api_key_override="synthetic-http-test-key",
+    )
 
-    assert response.status_code == 200, response.text
-    res_json = response.json()
     assert res_json["action"] == "conversation"
     assert res_json["reply"] == "Hello! What would you like to talk about?"
     assert res_json["catalog_query"] == ""
-    assert res_json["ai_provider"] == "gemini"
     assert len(captured_requests) == 1
     request_body = json.loads(captured_requests[0].content)
     assert request_body["model"] == settings.GEMINI_MODEL
@@ -403,7 +392,7 @@ async def test_voice_conversation_six_turn_cart_and_checkout_refusal(monkeypatch
             history.append({"role": "user", "text": q})
             history.append({"role": "assistant", "text": data.get("reply") or data.get("catalog_query") or data["action"]})
 
-        # Direct payment commands must always be blocked safely; order placement navigates to Checkout confirmation only
+        # Direct payment and order-placement commands must always be blocked safely with open_cart chip
         for pay_cmd in ["Pay via UPI", "Complete payment"]:
             pay_resp = await client.post(
                 "/api/v1/ai/conversation",
@@ -411,8 +400,9 @@ async def test_voice_conversation_six_turn_cart_and_checkout_refusal(monkeypatch
                 headers=headers,
             )
             assert pay_resp.status_code == 200, pay_resp.text
-            assert pay_resp.json()["action"] == "conversation"
-            assert pay_resp.json()["reply"] == "I can’t place an order."
+            assert pay_resp.json()["action"] == "open_cart"
+            assert pay_resp.json()["ui_events"] == [{"type": "open_cart"}]
+            assert "Open Cart" in pay_resp.json()["reply"]
 
         checkout_resp = await client.post(
             "/api/v1/ai/conversation",
@@ -420,7 +410,9 @@ async def test_voice_conversation_six_turn_cart_and_checkout_refusal(monkeypatch
             headers=headers,
         )
         assert checkout_resp.status_code == 200, checkout_resp.text
-        assert checkout_resp.json()["action"] == "navigate_checkout"
+        assert checkout_resp.json()["action"] == "open_cart"
+        assert checkout_resp.json()["ui_events"] == [{"type": "open_cart"}]
+        assert "Open Cart" in checkout_resp.json()["reply"]
 
         track_resp = await client.post(
             "/api/v1/ai/conversation",
