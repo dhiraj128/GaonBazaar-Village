@@ -13,9 +13,12 @@ from app.services.bolo_provider_manager import _PROVIDER_COOLDOWN_UNTIL
 from app.services.bolo_tools import BoloToolContext, execute_bolo_tool
 from app.services.bolo_usage_service import (
     acquire_voice_session,
+    clear_voice_daily_pause,
     commit_voice_seconds,
     current_ist_date,
     get_voice_usage_status,
+    is_voice_paused_for_day,
+    mark_voice_paused_for_day,
     release_voice_session,
 )
 from tests.test_ai import issue_and_verify_test_token
@@ -51,10 +54,13 @@ async def test_ist_daily_allowance_warning_reset_and_concurrency():
             row.active_session_id = None
             await db.commit()
 
-        # Midnight IST rolled over -> resets to full 1800s (30 min)
+        # Midnight IST rolled over -> resets to full 600s (10 min default)
+        clear_voice_daily_pause()
         st = await get_voice_usage_status(uid, db)
         assert st["used_seconds"] == 0
-        assert st["remaining_seconds"] == 1800
+        assert st["remaining_seconds"] == 600
+        assert st["daily_voice_minutes"] == 10
+        assert st["silence_timeout_sec"] == 25
         assert st["limit_reached"] is False
 
         # Acquire session s1 -> commit 0s costs nothing (failed connect guarantee)
@@ -68,17 +74,17 @@ async def test_ist_daily_allowance_warning_reset_and_concurrency():
         assert s2["ok"] is False
         assert s2["reason"] == "concurrent_session"
 
-        # Advance usage into <=5 min window (1510s used -> 290s remaining)
+        # Advance usage into <=2 min warning window (510s used -> 90s remaining)
         row = (await db.execute(select(AIConversationUsage).where(AIConversationUsage.user_id == uid))).scalars().first()
-        row.active_voice_seconds = 1495
+        row.active_voice_seconds = 495
         await db.commit()
         warn_res = await commit_voice_seconds(uid, "sess_1", 15, db)
         assert warn_res["warning_5min"] is True
         assert warn_res["emit_5min_warning"] is True
-        assert warn_res["remaining_seconds"] == 290
+        assert warn_res["remaining_seconds"] == 90
 
         # Exhaust remaining allowance
-        row.active_voice_seconds = 1795
+        row.active_voice_seconds = 595
         await db.commit()
         end_res = await commit_voice_seconds(uid, "sess_1", 10, db)
         assert end_res["limit_reached"] is True
@@ -202,7 +208,7 @@ async def test_voice_preference_usage_preview_and_groq_failover(monkeypatch):
         usage = await client.get("/api/v1/ai/usage", headers=headers)
         assert usage.status_code == 200
         assert usage.json()["preferred_voice"] == "male"
-        assert usage.json()["usage"]["daily_limit_seconds"] == 1800
+        assert usage.json()["usage"]["daily_limit_seconds"] == 600
 
         # When Gemini Live is unconfigured, voice-preview honestly reports device_tts instead of faking Gemini audio
         monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
@@ -270,3 +276,154 @@ async def test_voice_preference_usage_preview_and_groq_failover(monkeypatch):
             first_msg = ws.receive_json()
             assert first_msg["type"] == "mode_switch"
             assert first_msg["mode"] == "fallback"
+
+
+@pytest.mark.asyncio
+async def test_bolo_refuses_billed_key_and_handles_429_and_hinglish_tools(monkeypatch):
+    from app.services.bolo_voice_providers import sanitize_spoken_reply
+
+    clear_voice_daily_pause()
+    _PROVIDER_COOLDOWN_UNTIL.clear()
+
+    # 1) Bolo MUST refuse to fall back to billed GEMINI_API_KEY when BOLO_ALLOW_BILLED_KEY=false
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza_fake_billed_key_must_not_be_used")
+    monkeypatch.delenv("BOLO_GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("BOLO_ALLOW_BILLED_KEY", "false")
+    monkeypatch.setattr(settings, "BOLO_GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "BOLO_GROQ_API_KEY", "")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    monkeypatch.setenv("BOLO_VOICE_PROVIDER", "free_hybrid")
+
+    assert settings.RESOLVED_BOLO_GEMINI_API_KEY == ""
+    assert settings.RESOLVED_BOLO_GEMINI_KEY_SOURCE == "none"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, "9912340009", "customer")
+        usage = await client.get("/api/v1/ai/usage", headers=headers)
+        assert usage.status_code == 200
+        caps = usage.json()["capabilities"]
+        assert caps["voice_provider"] == "free_hybrid"
+        assert caps["allow_billed_key"] is False
+        assert caps["gemini_key_source"] == "none"
+        assert caps["gemini_live_configured"] is False
+        assert caps["gemini_rest_configured"] is False
+        assert caps["uses_server_tts"] is False
+
+        # Ensure single-turn Hinglish product query invokes bolo_tools.py and returns grounded real cards + short spoken text
+        # Seed a real approved product near 26.27, 85.39
+        async with AsyncSessionLocal() as db:
+            from sqlalchemy.future import select
+            if not (await db.execute(select(User).where(User.id == "vnd_bolo_hinglish"))).scalars().first():
+                db.add(User(id="vnd_bolo_hinglish", phone="9912340988", role="vendor", is_active=True))
+            if not (await db.execute(select(Store).where(Store.id == "str_bolo_hinglish"))).scalars().first():
+                db.add(Store(
+                    id="str_bolo_hinglish",
+                    owner_id="vnd_bolo_hinglish",
+                    shop_name="Gaon Kirana Store",
+                    owner_name="Mahesh",
+                    category="Grocery",
+                    latitude=26.27,
+                    longitude=85.39,
+                    village="Minapur",
+                    delivery_radius_km=8.0,
+                    is_online=True,
+                    is_approved=True,
+                ))
+            if not (await db.execute(select(StoreProduct).where(StoreProduct.id == "prd_rice_bolo_2kg"))).scalars().first():
+                db.add(StoreProduct(
+                    id="prd_rice_bolo_2kg",
+                    store_id="str_bolo_hinglish",
+                    custom_name_en="Sonam Rice",
+                    custom_name_hi="सोनम चावल",
+                    category="Grocery",
+                    unit="2 kg",
+                    price=110.0,
+                    mrp=125.0,
+                    image_url="",
+                    in_stock=True,
+                    stock_quantity=4,
+                ))
+            await db.commit()
+
+        hinglish_resp = await client.post(
+            "/api/v1/ai/conversation",
+            json={
+                "turn_type": "user",
+                "query": "Mujhe rice dikhao",
+                "preferred_language": "auto",
+                "preferred_voice": "female",
+                "latitude": 26.271,
+                "longitude": 85.391,
+            },
+            headers=headers,
+        )
+        assert hinglish_resp.status_code == 200
+        h_body = hinglish_resp.json()
+        assert h_body["ai_provider"] == "bolo_tools"
+        assert "prd_rice_bolo_2kg" not in (h_body.get("reply") or "")
+        assert "{" not in (h_body.get("reply") or "")
+        assert len((h_body.get("reply") or "").strip()) > 0
+        assert isinstance(h_body.get("ui_events"), list) and len(h_body["ui_events"]) >= 1
+        card_ev = next((e for e in h_body["ui_events"] if e.get("type") == "product_cards"), None)
+        assert card_ev is not None
+        assert any(p["id"] == "prd_rice_bolo_2kg" for p in card_ev["products"])
+
+        # Spoken sanitizer strips markdown, JSON, and internal IDs cleanly
+        cleaned = sanitize_spoken_reply(
+            "**Result:** Check prd_rice_bolo_2kg {\"price\": 110}. - Available now! Second sentence. Third sentence. Fourth sentence."
+        )
+        assert "prd_rice_bolo_2kg" not in cleaned
+        assert "{" not in cleaned
+        assert "**" not in cleaned
+        assert "Fourth sentence" not in cleaned
+
+        # 2) Upstream 429 pauses voice for the day and returns structured EN/HI limit_reached payload
+        monkeypatch.setenv("BOLO_GROQ_API_KEY", "gsk_fake_429_key")
+        import httpx as _httpx
+        _orig_post = _httpx.AsyncClient.post
+
+        async def mock_groq_429(self, url, **kwargs):
+            if "groq.com" not in str(url):
+                return await _orig_post(self, url, **kwargs)
+            class Resp429:
+                status_code = 429
+                headers = {"Retry-After": "120"}
+                def json(self):
+                    return {"error": {"code": "RESOURCE_EXHAUSTED", "message": "Rate limit reached"}}
+            return Resp429()
+
+        monkeypatch.setattr("httpx.AsyncClient.post", mock_groq_429)
+        lim_resp = await client.post(
+            "/api/v1/ai/conversation",
+            json={
+                "turn_type": "user",
+                "query": "Hello Bolo",
+                "preferred_language": "auto",
+                "preferred_voice": "female",
+            },
+            headers=headers,
+        )
+        assert lim_resp.status_code == 200
+        l_body = lim_resp.json()
+        assert l_body["action"] == "limit_reached"
+        assert l_body["limit_reached"] is True
+        assert l_body["limit_info"]["code"] == "limit_reached"
+        assert l_body["limit_info"]["text_fallback_active"] is True
+        assert "resets tomorrow" in l_body["limit_info"]["message_en"].lower()
+        assert "कल" in l_body["limit_info"]["message_hi"]
+        assert is_voice_paused_for_day() is True
+
+        # Subsequent /transcribe returns HTTP 429 with the same structured EN/HI payload
+        tr = await client.post(
+            "/api/v1/ai/transcribe",
+            files={"file": ("speech.wav", b"RIFF0000WAVEfmt ", "audio/wav")},
+            headers=headers,
+        )
+        assert tr.status_code == 429
+        tr_body = tr.json()
+        assert tr_body["code"] == "limit_reached"
+        assert tr_body["limit_reached"] is True
+        assert "resets tomorrow" in tr_body["message_en"].lower()
+        assert "कल" in tr_body["message_hi"]
+
+        clear_voice_daily_pause()

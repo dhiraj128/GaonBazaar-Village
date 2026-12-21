@@ -32,6 +32,7 @@ class CustomerAppState extends ChangeNotifier {
   bool isOfflineOrSyncPending = false;
   String currentLocale = 'hi'; // Default Hindi
   String preferredVoice = 'female'; // Bolo voice: 'female' or 'male'
+  String boloLanguage = 'auto'; // Bolo language mode: 'auto' | 'hi' | 'en'
   Map<String, dynamic>? boloUsage;
   ThemeMode themeMode = ThemeMode.light; // Explicit Light / Dark (No system)
   bool isInitialized = false;
@@ -355,6 +356,10 @@ class CustomerAppState extends ChangeNotifier {
       if (savedVoice == 'male' || savedVoice == 'female') {
         preferredVoice = savedVoice!;
       }
+      final savedBoloLang = prefs.getString('gb_bolo_language');
+      if (savedBoloLang == 'auto' || savedBoloLang == 'hi' || savedBoloLang == 'en') {
+        boloLanguage = savedBoloLang!;
+      }
       apiClient.setLanguage(currentLocale);
 
       // 2. Load Theme (Explicit Light or Dark)
@@ -648,6 +653,17 @@ class CustomerAppState extends ChangeNotifier {
         await apiClient.updateAssistantVoicePreference(clean);
       } catch (_) {}
     }
+  }
+
+  Future<void> setBoloLanguage(String lang) async {
+    final norm = lang.trim().toLowerCase();
+    final clean = (norm == 'hi' || norm == 'en') ? norm : 'auto';
+    boloLanguage = clean;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('gb_bolo_language', clean);
+    } catch (_) {}
   }
 
   Future<void> refreshBoloUsage() async {

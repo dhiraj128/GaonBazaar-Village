@@ -110,15 +110,22 @@ class MainActivity : FlutterActivity() {
                 } ?: sorted.firstOrNull()
                 if (chosen != null) {
                     engine.voice = chosen
-                    engine.setPitch(1.0f)
-                    engine.setSpeechRate(1.0f)
+                    val hay = "${chosen.name} ${chosen.features.joinToString(" ")}".lowercase()
+                    val matchedRequested = if (wantMale) {
+                        maleTokens.any { hay.contains(it) }
+                    } else {
+                        femaleTokens.any { hay.contains(it) }
+                    }
+                    // Warm natural rate; subtle pitch shift only when device exposes a single gender voice.
+                    engine.setPitch(if (matchedRequested) 1.0f else (if (wantMale) 0.90f else 1.06f))
+                    engine.setSpeechRate(0.96f)
                     return
                 }
             }
         } catch (_: Exception) {
         }
-        engine.setPitch(if (wantMale) 0.96f else 1.02f)
-        engine.setSpeechRate(1.0f)
+        engine.setPitch(if (wantMale) 0.90f else 1.06f)
+        engine.setSpeechRate(0.96f)
     }
 
     private fun speak(
@@ -198,6 +205,27 @@ class MainActivity : FlutterActivity() {
                     "stopLiveAudio" -> {
                         liveAudioEngine.stopSession()
                         result.success(true)
+                    }
+                    "hasMicPermission" -> {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        result.success(granted)
+                    }
+                    "requestMicPermission" -> {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.RECORD_AUDIO),
+                                4902
+                            )
+                        }
+                        result.success(granted)
                     }
                     else -> result.notImplemented()
                 }

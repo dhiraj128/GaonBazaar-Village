@@ -126,7 +126,7 @@ def test_ai_query_multi_item_and_support_separation():
 
 @pytest.mark.asyncio
 async def test_voice_conversation_routes_chat_and_product_followups(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "test-conversation-key")
+    monkeypatch.setenv("BOLO_GEMINI_API_KEY", "test-conversation-key")
     generated = []
     responses = iter([
         {"action": "conversation", "reply": "Hi there, I am listening.", "catalog_query": ""},
@@ -218,7 +218,7 @@ async def test_voice_conversation_routes_chat_and_product_followups(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_conversation_uses_gemini_interactions_http_format(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-http-test-key")
+    monkeypatch.setenv("BOLO_GEMINI_API_KEY", "synthetic-http-test-key")
     monkeypatch.setattr(gemini_service, "_get_google_genai", lambda: None)
     captured_requests = []
     provider_output = {
@@ -300,7 +300,7 @@ async def test_conversation_uses_gemini_interactions_http_format(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_conversation_requires_customer_sign_in_and_enforces_daily_limit(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-quota-test-key")
+    monkeypatch.setenv("BOLO_GEMINI_API_KEY", "synthetic-quota-test-key")
     monkeypatch.setattr(settings, "AI_CONVERSATION_DAILY_LIMIT", 1)
     calls = []
 
@@ -349,7 +349,7 @@ async def test_conversation_requires_customer_sign_in_and_enforces_daily_limit(m
 
 @pytest.mark.asyncio
 async def test_voice_conversation_six_turn_cart_and_checkout_refusal(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "test-six-turn-key")
+    monkeypatch.setenv("BOLO_GEMINI_API_KEY", "test-six-turn-key")
     captured_payloads = []
     responses = iter([
         {"action": "conversation", "reply": "Hello! How can I help with your groceries today?", "catalog_query": ""},
@@ -653,7 +653,7 @@ async def test_bolo_multilingual_switching_and_deterministic_fallback(monkeypatc
         return None
 
     monkeypatch.setattr("app.api.v1.ai.generate_conversational_response", fail_gemini)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-fallback-key")
+    monkeypatch.setenv("BOLO_GEMINI_API_KEY", "test-fallback-key")
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         headers = await issue_and_verify_test_token(client, "9912345699", "customer")
@@ -755,7 +755,7 @@ async def test_voice_conversation_stream_sse_chat_and_delta_order(monkeypatch):
             },
         }
 
-    monkeypatch.setenv("GEMINI_API_KEY", "test-stream-key")
+    monkeypatch.setenv("BOLO_GEMINI_API_KEY", "test-stream-key")
     monkeypatch.setattr("app.api.v1.ai.stream_conversational_response", fake_stream)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

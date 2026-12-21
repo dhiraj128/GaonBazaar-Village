@@ -45,10 +45,16 @@ from app.services.bolo_provider_manager import (
     transcribe_audio_with_groq,
 )
 from app.services.bolo_usage_service import (
+    build_limit_reached_payload,
+    commit_voice_turn_seconds,
     current_ist_date,
+    get_global_daily_turns,
+    get_voice_pause_reason,
     get_voice_usage_status,
+    is_voice_paused_for_day,
     next_ist_midnight_utc,
 )
+from app.services.bolo_voice_providers import sanitize_spoken_reply
 from app.services.catalog_service import is_legacy_bad_image_url
 from app.services.gemini_service import (
     generate_conversational_response,
@@ -173,6 +179,7 @@ async def synthesize_bolo_reply_speech(
 async def transcribe_bolo_audio(
     file: UploadFile = File(...),
     language_hint: Optional[str] = Form(default=None),
+    voice_seconds: Optional[int] = Form(default=None),
     user_payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db),
 ):
@@ -180,21 +187,33 @@ async def transcribe_bolo_audio(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
     user_id = str(user_payload.get("sub") or "")
     usage = await get_voice_usage_status(user_id, db)
-    if usage.get("limit_reached"):
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Daily voice allowance reached.")
+    if usage.get("limit_reached") or is_voice_paused_for_day():
+        reason = get_voice_pause_reason() or "daily_voice_limit"
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content=build_limit_reached_payload(reason=reason, usage=usage),
+        )
     raw = await file.read(1024 * 1024 * 4)
+    hint = None if (language_hint or "").strip().lower() in ("", "auto") else language_hint
     res = await transcribe_audio_with_groq(
         audio_bytes=raw,
         filename=file.filename or "speech.wav",
         mime_type=file.content_type or "audio/wav",
-        language_hint=language_hint,
+        language_hint=hint,
     )
     if not res.get("ok"):
+        if res.get("limit_reached") or res.get("reason") in ("upstream_429", "rate_limited"):
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content=build_limit_reached_payload(reason="upstream_429", usage=usage),
+            )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Speech transcription fallback is unavailable.",
         )
-    return res
+    if voice_seconds and int(voice_seconds) > 0:
+        usage = await commit_voice_turn_seconds(user_id, int(voice_seconds), db)
+    return {**res, "usage": usage}
 
 
 @router.post("/live/ticket")
@@ -207,9 +226,12 @@ async def create_bolo_live_ws_ticket(
     user_id = str(user_payload.get("sub") or "")
     usage = await get_voice_usage_status(user_id, db)
     if usage.get("limit_reached"):
-        raise HTTPException(
+        return JSONResponse(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Daily 30-minute voice allowance reached.",
+            content=build_limit_reached_payload(
+                reason=get_voice_pause_reason() or "daily_voice_limit",
+                usage=usage,
+            ),
         )
     ticket_info = issue_live_ws_ticket(user_payload)
     return {
@@ -230,6 +252,8 @@ async def bolo_live_websocket_endpoint(
 async def _reserve_ai_quota_and_validate_customer(
     user_payload: dict,
     db: AsyncSession,
+    *,
+    input_mode: str = "voice",
 ) -> str:
     if str(user_payload.get("role") or "").lower() != "customer":
         raise HTTPException(
@@ -243,9 +267,22 @@ async def _reserve_ai_quota_and_validate_customer(
             detail="Valid customer account required",
         )
 
+    global_turns = await get_global_daily_turns(db)
+    if global_turns >= settings.RESOLVED_BOLO_GLOBAL_DAILY_TURNS:
+        lim = build_limit_reached_payload(reason="global_daily_turns")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=lim["message_en"],
+            headers={"X-Bolo-Limit-Reason": "global_daily_turns"},
+        )
+
     now = datetime.now(timezone.utc)
     usage_date = current_ist_date()
-    daily_limit = settings.AI_CONVERSATION_DAILY_LIMIT
+    daily_limit = (
+        min(settings.RESOLVED_BOLO_TEXT_DAILY_LIMIT, settings.AI_CONVERSATION_DAILY_LIMIT)
+        if input_mode == "text"
+        else settings.AI_CONVERSATION_DAILY_LIMIT
+    )
     dialect = db.get_bind().dialect.name
     if dialect == "sqlite":
         usage_insert = sqlite_insert(AIConversationUsage)
@@ -284,10 +321,12 @@ async def _reserve_ai_quota_and_validate_customer(
     if reserved_count is None:
         next_day_utc = next_ist_midnight_utc(usage_date)
         retry_after = max(1, int((next_day_utc - now).total_seconds()))
+        reason = "text_daily_limit" if input_mode == "text" else "daily_voice_limit"
+        lim = build_limit_reached_payload(reason=reason)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Daily voice conversation limit reached. Please try again after 00:00 IST.",
-            headers={"Retry-After": str(retry_after)},
+            detail=lim["message_en"],
+            headers={"Retry-After": str(retry_after), "X-Bolo-Limit-Reason": reason},
         )
     return user_id
 
@@ -368,6 +407,16 @@ def _finalize_conversation_response(
         )
 
     action = result.get("action")
+    if action == "limit_reached":
+        lim_info = result.get("limit_info") if isinstance(result.get("limit_info"), dict) else build_limit_reached_payload(reason="upstream_429")
+        return AIConversationResponse(
+            action="limit_reached",
+            reply=str(result.get("reply") or lim_info["message_en"])[:600],
+            detected_language=detected_lang,
+            ai_provider=used_provider,
+            limit_reached=True,
+            limit_info=lim_info,
+        )
     allowed_actions = (
         "conversation",
         "catalog_search",
@@ -457,7 +506,7 @@ def _finalize_conversation_response(
         )
     return AIConversationResponse(
         action="conversation",
-        reply=reply.strip()[:600],
+        reply=sanitize_spoken_reply(reply.strip())[:600],
         detected_language=final_lang,
         ai_provider=used_provider,
         ui_events=ui_events or None,
@@ -474,12 +523,13 @@ async def process_ai_conversation(
     user_payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db),
 ):
-    await _reserve_ai_quota_and_validate_customer(user_payload, db)
+    await _reserve_ai_quota_and_validate_customer(user_payload, db, input_mode=data.input_mode)
 
+    pref_lang = "en" if data.preferred_language == "auto" else data.preferred_language
     detected_lang = (
-        data.preferred_language
+        pref_lang
         if data.turn_type == "greeting"
-        else detect_turn_language(data.query, data.preferred_language)
+        else detect_turn_language(data.query, pref_lang)
     )
     shortcut = _fast_path_conversation_shortcut(data, detected_lang)
     if shortcut is not None:
@@ -537,12 +587,13 @@ async def stream_ai_conversation(
     db: AsyncSession = Depends(get_db),
 ):
     """Streaming SSE endpoint for low-latency Bolo two-way voice and chat replies."""
-    await _reserve_ai_quota_and_validate_customer(user_payload, db)
+    await _reserve_ai_quota_and_validate_customer(user_payload, db, input_mode=data.input_mode)
 
+    pref_lang = "en" if data.preferred_language == "auto" else data.preferred_language
     detected_lang = (
-        data.preferred_language
+        pref_lang
         if data.turn_type == "greeting"
-        else detect_turn_language(data.query, data.preferred_language)
+        else detect_turn_language(data.query, pref_lang)
     )
     history = _sanitize_conversation_history(data.history)
     raw_trimmed = data.query.strip()

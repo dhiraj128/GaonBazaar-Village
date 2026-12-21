@@ -213,14 +213,101 @@ class Settings(BaseSettings):
     GEMINI_LIVE_FEMALE_VOICE: str = "Kore"
     GEMINI_LIVE_MALE_VOICE: str = "Puck"
     AI_CONVERSATION_DAILY_LIMIT: int = 120
-    BOLO_DAILY_VOICE_SECONDS_LIMIT: int = 1800  # 30 minutes per authenticated customer per IST day
-    BOLO_LOW_ALLOWANCE_WARNING_SECONDS: int = 300  # Warn when <= 5 minutes remain
+    # Dedicated ₹0-risk Bolo voice isolation & limits (never touches billed GEMINI_API_KEY by default)
+    BOLO_VOICE_PROVIDER: str = "free_hybrid"  # free_hybrid | gemini_live | sarvam
+    BOLO_GEMINI_API_KEY: str = ""
+    BOLO_GROQ_API_KEY: str = ""
+    BOLO_ALLOW_BILLED_KEY: bool = False
+    BOLO_DAILY_VOICE_MINUTES: int = 10
+    BOLO_SILENCE_TIMEOUT_SEC: int = 25
+    BOLO_GLOBAL_DAILY_TURNS: int = 1500
+    BOLO_TEXT_DAILY_LIMIT: int = 60
+    BOLO_DAILY_VOICE_SECONDS_LIMIT: int = 600  # 10 minutes default per customer per IST day
+    BOLO_LOW_ALLOWANCE_WARNING_SECONDS: int = 120  # Warn when <= 2 minutes remain
     ZERO_PAID_API_SPEND: bool = True
 
     # Secondary Provider: Groq Conversational & Whisper Multilingual Fallback (Backend-only)
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     GROQ_WHISPER_MODEL: str = "whisper-large-v3-turbo"
+
+    @property
+    def RESOLVED_BOLO_ALLOW_BILLED_KEY(self) -> bool:
+        import os
+        raw = os.getenv("BOLO_ALLOW_BILLED_KEY")
+        if raw is not None:
+            return raw.strip().lower() in ("1", "true", "yes", "on")
+        return bool(self.BOLO_ALLOW_BILLED_KEY)
+
+    @property
+    def RESOLVED_BOLO_GEMINI_KEY_WITH_SOURCE(self) -> tuple[str, str]:
+        """Dedicated unbilled Free-Tier key only; refuses billed GEMINI_API_KEY unless explicitly allowed."""
+        import os
+        dedicated = (
+            os.getenv("BOLO_GEMINI_API_KEY")
+            or self.BOLO_GEMINI_API_KEY
+            or ""
+        ).strip()
+        if dedicated:
+            return dedicated, "bolo_dedicated"
+        if self.RESOLVED_BOLO_ALLOW_BILLED_KEY:
+            billed = self.RESOLVED_GEMINI_API_KEY
+            if billed:
+                return billed, "billed_fallback"
+        return "", "none"
+
+    @property
+    def RESOLVED_BOLO_GEMINI_API_KEY(self) -> str:
+        key, _ = self.RESOLVED_BOLO_GEMINI_KEY_WITH_SOURCE
+        return key
+
+    @property
+    def RESOLVED_BOLO_GEMINI_KEY_SOURCE(self) -> str:
+        _, src = self.RESOLVED_BOLO_GEMINI_KEY_WITH_SOURCE
+        return src
+
+    @property
+    def RESOLVED_BOLO_GROQ_API_KEY(self) -> str:
+        import os
+        return (
+            os.getenv("BOLO_GROQ_API_KEY")
+            or self.BOLO_GROQ_API_KEY
+            or os.getenv("GROQ_API_KEY")
+            or self.GROQ_API_KEY
+            or ""
+        ).strip()
+
+    @property
+    def RESOLVED_BOLO_DAILY_VOICE_SECONDS(self) -> int:
+        import os
+        env_mins = os.getenv("BOLO_DAILY_VOICE_MINUTES")
+        if env_mins is not None and env_mins.strip().isdigit():
+            return max(60, int(env_mins.strip()) * 60)
+        return max(60, int(self.BOLO_DAILY_VOICE_MINUTES or 10) * 60)
+
+    @property
+    def RESOLVED_BOLO_SILENCE_TIMEOUT_SEC(self) -> int:
+        import os
+        raw = os.getenv("BOLO_SILENCE_TIMEOUT_SEC")
+        if raw is not None and raw.strip().isdigit():
+            return max(10, int(raw.strip()))
+        return max(10, int(self.BOLO_SILENCE_TIMEOUT_SEC or 25))
+
+    @property
+    def RESOLVED_BOLO_GLOBAL_DAILY_TURNS(self) -> int:
+        import os
+        raw = os.getenv("BOLO_GLOBAL_DAILY_TURNS")
+        if raw is not None and raw.strip().isdigit():
+            return max(1, int(raw.strip()))
+        return max(1, int(self.BOLO_GLOBAL_DAILY_TURNS or 1500))
+
+    @property
+    def RESOLVED_BOLO_TEXT_DAILY_LIMIT(self) -> int:
+        import os
+        raw = os.getenv("BOLO_TEXT_DAILY_LIMIT")
+        if raw is not None and raw.strip().isdigit():
+            return max(1, int(raw.strip()))
+        return max(1, int(self.BOLO_TEXT_DAILY_LIMIT or 60))
 
     @property
     def RESOLVED_GEMINI_API_KEY(self) -> str:

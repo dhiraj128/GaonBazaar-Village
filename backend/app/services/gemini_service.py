@@ -285,9 +285,14 @@ async def _call_interactions_json(
     timeout_seconds: float = 9.0,
     max_total_seconds: float = 12.0,
     priority_models: Optional[tuple[str, ...]] = None,
+    api_key_override: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     _last_gemini_error_kind.set(None)
-    api_key = settings.RESOLVED_GEMINI_API_KEY
+    api_key = (
+        api_key_override.strip()
+        if api_key_override is not None
+        else settings.RESOLVED_GEMINI_API_KEY
+    )
     if not api_key:
         _last_gemini_error_kind.set("not_configured")
         return None
@@ -624,6 +629,7 @@ async def generate_conversational_response(
     history: List[Dict[str, Any]],
     cart_items: Optional[List[Dict[str, Any]]] = None,
     active_search: Optional[Dict[str, Any]] = None,
+    api_key_override: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     language = {
         "hi": "natural Hindi in Devanagari",
@@ -648,6 +654,7 @@ async def generate_conversational_response(
         timeout_seconds=3.8,
         max_total_seconds=5.5,
         priority_models=_GEMINI_CONVERSATION_MODELS,
+        api_key_override=api_key_override,
     )
 
 
@@ -683,9 +690,14 @@ async def stream_conversational_response(
     history: List[Dict[str, Any]],
     cart_items: Optional[List[Dict[str, Any]]] = None,
     active_search: Optional[Dict[str, Any]] = None,
+    api_key_override: Optional[str] = None,
 ):
     _last_gemini_error_kind.set(None)
-    api_key = settings.RESOLVED_GEMINI_API_KEY
+    api_key = (
+        api_key_override.strip()
+        if api_key_override is not None
+        else settings.RESOLVED_GEMINI_API_KEY
+    )
     if not api_key:
         _last_gemini_error_kind.set("not_configured")
         return

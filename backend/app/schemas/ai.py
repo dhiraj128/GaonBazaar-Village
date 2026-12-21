@@ -46,8 +46,9 @@ class AIQueryResponse(BaseModel):
 class AIConversationRequest(BaseModel):
     turn_type: Literal["greeting", "user"] = "user"
     query: str = Field(default="", max_length=700)
-    preferred_language: Literal["en", "hi", "hinglish"] = "en"
+    preferred_language: Literal["auto", "en", "hi", "hinglish"] = "auto"
     preferred_voice: Literal["female", "male"] = "female"
+    input_mode: Literal["voice", "text"] = "voice"
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     history: List[Dict[str, Any]] = Field(default_factory=list)
@@ -69,6 +70,7 @@ class AIConversationResponse(BaseModel):
         "monthly_ration",
         "recommend_products",
         "navigate_checkout",
+        "limit_reached",
     ]
     reply: str = Field(default="", max_length=600)
     catalog_query: str = Field(default="", max_length=300)
@@ -78,6 +80,8 @@ class AIConversationResponse(BaseModel):
     detected_language: Optional[Literal["en", "hi", "hinglish"]] = None
     ai_provider: Optional[str] = None
     ui_events: Optional[List[Dict[str, Any]]] = None
+    limit_reached: Optional[bool] = None
+    limit_info: Optional[Dict[str, Any]] = None
 
 
 class VoicePreferenceRequest(BaseModel):

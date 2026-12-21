@@ -8,9 +8,11 @@ import 'package:shared_models/shared_models.dart';
 import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../services/assistant_search.dart';
+import '../services/bolo_vad_helper.dart';
 import '../services/verified_product_images.dart';
 import '../services/voice_service.dart';
 import '../state/app_state.dart';
+import '../widgets/customer_catalog_helpers.dart';
 import 'checkout_screen.dart';
 import 'monthly_ration_screen.dart';
 import 'order_tracking_screen.dart';
@@ -59,11 +61,18 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   bool get _isProcessing => _busyState != _AssistantBusyState.idle;
   bool _session = false;
   bool _isSpeaking = false;
+  bool _isPaused = false;
+  bool _isMuted = false;
+  bool _showTextComposer = false;
+  bool _limitReached = false;
+  String _limitMessageEn = '';
+  String _limitMessageHi = '';
+  String _liveCaption = '';
   int _generation = 0;
   AssistantSearch _search = AssistantSearch();
   List<AssistantSearchMatch> _focusedMatches = const [];
   String? _lastCartTargetKey;
-  bool _voiceOutputEnabled = true;
+  final bool _voiceOutputEnabled = true;
   String _voiceErrorHint = '';
   String _voiceUsageWarning = '';
   String? _previewingVoice;
@@ -73,13 +82,17 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   String _lastSpokenReply = '';
   DateTime _lastSpokenEndedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  // Full-duplex Gemini Live WebSocket session state
+  // Silent PCM VAD capture state (free_hybrid, beep-free) & optional live WS state
   WebSocket? _liveWs;
   StreamSubscription? _liveWsSub;
   StreamSubscription? _micStreamSub;
   bool _usingLiveAudio = false;
+  bool _usingVadCapture = false;
+  bool _vadSendingTurn = false;
   bool _liveAudioStarted = false;
   double _liveRms = 0.0;
+  int _silenceTimeoutSec = 25;
+  BoloVadDetector _vad = BoloVadDetector(trailingSilenceMs: 1400, silenceTimeoutMs: 25000);
   final StringBuffer _liveUserBuf = StringBuffer();
   final StringBuffer _liveAssistantBuf = StringBuffer();
 
@@ -98,8 +111,328 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       if (!mounted) return;
       final state = AppStateProvider.of(context);
       _selectedLocaleId = state.isHindi ? 'hi_IN' : 'en_IN';
-      unawaited(state.refreshBoloUsage());
+      unawaited(_syncUsageLimits(state));
     });
+  }
+
+  Future<void> _syncUsageLimits(CustomerAppState state) async {
+    await state.refreshBoloUsage();
+    if (!mounted) return;
+    final usage = state.boloUsage;
+    if (usage != null) {
+      final t = (usage['silence_timeout_sec'] as num?)?.toInt();
+      if (t != null && t >= 10) {
+        _silenceTimeoutSec = t;
+        _vad = BoloVadDetector(
+          trailingSilenceMs: 1400,
+          silenceTimeoutMs: _silenceTimeoutSec * 1000,
+        );
+      }
+      if (usage['limit_reached'] == true) {
+        _applyLimitReachedState(usage);
+      }
+    }
+  }
+
+  void _applyLimitReachedState(Map<String, dynamic>? info) {
+    final msgEn = (info?['message_en']?.toString().trim().isNotEmpty == true)
+        ? info!['message_en'].toString().trim()
+        : "Today's Bolo voice limit is reached. It resets tomorrow at 12:00 AM IST — continue in chat or search.";
+    final msgHi = (info?['message_hi']?.toString().trim().isNotEmpty == true)
+        ? info!['message_hi'].toString().trim()
+        : 'आज की बोलो वॉइस सीमा पूरी हो गई है। यह कल रीसेट होगी — आप लिखकर चैट और सर्च जारी रख सकते हैं।';
+    ++_generation;
+    if (_session) {
+      unawaited(_closeLiveVoiceResources());
+      unawaited(_cancelNative());
+      unawaited(VoiceService.instance.stopSpeaking());
+    }
+    _stopPulse();
+    if (!mounted) return;
+    setState(() {
+      _limitReached = true;
+      _limitMessageEn = msgEn;
+      _limitMessageHi = msgHi;
+      _session = false;
+      _isListening = false;
+      _isSpeaking = false;
+      _isPaused = false;
+      _busyState = _AssistantBusyState.idle;
+      _showTextComposer = true;
+      _voiceErrorHint = '';
+    });
+    _emitVoiceSessionState();
+  }
+
+  String _effectiveConversationLang(CustomerAppState state) {
+    final pref = state.boloLanguage;
+    if (pref == 'hi' || pref == 'en') return pref;
+    return 'auto';
+  }
+
+  String _effectiveTtsLocale(CustomerAppState state, TurnLanguage detected) {
+    final pref = state.boloLanguage;
+    if (pref == 'hi') return 'hi';
+    if (pref == 'en') return 'en';
+    return detected == TurnLanguage.english ? 'en' : 'hi';
+  }
+
+  Future<void> _showVoiceSettingsSheet() async {
+    final state = AppStateProvider.of(context);
+    final isHiUi = state.isHindi || state.boloLanguage == 'hi';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final curVoice = state.preferredVoice;
+            final curLang = state.boloLanguage;
+            final isDark = Theme.of(ctx).brightness == Brightness.dark;
+            final sheetBg = isDark ? GBColors.cardDark : Colors.white;
+            final txtMain = isDark ? GBColors.textPrimaryDark : CustomerPalette.darkText;
+            final txtMuted = isDark ? GBColors.textMutedDark : CustomerPalette.mutedText;
+
+            Widget voiceOption(String id, String title, String subtitle, IconData icon) {
+              final selected = curVoice == id;
+              return Expanded(
+                child: InkWell(
+                  key: Key('bolo_voice_$id'),
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () async {
+                    await state.setPreferredVoice(id);
+                    if (ctx.mounted) setSheetState(() {});
+                    if (mounted) setState(() {});
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? CustomerPalette.primaryGreen.withValues(alpha: 0.1)
+                          : (isDark ? GBColors.surfaceDark : const Color(0xFFF6F8F6)),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: selected
+                            ? CustomerPalette.primaryGreen
+                            : (isDark ? GBColors.borderDark : const Color(0xFFDDE5DE)),
+                        width: selected ? 1.8 : 1.0,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(
+                          icon,
+                          size: 26,
+                          color: selected ? CustomerPalette.primaryGreen : txtMuted,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: selected ? CustomerPalette.primaryGreen : txtMain,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 11, color: txtMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            Widget langTile(String code, String title, String sub) {
+              final sel = curLang == code;
+              return InkWell(
+                key: Key('bolo_lang_$code'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: () async {
+                  await state.setBoloLanguage(code);
+                  if (ctx.mounted) setSheetState(() {});
+                  if (mounted) {
+                    setState(() {
+                      _selectedLocaleId = code == 'en' ? 'en_IN' : 'hi_IN';
+                    });
+                  }
+                },
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: sel
+                        ? CustomerPalette.primaryGreen.withValues(alpha: 0.08)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: sel
+                          ? CustomerPalette.primaryGreen
+                          : (isDark ? GBColors.borderDark : const Color(0xFFE3E7E3)),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: sel ? CustomerPalette.primaryGreen : txtMain,
+                              ),
+                            ),
+                            Text(sub, style: TextStyle(fontSize: 11.5, color: txtMuted)),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        sel ? Icons.radio_button_checked : Icons.radio_button_off,
+                        size: 20,
+                        color: sel ? CustomerPalette.primaryGreen : txtMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return Container(
+              key: const Key('bolo_voice_settings_sheet'),
+              decoration: BoxDecoration(
+                color: sheetBg,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade400,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      isHiUi ? 'आवाज़ और भाषा' : 'Voice & Language',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: txtMain,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      isHiUi ? 'बोलो की आवाज़ चुनें' : 'Assistant Voice',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: txtMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        voiceOption(
+                          'female',
+                          isHiUi ? 'महिला' : 'Female',
+                          isHiUi ? 'स्वाभाविक भारतीय आवाज़' : 'Warm Indian voice',
+                          Icons.face_3_rounded,
+                        ),
+                        const SizedBox(width: 12),
+                        voiceOption(
+                          'male',
+                          isHiUi ? 'पुरुष' : 'Male',
+                          isHiUi ? 'शांत भारतीय आवाज़' : 'Calm Indian voice',
+                          Icons.face_rounded,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const Key('bolo_preview_voice_btn'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: CustomerPalette.primaryGreen,
+                          side: const BorderSide(color: CustomerPalette.primaryGreen),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _previewingVoice != null
+                            ? null
+                            : () async {
+                                setSheetState(() {});
+                                await _previewVoiceGender(state.preferredVoice);
+                                if (ctx.mounted) setSheetState(() {});
+                              },
+                        icon: Icon(
+                          _previewingVoice != null
+                              ? Icons.graphic_eq_rounded
+                              : Icons.volume_up_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          _previewingVoice != null
+                              ? (isHiUi ? 'आवाज़ बज रही है…' : 'Playing Preview…')
+                              : (isHiUi ? 'आवाज़ सुनकर जाँचें' : 'Preview Voice'),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      isHiUi ? 'बातचीत की भाषा' : 'Conversation Language',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: txtMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    langTile(
+                      'auto',
+                      'Auto (Hindi / English / Hinglish)',
+                      isHiUi
+                          ? 'आपकी भाषा अपने-आप पहचानता है'
+                          : 'Automatically mirrors your language',
+                    ),
+                    langTile(
+                      'hi',
+                      'Hindi (हिन्दी)',
+                      isHiUi ? 'हमेशा हिन्दी में उत्तर दें' : 'Always reply in Hindi',
+                    ),
+                    langTile(
+                      'en',
+                      'English',
+                      isHiUi ? 'हमेशा अंग्रेज़ी में उत्तर दें' : 'Always reply in Indian English',
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -136,6 +469,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       statusLabel = isHi ? 'कार्ट अपडेट हो रहा है...' : 'Updating cart...';
     } else if (_busyState == _AssistantBusyState.thinking) {
       statusLabel = isHi ? 'सोच रहे हैं…' : 'Thinking...';
+    } else if (_isPaused) {
+      statusLabel = isHi ? 'बोलो • रुका हुआ' : 'Bolo • Paused';
+    } else if (_isMuted) {
+      statusLabel = isHi ? 'बोलो • म्यूट' : 'Bolo • Muted';
     } else if (_isSpeaking) {
       statusLabel = isHi ? 'बोलो • बोल रहे हैं' : 'Bolo • Speaking';
     } else if (_isListening) {
@@ -583,6 +920,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     if (!mounted) return;
 
+    if (!res.isSuccess && res.statusCode == 429) {
+      _applyLimitReachedState(res.data);
+      return;
+    }
     if (res.isSuccess && res.data != null) {
       // handled below
     } else {
@@ -888,6 +1229,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   Future<void> _closeLiveVoiceResources() async {
     _usingLiveAudio = false;
+    _usingVadCapture = false;
+    _vadSendingTurn = false;
+    _vad.reset();
     _liveRms = 0.0;
     try {
       await _micStreamSub?.cancel();
@@ -914,7 +1258,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   void _endVoice({String hint = ''}) {
     ++_generation;
-    if (_session) {
+    if (_session || _liveAudioStarted) {
       unawaited(_closeLiveVoiceResources());
       unawaited(_cancelNative());
       unawaited(VoiceService.instance.stopSpeaking());
@@ -926,11 +1270,174 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     _stopPulse();
     setState(() {
       _busyState = _AssistantBusyState.idle;
-      _session = _isSpeaking = _isListening = _usingLiveAudio = false;
+      _session = _isSpeaking = _isListening = _isPaused = _usingLiveAudio = _usingVadCapture = false;
       _liveRms = 0.0;
+      _liveCaption = '';
       _voiceErrorHint = hint;
     });
     _emitVoiceSessionState();
+  }
+
+  Future<bool> _ensureMicPermissionGracefully(bool isHi) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return true;
+    try {
+      final has = await _boloLiveChannel
+          .invokeMethod<bool>('hasMicPermission')
+          .timeout(const Duration(seconds: 2));
+      if (has == true) return true;
+      final req = await _boloLiveChannel
+          .invokeMethod<bool>('requestMicPermission')
+          .timeout(const Duration(seconds: 15));
+      if (req == true) return true;
+      if (mounted) {
+        setState(() {
+          _showTextComposer = true;
+          _voiceErrorHint = VoiceService.formatFriendlySpeechError('permission', isHi: isHi);
+        });
+      }
+      return false;
+    } on MissingPluginException {
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> _startSilentVadSession(int id) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return false;
+    final state = AppStateProvider.of(context);
+    if ((state.authToken ?? '').trim().isEmpty) return false;
+    final caps = state.boloUsage;
+    if (caps != null && caps['limit_reached'] == true) {
+      _applyLimitReachedState(caps);
+      return true;
+    }
+    try {
+      await _boloLiveChannel
+          .invokeMapMethod<String, dynamic>('startLiveAudio')
+          .timeout(const Duration(seconds: 2));
+      _liveAudioStarted = true;
+      if (!_current(id)) {
+        await _closeLiveVoiceResources();
+        return false;
+      }
+      _usingVadCapture = true;
+      _vad.reset(keepNoiseFloor: false);
+      _micStreamSub = _boloMicEventChannel.receiveBroadcastStream().listen((raw) {
+        if (!_current(id) || !_usingVadCapture) return;
+        if (_isSpeaking || _vadSendingTurn || _isMuted || _isPaused || _isProcessing) {
+          return;
+        }
+        if (raw is! Map) return;
+        final pcm = raw['pcm'];
+        final rms = (raw['rms'] as num?)?.toDouble() ?? 0.0;
+        if (mounted) setState(() => _liveRms = rms);
+        if (pcm is! Uint8List || pcm.isEmpty) return;
+
+        final ev = _vad.addFrame(pcm, rms, frameMs: 100);
+        if (ev == BoloVadEvent.speechStart && mounted) {
+          setState(() {
+            _liveCaption = state.isHindi || state.boloLanguage == 'hi'
+                ? 'सुन रहे हैं…'
+                : 'Hearing you…';
+          });
+        } else if (ev == BoloVadEvent.silenceTimeout && mounted) {
+          _stopPulse();
+          setState(() {
+            _isPaused = true;
+            _isListening = false;
+            _liveRms = 0.0;
+            _liveCaption = state.isHindi || state.boloLanguage == 'hi'
+                ? '${_silenceTimeoutSec}s चुप्पी के बाद रुका — जारी रखने के लिए टैप करें'
+                : 'Paused after ${_silenceTimeoutSec}s silence — tap orb to resume';
+          });
+          _emitVoiceSessionState();
+        } else if (ev == BoloVadEvent.utteranceReady) {
+          final utt = _vad.takeWavAndReset();
+          unawaited(_submitVadUtterance(id, utt.wavBytes, utt.activeSeconds));
+        }
+      });
+      return true;
+    } on PlatformException catch (e) {
+      await _closeLiveVoiceResources();
+      if (e.code == 'permission' && mounted) {
+        final isHi = state.isHindi || state.boloLanguage == 'hi';
+        setState(() {
+          _showTextComposer = true;
+          _voiceErrorHint = VoiceService.formatFriendlySpeechError('permission', isHi: isHi);
+        });
+      }
+      return false;
+    } on MissingPluginException {
+      await _closeLiveVoiceResources();
+      return false;
+    } catch (_) {
+      await _closeLiveVoiceResources();
+      return false;
+    }
+  }
+
+  Future<void> _submitVadUtterance(int id, Uint8List wavBytes, int activeSeconds) async {
+    if (!_current(id) || _vadSendingTurn) return;
+    _vadSendingTurn = true;
+    final state = AppStateProvider.of(context);
+    final isHi = state.isHindi || state.boloLanguage == 'hi';
+    if (mounted) {
+      setState(() {
+        _isListening = false;
+        _busyState = _AssistantBusyState.thinking;
+        _liveRms = 0.0;
+        _liveCaption = isHi ? 'समझ रहे हैं…' : 'Understanding…';
+      });
+      _emitVoiceSessionState();
+    }
+    try {
+      final hint = state.boloLanguage == 'auto' ? null : state.boloLanguage;
+      final res = await state.apiClient.transcribeAssistantAudio(
+        audioBytes: wavBytes,
+        languageHint: hint,
+        voiceSeconds: activeSeconds,
+      );
+      if (!_current(id)) return;
+      if (!res.isSuccess) {
+        if (res.statusCode == 429) {
+          _applyLimitReachedState(res.data);
+          return;
+        }
+        // If cloud STT is not configured yet (503), gracefully fall back to device SpeechRecognizer
+        if (res.statusCode == 503) {
+          await _closeLiveVoiceResources();
+          if (_current(id)) await _listen(id);
+          return;
+        }
+        if (mounted) {
+          setState(() {
+            _busyState = _AssistantBusyState.idle;
+            _isListening = true;
+            _liveCaption = isHi ? 'नेटवर्क कमजोर है — दोबारा बोलें या लिखें' : 'Weak signal — speak again or type';
+            _showTextComposer = true;
+          });
+          _emitVoiceSessionState();
+        }
+        return;
+      }
+      final spoken = (res.data?['text']?.toString() ?? '').trim();
+      final detLang = res.data?['detected_language']?.toString();
+      if (spoken.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _busyState = _AssistantBusyState.idle;
+            _isListening = true;
+            _liveCaption = '';
+          });
+          _emitVoiceSessionState();
+        }
+        return;
+      }
+      await _acceptTurn(id, {'text': spoken, if (detLang != null) 'language': detLang});
+    } finally {
+      _vadSendingTurn = false;
+    }
   }
 
   Future<void> _previewVoiceGender(String gender) async {
@@ -985,7 +1492,27 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   Future<void> _toggleVoiceRecognition() async {
     final state = AppStateProvider.of(context);
-    final isHi = state.isHindi;
+    final isHi = state.isHindi || state.boloLanguage == 'hi';
+    if (_limitReached) {
+      setState(() => _showTextComposer = true);
+      return;
+    }
+    if (_session && _isPaused) {
+      _vad.reset();
+      _startPulse();
+      setState(() {
+        _isPaused = false;
+        _isMuted = false;
+        _isListening = true;
+        _liveCaption = isHi ? 'सुन रहे हैं…' : 'Listening…';
+      });
+      _emitVoiceSessionState();
+      if (!_usingVadCapture && !_usingLiveAudio) {
+        final id = _generation;
+        if (_current(id)) await _listen(id);
+      }
+      return;
+    }
     if (_session && (_isSpeaking || _isProcessing)) {
       if (_usingLiveAudio) {
         try {
@@ -995,18 +1522,28 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           _isSpeaking = false;
           _isListening = true;
           _busyState = _AssistantBusyState.idle;
+          _liveCaption = isHi ? 'सुन रहे हैं…' : 'Listening…';
         });
         _emitVoiceSessionState();
         return;
       }
-      // Support natural interruption during either speaking or thinking without ending call.
+      // Natural barge-in / interrupt without ending the call
       final id = ++_generation;
       _lastSpokenEndedAt = DateTime.now();
+      _vad.reset();
       setState(() {
         _busyState = _AssistantBusyState.idle;
         _isSpeaking = false;
+        _isPaused = false;
+        _isListening = true;
+        _liveCaption = isHi ? 'सुन रहे हैं…' : 'Listening…';
       });
+      _emitVoiceSessionState();
       await VoiceService.instance.stopSpeaking();
+      if (_usingVadCapture) {
+        _startPulse();
+        return;
+      }
       if (_current(id)) await _listen(id);
       return;
     }
@@ -1022,15 +1559,27 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     final id = ++_generation;
     setState(() {
       _session = true;
+      _isPaused = false;
+      _isMuted = false;
       _isListening = false;
       _busyState = _AssistantBusyState.thinking;
       _voiceErrorHint = '';
       _voiceUsageWarning = '';
+      _liveCaption = isHi ? 'कॉल शुरू हो रही है…' : 'Connecting…';
     });
     _emitVoiceSessionState();
     await VoiceService.instance.cancelListening();
     await VoiceService.instance.stopSpeaking();
     if (!_current(id)) return;
+
+    final permOk = await _ensureMicPermissionGracefully(isHi);
+    if (!_current(id)) return;
+    if (!permOk) {
+      _endVoice(hint: VoiceService.formatFriendlySpeechError('permission', isHi: isHi));
+      setState(() => _showTextComposer = true);
+      return;
+    }
+
     final available = await VoiceService.instance.initialize();
     if (!_current(id)) return;
     if (!available) {
@@ -1040,14 +1589,22 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           isHi: isHi,
         ),
       );
+      setState(() => _showTextComposer = true);
       return;
     }
 
-    // Attempt full-duplex Gemini Live Audio session first when authenticated & native engine available.
+    // Attempt full-duplex Gemini Live Audio only when explicitly enabled on backend.
     if ((state.authToken ?? '').trim().isNotEmpty) {
       final liveStarted = await _startLiveVoiceSession(id);
       if (!_current(id)) return;
       if (liveStarted) return;
+      // Default free_hybrid mode: silent beep-free VOICE_COMMUNICATION + VAD capture
+      final vadStarted = await _startSilentVadSession(id);
+      if (!_current(id)) return;
+      if (vadStarted) {
+        await _startVoiceGreeting(id);
+        return;
+      }
     }
 
     await _startVoiceGreeting(id);
@@ -1420,7 +1977,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     await for (final ev in state.apiClient.streamAssistantConversation(
       query: '',
       turnType: 'greeting',
-      preferredLanguage: _conversationLanguage(language),
+      preferredLanguage: _effectiveConversationLang(state),
       preferredVoice: state.preferredVoice,
       latitude: state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
       longitude: state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
@@ -1432,6 +1989,13 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       } else if (ev['type'] == 'error') {
         streamedErrCode = (ev['statusCode'] as num?)?.toInt();
         streamedErr = ev['errorMessage']?.toString();
+        if (streamedErrCode == 429) {
+          final lim = ev['limit_info'] is Map
+              ? Map<String, dynamic>.from(ev['limit_info'] as Map)
+              : null;
+          _applyLimitReachedState(lim);
+          return;
+        }
       }
     }
     if (!_current(id)) return;
@@ -1457,11 +2021,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     await _continueVoiceWithReply(id, reply, language, addBubble: false);
   }
 
-  String _conversationLanguage(TurnLanguage language) => switch (language) {
-        TurnLanguage.english => 'en',
-        TurnLanguage.hindi => 'hi',
-        TurnLanguage.hinglish => 'hinglish',
-      };
+  // Language helper is `_effectiveConversationLang(state)` so manual Hindi/English lock is respected.
 
   String _voiceErrorFor(
     TurnLanguage language, {
@@ -1547,8 +2107,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         };
       }
       _voiceHistory.add({'role': 'assistant', 'text': reply});
+      _liveCaption = reply;
       _busyState = _AssistantBusyState.idle;
-      _isSpeaking = _voiceOutputEnabled;
+      _isSpeaking = _voiceOutputEnabled && !_isMuted;
     });
     _emitVoiceSessionState();
     if (addBubble) _scrollToBottom();
@@ -1736,9 +2297,16 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       _lastSpokenReply = reply;
     }
     _lastSpokenEndedAt = DateTime.now();
-    if (!_voiceOutputEnabled) {
+    if (!_voiceOutputEnabled || _isMuted) {
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      if (_current(id)) unawaited(_listen(id));
+      if (_current(id) && !_isPaused && !_isMuted) {
+        if (_usingVadCapture) {
+          _vad.reset();
+          _startPulse();
+        } else {
+          unawaited(_listen(id));
+        }
+      }
       return;
     }
 
@@ -1749,16 +2317,20 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     try {
       if (reply.trim().isNotEmpty) {
+        if (!mounted) return;
         final state = AppStateProvider.of(context);
         final voiceGender = state.preferredVoice;
+        final effLocale = _effectiveTtsLocale(state, language);
         var playedNeural = false;
-        if (!Platform.environment.containsKey('FLUTTER_TEST') &&
+        final serverTtsActive = state.boloUsage?['uses_server_tts'] == true;
+        if (serverTtsActive &&
+            !Platform.environment.containsKey('FLUTTER_TEST') &&
             state.isAuthenticated &&
             reply.trim().length <= 320) {
           final wavBytes = await state.apiClient.synthesizeAssistantSpeechBytes(
             text: reply.trim(),
             voice: voiceGender,
-            lang: language == TurnLanguage.english ? 'en' : 'hi',
+            lang: effLocale,
           );
           if (!_current(id)) return;
           if (wavBytes != null && wavBytes.length > 44) {
@@ -1781,7 +2353,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         if (!playedNeural) {
           final ok = await _assistantChannel.invokeMethod<bool>('speak', {
             'text': reply,
-            'isHindi': language != TurnLanguage.english,
+            'isHindi': effLocale == 'hi',
             'voiceGender': voiceGender,
             if (alreadySpokenPrefix) 'queue': true,
           }).timeout(const Duration(seconds: 40));
@@ -1791,15 +2363,40 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           }
         }
       }
+      if (mounted) {
+        setState(() {
+          _busyState = _AssistantBusyState.idle;
+          _isSpeaking = false;
+          _isListening = !_isMuted && !_isPaused;
+          if (reply.trim().isNotEmpty) {
+            _liveCaption = reply.trim();
+          }
+        });
+        _emitVoiceSessionState();
+      }
       _lastSpokenEndedAt = DateTime.now();
       await Future<void>.delayed(const Duration(milliseconds: 240));
-      if (_current(id)) unawaited(_listen(id));
+      if (_current(id) && !_isPaused && !_isMuted) {
+        if (_usingVadCapture) {
+          _vad.reset();
+          _startPulse();
+        } else {
+          unawaited(_listen(id));
+        }
+      }
     } catch (error) {
       debugPrint('Assistant voice playback failed: $error');
       _lastSpokenEndedAt = DateTime.now();
-      if (_current(id)) {
+      if (_current(id) && !_isPaused && !_isMuted) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
-        if (_current(id)) unawaited(_listen(id));
+        if (_current(id)) {
+          if (_usingVadCapture) {
+            _vad.reset();
+            _startPulse();
+          } else {
+            unawaited(_listen(id));
+          }
+        }
       }
     }
   }
@@ -1945,7 +2542,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     await for (final ev in state.apiClient.streamAssistantConversation(
       query: text,
       turnType: 'user',
-      preferredLanguage: _conversationLanguage(lang),
+      preferredLanguage: _effectiveConversationLang(state),
       preferredVoice: state.preferredVoice,
       latitude: state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
       longitude: state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
@@ -2013,6 +2610,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       await _searchAndReply(id, text, lang);
       return;
     }
+    if (data == null && errStatus == 429) {
+      _applyLimitReachedState(null);
+      return;
+    }
     if (data == null) {
       _endVoice(
         hint: _voiceErrorFor(
@@ -2021,6 +2622,13 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           errorMessage: errMsg,
         ),
       );
+      return;
+    }
+    if (data['action'] == 'limit_reached' || data['limit_reached'] == true) {
+      final limInfo = data['limit_info'] is Map
+          ? Map<String, dynamic>.from(data['limit_info'] as Map)
+          : null;
+      _applyLimitReachedState(limInfo);
       return;
     }
     _voiceHistory.add({'role': 'user', 'text': text});
@@ -3104,36 +3712,43 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   }
 
   Widget _buildGreenWaveform() {
-    const heights = [0.42, 0.78, 1.0, 0.65, 0.92, 0.55, 0.38];
+    const heights = [0.35, 0.72, 1.0, 0.58, 0.94, 0.68, 0.42, 0.80, 0.36];
     return AnimatedBuilder(
       animation: _pulseController,
       builder: (context, _) {
-        final active = _session && (_isListening || _isSpeaking);
+        final active = _session && !_isPaused && !_isMuted && (_isListening || _isSpeaking || _isProcessing);
+        final Color barColor = _isPaused
+            ? Colors.amber.shade700
+            : _isMuted
+                ? Colors.grey.shade500
+                : _isSpeaking
+                    ? CustomerPalette.primaryGreenDeep
+                    : _isProcessing
+                        ? const Color(0xFF0E7A65)
+                        : CustomerPalette.primaryGreen;
         final phase = _pulseController.value * 6.283185;
-        final energyBoost = _usingLiveAudio ? (_liveRms * 0.45) : 0.0;
+        final energyBoost = (_usingLiveAudio || _usingVadCapture) ? (_liveRms * 0.55) : 0.0;
         return SizedBox(
           key: const Key('bolo_green_waveform'),
-          height: 22,
+          height: 28,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: List.generate(heights.length, (i) {
               final wave = active
-                  ? (0.35 +
+                  ? (0.28 +
                       energyBoost +
-                      0.65 *
-                          ((heights[i] + 0.5 * ((phase + i * 0.9) % 2 - 1).abs())
-                              .clamp(0.25, 1.0)))
-                  : 0.22;
+                      0.68 *
+                          ((heights[i] + 0.52 * ((phase + i * 0.85) % 2 - 1).abs())
+                              .clamp(0.2, 1.0)))
+                  : 0.2;
               return AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
+                duration: const Duration(milliseconds: 120),
                 width: 4,
-                height: active ? (20.0 * wave).clamp(6.0, 20.0) : 4.0,
-                margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                height: active ? (26.0 * wave).clamp(6.0, 26.0) : 5.0,
+                margin: const EdgeInsets.symmetric(horizontal: 3),
                 decoration: BoxDecoration(
-                  color: active
-                      ? GBColors.primary
-                      : GBColors.primary.withValues(alpha: 0.28),
+                  color: active ? barColor : CustomerPalette.primaryGreen.withValues(alpha: 0.26),
                   borderRadius: BorderRadius.circular(4),
                 ),
               );
@@ -3144,71 +3759,57 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     );
   }
 
-  Widget _buildVoiceSelectorRow(BuildContext context, bool isHi, bool isDark) {
-    final state = AppStateProvider.of(context);
-    final selected = state.preferredVoice;
-    Widget pill(String id, String label) {
-      final isSel = selected == id;
-      final isPrev = _previewingVoice == id;
-      return Container(
-        key: Key('bolo_voice_$id'),
-        decoration: BoxDecoration(
-          color: isSel
-              ? GBColors.primary.withValues(alpha: 0.12)
-              : (isDark ? GBColors.cardDark : Colors.white),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSel
-                ? GBColors.primary
-                : (isDark ? GBColors.borderDark : GBColors.borderLight),
-          ),
+  Widget _buildLimitReachedBanner(bool isHi, bool isDark) {
+    final primaryMsg = isHi ? _limitMessageHi : _limitMessageEn;
+    final secondaryMsg = isHi ? _limitMessageEn : _limitMessageHi;
+    return Container(
+      key: const Key('bolo_limit_reached_banner'),
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF3A2912) : const Color(0xFFFFF4E5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? const Color(0xFFB4782B) : const Color(0xFFF3C688),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: () => state.setPreferredVoice(id),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-                child: Text(
-                  label,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.schedule_rounded,
+            size: 20,
+            color: isDark ? Colors.amber.shade300 : Colors.orange.shade800,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  primaryMsg,
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: isSel
-                        ? GBColors.primary
-                        : (isDark ? GBColors.textPrimaryDark : GBColors.textPrimaryLight),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.32,
+                    color: isDark ? Colors.amber.shade100 : const Color(0xFF7C3A00),
                   ),
                 ),
-              ),
+                if (secondaryMsg.trim().isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    secondaryMsg,
+                    style: TextStyle(
+                      fontSize: 11.2,
+                      height: 1.3,
+                      color: isDark ? Colors.amber.shade200 : const Color(0xFF9A520B),
+                    ),
+                  ),
+                ],
+              ],
             ),
-            InkWell(
-              key: Key('bolo_preview_$id'),
-              borderRadius: BorderRadius.circular(20),
-              onTap: isPrev ? null : () => _previewVoiceGender(id),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(4, 6, 10, 6),
-                child: Icon(
-                  isPrev ? Icons.graphic_eq_rounded : Icons.volume_up_rounded,
-                  size: 16,
-                  color: GBColors.primary,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 10,
-        children: [
-          pill('female', isHi ? 'महिला आवाज़' : 'Female Voice'),
-          pill('male', isHi ? 'पुरुष आवाज़' : 'Male Voice'),
+          ),
         ],
       ),
     );
@@ -3217,87 +3818,116 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   Widget _buildCenteredMicHero(GBLocalizations loc, bool isHi, bool isDark,
       {bool compact = false}) {
     final String statusLabel;
-    if (_busyState == _AssistantBusyState.searchingStores) {
+    final String subCaption;
+    final Color orbColor;
+
+    if (_limitReached) {
+      statusLabel = isHi ? 'आज की वॉइस सीमा पूरी' : 'Voice Paused Today';
+      subCaption = isHi
+          ? 'नीचे लिखकर चैट या सर्च जारी रखें'
+          : 'Resets tomorrow • Continue in chat below';
+      orbColor = Colors.grey.shade600;
+    } else if (_busyState == _AssistantBusyState.searchingStores) {
       statusLabel = isHi ? 'दुकानों में खोज रहे हैं…' : 'Searching stores…';
+      subCaption = isHi ? 'नज़दीकी स्टॉक देख रहे हैं' : 'Checking live nearby stock';
+      orbColor = const Color(0xFF0E7A65);
     } else if (_busyState == _AssistantBusyState.updatingCart) {
       statusLabel = isHi ? 'कार्ट अपडेट हो रहा है…' : 'Updating cart…';
+      subCaption = isHi ? 'बिल दोबारा गिन रहे हैं' : 'Refreshing cart total';
+      orbColor = const Color(0xFF0E7A65);
     } else if (_busyState == _AssistantBusyState.thinking) {
       statusLabel = isHi ? 'सोच रहे हैं…' : 'Thinking…';
+      subCaption = isHi ? 'बोलो जवाब तैयार कर रहा है' : 'Preparing your reply';
+      orbColor = const Color(0xFF0E7A65);
+    } else if (_isPaused) {
+      statusLabel = isHi ? 'रुका हुआ' : 'Paused';
+      subCaption = _liveCaption.isNotEmpty
+          ? _liveCaption
+          : (isHi ? 'जारी रखने के लिए ऑर्ब पर टैप करें' : 'Tap the orb to resume');
+      orbColor = Colors.amber.shade800;
+    } else if (_isMuted && _session) {
+      statusLabel = isHi ? 'म्यूट' : 'Muted';
+      subCaption = isHi ? 'दोबारा सुनने के लिए अनम्यूट करें' : 'Tap Mute to continue talking';
+      orbColor = Colors.grey.shade600;
     } else if (_isSpeaking) {
       statusLabel = isHi ? 'बोल रहे हैं…' : 'Speaking…';
+      subCaption = isHi ? 'बीच में बोलने के लिए ऑर्ब टैप करें' : 'Tap orb to interrupt';
+      orbColor = CustomerPalette.primaryGreenDeep;
     } else if (_isListening) {
       statusLabel = isHi ? 'सुन रहे हैं…' : 'Listening…';
+      subCaption = isHi ? 'सहजता से बोलें • बीप-मुक्त कॉल' : 'Speak naturally • Hands-free call';
+      orbColor = CustomerPalette.primaryGreen;
     } else {
       statusLabel = loc.tr('tap_to_speak');
+      subCaption = isHi
+          ? 'हिन्दी, English या Hinglish में बात करें'
+          : 'Talk in Hindi, English, or Hinglish';
+      orbColor = CustomerPalette.primaryGreen;
     }
 
-    final circleDiameter = compact ? 64.0 : 88.0;
-    final outerBoxSize = compact ? 84.0 : 108.0;
-    final iconSize = compact ? 32.0 : 42.0;
+    final circleDiameter = compact ? 58.0 : 108.0;
+    final outerBoxSize = compact ? 84.0 : 156.0;
+    final iconSize = compact ? 26.0 : 44.0;
+    final IconData orbIcon = _limitReached
+        ? Icons.mic_off_rounded
+        : _isPaused
+            ? Icons.pause_rounded
+            : _isMuted && _session
+                ? Icons.mic_off_rounded
+                : _isSpeaking
+                    ? Icons.graphic_eq_rounded
+                    : _isProcessing
+                        ? Icons.auto_awesome_rounded
+                        : Icons.mic_rounded;
 
     return Container(
       width: double.infinity,
-      padding:
-          EdgeInsets.fromLTRB(20, compact ? 12 : 20, 20, compact ? 10 : 18),
+      padding: EdgeInsets.fromLTRB(20, compact ? 14 : 24, 20, compact ? 12 : 18),
       decoration: compact
           ? BoxDecoration(
-              color: isDark ? GBColors.cardDark : Colors.white,
+              color: isDark ? const Color(0xFF12231B) : const Color(0xFFEAF4EC),
               border: Border(
                 bottom: BorderSide(
-                    color: isDark ? GBColors.borderDark : GBColors.borderLight),
+                  color: isDark ? GBColors.borderDark : const Color(0xFFD5E5D8),
+                ),
               ),
             )
           : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!compact) ...[
+          if (!compact && !_session && !_limitReached)
             Container(
               key: const Key('bolo_welcome_card'),
-              margin: const EdgeInsets.only(bottom: 18),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              margin: const EdgeInsets.only(bottom: 22),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: isDark ? GBColors.cardDark : Colors.white,
+                color: isDark ? GBColors.cardDark : Colors.white.withValues(alpha: 0.92),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: GBColors.primary.withValues(alpha: 0.22),
+                  color: CustomerPalette.primaryGreen.withValues(alpha: 0.2),
                 ),
               ),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    radius: 18,
-                    backgroundColor: GBColors.primary.withValues(alpha: 0.12),
-                    child: const Icon(Icons.record_voice_over,
-                        color: GBColors.primary, size: 19),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      isHi
-                          ? 'नमस्ते! मैं बोलो हूँ। बोलकर या लिखकर बातचीत शुरू करें।'
-                          : "Hi! I'm Bolo. Tap the mic to start talking or type below.",
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: isDark
-                            ? GBColors.textPrimaryDark
-                            : GBColors.textPrimaryLight,
-                      ),
-                    ),
-                  ),
-                ],
+              child: Text(
+                isHi
+                    ? 'नमस्ते! मैं बोलो हूँ। एक टैप करें और आराम से बातचीत शुरू करें।'
+                    : "Hi! I'm Bolo. Tap once to start a natural voice call.",
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                  color: isDark ? GBColors.textPrimaryDark : CustomerPalette.darkText,
+                ),
               ),
             ),
-            if (!_session) _buildVoiceSelectorRow(context, isHi, isDark),
-          ],
           if (_voiceUsageWarning.isNotEmpty)
             Container(
               key: const Key('bolo_usage_warning_banner'),
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: GBColors.primary.withValues(alpha: 0.1),
+                color: CustomerPalette.primaryGreen.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
@@ -3306,62 +3936,86 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                 style: const TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: GBColors.primary,
+                  color: CustomerPalette.primaryGreen,
                 ),
               ),
             ),
           Center(
             child: GestureDetector(
               key: const Key('btn_assistant_mic'),
-              onTap: _toggleVoiceRecognition,
+              onTap: _limitReached ? null : _toggleVoiceRecognition,
               child: AnimatedBuilder(
                 animation: _pulseController,
-                builder: (context, child) {
-                  final pulseActive = _isListening || _isSpeaking;
-                  final scale = pulseActive
-                      ? 1.0 + (_pulseController.value * 0.14)
-                      : 1.0;
-                  final ringAlpha = pulseActive
-                      ? (0.28 - (_pulseController.value * 0.14))
-                      : 0.0;
+                builder: (context, _) {
+                  final pulseActive = _session && !_isPaused && !_isMuted &&
+                      (_isListening || _isSpeaking || _isProcessing);
+                  final scale1 = pulseActive ? 1.0 + (_pulseController.value * 0.18) : 1.0;
+                  final scale2 = pulseActive ? 1.08 + (_pulseController.value * 0.22) : 1.0;
                   return SizedBox(
                     width: outerBoxSize,
                     height: outerBoxSize,
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        if (pulseActive)
+                        if (pulseActive) ...[
                           Transform.scale(
-                            scale: scale,
+                            scale: scale2,
                             child: Container(
-                              width: circleDiameter + 16,
-                              height: circleDiameter + 16,
+                              width: circleDiameter + 28,
+                              height: circleDiameter + 28,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color:
-                                    GBColors.primary.withValues(alpha: ringAlpha),
+                                color: orbColor.withValues(
+                                  alpha: (0.14 - (_pulseController.value * 0.08)).clamp(0.03, 0.14),
+                                ),
                               ),
                             ),
                           ),
+                          Transform.scale(
+                            scale: scale1,
+                            child: Container(
+                              width: circleDiameter + 14,
+                              height: circleDiameter + 14,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: orbColor.withValues(
+                                  alpha: (0.28 - (_pulseController.value * 0.12)).clamp(0.08, 0.28),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ] else if (!compact) ...[
+                          Container(
+                            width: circleDiameter + 24,
+                            height: circleDiameter + 24,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: orbColor.withValues(alpha: 0.1),
+                            ),
+                          ),
+                        ],
                         Container(
                           width: circleDiameter,
                           height: circleDiameter,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: GBColors.primary,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                orbColor,
+                                Color.lerp(orbColor, Colors.black, 0.22) ?? orbColor,
+                              ],
+                            ),
                             boxShadow: [
                               BoxShadow(
-                                color: GBColors.primary.withValues(alpha: 0.28),
-                                blurRadius: 16,
-                                offset: const Offset(0, 4),
+                                color: orbColor.withValues(alpha: 0.34),
+                                blurRadius: compact ? 12 : 24,
+                                offset: const Offset(0, 6),
                               ),
                             ],
                           ),
-                          child: Icon(
-                            Icons.mic_rounded,
-                            color: Colors.white,
-                            size: iconSize,
-                          ),
+                          child: Icon(orbIcon, color: Colors.white, size: iconSize),
                         ),
                       ],
                     ),
@@ -3370,49 +4024,66 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: compact ? 4 : 10),
           _buildGreenWaveform(),
           const SizedBox(height: 6),
-          SizedBox(
-            height: 22,
-            child: Center(
-              child: Text(
-                statusLabel,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: compact ? 13 : 15,
-                  fontWeight: FontWeight.w800,
-                  color: GBColors.primary,
-                ),
+          Text(
+            statusLabel,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: compact ? 14 : 18,
+              fontWeight: FontWeight.w800,
+              color: _isPaused
+                  ? Colors.amber.shade900
+                  : (_limitReached
+                      ? (isDark ? GBColors.textSecondaryDark : Colors.grey.shade700)
+                      : (isDark ? GBColors.primaryLight : CustomerPalette.primaryGreenDeep)),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              compact && _liveCaption.isNotEmpty ? _liveCaption : subCaption,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: compact ? 12 : 12.5,
+                fontWeight: FontWeight.w500,
+                height: 1.32,
+                color: isDark ? GBColors.textMutedDark : CustomerPalette.mutedText,
               ),
             ),
           ),
-          SizedBox(
-            height: 44,
-            child: _session
-                ? Center(
-                    child: OutlinedButton.icon(
-                      key: const Key('assistant_end'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: GBColors.error,
-                        side: BorderSide(color: GBColors.error.withValues(alpha: 0.55)),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                      ),
-                      onPressed: _endVoice,
-                      icon: const Icon(Icons.call_end, size: 17),
-                      label: Text(
-                        isHi ? 'कॉल समाप्त करें' : 'End Call',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
+          if (!compact && _session && _liveCaption.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: isDark ? GBColors.cardDark : Colors.white.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: CustomerPalette.primaryGreen.withValues(alpha: 0.16),
+                ),
+              ),
+              child: Text(
+                _liveCaption,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                  color: isDark ? GBColors.textPrimaryDark : CustomerPalette.darkText,
+                ),
+              ),
+            ),
+          ],
           if (_voiceErrorHint.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -3424,9 +4095,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                 _voiceErrorHint,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.orange.shade900,
-                    fontWeight: FontWeight.w600),
+                  fontSize: 12,
+                  color: Colors.orange.shade900,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
@@ -3513,7 +4185,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                 ],
               ),
             ),
-            if (!_session) _buildVoiceSelectorRow(context, isHi, isDark),
           ],
           if (_voiceUsageWarning.isNotEmpty)
             Container(
@@ -3548,8 +4219,15 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                       : (VerifiedProductImages.resolveImageUrl(prod).isNotEmpty
                           ? VerifiedProductImages.resolveImageUrl(prod)
                           : prod.imageUrl);
+                  final stockQty = (c['stock_quantity'] as num?)?.toInt() ?? prod.stockQuantity;
+                  final isOos = c['in_stock'] == false || stockQty <= 0;
+                  final isLowStock = !isOos && stockQty <= 5;
+                  final reqCount = (c['requested_count'] as int? ?? 1).clamp(1, 99);
+                  final unitLabel = (c['unit'] ?? prod.unit).toString().trim();
+                  final displayPrice =
+                      ((c['price'] as num?)?.toDouble() ?? prod.price) * reqCount;
                   return InkWell(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                     onTap: () {
                       final rawStoreId = (c['store_id'] ?? '').toString().trim();
                       if (rawStoreId.isEmpty) return;
@@ -3565,23 +4243,80 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                       );
                     },
                     child: Container(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(9),
                       decoration: BoxDecoration(
-                        color: isDark ? GBColors.surfaceDark : GBColors.surfaceLight,
-                        borderRadius: BorderRadius.circular(10),
+                        color: isDark ? GBColors.surfaceDark : Colors.white,
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                            color:
-                                isDark ? GBColors.borderDark : GBColors.borderLight),
+                          color: isDark ? GBColors.borderDark : const Color(0xFFE3E8E4),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.04),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                       ),
                       child: Row(
                         children: [
-                          GBProductImage(
-                            imageUrl: imgUrl,
-                            width: 44,
-                            height: 44,
-                            borderRadius: 8,
+                          SizedBox(
+                            width: 64,
+                            height: 64,
+                            child: Stack(
+                              children: [
+                                Container(
+                                  width: 64,
+                                  height: 64,
+                                  decoration: BoxDecoration(
+                                    color: isDark ? GBColors.surfaceDark : const Color(0xFFF6F7F8),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: isDark ? GBColors.borderDark : const Color(0xFFE5E7EB),
+                                    ),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  padding: const EdgeInsets.all(4),
+                                  child: GBProductImage(
+                                    imageUrl: imgUrl,
+                                    width: double.infinity,
+                                    height: double.infinity,
+                                    borderRadius: 6,
+                                    fit: BoxFit.contain,
+                                    backgroundColor: Colors.transparent,
+                                    showMissingLabel: false,
+                                  ),
+                                ),
+                                if (isOos || isLowStock)
+                                  Positioned(
+                                    left: 2,
+                                    right: 2,
+                                    bottom: 2,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: (isOos ? GBColors.error : Colors.amber.shade900)
+                                            .withValues(alpha: 0.92),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        isOos
+                                            ? (isHi ? 'समाप्त' : 'Out of Stock')
+                                            : (isHi ? 'केवल $stockQty बचे' : 'Only $stockQty left'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -3592,22 +4327,71 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                                   isHi
                                       ? (c['name_hi'] ?? c['name_en']).toString()
                                       : (c['name_en'] ?? '').toString(),
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700, fontSize: 12.5),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                    color: isDark ? GBColors.textPrimaryDark : CustomerPalette.darkText,
+                                  ),
                                 ),
+                                const SizedBox(height: 2),
                                 Text(
-                                  '${(c['requested_count'] as int? ?? 1) > 1 ? "${c['requested_count']} × " : ""}${c['unit'] ?? ''} • ₹${(c['price'] as num? ?? 0) * (c['requested_count'] as int? ?? 1)}${c['stock_quantity'] != null ? (isHi ? ' • स्टॉक: ${c['stock_quantity']}' : ' • ${c['stock_quantity']} in stock') : ''}${c['store_name'] != null ? ' • ${c['store_name']}' : ''}',
-                                  style: const TextStyle(
-                                      fontSize: 11,
-                                      color: GBColors.textSecondaryLight),
+                                  [
+                                    if (unitLabel.isNotEmpty)
+                                      '${reqCount > 1 ? "$reqCount × " : ""}$unitLabel',
+                                    if (c['store_name'] != null &&
+                                        c['store_name'].toString().trim().isNotEmpty)
+                                      c['store_name'].toString().trim(),
+                                  ].join(' • '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: isDark ? GBColors.textMutedDark : CustomerPalette.mutedText,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '₹${displayPrice.toStringAsFixed(0)}',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: isDark ? GBColors.primaryLight : CustomerPalette.primaryGreenDeep,
+                                  ),
                                 ),
                               ],
                             ),
                           ),
-                          TextButton(
-                            onPressed: () => _addSingleProductMap(
-                                c, c['requested_count'] as int? ?? 1, isHi),
-                            child: Text(isHi ? '+ जोड़ें' : '+ Add'),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 34,
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                elevation: 0,
+                                backgroundColor: isOos
+                                    ? Colors.grey.shade300
+                                    : CustomerPalette.primaryGreen,
+                                disabledBackgroundColor: Colors.grey.shade300,
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              onPressed: isOos
+                                  ? null
+                                  : () => _addSingleProductMap(c, reqCount, isHi),
+                              child: Text(
+                                isOos ? (isHi ? 'समाप्त' : 'ADD') : (isHi ? 'जोड़ें +' : 'ADD +'),
+                                style: TextStyle(
+                                  fontFamily: 'Roboto',
+                                  fontFamilyFallback: const ['Mangal'],
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: isOos ? Colors.grey.shade700 : Colors.white,
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -3804,146 +4588,374 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     );
   }
 
+  Widget _buildCallBottomControls(bool isHi, bool isDark) {
+    Widget sideBtn({
+      required Key key,
+      required IconData icon,
+      required String label,
+      required bool active,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: active
+                        ? CustomerPalette.primaryGreen.withValues(alpha: 0.14)
+                        : (isDark ? GBColors.surfaceDark : const Color(0xFFF1F4F1)),
+                    border: Border.all(
+                      color: active
+                          ? CustomerPalette.primaryGreen
+                          : (isDark ? GBColors.borderDark : const Color(0xFFD9E1DA)),
+                    ),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 21,
+                    color: active
+                        ? CustomerPalette.primaryGreen
+                        : (isDark ? GBColors.textPrimaryDark : CustomerPalette.darkText),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: active
+                        ? CustomerPalette.primaryGreen
+                        : (isDark ? GBColors.textSecondaryDark : CustomerPalette.mutedText),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const Key('bolo_call_bottom_bar'),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      decoration: BoxDecoration(
+        color: isDark ? GBColors.cardDark : Colors.white,
+        border: Border(
+          top: BorderSide(
+            color: isDark ? GBColors.borderDark : const Color(0xFFE0E7E1),
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            sideBtn(
+              key: const Key('bolo_btn_mute'),
+              icon: _isMuted ? Icons.mic_off_rounded : Icons.mic_none_rounded,
+              label: isHi ? (_isMuted ? 'अनम्यूट' : 'म्यूट') : (_isMuted ? 'Unmute' : 'Mute'),
+              active: _isMuted,
+              onTap: () {
+                setState(() {
+                  _isMuted = !_isMuted;
+                  if (_isMuted) {
+                    _isListening = false;
+                    unawaited(VoiceService.instance.stopSpeaking());
+                    unawaited(_boloLiveChannel.invokeMethod<void>('clearPlayback').catchError((_) {}));
+                  } else if (_session && !_isPaused && !_isSpeaking && !_isProcessing) {
+                    _isListening = true;
+                    _vad.reset();
+                    _startPulse();
+                  }
+                });
+                _emitVoiceSessionState();
+              },
+            ),
+            Expanded(
+              child: Center(
+                child: _session
+                    ? InkWell(
+                        key: const Key('assistant_end'),
+                        borderRadius: BorderRadius.circular(28),
+                        onTap: _endVoice,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: GBColors.error,
+                              ),
+                              child: const Icon(Icons.call_end_rounded,
+                                  color: Colors.white, size: 26),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              isHi ? 'समाप्त' : 'End',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: GBColors.error,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : InkWell(
+                        borderRadius: BorderRadius.circular(28),
+                        onTap: _limitReached ? null : _toggleVoiceRecognition,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: _limitReached
+                                    ? Colors.grey.shade500
+                                    : CustomerPalette.primaryGreen,
+                              ),
+                              child: const Icon(Icons.call_rounded,
+                                  color: Colors.white, size: 25),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              isHi ? 'कॉल करें' : 'Call',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: _limitReached
+                                    ? Colors.grey.shade600
+                                    : CustomerPalette.primaryGreen,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
+            sideBtn(
+              key: const Key('bolo_btn_type'),
+              icon: _showTextComposer ? Icons.keyboard_hide_rounded : Icons.keyboard_rounded,
+              label: isHi ? 'लिखें' : 'Type',
+              active: _showTextComposer,
+              onTap: () => setState(() => _showTextComposer = !_showTextComposer),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = GBLocalizations.of(context);
     final state = AppStateProvider.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isHi = state.isHindi;
+    final isHi = state.isHindi || state.boloLanguage == 'hi';
+    final voicePillLabel = state.preferredVoice == 'male'
+        ? (isHi ? 'पुरुष' : 'Male')
+        : (isHi ? 'महिला' : 'Female');
+    final showComposer = _showTextComposer || _limitReached;
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
+      backgroundColor: isDark ? const Color(0xFF0E1A14) : const Color(0xFFF7F5EF),
       appBar: AppBar(
-        title: Text(
-          isHi ? 'बोलो' : 'Bolo',
-          style: const TextStyle(fontWeight: FontWeight.w800),
+        backgroundColor: isDark ? const Color(0xFF0B291C) : CustomerPalette.primaryGreenDeep,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: Row(
+          children: [
+            const Icon(Icons.graphic_eq_rounded, color: Colors.white, size: 21),
+            const SizedBox(width: 8),
+            Text(
+              isHi ? 'बोलो' : 'Bolo',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                fontSize: 19,
+              ),
+            ),
+          ],
         ),
         actions: [
-          IconButton(
-            tooltip: _voiceOutputEnabled
-                ? (isHi ? 'आवाज़ उत्तर बंद करें' : 'Mute Voice Reply')
-                : (isHi ? 'आवाज़ उत्तर चालू करें' : 'Enable Voice Reply'),
-            icon: Icon(_voiceOutputEnabled
-                ? Icons.volume_up_outlined
-                : Icons.volume_off_outlined),
-            onPressed: () {
-              setState(() => _voiceOutputEnabled = !_voiceOutputEnabled);
-              if (!_voiceOutputEnabled) {
-                VoiceService.instance.stopSpeaking();
-              }
-            },
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(
+              child: InkWell(
+                key: const Key('bolo_voice_dropdown_pill'),
+                borderRadius: BorderRadius.circular(20),
+                onTap: _showVoiceSettingsSheet,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.34)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.record_voice_over_rounded,
+                          size: 15, color: Colors.white),
+                      const SizedBox(width: 5),
+                      Text(
+                        voicePillLabel,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.keyboard_arrow_down_rounded,
+                          size: 17, color: Colors.white),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // Middle Workspace: Stable Centered Green Microphone Hero + Cards/Typed History Only When Needed
-          Expanded(
-            child: _messages.isEmpty && _voiceSpotlight == null
-                ? Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: _buildCenteredMicHero(loc, isHi, isDark,
-                          compact: false),
-                    ),
-                  )
-                : Column(
-                    children: [
-                      _buildCenteredMicHero(loc, isHi, isDark, compact: true),
-                      Expanded(
-                        child: ListView(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.all(16),
-                          children: [
-                            if (_voiceSpotlight != null)
-                              _buildAssistantBubble(
-                                  _voiceSpotlight!, state, isDark, isHi),
-                            for (final msg in _messages)
-                              msg['sender'] == 'user'
-                                  ? Align(
-                                      alignment: Alignment.centerRight,
-                                      child: Container(
-                                        margin:
-                                            const EdgeInsets.only(bottom: 10),
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 14, vertical: 10),
-                                        decoration: const BoxDecoration(
-                                          color: GBColors.primary,
-                                          borderRadius: BorderRadius.only(
-                                            topLeft: Radius.circular(16),
-                                            topRight: Radius.circular(16),
-                                            bottomLeft: Radius.circular(16),
-                                            bottomRight: Radius.circular(4),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: isDark
+                ? const [Color(0xFF0E1F17), Color(0xFF10241A)]
+                : const [Color(0xFFF7F5EF), Color(0xFFEAF4EC)],
+          ),
+        ),
+        child: Column(
+          children: [
+            if (_limitReached) _buildLimitReachedBanner(isHi, isDark),
+            Expanded(
+              child: _messages.isEmpty && _voiceSpotlight == null
+                  ? Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: _buildCenteredMicHero(loc, isHi, isDark, compact: false),
+                      ),
+                    )
+                  : Column(
+                      children: [
+                        _buildCenteredMicHero(loc, isHi, isDark, compact: true),
+                        Expanded(
+                          child: ListView(
+                            controller: _scrollController,
+                            padding: const EdgeInsets.all(14),
+                            children: [
+                              if (_voiceSpotlight != null)
+                                _buildAssistantBubble(_voiceSpotlight!, state, isDark, isHi),
+                              for (final msg in _messages)
+                                msg['sender'] == 'user'
+                                    ? Align(
+                                        alignment: Alignment.centerRight,
+                                        child: Container(
+                                          margin: const EdgeInsets.only(bottom: 10),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 14, vertical: 10),
+                                          decoration: const BoxDecoration(
+                                            color: CustomerPalette.primaryGreen,
+                                            borderRadius: BorderRadius.only(
+                                              topLeft: Radius.circular(16),
+                                              topRight: Radius.circular(16),
+                                              bottomLeft: Radius.circular(16),
+                                              bottomRight: Radius.circular(4),
+                                            ),
                                           ),
-                                        ),
-                                        child: Text(
-                                          msg['text']?.toString() ?? '',
-                                          style: const TextStyle(
+                                          child: Text(
+                                            msg['text']?.toString() ?? '',
+                                            style: const TextStyle(
                                               color: Colors.white,
                                               fontWeight: FontWeight.w600,
-                                              fontSize: 13.5),
+                                              fontSize: 13.5,
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                    )
-                                  : _buildAssistantBubble(
-                                      msg, state, isDark, isHi),
-                          ],
+                                      )
+                                    : _buildAssistantBubble(msg, state, isDark, isHi),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+            if (showComposer)
+              Container(
+                key: const Key('assistant_bottom_input_bar'),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                decoration: BoxDecoration(
+                  color: isDark ? GBColors.cardDark : Colors.white,
+                  border: Border(
+                    top: BorderSide(
+                      color: isDark ? GBColors.borderDark : const Color(0xFFE0E7E1),
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('assistant_text_input'),
+                        controller: _textController,
+                        onSubmitted: _handleUserMessage,
+                        decoration: InputDecoration(
+                          hintText: isHi ? 'यहाँ लिखें…' : 'Type a message…',
+                          hintStyle: const TextStyle(fontSize: 13),
+                          prefixIcon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                          isDense: true,
+                          filled: true,
+                          fillColor: isDark ? GBColors.surfaceDark : const Color(0xFFF6F8F6),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: const BorderSide(color: Color(0xFFD5E1D7)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: const BorderSide(color: Color(0xFFD5E1D7)),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
                         ),
                       ),
-                    ],
-                  ),
-          ),
-
-          // Bottom Anchored Text Input + Send Button (sits cleanly above BottomNavigationBar and rises above keyboard)
-          Container(
-            key: const Key('assistant_bottom_input_bar'),
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-            decoration: BoxDecoration(
-              color: isDark ? GBColors.cardDark : Colors.white,
-              border: Border(
-                top: BorderSide(
-                    color: isDark ? GBColors.borderDark : GBColors.borderLight),
-              ),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const Key('assistant_text_input'),
-                      controller: _textController,
-                      onSubmitted: _handleUserMessage,
-                      decoration: InputDecoration(
-                        hintText: isHi ? 'लिखें...' : 'Type a message...',
-                        hintStyle: const TextStyle(fontSize: 12.5),
-                        prefixIcon: const Icon(Icons.search, size: 19),
-                        isDense: true,
-                        filled: true,
-                        fillColor:
-                            isDark ? GBColors.surfaceDark : Colors.grey.shade50,
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24)),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
+                    ),
+                    const SizedBox(width: 8),
+                    CircleAvatar(
+                      backgroundColor: CustomerPalette.primaryGreen,
+                      child: IconButton(
+                        key: const Key('assistant_send_btn'),
+                        icon: const Icon(Icons.send_rounded, color: Colors.white, size: 19),
+                        onPressed: () => _handleUserMessage(_textController.text),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  CircleAvatar(
-                    backgroundColor: GBColors.primary,
-                    child: IconButton(
-                      key: const Key('assistant_send_btn'),
-                      icon: const Icon(Icons.send_rounded,
-                          color: Colors.white, size: 19),
-                      onPressed: () => _handleUserMessage(_textController.text),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ),
-        ],
+            _buildCallBottomControls(isHi, isDark),
+          ],
+        ),
       ),
     );
   }

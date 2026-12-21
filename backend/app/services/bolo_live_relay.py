@@ -121,15 +121,15 @@ async def handle_bolo_live_websocket(websocket: WebSocket, db: AsyncSession) -> 
             "code": lease.get("reason", "limit_reached"),
             "usage": lease,
             "message": (
-                "Daily 30-minute voice allowance reached. You can still browse, type, and shop normally."
-                if lease.get("reason") == "limit_reached"
+                "Today's Bolo voice limit is reached. It resets tomorrow — you can still browse, type, and shop normally."
+                if lease.get("reason") in ("limit_reached", "upstream_429", "daily_voice_limit")
                 else "Another voice call is already active on your account."
             ),
         })
         await websocket.close(code=1008)
         return
 
-    api_key = settings.RESOLVED_GEMINI_API_KEY
+    api_key = settings.RESOLVED_BOLO_GEMINI_API_KEY
     caps = get_provider_capabilities()
     if not api_key or not caps.get("gemini_live_configured"):
         await release_voice_session(user_id, lease["session_id"], db)

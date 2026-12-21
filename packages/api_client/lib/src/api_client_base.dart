@@ -2427,6 +2427,7 @@ class GBApiClient {
     required String turnType,
     required String preferredLanguage,
     String preferredVoice = 'female',
+    String inputMode = 'voice',
     double? latitude,
     double? longitude,
     List<Map<String, dynamic>>? history,
@@ -2443,6 +2444,7 @@ class GBApiClient {
               'turn_type': turnType,
               'preferred_language': preferredLanguage,
               'preferred_voice': preferredVoice,
+              'input_mode': inputMode,
               if (latitude != null) 'latitude': latitude,
               if (longitude != null) 'longitude': longitude,
               if (history != null) 'history': history,
@@ -2596,6 +2598,7 @@ class GBApiClient {
     required List<int> audioBytes,
     String filename = 'speech.wav',
     String? languageHint,
+    int? voiceSeconds,
   }) async {
     try {
       final req = http.MultipartRequest('POST', Uri.parse('$baseUrl${Endpoints.aiTranscribe}'));
@@ -2605,13 +2608,26 @@ class GBApiClient {
       if (languageHint != null && languageHint.isNotEmpty) {
         req.fields['language_hint'] = languageHint;
       }
+      if (voiceSeconds != null && voiceSeconds > 0) {
+        req.fields['voice_seconds'] = voiceSeconds.toString();
+      }
       req.files.add(http.MultipartFile.fromBytes('file', audioBytes, filename: filename));
       final streamed = await _httpClient.send(req).timeout(const Duration(seconds: 12));
       final body = await streamed.stream.bytesToString();
       if (streamed.statusCode == 200) {
         return ApiResponse(isSuccess: true, data: jsonDecode(body) as Map<String, dynamic>, statusCode: 200);
       }
-      return ApiResponse(isSuccess: false, errorMessage: body, statusCode: streamed.statusCode);
+      Map<String, dynamic>? parsedErr;
+      try {
+        final decoded = jsonDecode(body);
+        if (decoded is Map<String, dynamic>) parsedErr = decoded;
+      } catch (_) {}
+      return ApiResponse(
+        isSuccess: false,
+        data: parsedErr,
+        errorMessage: parsedErr?['detail']?.toString() ?? body,
+        statusCode: streamed.statusCode,
+      );
     } catch (e) {
       return ApiResponse(isSuccess: false, errorMessage: _cleanErrorMessage(e), statusCode: 500);
     }
@@ -2624,6 +2640,7 @@ class GBApiClient {
     required String turnType,
     required String preferredLanguage,
     String preferredVoice = 'female',
+    String inputMode = 'voice',
     double? latitude,
     double? longitude,
     List<Map<String, dynamic>>? history,
@@ -2635,6 +2652,7 @@ class GBApiClient {
       'turn_type': turnType,
       'preferred_language': preferredLanguage,
       'preferred_voice': preferredVoice,
+      'input_mode': inputMode,
       if (latitude != null) 'latitude': latitude,
       if (longitude != null) 'longitude': longitude,
       if (history != null) 'history': history,
@@ -2689,11 +2707,22 @@ class GBApiClient {
       if (streamed.statusCode != 200) {
         final bodyBytes = await streamed.stream.toBytes();
         String msg = 'Request failed';
+        Map<String, dynamic>? limitInfo;
         try {
           final parsed = jsonDecode(utf8.decode(bodyBytes));
-          if (parsed is Map && parsed['detail'] != null) msg = parsed['detail'].toString();
+          if (parsed is Map) {
+            if (parsed['detail'] != null) msg = parsed['detail'].toString();
+            if (parsed['limit_reached'] == true || parsed['code'] == 'limit_reached') {
+              limitInfo = Map<String, dynamic>.from(parsed);
+            }
+          }
         } catch (_) {}
-        yield {'type': 'error', 'statusCode': streamed.statusCode, 'errorMessage': msg};
+        yield {
+          'type': 'error',
+          'statusCode': streamed.statusCode,
+          'errorMessage': msg,
+          if (limitInfo != null) 'limit_info': limitInfo,
+        };
         return;
       }
 

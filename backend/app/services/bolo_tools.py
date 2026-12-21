@@ -434,6 +434,12 @@ def get_tool_declarations_for_gemini() -> List[Dict[str, Any]]:
             },
         },
         {
+            "name": "repeat_last_order",
+            "description": "Fetch items from the customer's most recent delivered order and show currently available in-stock cards for easy re-adding. Never places an order.",
+            "behavior": "NON_BLOCKING",
+            "parameters": {"type": "OBJECT", "properties": {}},
+        },
+        {
             "name": "get_gaonbazaar_knowledge",
             "description": "Look up verified Apna GaonBazaar policies, delivery rules, payment methods, 120s cancellation policy, Vendor/Runner onboarding, or app guidance.",
             "behavior": "NON_BLOCKING",
@@ -818,6 +824,47 @@ async def execute_bolo_tool(
         if orders_out:
             ctx.ui_events.append({"type": "order_cards", "orders": orders_out})
         return {"orders": orders_out}
+
+    if tool_name == "repeat_last_order":
+        if not ctx.user_id:
+            return {"found": False, "items": []}
+        res = await db.execute(
+            select(Order)
+            .options(selectinload(Order.items), selectinload(Order.store))
+            .where(
+                Order.customer_id == ctx.user_id,
+                Order.status == "DELIVERED",
+            )
+            .order_by(Order.placed_at.desc())
+            .limit(1)
+        )
+        last_ord = res.scalars().first()
+        if not last_ord or not last_ord.items:
+            return {"found": False, "items": []}
+        _, _, product_by_id = await ctx._load_serviceable_inventory(db)
+        cards: List[Dict[str, Any]] = []
+        unavailable: List[str] = []
+        for oi in last_ord.items[:6]:
+            pid = str(getattr(oi, "product_id", "") or "")
+            live = product_by_id.get(pid)
+            if live and live.get("in_stock"):
+                cards.append({**live, "requested_count": int(getattr(oi, "quantity", 1) or 1)})
+            else:
+                unavailable.append(str(getattr(oi, "product_name", None) or "Item"))
+        if cards:
+            ctx.last_shown_products = cards
+            ctx.ui_events.append({"type": "product_cards", "query": "repeat_last_order", "products": cards})
+        return {
+            "found": True,
+            "order_id": last_ord.order_id or last_ord.id,
+            "store_name": last_ord.store.shop_name if last_ord.store else "",
+            "available_count": len(cards),
+            "unavailable_items": unavailable,
+            "products": [
+                {"name_en": p["name_en"], "price": p["price"], "unit": p["unit"]}
+                for p in cards
+            ],
+        }
 
     if tool_name == "open_app_screen":
         scr = str(params.get("screen") or "").strip().lower()

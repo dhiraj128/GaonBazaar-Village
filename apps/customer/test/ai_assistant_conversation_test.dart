@@ -608,6 +608,10 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> submitText(String msg) async {
+      if (find.byKey(const Key('assistant_text_input')).evaluate().isEmpty) {
+        await tester.tap(find.byKey(const Key('bolo_btn_type')));
+        await tester.pumpAndSettle();
+      }
       await tester.enterText(find.byKey(const Key('assistant_text_input')), msg);
       await tester.tap(find.byKey(const Key('assistant_send_btn')));
       await tester.pumpAndSettle();
@@ -929,19 +933,38 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Open top-right compact Female/Male & Language bottom sheet
+    expect(find.byKey(const Key('bolo_voice_dropdown_pill')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('bolo_voice_dropdown_pill')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('bolo_voice_settings_sheet')), findsOneWidget);
     expect(find.byKey(const Key('bolo_voice_female')), findsOneWidget);
     expect(find.byKey(const Key('bolo_voice_male')), findsOneWidget);
+    expect(find.byKey(const Key('bolo_lang_auto')), findsOneWidget);
+    expect(find.byKey(const Key('bolo_lang_hi')), findsOneWidget);
+    expect(find.byKey(const Key('bolo_lang_en')), findsOneWidget);
     expect(state.preferredVoice, 'female');
 
-    // Play Male voice preview -> persists Male selection + invokes device TTS matching male voiceGender
-    await tester.tap(find.byKey(const Key('bolo_preview_male')));
+    // Select Male, preview via device TTS, select Hindi lock & verify persistence
+    await tester.tap(find.byKey(const Key('bolo_voice_male')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('bolo_preview_voice_btn')));
     await tester.pumpAndSettle();
     expect(state.preferredVoice, 'male');
     expect(voicePrefCalls.last['preferred_voice'], 'male');
     expect(ttsSpeeches.isNotEmpty, isTrue);
     expect(ttsSpeeches.last['voiceGender'], 'male');
 
-    // Ask to show cart -> renders real Cart Card directly inside Bolo with variant + fees + total
+    await tester.tap(find.byKey(const Key('bolo_lang_en')));
+    await tester.pumpAndSettle();
+    expect(state.boloLanguage, 'en');
+
+    Navigator.of(tester.element(find.byKey(const Key('bolo_voice_settings_sheet')))).pop();
+    await tester.pumpAndSettle();
+
+    // Ask to show cart via Type toggle -> renders real Cart Card directly inside Bolo with variant + fees + total
+    await tester.tap(find.byKey(const Key('bolo_btn_type')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('assistant_text_input')), 'Show my cart');
     await tester.tap(find.byKey(const Key('assistant_send_btn')));
     await tester.pumpAndSettle();
