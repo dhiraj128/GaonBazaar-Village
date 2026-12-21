@@ -5,7 +5,7 @@ enum TurnLanguage { english, hindi, hinglish }
 TurnLanguage turnLanguage(String text, String? detected) {
   final devanagari = RegExp(r'[\u0900-\u097f]').hasMatch(text);
   if (RegExp(
-          r'\b(mujhe|dikhao|chahiye|wala|wali|wale|andar|neeche|rupaye|se|ka|ki|ke|mein|mai|doodh|chawal|sasta|aata|aloo|pyaaz|karo|hata|hatao|jodo|daalo|dal|nikalo|isko|isse|usko|batao|kitna|namaste|namaskar|theek|haan|nahi|pehle|suno|mera|meri|ek|kar)\b',
+          r'\b(mujhe|dikhao|dikha|chahiye|wala|wali|wale|andar|neeche|rupaye|se|ka|ki|ke|mein|mai|doodh|dudh|chawal|sasta|aata|atta|aloo|pyaaz|pyaz|bhindi|tamatar|karo|kardo|hata|hatao|jodo|daalo|dal|nikalo|isko|isse|usko|batao|bata|kitna|kitne|kaise|kya|hai|hain|namaste|namaskar|theek|accha|achha|haan|nahi|nahin|pehle|suno|mera|meri|hum|aap|mere|ko|ek|kar|bhai|didi)\b',
           caseSensitive: false)
           .hasMatch(text) ||
       (devanagari &&

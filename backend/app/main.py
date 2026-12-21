@@ -1069,13 +1069,17 @@ async def run_resilient_init_db(app: FastAPI):
             from app.services.bolo_provider_manager import get_provider_capabilities
             bolo_caps = get_provider_capabilities()
             logger.info(
-                "[Bolo Startup] provider=%s tts_provider=%s uses_server_tts=%s gemini_live=%s gemini_rest=%s groq=%s groq_whisper=%s global_daily_turns=%s live_model=%s",
+                "[Bolo Startup] provider=%s tts_provider=%s uses_server_tts=%s sarvam_key=%s sarvam_model=%s sarvam_daily_char_cap=%s gemini_live=%s gemini_rest=%s groq=%s groq_model=%s groq_whisper=%s global_daily_turns=%s live_model=%s",
                 bolo_caps.get("voice_provider"),
                 bolo_caps.get("tts_provider"),
                 bolo_caps.get("uses_server_tts"),
+                bolo_caps.get("sarvam_key"),
+                bolo_caps.get("sarvam_model"),
+                bolo_caps.get("sarvam_daily_char_cap"),
                 bolo_caps.get("gemini_live_configured"),
                 bolo_caps.get("gemini_rest_configured"),
                 bolo_caps.get("groq_configured"),
+                bolo_caps.get("groq_model"),
                 bolo_caps.get("groq_whisper_configured"),
                 settings.RESOLVED_BOLO_GLOBAL_DAILY_TURNS,
                 settings.GEMINI_LIVE_MODEL,

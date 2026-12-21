@@ -2557,8 +2557,13 @@ class GBApiClient {
           final isMp3 = ct.contains('mpeg') || ct.contains('mp3');
           return {
             'available': true,
-            'engine': resp.headers['x-bolo-voice-engine'] ?? (isMp3 ? 'edge_tts' : 'gemini_live'),
+            'engine': resp.headers['x-bolo-voice-engine'] ?? (isMp3 ? 'sarvam' : 'gemini_live'),
             'voice': resp.headers['x-bolo-voice-name'] ?? '',
+            'langCode': resp.headers['x-bolo-voice-lang'] ?? '',
+            'ttsMs': int.tryParse(resp.headers['x-bolo-tts-ms'] ?? '') ?? 0,
+            'ttsChars': int.tryParse(resp.headers['x-bolo-tts-chars'] ?? '') ?? 0,
+            'costInr': double.tryParse(resp.headers['x-bolo-tts-cost-inr'] ?? '') ?? 0.0,
+            'fallbackReason': resp.headers['x-bolo-voice-fallback'] ?? '',
             'mimeType': ct,
             'audioBytes': resp.bodyBytes,
             if (!isMp3) 'wavBytes': resp.bodyBytes,
@@ -2614,8 +2619,13 @@ class GBApiClient {
           final isMp3 = ct.contains('mpeg') || ct.contains('mp3');
           return {
             'available': true,
-            'engine': resp.headers['x-bolo-voice-engine'] ?? (isMp3 ? 'edge_tts' : 'gemini_live'),
+            'engine': resp.headers['x-bolo-voice-engine'] ?? (isMp3 ? 'sarvam' : 'gemini_live'),
             'voice': resp.headers['x-bolo-voice-name'] ?? '',
+            'langCode': resp.headers['x-bolo-voice-lang'] ?? '',
+            'ttsMs': int.tryParse(resp.headers['x-bolo-tts-ms'] ?? '') ?? 0,
+            'ttsChars': int.tryParse(resp.headers['x-bolo-tts-chars'] ?? '') ?? clean.length,
+            'costInr': double.tryParse(resp.headers['x-bolo-tts-cost-inr'] ?? '') ?? 0.0,
+            'fallbackReason': resp.headers['x-bolo-voice-fallback'] ?? '',
             'mimeType': ct,
             'audioBytes': resp.bodyBytes,
             'errorReason': '',

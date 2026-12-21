@@ -1074,23 +1074,28 @@ def detect_turn_language(text: str, preferred_language: str = "en") -> str:
     low = raw.lower()
     has_hinglish_words = bool(
         re.search(
-            r"\b(mujhe|dikhao|chahiye|wala|wali|wale|rupaye|doodh|chawal|aata|atta|aloo|pyaaz|"
-            r"karo|hata|hatao|jodo|daalo|nikalo|isko|isse|usko|batao|kitna|namaste|namaskar|"
-            r"theek|haan|nahi|pehle|suno|suniye|bolo|mera|meri|kahan|dukaan|sarson|tel|"
-            r"cheeni|namak|sabzi|fal|kapde|saman|saaman)\b",
+            r"\b(mujhe|dikhao|dikha|chahiye|wala|wali|wale|rupaye|doodh|dudh|chawal|aata|atta|aloo|"
+            r"pyaaz|pyaz|bhindi|tamatar|karo|kardo|hata|hatao|jodo|daalo|nikalo|isko|isse|usko|"
+            r"batao|bata|kitna|kitne|kaise|kya|hai|hain|namaste|namaskar|theek|accha|achha|haan|"
+            r"nahi|nahin|pehle|suno|suniye|bolo|mera|meri|hum|aap|mere|kahan|dukaan|sarson|tel|"
+            r"cheeni|namak|sabzi|fal|kapde|saman|saaman|dekhna|bhai|didi|bhaiyya|milega|milegi|"
+            r"bahut|abhi|yahan|kuch|bhi)\b",
             low,
         )
     )
     has_english_words = bool(
         re.search(
             r"\b(the|and|show|find|add|please|price|rice|milk|oil|order|track|store|nearby|"
-            r"cart|remove|update|change|pack|kilo|litre|yes|ok|checkout|recommend|monthly|ration)\b",
+            r"cart|remove|update|change|pack|kilo|litre|yes|ok|checkout|recommend|monthly|ration|"
+            r"hello|hi|hey)\b",
             low,
         )
     )
     if has_hinglish_words or (has_devanagari and has_english_words):
         return "hinglish"
     if has_devanagari:
+        return "hi"
+    if preferred_language == "hi":
         return "hi"
     return "en"
 

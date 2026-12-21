@@ -1,22 +1,224 @@
 """Clean swappable STT / LLM+Tools / TTS provider interface for Bolo.
 
 Default `BOLO_VOICE_PROVIDER=free_hybrid` guarantees ₹0 spend on billed Google Cloud keys:
-- STT: Groq free-tier `whisper-large-v3-turbo` (`BOLO_GROQ_API_KEY`)
-- LLM+Tools: Unbilled `BOLO_GEMINI_API_KEY` -> Groq fallback -> grounded `bolo_tools.py`
-- TTS: Microsoft Edge neural Indian voices (`edge-tts==7.4.2`) when `BOLO_TTS_PROVIDER=edge_tts`,
-  falling back explicitly to on-device Indian `en-IN`/`hi-IN` voices (`device_tts`).
+- STT: Groq free-tier `whisper-large-v3-turbo` (`GROQ_API_KEY` / `BOLO_GROQ_API_KEY`)
+- LLM+Tools: Unbilled `BOLO_GEMINI_API_KEY` -> Groq (`qwen/qwen3.8-27b` -> `openai/gpt-oss-20b`) -> grounded `bolo_tools.py`
+- TTS: Sarvam AI `bulbul:v4-flash` (`SARVAM_API_KEY`, guarded by `BOLO_SARVAM_DAILY_CHAR_CAP`)
+  -> `edge-tts==7.4.2` neural Indian voices -> on-device `en-IN`/`hi-IN` (`device_tts`).
 
 Future providers (`gemini_live`, `sarvam`) can be enabled via `BOLO_VOICE_PROVIDER`
 without changing Customer UI code.
 """
 from abc import ABC, abstractmethod
+import base64
 import logging
+import os
 import re
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
 
 from app.core.config import settings
+from app.services.ai_service import detect_turn_language
+from app.services.bolo_usage_service import (
+    can_spend_sarvam_chars,
+    estimate_sarvam_cost_inr,
+    record_sarvam_chars,
+)
 
 logger = logging.getLogger("gaonbazaar.bolo.tts")
+
+
+def resolve_sarvam_speaker(gender: str, language: str = "hi", text: str = "") -> Tuple[str, str]:
+    """Maps gender + detected language/script to a verified `bulbul:v4-flash` speaker & BCP-47 code."""
+    norm_gender = "male" if (gender or "").strip().lower() == "male" else "female"
+    lang_low = (language or "").strip().lower()
+    if lang_low in ("hi", "hi-in", "hinglish") or lang_low.startswith("hi"):
+        use_hi = True
+    elif lang_low in ("en", "en-in") and not re.search(r"[\u0900-\u097f]", text or ""):
+        use_hi = detect_turn_language(text or "", "en") in ("hi", "hinglish")
+    else:
+        use_hi = detect_turn_language(text or "", "hi" if lang_low != "en" else "en") in ("hi", "hinglish")
+
+    if use_hi:
+        if norm_gender == "male":
+            spk = (os.getenv("BOLO_SARVAM_SPEAKER_HI_MALE") or settings.BOLO_SARVAM_SPEAKER_HI_MALE or "shubh_hi_ecomm").strip()
+        else:
+            spk = (os.getenv("BOLO_SARVAM_SPEAKER_HI_FEMALE") or settings.BOLO_SARVAM_SPEAKER_HI_FEMALE or "simran_hi_conversation").strip()
+        return spk, "hi-IN"
+
+    if norm_gender == "male":
+        spk = (os.getenv("BOLO_SARVAM_SPEAKER_EN_MALE") or settings.BOLO_SARVAM_SPEAKER_EN_MALE or "shubh_enhi_ads").strip()
+    else:
+        spk = (os.getenv("BOLO_SARVAM_SPEAKER_EN_FEMALE") or settings.BOLO_SARVAM_SPEAKER_EN_FEMALE or "simran_en_customer").strip()
+    return spk, "en-IN"
+
+
+async def synthesize_sarvam_tts_mp3(
+    *,
+    text: str,
+    gender: str,
+    language: str = "hi",
+) -> Dict[str, Any]:
+    """Synthesizes natural Indian MP3 speech via Sarvam `bulbul:v4-flash` with strict daily char cap."""
+    clean_text = re.sub(r"\s+", " ", (text or "").strip())[:360]
+    speaker, lang_code = resolve_sarvam_speaker(gender, language, clean_text)
+    model = settings.RESOLVED_BOLO_SARVAM_MODEL
+    chars = len(clean_text)
+
+    if not clean_text:
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": speaker,
+            "model": model,
+            "lang_code": lang_code,
+            "chars": 0,
+            "cost_inr": 0.0,
+            "tts_ms": 0,
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": "empty_text",
+        }
+
+    api_key = settings.RESOLVED_SARVAM_API_KEY
+    if not api_key:
+        logger.warning("[Bolo Sarvam TTS] skipped: SARVAM_API_KEY not configured")
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": speaker,
+            "model": model,
+            "lang_code": lang_code,
+            "chars": chars,
+            "cost_inr": 0.0,
+            "tts_ms": 0,
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": "sarvam_api_key_missing",
+        }
+
+    allowed, used, cap = can_spend_sarvam_chars(chars)
+    if not allowed:
+        reason = f"sarvam_daily_char_cap_exceeded:{used}+{chars}>{cap}"
+        logger.warning("[Bolo Sarvam TTS] blocked by daily cap (%s)", reason)
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": speaker,
+            "model": model,
+            "lang_code": lang_code,
+            "chars": chars,
+            "cost_inr": 0.0,
+            "tts_ms": 0,
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": reason,
+        }
+
+    t0 = time.monotonic()
+    payload = {
+        "text": clean_text,
+        "language_code": lang_code,
+        "model": model,
+        "speaker": speaker,
+        "output_audio_codec": "mp3",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.post(
+                "https://api.sarvam.ai/text-to-speech",
+                headers={
+                    "api-subscription-key": api_key,
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+        tts_ms = int((time.monotonic() - t0) * 1000)
+        if resp.status_code >= 400:
+            err_body = (resp.text or "")[:280].replace("\n", " ")
+            reason = f"sarvam_http_{resp.status_code}:{err_body[:160]}"
+            logger.warning(
+                "[Bolo Sarvam TTS] http_error status=%d model=%s speaker=%s lang=%s tts_ms=%d body=%s",
+                resp.status_code,
+                model,
+                speaker,
+                lang_code,
+                tts_ms,
+                err_body,
+            )
+            return {
+                "available": False,
+                "engine": "device_tts",
+                "voice": speaker,
+                "model": model,
+                "lang_code": lang_code,
+                "chars": chars,
+                "cost_inr": 0.0,
+                "tts_ms": tts_ms,
+                "media_type": "",
+                "audio_bytes": b"",
+                "error_reason": reason,
+            }
+        data = resp.json()
+        audios = data.get("audios") or []
+        if not audios or not isinstance(audios[0], str):
+            raise ValueError("Missing base64 audio in Sarvam response")
+        mp3_bytes = base64.b64decode(audios[0])
+        if not mp3_bytes:
+            raise ValueError("Decoded Sarvam audio is empty")
+        total_used = record_sarvam_chars(chars)
+        cost_inr = estimate_sarvam_cost_inr(chars)
+        logger.info(
+            "[Bolo Sarvam TTS] ok model=%s speaker=%s lang=%s chars=%d used_today=%d/%d cost_inr=%.4f bytes=%d tts_ms=%d",
+            model,
+            speaker,
+            lang_code,
+            chars,
+            total_used,
+            cap,
+            cost_inr,
+            len(mp3_bytes),
+            tts_ms,
+        )
+        return {
+            "available": True,
+            "engine": "sarvam",
+            "voice": speaker,
+            "model": model,
+            "lang_code": lang_code,
+            "chars": chars,
+            "cost_inr": cost_inr,
+            "tts_ms": tts_ms,
+            "media_type": "audio/mpeg",
+            "audio_bytes": mp3_bytes,
+            "error_reason": "",
+        }
+    except Exception as exc:
+        tts_ms = int((time.monotonic() - t0) * 1000)
+        reason = f"sarvam_error:{type(exc).__name__}:{str(exc)[:140]}"
+        logger.warning(
+            "[Bolo Sarvam TTS] exception model=%s speaker=%s lang=%s tts_ms=%d err=%s",
+            model,
+            speaker,
+            lang_code,
+            tts_ms,
+            reason,
+        )
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": speaker,
+            "model": model,
+            "lang_code": lang_code,
+            "chars": chars,
+            "cost_inr": 0.0,
+            "tts_ms": tts_ms,
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": reason,
+        }
 
 EDGE_TTS_VOICE_MAP: Dict[tuple[str, str], str] = {
     ("hi", "female"): "hi-IN-SwaraNeural",
@@ -191,23 +393,32 @@ class BoloVoiceProvider(ABC):
 
 
 class FreeHybridVoiceProvider(BoloVoiceProvider):
-    """Default ₹0-risk provider: Groq Whisper STT + Bolo Free-Tier LLM + Edge TTS (with IN device fallback)."""
+    """Default ₹0-Google-risk provider: Groq Whisper STT + Groq/Gemini LLM + Sarvam/Edge TTS (IN fallback)."""
     name = "free_hybrid"
 
     def describe(self) -> Dict[str, Any]:
         key, src = settings.RESOLVED_BOLO_GEMINI_KEY_WITH_SOURCE
-        tts_mode = "edge_tts" if settings.RESOLVED_BOLO_TTS_PROVIDER == "edge_tts" else "device_tts"
+        req_tts = settings.RESOLVED_BOLO_TTS_PROVIDER
+        if req_tts == "sarvam":
+            tts_mode = "sarvam" if settings.RESOLVED_SARVAM_API_KEY else "edge_tts"
+        elif req_tts == "edge_tts":
+            tts_mode = "edge_tts"
+        else:
+            tts_mode = "device_tts"
         return {
             "provider": self.name,
             "stt": "groq_whisper" if settings.RESOLVED_BOLO_GROQ_API_KEY else "none",
             "llm": "bolo_gemini" if key else ("groq" if settings.RESOLVED_BOLO_GROQ_API_KEY else "deterministic_tools"),
             "tts": tts_mode,
+            "sarvam_key": bool(settings.RESOLVED_SARVAM_API_KEY),
+            "sarvam_model": settings.RESOLVED_BOLO_SARVAM_MODEL,
+            "groq_model": settings.RESOLVED_BOLO_GROQ_MODEL,
             "gemini_key_source": src,
             "allow_billed_key": settings.RESOLVED_BOLO_ALLOW_BILLED_KEY,
         }
 
     def uses_server_tts(self) -> bool:
-        return settings.RESOLVED_BOLO_TTS_PROVIDER == "edge_tts"
+        return settings.RESOLVED_BOLO_TTS_PROVIDER in ("sarvam", "edge_tts")
 
     def allows_gemini_live_ws(self) -> bool:
         return False
@@ -236,21 +447,25 @@ class GeminiLiveVoiceProvider(BoloVoiceProvider):
 
 
 class SarvamVoiceProvider(BoloVoiceProvider):
-    """Placeholder adapter for future Sarvam AI Indian-voice integration."""
+    """Sarvam AI `bulbul:v4-flash` Indian voice adapter (with Groq STT/LLM and Edge/IN device fallback)."""
     name = "sarvam"
 
     def describe(self) -> Dict[str, Any]:
+        has_key = bool(settings.RESOLVED_SARVAM_API_KEY)
         return {
             "provider": self.name,
-            "stt": "sarvam_pending",
-            "llm": "bolo_hybrid",
-            "tts": "device_tts",
+            "stt": "groq_whisper" if settings.RESOLVED_BOLO_GROQ_API_KEY else "none",
+            "llm": "groq" if settings.RESOLVED_BOLO_GROQ_API_KEY else "deterministic_tools",
+            "tts": "sarvam" if has_key else "edge_tts",
+            "sarvam_key": has_key,
+            "sarvam_model": settings.RESOLVED_BOLO_SARVAM_MODEL,
+            "groq_model": settings.RESOLVED_BOLO_GROQ_MODEL,
             "gemini_key_source": settings.RESOLVED_BOLO_GEMINI_KEY_SOURCE,
             "allow_billed_key": settings.RESOLVED_BOLO_ALLOW_BILLED_KEY,
         }
 
     def uses_server_tts(self) -> bool:
-        return False
+        return True
 
     def allows_gemini_live_ws(self) -> bool:
         return False

@@ -26,6 +26,48 @@ _MAX_COMMIT_STEP_SECONDS = 60
 _VOICE_PAUSED_IST_DATE: Optional[date] = None
 _VOICE_PAUSED_REASON: Optional[str] = None
 
+# Process-level Sarvam character spend guard per IST calendar day (default 5000 chars ~₹10/day).
+_SARVAM_CHARS_IST_DATE: Optional[date] = None
+_SARVAM_CHARS_USED: int = 0
+SARVAM_COST_PER_CHAR_INR: float = 0.002
+
+
+def estimate_sarvam_cost_inr(chars: int) -> float:
+    return round(max(0, int(chars)) * SARVAM_COST_PER_CHAR_INR, 4)
+
+
+def get_sarvam_chars_used_today() -> int:
+    global _SARVAM_CHARS_IST_DATE, _SARVAM_CHARS_USED
+    today = current_ist_date()
+    if _SARVAM_CHARS_IST_DATE != today:
+        _SARVAM_CHARS_IST_DATE = today
+        _SARVAM_CHARS_USED = 0
+    return _SARVAM_CHARS_USED
+
+
+def can_spend_sarvam_chars(chars: int) -> tuple[bool, int, int]:
+    used = get_sarvam_chars_used_today()
+    cap = settings.RESOLVED_BOLO_SARVAM_DAILY_CHAR_CAP
+    if cap <= 0:
+        return False, used, cap
+    return (used + max(0, int(chars))) <= cap, used, cap
+
+
+def record_sarvam_chars(chars: int) -> int:
+    global _SARVAM_CHARS_IST_DATE, _SARVAM_CHARS_USED
+    today = current_ist_date()
+    if _SARVAM_CHARS_IST_DATE != today:
+        _SARVAM_CHARS_IST_DATE = today
+        _SARVAM_CHARS_USED = 0
+    _SARVAM_CHARS_USED += max(0, int(chars))
+    return _SARVAM_CHARS_USED
+
+
+def reset_sarvam_chars_usage() -> None:
+    global _SARVAM_CHARS_IST_DATE, _SARVAM_CHARS_USED
+    _SARVAM_CHARS_IST_DATE = None
+    _SARVAM_CHARS_USED = 0
+
 
 def current_ist_now() -> datetime:
     return datetime.now(IST_TZ)

@@ -215,7 +215,14 @@ class Settings(BaseSettings):
     AI_CONVERSATION_DAILY_LIMIT: int = 120
     # Dedicated ₹0-risk Bolo voice isolation & limits (never touches billed GEMINI_API_KEY by default)
     BOLO_VOICE_PROVIDER: str = "free_hybrid"  # free_hybrid | gemini_live | sarvam
-    BOLO_TTS_PROVIDER: str = "edge_tts"  # edge_tts | device_tts
+    BOLO_TTS_PROVIDER: str = "sarvam"  # sarvam | edge_tts | device_tts
+    SARVAM_API_KEY: str = ""
+    BOLO_SARVAM_MODEL: str = "bulbul:v4-flash"
+    BOLO_SARVAM_DAILY_CHAR_CAP: int = 5000
+    BOLO_SARVAM_SPEAKER_HI_FEMALE: str = "simran_hi_conversation"
+    BOLO_SARVAM_SPEAKER_HI_MALE: str = "shubh_hi_ecomm"
+    BOLO_SARVAM_SPEAKER_EN_FEMALE: str = "simran_en_customer"
+    BOLO_SARVAM_SPEAKER_EN_MALE: str = "shubh_enhi_ads"
     BOLO_GEMINI_API_KEY: str = ""
     BOLO_GROQ_API_KEY: str = ""
     BOLO_ALLOW_BILLED_KEY: bool = False
@@ -229,16 +236,57 @@ class Settings(BaseSettings):
 
     # Secondary Provider: Groq Conversational & Whisper Multilingual Fallback (Backend-only)
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL: str = "qwen/qwen3.8-27b"
+    BOLO_GROQ_MODEL: str = ""
+    BOLO_GROQ_FALLBACK_MODEL: str = "openai/gpt-oss-20b"
     GROQ_WHISPER_MODEL: str = "whisper-large-v3-turbo"
+
+    @property
+    def RESOLVED_SARVAM_API_KEY(self) -> str:
+        import os
+        return (os.getenv("SARVAM_API_KEY") or self.SARVAM_API_KEY or "").strip()
+
+    @property
+    def RESOLVED_BOLO_SARVAM_MODEL(self) -> str:
+        import os
+        raw = (os.getenv("BOLO_SARVAM_MODEL") or self.BOLO_SARVAM_MODEL or "bulbul:v4-flash").strip()
+        return raw or "bulbul:v4-flash"
+
+    @property
+    def RESOLVED_BOLO_SARVAM_DAILY_CHAR_CAP(self) -> int:
+        import os
+        raw = os.getenv("BOLO_SARVAM_DAILY_CHAR_CAP")
+        if raw is not None and raw.strip().isdigit():
+            return max(0, int(raw.strip()))
+        return max(0, int(self.BOLO_SARVAM_DAILY_CHAR_CAP))
+
+    @property
+    def RESOLVED_BOLO_GROQ_MODEL(self) -> str:
+        import os
+        return (
+            os.getenv("BOLO_GROQ_MODEL")
+            or self.BOLO_GROQ_MODEL
+            or os.getenv("GROQ_MODEL")
+            or self.GROQ_MODEL
+            or "qwen/qwen3.8-27b"
+        ).strip()
+
+    @property
+    def RESOLVED_BOLO_GROQ_FALLBACK_MODEL(self) -> str:
+        import os
+        return (
+            os.getenv("BOLO_GROQ_FALLBACK_MODEL")
+            or self.BOLO_GROQ_FALLBACK_MODEL
+            or "openai/gpt-oss-20b"
+        ).strip()
 
     @property
     def RESOLVED_BOLO_TTS_PROVIDER(self) -> str:
         import os
-        raw = (os.getenv("BOLO_TTS_PROVIDER") or self.BOLO_TTS_PROVIDER or "edge_tts").strip().lower()
-        if raw in ("device_tts", "edge_tts", "gemini_live"):
+        raw = (os.getenv("BOLO_TTS_PROVIDER") or self.BOLO_TTS_PROVIDER or "sarvam").strip().lower()
+        if raw in ("sarvam", "device_tts", "edge_tts", "gemini_live"):
             return raw
-        return "edge_tts"
+        return "sarvam"
 
     @property
     def RESOLVED_BOLO_ALLOW_BILLED_KEY(self) -> bool:

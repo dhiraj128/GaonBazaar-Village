@@ -96,6 +96,15 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   final StringBuffer _liveUserBuf = StringBuffer();
   final StringBuffer _liveAssistantBuf = StringBuffer();
 
+  // Per-turn timing & cost telemetry state (zero API keys logged)
+  int _lastTurnWavBytes = 0;
+  int _lastTurnDurationSec = 0;
+  int _lastTurnSttMs = 0;
+  int _lastTurnLlmMs = 0;
+  String _lastTurnTranscript = '';
+  String _lastTurnLlmProvider = '';
+  DateTime? _lastTurnStartAt;
+
   final List<Map<String, dynamic>> _messages = [];
   final List<Map<String, dynamic>> _voiceHistory = [];
 
@@ -1393,19 +1402,34 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       });
       _emitVoiceSessionState();
     }
+    final tStt = Stopwatch()..start();
     try {
       final hint = state.boloLanguage == 'auto' ? null : state.boloLanguage;
+      _lastTurnStartAt = DateTime.now();
+      _lastTurnWavBytes = wavBytes.length;
+      _lastTurnDurationSec = activeSeconds;
+      _lastTurnLlmMs = 0;
+      _lastTurnLlmProvider = '';
       final res = await state.apiClient.transcribeAssistantAudio(
         audioBytes: wavBytes,
         languageHint: hint,
         voiceSeconds: activeSeconds,
       );
+      tStt.stop();
+      final serverSttMs = (res.data?['stt_ms'] as num?)?.toInt() ?? 0;
+      _lastTurnSttMs = serverSttMs > 0 ? serverSttMs : tStt.elapsedMilliseconds;
       if (!_current(id)) return;
       final spoken = (res.data?['text']?.toString() ?? '').trim();
-      final detLang = res.data?['detected_language']?.toString();
+      final detLang = state.boloLanguage == 'hi'
+          ? 'hi'
+          : (state.boloLanguage == 'en'
+              ? 'en'
+              : res.data?['detected_language']?.toString());
+      _lastTurnTranscript = spoken;
       debugPrint(
         '[BoloDiag] stt status=${res.statusCode} ok=${res.isSuccess} '
-        'wavBytes=${wavBytes.length} peakRms=${peakRms.toStringAsFixed(3)} '
+        'wav_bytes=${wavBytes.length} duration_sec=$activeSeconds '
+        'stt_ms=$_lastTurnSttMs peakRms=${peakRms.toStringAsFixed(3)} '
         'lang=${detLang ?? "auto"} text="$spoken" err=${res.errorMessage ?? ""}',
       );
       if (!res.isSuccess) {
@@ -2378,6 +2402,13 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         final voiceGender = state.preferredVoice;
         final effLocale = _effectiveTtsLocale(state, language);
         var playedNeural = false;
+        var usedTtsProvider = 'device_tts';
+        var usedTtsSpeaker = '';
+        var usedTtsMs = 0;
+        var usedTtsChars = reply.trim().length;
+        var usedCostInr = 0.0;
+        var usedAudioBytes = 0;
+        var usedFallback = '';
         final serverTtsActive =
             state.boloCapabilities?['uses_server_tts'] == true ||
                 state.boloUsage?['uses_server_tts'] == true;
@@ -2385,27 +2416,39 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             !Platform.environment.containsKey('FLUTTER_TEST') &&
             state.isAuthenticated &&
             reply.trim().length <= 360) {
+          final tTts = Stopwatch()..start();
           final synth = await state.apiClient.synthesizeAssistantSpeech(
             text: reply.trim(),
             voice: voiceGender,
             lang: effLocale,
           );
+          tTts.stop();
           if (!_current(id)) return;
           final engine = synth['engine']?.toString() ?? 'device_tts';
           final voiceName = synth['voice']?.toString() ?? '';
           final mime = (synth['mimeType']?.toString() ?? '').toLowerCase();
           final audioBytes = synth['audioBytes'];
           final errReason = synth['errorReason']?.toString() ?? '';
+          final fallbackReason = synth['fallbackReason']?.toString() ?? '';
+          final srvTtsMs = (synth['ttsMs'] as num?)?.toInt() ?? 0;
+          usedTtsProvider = engine;
+          usedTtsSpeaker = voiceName;
+          usedTtsMs = srvTtsMs > 0 ? srvTtsMs : tTts.elapsedMilliseconds;
+          usedTtsChars = (synth['ttsChars'] as num?)?.toInt() ?? reply.trim().length;
+          usedCostInr = (synth['costInr'] as num?)?.toDouble() ?? 0.0;
+          usedAudioBytes = audioBytes is List ? audioBytes.length : 0;
+          usedFallback = fallbackReason.isNotEmpty ? fallbackReason : errReason;
           debugPrint(
             '[BoloDiag] tts available=${synth['available']} engine=$engine '
-            'voice=$voiceName mime=$mime bytes=${audioBytes is List ? audioBytes.length : 0} '
-            'err=$errReason',
+            'voice=$voiceName lang=${synth['langCode'] ?? effLocale} mime=$mime '
+            'bytes=$usedAudioBytes tts_ms=$usedTtsMs chars=$usedTtsChars '
+            'cost_inr=${usedCostInr.toStringAsFixed(4)} fallback=$usedFallback',
           );
           if (synth['available'] == true &&
               audioBytes is List<int> &&
               audioBytes.length > 44) {
             final u8 = audioBytes is Uint8List ? audioBytes : Uint8List.fromList(audioBytes);
-            if (mime.contains('mpeg') || mime.contains('mp3') || engine == 'edge_tts') {
+            if (mime.contains('mpeg') || mime.contains('mp3') || engine == 'edge_tts' || engine == 'sarvam') {
               final ok = await _boloLiveChannel
                   .invokeMethod<bool>('playMp3Bytes', {'mp3': u8})
                   .timeout(const Duration(seconds: 30));
@@ -2433,6 +2476,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           }
         }
         if (!playedNeural) {
+          usedTtsProvider = 'device_tts';
           debugPrint('[BoloDiag] tts fallback=device_tts locale=$effLocale gender=$voiceGender');
           final ok = await _assistantChannel.invokeMethod<bool>('speak', {
             'text': reply,
@@ -2445,6 +2489,18 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             debugPrint('[BoloDiag] device_tts returned non-true ($ok); continuing conversation loop.');
           }
         }
+        final totalTurnMs = _lastTurnStartAt != null
+            ? DateTime.now().difference(_lastTurnStartAt!).inMilliseconds
+            : (_lastTurnSttMs + _lastTurnLlmMs + usedTtsMs);
+        debugPrint(
+          '[BoloTurn] wav_bytes=$_lastTurnWavBytes duration_sec=$_lastTurnDurationSec '
+          'stt_ms=$_lastTurnSttMs llm_ms=$_lastTurnLlmMs tts_ms=$usedTtsMs total_turn_ms=$totalTurnMs '
+          'stt_transcript="${_lastTurnTranscript.replaceAll('"', "'")}" '
+          'llm_provider=$_lastTurnLlmProvider tts_provider=$usedTtsProvider '
+          'tts_speaker=$usedTtsSpeaker tts_chars=$usedTtsChars '
+          'cost_inr=${usedCostInr.toStringAsFixed(4)} audio_bytes=$usedAudioBytes '
+          'fallback=$usedFallback',
+        );
       }
       if (mounted) {
         setState(() {
@@ -2605,10 +2661,12 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       unawaited(_listen(id));
       return;
     }
-    final lang = turnLanguage(
-      text,
-      turn['language'] as String?,
-    );
+    final state = AppStateProvider.of(context);
+    final lang = state.boloLanguage == 'hi'
+        ? TurnLanguage.hindi
+        : (state.boloLanguage == 'en'
+            ? TurnLanguage.english
+            : turnLanguage(text, turn['language'] as String?));
     _selectedLocaleId = lang == TurnLanguage.english ? 'en_IN' : 'hi_IN';
     setState(() {
       _isListening = false;
@@ -2635,7 +2693,6 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       return;
     }
 
-    final state = AppStateProvider.of(context);
     final serverTtsActive =
         state.boloCapabilities?['uses_server_tts'] == true ||
             state.boloUsage?['uses_server_tts'] == true;
@@ -2649,6 +2706,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     var sentenceBuf = '';
     var streamedSentences = 0;
     var lastSpokenLen = 0;
+    final tLlm = Stopwatch()..start();
 
     await for (final ev in state.apiClient.streamAssistantConversation(
       query: text,
@@ -2701,10 +2759,13 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         errMsg = ev['errorMessage']?.toString();
       }
     }
+    tLlm.stop();
     if (!_current(id)) return;
+    _lastTurnLlmMs = tLlm.elapsedMilliseconds;
+    _lastTurnLlmProvider = data?['ai_provider']?.toString() ?? 'none';
     debugPrint(
-      '[BoloDiag] stream query="$text" errStatus=$errStatus '
-      'provider=${data?['ai_provider'] ?? "none"} action=${data?['action'] ?? "none"} '
+      '[BoloDiag] stream query="$text" errStatus=$errStatus llm_ms=$_lastTurnLlmMs '
+      'provider=$_lastTurnLlmProvider action=${data?['action'] ?? "none"} '
       'reply="${(data?['reply']?.toString() ?? '').replaceAll('\n', ' ')}"',
     );
 
@@ -2763,12 +2824,16 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     final action = data['action']?.toString();
     final backendLangStr = data['detected_language']?.toString();
-    final effLang = switch (backendLangStr) {
-      'hi' => TurnLanguage.hindi,
-      'hinglish' => TurnLanguage.hinglish,
-      'en' => TurnLanguage.english,
-      _ => lang,
-    };
+    final effLang = state.boloLanguage == 'hi'
+        ? TurnLanguage.hindi
+        : (state.boloLanguage == 'en'
+            ? TurnLanguage.english
+            : switch (backendLangStr) {
+                'hi' => TurnLanguage.hindi,
+                'hinglish' => TurnLanguage.hinglish,
+                'en' => TurnLanguage.english,
+                _ => lang,
+              });
     _selectedLocaleId = effLang == TurnLanguage.english ? 'en_IN' : 'hi_IN';
     final targetQuery = data['target_query']?.toString().trim();
     final rawQty = data['quantity'];

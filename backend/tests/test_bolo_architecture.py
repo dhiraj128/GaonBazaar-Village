@@ -508,3 +508,183 @@ async def test_edge_tts_retry_mp3_routes_and_explicit_403_fallback(monkeypatch):
         assert f_body["available"] is False
         assert f_body["engine"] == "device_tts"
         assert "403" in f_body["reason"]
+
+
+@pytest.mark.asyncio
+async def test_sarvam_bulbul_v4_flash_cap_fallback_groq_models_and_hindi_mirroring(monkeypatch):
+    import base64
+    from app.services.ai_service import detect_turn_language
+    from app.services.bolo_provider_manager import _VOICE_PREVIEW_CACHE, _VOICE_SPEECH_CACHE
+    from app.services.bolo_usage_service import reset_sarvam_chars_usage
+    from app.services.bolo_voice_providers import resolve_sarvam_speaker
+
+    _VOICE_PREVIEW_CACHE.clear()
+    _VOICE_SPEECH_CACHE.clear()
+    _PROVIDER_COOLDOWN_UNTIL.clear()
+    clear_voice_daily_pause()
+    reset_sarvam_chars_usage()
+
+    monkeypatch.setenv("BOLO_VOICE_PROVIDER", "free_hybrid")
+    monkeypatch.setenv("BOLO_TTS_PROVIDER", "sarvam")
+    monkeypatch.setenv("BOLO_ALLOW_BILLED_KEY", "false")
+    monkeypatch.setenv("SARVAM_API_KEY", "sk_test_sarvam_mock_only")
+    monkeypatch.setenv("BOLO_SARVAM_MODEL", "bulbul:v4-flash")
+    monkeypatch.setenv("BOLO_SARVAM_DAILY_CHAR_CAP", "100")
+    monkeypatch.setenv("BOLO_GROQ_MODEL", "qwen/qwen3.8-27b")
+    monkeypatch.setenv("BOLO_GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
+    monkeypatch.setenv("BOLO_GROQ_API_KEY", "gsk_test_mock_key")
+
+    # Language mirroring & speaker resolution
+    assert detect_turn_language("mujhe pyaaz chahiye", "en") == "hinglish"
+    assert detect_turn_language("kaise ho?", "en") == "hinglish"
+    assert detect_turn_language("नमस्ते", "en") == "hi"
+    assert detect_turn_language("Hello", "hi") == "hi"
+    assert detect_turn_language("Hello", "en") == "en"
+    assert resolve_sarvam_speaker("female", "hi", "नमस्ते") == ("simran_hi_conversation", "hi-IN")
+    assert resolve_sarvam_speaker("male", "hi", "mujhe pyaaz chahiye") == ("shubh_hi_ecomm", "hi-IN")
+    assert resolve_sarvam_speaker("female", "en", "Hello") == ("simran_en_customer", "en-IN")
+    assert resolve_sarvam_speaker("male", "en", "Hello") == ("shubh_enhi_ads", "en-IN")
+
+    import httpx as _httpx
+    _orig_post = _httpx.AsyncClient.post
+    fake_mp3 = b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"\xff\xfb" * 40
+    fake_b64 = base64.b64encode(fake_mp3).decode("ascii")
+    sarvam_mode = {"status": 200}
+    groq_models_called = []
+
+    async def mock_post(self, url, **kwargs):
+        url_s = str(url)
+        if "api.sarvam.ai/text-to-speech" in url_s:
+            body_in = kwargs["json"]
+            assert body_in["model"] == "bulbul:v4-flash"
+            assert body_in["output_audio_codec"] == "mp3"
+            assert kwargs["headers"]["api-subscription-key"] == "sk_test_sarvam_mock_only"
+
+            class SarvamResp:
+                status_code = sarvam_mode["status"]
+                text = '{"error":"insufficient credits"}' if sarvam_mode["status"] >= 400 else ""
+                headers = {}
+
+                def json(self):
+                    return {"request_id": "req_1", "audios": [fake_b64]}
+
+            return SarvamResp()
+
+        if "api.groq.com/openai/v1/chat/completions" in url_s:
+            req_json = kwargs["json"]
+            model = req_json["model"]
+            groq_models_called.append((model, req_json.get("reasoning_effort"), req_json.get("reasoning_format")))
+            if model == "qwen/qwen3.8-27b":
+                class Groq400:
+                    status_code = 400
+                    text = '{"error":{"message":"mock model rejected"}}'
+                    headers = {}
+
+                    def json(self):
+                        return {"error": {"message": "mock model rejected"}}
+
+                return Groq400()
+
+            class GroqOk:
+                status_code = 200
+                text = ""
+                headers = {}
+
+                def json(self):
+                    return {
+                        "choices": [{
+                            "message": {
+                                "role": "assistant",
+                                "content": "नमस्ते जी! मैं बिल्कुल ठीक हूँ, बताइए आज क्या चाहिए?",
+                            }
+                        }]
+                    }
+
+            return GroqOk()
+
+        return await _orig_post(self, url, **kwargs)
+
+    monkeypatch.setattr("httpx.AsyncClient.post", mock_post)
+
+    # Mock edge_tts so fallback verification never calls live network in CI
+    import edge_tts
+
+    class FakeEdgeFallback:
+        def __init__(self, text, voice, **kwargs):
+            pass
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"\xaa\xbb" * 30}
+
+    monkeypatch.setattr(edge_tts, "Communicate", FakeEdgeFallback)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, "9912340011", "customer")
+        usage = await client.get("/api/v1/ai/usage", headers=headers)
+        assert usage.status_code == 200
+        caps = usage.json()["capabilities"]
+        assert caps["tts_provider"] == "sarvam"
+        assert caps["sarvam_key"] is True
+        assert caps["sarvam_model"] == "bulbul:v4-flash"
+        assert caps["sarvam_daily_char_cap"] == 100
+        assert caps["groq_model"] == "qwen/qwen3.8-27b"
+
+        # 1) Sarvam HTTP 200 returns MP3 + exact headers + cost
+        s_ok = await client.post(
+            "/api/v1/ai/speak",
+            json={"text": "नमस्ते, मैं बोलो हूँ।", "voice": "female", "language": "hi"},
+            headers=headers,
+        )
+        assert s_ok.status_code == 200
+        assert s_ok.headers["content-type"].startswith("audio/mpeg")
+        assert s_ok.headers["x-bolo-voice-engine"] == "sarvam"
+        assert s_ok.headers["x-bolo-voice-name"] == "simran_hi_conversation"
+        assert s_ok.headers["x-bolo-voice-lang"] == "hi-IN"
+        assert int(s_ok.headers["x-bolo-tts-chars"]) == len("नमस्ते, मैं बोलो हूँ।")
+        assert float(s_ok.headers["x-bolo-tts-cost-inr"]) > 0
+        assert s_ok.headers["x-bolo-voice-fallback"] == ""
+
+        # 2) Sarvam HTTP 402 falls back explicitly (never pretends Sarvam worked)
+        sarvam_mode["status"] = 402
+        s_402 = await client.post(
+            "/api/v1/ai/speak",
+            json={"text": "दूसरा वाक्य परीक्षण", "voice": "male", "language": "hi"},
+            headers=headers,
+        )
+        assert s_402.status_code == 200
+        assert s_402.headers["x-bolo-voice-engine"] == "edge_tts"
+        assert "sarvam_http_402" in s_402.headers["x-bolo-voice-fallback"]
+
+        # 3) Daily char cap (100) blocks overspending & logs explicit fallback reason
+        sarvam_mode["status"] = 200
+        s_cap = await client.post(
+            "/api/v1/ai/speak",
+            json={"text": "अ" * 95, "voice": "female", "language": "hi"},
+            headers=headers,
+        )
+        assert s_cap.status_code == 200
+        assert s_cap.headers["x-bolo-voice-engine"] == "edge_tts"
+        assert "sarvam_daily_char_cap_exceeded" in s_cap.headers["x-bolo-voice-fallback"]
+
+        # 4) Groq primary qwen/qwen3.8-27b 400 fails over to openai/gpt-oss-20b with reasoning_format=hidden
+        #    AND preferred_language=hi forces detected_language=hi even when query is "Hello"
+        conv = await client.post(
+            "/api/v1/ai/conversation",
+            json={
+                "turn_type": "user",
+                "query": "Hello",
+                "preferred_language": "hi",
+                "preferred_voice": "female",
+            },
+            headers=headers,
+        )
+        assert conv.status_code == 200
+        cb = conv.json()
+        assert cb["ai_provider"] == "groq"
+        assert cb["detected_language"] == "hi"
+        assert groq_models_called == [
+            ("qwen/qwen3.8-27b", "default", "hidden"),
+            ("openai/gpt-oss-20b", "low", "hidden"),
+        ]
+
+    reset_sarvam_chars_usage()

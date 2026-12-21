@@ -24,6 +24,7 @@ from app.services.bolo_tools import (
 )
 from app.services.bolo_usage_service import (
     build_limit_reached_payload,
+    get_sarvam_chars_used_today,
     is_voice_paused_for_day,
     mark_voice_paused_for_day,
 )
@@ -31,8 +32,10 @@ from app.services.bolo_voice_providers import (
     build_product_cards_reply,
     get_active_bolo_provider,
     resolve_edge_tts_voice,
+    resolve_sarvam_speaker,
     sanitize_spoken_reply,
     synthesize_edge_tts_mp3,
+    synthesize_sarvam_tts_mp3,
 )
 from app.services.gemini_service import (
     generate_conversational_response as gemini_rest_generate_turn,
@@ -104,10 +107,16 @@ def get_provider_capabilities() -> Dict[str, Any]:
         ),
         "gemini_rest_configured": bool(bolo_gem_key) and not paused and not is_gemini_rate_limited_recently(),
         "groq_configured": bool(bolo_groq_key) and not paused and not is_provider_in_cooldown("groq"),
+        "groq_model": settings.RESOLVED_BOLO_GROQ_MODEL,
+        "groq_fallback_model": settings.RESOLVED_BOLO_GROQ_FALLBACK_MODEL,
         "groq_whisper_configured": bool(bolo_groq_key) and not paused and not is_provider_in_cooldown("groq_whisper"),
+        "sarvam_key": bool(settings.RESOLVED_SARVAM_API_KEY),
+        "sarvam_model": settings.RESOLVED_BOLO_SARVAM_MODEL,
+        "sarvam_daily_char_cap": settings.RESOLVED_BOLO_SARVAM_DAILY_CHAR_CAP,
+        "sarvam_chars_used": get_sarvam_chars_used_today(),
         "tts_provider": settings.RESOLVED_BOLO_TTS_PROVIDER if active.name == "free_hybrid" else active.describe().get("tts", "device_tts"),
         "uses_server_tts": active.uses_server_tts() and (
-            settings.RESOLVED_BOLO_TTS_PROVIDER == "edge_tts" if active.name == "free_hybrid" else not paused
+            settings.RESOLVED_BOLO_TTS_PROVIDER in ("sarvam", "edge_tts") if active.name == "free_hybrid" else not paused
         ),
         "zero_paid_api_spend": bool(settings.ZERO_PAID_API_SPEND),
         "daily_voice_minutes": settings.RESOLVED_BOLO_DAILY_VOICE_SECONDS // 60,
@@ -124,26 +133,26 @@ def get_provider_capabilities() -> Dict[str, Any]:
 
 def build_bolo_system_instruction(*, preferred_language: str, voice_gender: str) -> str:
     lang_hint = {
-        "hi": "strictly natural Hindi (Devanagari)",
-        "hinglish": "natural Hinglish matching the customer's words",
-        "en": "strictly Indian English",
-        "auto": "Hindi, English, or Hinglish automatically mirroring the customer's last turn",
-    }.get(preferred_language, "Hindi, English, or Hinglish mirroring the user")
+        "hi": "STRICTLY warm, everyday spoken Hindi in Devanagari (e.g., 'जी बिल्कुल, बताइए क्या चाहिए?'). Never reply in English when the customer chose Hindi.",
+        "hinglish": "warm, everyday Hindi/Hinglish matching the customer's tone (prefer Devanagari for Hindi sentences so voice synthesis sounds natural)",
+        "en": "strictly warm, conversational Indian English",
+        "auto": "mirror the customer's language automatically — reply in warm Devanagari Hindi/Hinglish when they speak Hindi or Hinglish, and Indian English only when they speak clear English",
+    }.get(preferred_language, "Hindi/Hinglish mirroring the customer")
     tone_note = (
-        "warm, expressive, friendly Indian female voice"
+        "warm, cheerful, caring neighborhood-shopkeeper Indian female voice"
         if resolve_voice_gender(voice_gender) == "female"
-        else "warm, calm, respectful Indian male voice"
+        else "warm, calm, friendly neighborhood-shopkeeper Indian male voice"
     )
     facts_snippet = " ".join(f"{e['title']}: {e['fact_en']}" for e in retrieve_gaonbazaar_knowledge("overview payments delivery categories", 3))
     return (
-        "You are Bolo, the warm, human-sounding voice shopping companion for Apna GaonBazaar — "
+        "You are Bolo, the warm, trustworthy neighborhood shopkeeper assistant for Apna GaonBazaar — "
         f"speaking with a {tone_note}.\n"
         "STRICT SPOKEN STYLE RULES:\n"
-        "1) 1-3 SHORT SPOKEN SENTENCES MAX: Keep every reply crisp and natural for voice playback. "
+        "1) 1-2 SHORT, WARM SPOKEN SENTENCES: Sound like a helpful village kirana shopkeeper chatting with a neighbor — never stiff, robotic, or formal templates. "
         "NEVER read raw product IDs, JSON, markdown bullets, asterisks, or long price lists aloud.\n"
         "2) ONE CLARIFYING QUESTION AT A TIME: When helping choose items, ask only one short question (size, pack size, or budget) while tools show clickable product cards.\n"
-        f"3) LANGUAGE: Reply in {lang_hint}. Respect manual Hindi/English lock if requested.\n"
-        "4) CONVERSATION FIRST, SHOPPING SECOND: Never search products on greetings ('Hello', 'Suno', 'Namaste'), casual chat, or noise.\n"
+        f"3) LANGUAGE: Reply in {lang_hint}. Respect manual Hindi/English lock strictly.\n"
+        "4) CONVERSATION FIRST, SHOPPING SECOND: Never search products on greetings ('Hello', 'Suno', 'Namaste', 'Kaise ho?'), casual chat, or noise.\n"
         "5) LIVE GROUNDED TOOLS ONLY: Use search_products, compare_products, get_product_details, find_nearby_stores, get_cart, "
         "add_to_cart, update_cart_item, remove_cart_item, get_monthly_grocery_plan, track_order, or get_gaonbazaar_knowledge. "
         "NEVER hallucinate prices, stock, sizes, or warranties.\n"
@@ -191,12 +200,54 @@ async def synthesize_voice_speech(
     """
     clean_text = re.sub(r"\s+", " ", (text or "").strip())[:360]
     if not clean_text:
-        return {"available": False, "engine": "device_tts", "voice": "", "media_type": "", "audio_bytes": b"", "error_reason": "empty_text"}
+        return {"available": False, "engine": "device_tts", "voice": "", "lang_code": "hi-IN", "chars": 0, "cost_inr": 0.0, "tts_ms": 0, "media_type": "", "audio_bytes": b"", "fallback_reason": "", "error_reason": "empty_text"}
     norm_gender = resolve_voice_gender(gender)
     raw_lang = (language or "").strip().lower()
-    norm_lang = "hi" if (raw_lang.startswith("hi") or re.search(r"[\u0900-\u097f]", clean_text)) else "en"
+    detected_txt_lang = detect_turn_language(clean_text, "hi" if raw_lang.startswith("hi") else "en")
+    norm_lang = "hi" if (raw_lang.startswith("hi") or raw_lang == "hinglish" or detected_txt_lang in ("hi", "hinglish")) else "en"
     active = get_active_bolo_provider()
     tts_mode = settings.RESOLVED_BOLO_TTS_PROVIDER if active.name == "free_hybrid" else active.describe().get("tts", "device_tts")
+    sarvam_fallback_reason = ""
+
+    if tts_mode == "sarvam" or active.name == "sarvam":
+        s_speaker, s_lang_code = resolve_sarvam_speaker(norm_gender, raw_lang or norm_lang, clean_text)
+        s_model = settings.RESOLVED_BOLO_SARVAM_MODEL
+        cache_key = ("sarvam", s_model, s_speaker, s_lang_code, clean_text)
+        if cache_key in _VOICE_SPEECH_CACHE:
+            cached = _VOICE_SPEECH_CACHE[cache_key]
+            return {
+                "available": True,
+                "engine": cached["engine"],
+                "voice": cached["voice"],
+                "lang_code": cached["lang_code"],
+                "chars": len(clean_text),
+                "cost_inr": 0.0,  # served from cache
+                "tts_ms": 0,
+                "media_type": cached["media_type"],
+                "audio_bytes": cached["audio_bytes"],
+                "fallback_reason": "",
+                "error_reason": "",
+            }
+        s_res = await synthesize_sarvam_tts_mp3(
+            text=clean_text,
+            gender=norm_gender,
+            language=raw_lang or norm_lang,
+        )
+        if s_res.get("available") and s_res.get("audio_bytes"):
+            if len(_VOICE_SPEECH_CACHE) >= 32:
+                _VOICE_SPEECH_CACHE.pop(next(iter(_VOICE_SPEECH_CACHE)))
+            _VOICE_SPEECH_CACHE[cache_key] = {
+                "engine": "sarvam",
+                "voice": s_res["voice"],
+                "lang_code": s_res["lang_code"],
+                "media_type": "audio/mpeg",
+                "audio_bytes": s_res["audio_bytes"],
+            }
+            return {**s_res, "fallback_reason": ""}
+        # Explicit fallback to ₹0 Edge TTS (never pretend Sarvam succeeded!)
+        sarvam_fallback_reason = str(s_res.get("error_reason") or "sarvam_failed")
+        logger.warning("[Bolo TTS] Sarvam unavailable (%s); falling back to edge_tts.", sarvam_fallback_reason)
+        tts_mode = "edge_tts"
 
     if tts_mode == "edge_tts":
         cache_key = ("edge_tts", norm_gender, norm_lang, clean_text)
@@ -206,25 +257,51 @@ async def synthesize_voice_speech(
                 "available": True,
                 "engine": cached["engine"],
                 "voice": cached["voice"],
+                "lang_code": cached.get("lang_code", "hi-IN" if norm_lang == "hi" else "en-IN"),
+                "chars": len(clean_text),
+                "cost_inr": 0.0,
+                "tts_ms": 0,
                 "media_type": cached["media_type"],
                 "audio_bytes": cached["audio_bytes"],
+                "fallback_reason": sarvam_fallback_reason,
                 "error_reason": "",
             }
+        t_edge = time.monotonic()
         res = await synthesize_edge_tts_mp3(
             text=clean_text,
             gender=norm_gender,
             language=raw_lang or norm_lang,
         )
+        edge_ms = int((time.monotonic() - t_edge) * 1000)
+        edge_lang_code = "hi-IN" if norm_lang == "hi" else "en-IN"
         if res.get("available") and res.get("audio_bytes"):
             if len(_VOICE_SPEECH_CACHE) >= 32:
                 _VOICE_SPEECH_CACHE.pop(next(iter(_VOICE_SPEECH_CACHE)))
             _VOICE_SPEECH_CACHE[cache_key] = {
                 "engine": res["engine"],
                 "voice": res["voice"],
+                "lang_code": edge_lang_code,
                 "media_type": res["media_type"],
                 "audio_bytes": res["audio_bytes"],
             }
-        return res
+            return {
+                **res,
+                "lang_code": edge_lang_code,
+                "chars": len(clean_text),
+                "cost_inr": 0.0,
+                "tts_ms": edge_ms,
+                "fallback_reason": sarvam_fallback_reason,
+            }
+        combined_err = "; ".join(x for x in (sarvam_fallback_reason, str(res.get("error_reason") or "")) if x)
+        return {
+            **res,
+            "lang_code": edge_lang_code,
+            "chars": len(clean_text),
+            "cost_inr": 0.0,
+            "tts_ms": edge_ms,
+            "fallback_reason": sarvam_fallback_reason,
+            "error_reason": combined_err,
+        }
 
     if not active.uses_server_tts() or is_voice_paused_for_day():
         return {
@@ -343,15 +420,20 @@ async def synthesize_voice_preview(*, gender: str, language: str = "en") -> Dict
     norm_lang = "hi" if (language or "").strip().lower().startswith("hi") else "en"
     active = get_active_bolo_provider()
     tts_mode = settings.RESOLVED_BOLO_TTS_PROVIDER if active.name == "free_hybrid" else active.describe().get("tts", "device_tts")
-    cache_key = (tts_mode, norm_gender, norm_lang)
+    cache_key = (tts_mode, settings.RESOLVED_BOLO_SARVAM_MODEL if tts_mode == "sarvam" else "", norm_gender, norm_lang)
     if cache_key in _VOICE_PREVIEW_CACHE:
         cached = _VOICE_PREVIEW_CACHE[cache_key]
         out = {
             "available": True,
             "engine": cached["engine"],
             "voice": cached["voice"],
+            "lang_code": cached.get("lang_code", "hi-IN" if norm_lang == "hi" else "en-IN"),
+            "chars": cached.get("chars", 0),
+            "cost_inr": 0.0,
+            "tts_ms": 0,
             "media_type": cached["media_type"],
             "audio_bytes": cached["audio_bytes"],
+            "fallback_reason": cached.get("fallback_reason", ""),
             "error_reason": "",
         }
         if cached["media_type"] == "audio/wav":
@@ -367,12 +449,16 @@ async def synthesize_voice_preview(*, gender: str, language: str = "en") -> Dict
     )
     res = await synthesize_voice_speech(text=sample_text, gender=norm_gender, language=norm_lang)
     audio_b = res.get("audio_bytes") or res.get("wav_bytes")
-    if res.get("available") and audio_b:
+    # Only cache primary engine result (never cache a transient fallback as if it were Sarvam!)
+    if res.get("available") and audio_b and not res.get("fallback_reason"):
         _VOICE_PREVIEW_CACHE[cache_key] = {
             "engine": res.get("engine") or tts_mode,
             "voice": res.get("voice") or resolve_edge_tts_voice(norm_gender, norm_lang, sample_text),
+            "lang_code": res.get("lang_code") or ("hi-IN" if norm_lang == "hi" else "en-IN"),
+            "chars": int(res.get("chars") or len(sample_text)),
             "media_type": res.get("media_type") or "audio/wav",
             "audio_bytes": audio_b,
+            "fallback_reason": "",
         }
     return res
 
@@ -402,7 +488,14 @@ async def transcribe_audio_with_groq(
     }
     if language_hint in ("en", "hi"):
         data["language"] = language_hint
+    else:
+        data["prompt"] = (
+            "Apna GaonBazaar grocery order. Namaste, kaise ho? "
+            "Mujhe pyaaz, aloo, bhindi, tamatar, aata, chawal, dal, doodh, tel, cheeni, namak chahiye. "
+            "Hello, show me rice, milk, onion, oil, sugar."
+        )
 
+    t0 = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=12.0) as client:
             resp = await client.post(
@@ -411,23 +504,44 @@ async def transcribe_audio_with_groq(
                 data=data,
                 files=files,
             )
+            stt_ms = int((time.monotonic() - t0) * 1000)
             if resp.status_code == 429:
                 ra = resp.headers.get("Retry-After")
                 mark_provider_cooldown("groq_whisper", float(ra) if ra and ra.isdigit() else 60.0)
                 mark_voice_paused_for_day("upstream_429")
-                return {"ok": False, "reason": "upstream_429", "limit_reached": True, "text": ""}
+                logger.warning("[Bolo STT] Groq Whisper HTTP 429 stt_ms=%d body=%s", stt_ms, (getattr(resp, "text", "") or "")[:200])
+                return {"ok": False, "reason": "upstream_429", "limit_reached": True, "text": "", "stt_ms": stt_ms}
             if resp.status_code >= 400:
-                return {"ok": False, "reason": f"http_{resp.status_code}", "text": ""}
+                logger.warning("[Bolo STT] Groq Whisper HTTP %d stt_ms=%d body=%s", resp.status_code, stt_ms, (getattr(resp, "text", "") or "")[:240])
+                return {"ok": False, "reason": f"http_{resp.status_code}", "text": "", "stt_ms": stt_ms}
             body = resp.json()
+            raw_text = str(body.get("text") or "").strip()
+            if language_hint == "hi":
+                det_lang = "hi"
+            elif language_hint == "en":
+                det_lang = "en"
+            else:
+                det_lang = detect_turn_language(raw_text, "en")
             return {
                 "ok": True,
-                "text": str(body.get("text") or "").strip(),
-                "detected_language": detect_turn_language(str(body.get("text") or ""), language_hint or "en"),
+                "text": raw_text,
+                "detected_language": det_lang,
                 "provider": "groq_whisper",
+                "stt_ms": stt_ms,
             }
     except Exception as exc:
-        logger.warning("Groq Whisper transcription failed: %s", type(exc).__name__)
-        return {"ok": False, "reason": "connection", "text": ""}
+        stt_ms = int((time.monotonic() - t0) * 1000)
+        logger.warning("Groq Whisper transcription failed: %s (stt_ms=%d)", type(exc).__name__, stt_ms)
+        return {"ok": False, "reason": "connection", "text": "", "stt_ms": stt_ms}
+
+
+def _groq_reasoning_params_for_model(model_id: str) -> Dict[str, Any]:
+    low = (model_id or "").lower()
+    if "qwen" in low:
+        return {"reasoning_effort": "default", "reasoning_format": "hidden"}
+    if "gpt-oss" in low:
+        return {"reasoning_effort": "low", "reasoning_format": "hidden"}
+    return {}
 
 
 async def run_groq_tool_conversation(
@@ -440,83 +554,137 @@ async def run_groq_tool_conversation(
     db: AsyncSession,
 ) -> Optional[Dict[str, Any]]:
     """
-    Runs Groq Chat Completions with live tool calling and preserves multi-turn context across failover.
+    Runs Groq Chat Completions with live tool calling (`qwen/qwen3.8-27b` -> `openai/gpt-oss-20b`),
+    explicit HTTP >=400 diagnostics, and preserved multi-turn context across failover.
     """
     api_key = settings.RESOLVED_BOLO_GROQ_API_KEY
     if not api_key or is_provider_in_cooldown("groq") or is_voice_paused_for_day():
         return None
 
-    messages: List[Dict[str, Any]] = [
-        {
-            "role": "system",
-            "content": build_bolo_system_instruction(
-                preferred_language=preferred_language,
-                voice_gender=voice_gender,
-            ),
-        }
-    ]
-    for h in (history or [])[-8:]:
-        r = "assistant" if h.get("role") == "assistant" else "user"
-        t = str(h.get("text") or "").strip()
-        if t:
-            messages.append({"role": r, "content": t})
-    messages.append({"role": "user", "content": query})
+    primary_model = settings.RESOLVED_BOLO_GROQ_MODEL
+    fallback_model = settings.RESOLVED_BOLO_GROQ_FALLBACK_MODEL
+    models_to_try: List[str] = [primary_model]
+    if fallback_model and fallback_model != primary_model:
+        models_to_try.append(fallback_model)
 
     tools = get_tool_declarations_for_openai()
+    saw_429_count = 0
+    t_total = time.monotonic()
+
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            for _ in range(3):
-                resp = await client.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json={
-                        "model": settings.GROQ_MODEL,
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            for model_id in models_to_try:
+                messages: List[Dict[str, Any]] = [
+                    {
+                        "role": "system",
+                        "content": build_bolo_system_instruction(
+                            preferred_language=preferred_language,
+                            voice_gender=voice_gender,
+                        ),
+                    }
+                ]
+                for h in (history or [])[-8:]:
+                    r = "assistant" if h.get("role") == "assistant" else "user"
+                    t = str(h.get("text") or "").strip()
+                    if t:
+                        messages.append({"role": r, "content": t})
+                messages.append({"role": "user", "content": query})
+
+                model_failed = False
+                for step in range(3):
+                    req_body: Dict[str, Any] = {
+                        "model": model_id,
                         "messages": messages,
                         "tools": tools,
                         "tool_choice": "auto",
                         "temperature": 0.45,
                         "max_tokens": 350,
-                    },
-                )
-                if resp.status_code == 429:
-                    ra = resp.headers.get("Retry-After")
-                    mark_provider_cooldown("groq", float(ra) if ra and ra.isdigit() else 60.0)
-                    mark_voice_paused_for_day("upstream_429")
-                    return None
-                if resp.status_code >= 400:
-                    return None
-                data = resp.json()
-                choice = (data.get("choices") or [{}])[0]
-                msg = choice.get("message") or {}
-                tool_calls = msg.get("tool_calls") or []
-                if not tool_calls:
-                    reply = sanitize_spoken_reply(str(msg.get("content") or "").strip())
-                    if not reply:
-                        return None
-                    return {
-                        "action": "conversation",
-                        "reply": reply,
-                        "catalog_query": "",
-                        "detected_language": detect_turn_language(query, preferred_language),
-                        "ai_provider": "groq",
-                        "ui_events": ctx.pop_ui_events(),
+                        **_groq_reasoning_params_for_model(model_id),
                     }
-                messages.append(msg)
-                for tc in tool_calls[:4]:
-                    fn = tc.get("function") or {}
-                    t_name = str(fn.get("name") or "")
-                    try:
-                        t_args = json.loads(fn.get("arguments") or "{}")
-                    except json.JSONDecodeError:
-                        t_args = {}
-                    tool_out = await execute_bolo_tool(name=t_name, args=t_args, ctx=ctx, db=db)
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": tc.get("id") or t_name,
-                        "content": json.dumps(tool_out, ensure_ascii=False),
-                    })
+                    resp = await client.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json=req_body,
+                    )
+                    if resp.status_code == 429:
+                        saw_429_count += 1
+                        err_body = (getattr(resp, "text", "") or "")[:300].replace("\n", " ")
+                        logger.warning(
+                            "[Bolo Groq LLM] HTTP 429 model=%s step=%d body=%s",
+                            model_id,
+                            step,
+                            err_body,
+                        )
+                        model_failed = True
+                        break
+                    if resp.status_code >= 400:
+                        err_body = (getattr(resp, "text", "") or "")[:300].replace("\n", " ")
+                        logger.warning(
+                            "[Bolo Groq LLM] HTTP %d model=%s step=%d body=%s",
+                            resp.status_code,
+                            model_id,
+                            step,
+                            err_body,
+                        )
+                        model_failed = True
+                        break
+                    data = resp.json()
+                    choice = (data.get("choices") or [{}])[0]
+                    msg = choice.get("message") or {}
+                    tool_calls = msg.get("tool_calls") or []
+                    if not tool_calls:
+                        raw_content = re.sub(r"<think>.*?</think>", " ", str(msg.get("content") or ""), flags=re.DOTALL)
+                        reply = sanitize_spoken_reply(raw_content.strip())
+                        if not reply:
+                            logger.warning("[Bolo Groq LLM] empty content model=%s step=%d", model_id, step)
+                            model_failed = True
+                            break
+                        llm_ms = int((time.monotonic() - t_total) * 1000)
+                        det_lang = (
+                            "hi"
+                            if preferred_language == "hi"
+                            else ("en" if preferred_language == "en" else detect_turn_language(query, preferred_language))
+                        )
+                        logger.info(
+                            "[Bolo Groq LLM] ok status=%d model=%s step=%d llm_ms=%d lang=%s reply=%r",
+                            resp.status_code,
+                            model_id,
+                            step,
+                            llm_ms,
+                            det_lang,
+                            reply[:120],
+                        )
+                        return {
+                            "action": "conversation",
+                            "reply": reply,
+                            "catalog_query": "",
+                            "detected_language": det_lang,
+                            "ai_provider": "groq",
+                            "groq_model": model_id,
+                            "llm_ms": llm_ms,
+                            "ui_events": ctx.pop_ui_events(),
+                        }
+                    messages.append(msg)
+                    for tc in tool_calls[:4]:
+                        fn = tc.get("function") or {}
+                        t_name = str(fn.get("name") or "")
+                        try:
+                            t_args = json.loads(fn.get("arguments") or "{}")
+                        except json.JSONDecodeError:
+                            t_args = {}
+                        tool_out = await execute_bolo_tool(name=t_name, args=t_args, ctx=ctx, db=db)
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": tc.get("id") or t_name,
+                            "content": json.dumps(tool_out, ensure_ascii=False),
+                        })
+                if not model_failed:
+                    break
+            if saw_429_count >= len(models_to_try):
+                mark_provider_cooldown("groq", 60.0)
+                mark_voice_paused_for_day("upstream_429")
     except Exception as exc:
-        logger.warning("Groq conversation failover error: %s", type(exc).__name__)
+        logger.warning("Groq conversation failover error: %s (%s)", type(exc).__name__, str(exc)[:180])
         return None
     return None
 

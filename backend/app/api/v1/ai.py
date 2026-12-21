@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import secrets
+import time as _time
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, WebSocket, status
@@ -16,7 +17,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.config import settings
 from app.core.security import decode_access_token, get_current_user_payload, security_bearer, HTTPAuthorizationCredentials
-from app.db.session import get_db
+from app.db.session import AsyncSessionLocal, get_db
 from app.models.base import AIConversationUsage, Address, MonthlyRationList, Order, Store, StoreProduct, User
 from app.schemas.ai import (
     AIConversationRequest,
@@ -147,15 +148,24 @@ async def get_bolo_voice_preview(
     media_type = str(preview.get("media_type") or ("audio/wav" if preview.get("wav_bytes") else "audio/mpeg"))
     engine = str(preview.get("engine") or "device_tts")
     voice_name = str(preview.get("voice") or resolve_voice_gender(voice))
+    lang_code = str(preview.get("lang_code") or ("hi-IN" if lang.lower().startswith("hi") else "en-IN"))
+    tts_ms = int(preview.get("tts_ms") or 0)
+    tts_chars = int(preview.get("chars") or 0)
+    cost_inr = float(preview.get("cost_inr") or 0.0)
+    fallback_reason = str(preview.get("fallback_reason") or "")
     err_reason = str(preview.get("error_reason") or "")
     logger.info(
-        "[Bolo TTS] endpoint=voice-preview gender=%s lang=%s available=%s engine=%s voice=%s bytes=%d err=%s",
+        "[Bolo TTS] endpoint=voice-preview gender=%s lang=%s available=%s tts_provider=%s tts_speaker=%s tts_chars=%d cost_inr=%.4f tts_ms=%d audio_bytes=%d fallback=%s err=%s",
         resolve_voice_gender(voice),
-        lang,
+        lang_code,
         bool(preview.get("available") and audio_b),
         engine,
         voice_name,
+        tts_chars,
+        cost_inr,
+        tts_ms,
         len(audio_b) if audio_b else 0,
+        fallback_reason,
         err_reason,
     )
     if preview.get("available") and audio_b:
@@ -166,6 +176,11 @@ async def get_bolo_voice_preview(
                 "Cache-Control": "private, max-age=3600",
                 "X-Bolo-Voice-Engine": engine,
                 "X-Bolo-Voice-Name": voice_name,
+                "X-Bolo-Voice-Lang": lang_code,
+                "X-Bolo-TTS-Ms": str(tts_ms),
+                "X-Bolo-TTS-Chars": str(tts_chars),
+                "X-Bolo-TTS-Cost-INR": f"{cost_inr:.4f}",
+                "X-Bolo-Voice-Fallback": fallback_reason[:160],
             },
         )
     return JSONResponse(
@@ -174,6 +189,11 @@ async def get_bolo_voice_preview(
             "engine": "device_tts",
             "voice": resolve_voice_gender(voice),
             "voice_name": voice_name,
+            "lang_code": lang_code,
+            "tts_ms": tts_ms,
+            "tts_chars": tts_chars,
+            "cost_inr": cost_inr,
+            "fallback_reason": fallback_reason,
             "reason": err_reason,
         },
     )
@@ -184,26 +204,35 @@ async def synthesize_bolo_reply_speech(
     body: Dict[str, Any],
     user_payload: dict = Depends(get_current_user_payload),
 ):
-    """Synthesizes natural Indian speech audio (`edge_tts` MP3 by default, or `gemini_live` WAV) for Bolo replies."""
+    """Synthesizes natural Indian speech audio (Sarvam `bulbul:v4-flash` MP3 -> Edge TTS -> IN device TTS)."""
     if str(user_payload.get("role") or "").lower() != "customer":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
     text = str(body.get("text") or "").strip()
     voice = str(body.get("voice") or "female")
-    lang = str(body.get("language") or body.get("lang") or "en")
+    lang = str(body.get("language") or body.get("lang") or "hi")
     res = await synthesize_voice_speech(text=text, gender=voice, language=lang)
     audio_b = res.get("audio_bytes") or res.get("wav_bytes")
     media_type = str(res.get("media_type") or ("audio/wav" if res.get("wav_bytes") else "audio/mpeg"))
     engine = str(res.get("engine") or "device_tts")
     voice_name = str(res.get("voice") or resolve_voice_gender(voice))
+    lang_code = str(res.get("lang_code") or ("hi-IN" if lang.lower().startswith("hi") else "en-IN"))
+    tts_ms = int(res.get("tts_ms") or 0)
+    tts_chars = int(res.get("chars") or len(text))
+    cost_inr = float(res.get("cost_inr") or 0.0)
+    fallback_reason = str(res.get("fallback_reason") or "")
     err_reason = str(res.get("error_reason") or "")
     logger.info(
-        "[Bolo TTS] endpoint=speak gender=%s lang=%s available=%s engine=%s voice=%s bytes=%d err=%s text=%r",
+        "[Bolo TTS] endpoint=speak gender=%s lang=%s available=%s tts_provider=%s tts_speaker=%s tts_chars=%d cost_inr=%.4f tts_ms=%d audio_bytes=%d fallback=%s err=%s text=%r",
         resolve_voice_gender(voice),
-        lang,
+        lang_code,
         bool(res.get("available") and audio_b),
         engine,
         voice_name,
+        tts_chars,
+        cost_inr,
+        tts_ms,
         len(audio_b) if audio_b else 0,
+        fallback_reason,
         err_reason,
         text[:80],
     )
@@ -214,6 +243,11 @@ async def synthesize_bolo_reply_speech(
             headers={
                 "X-Bolo-Voice-Engine": engine,
                 "X-Bolo-Voice-Name": voice_name,
+                "X-Bolo-Voice-Lang": lang_code,
+                "X-Bolo-TTS-Ms": str(tts_ms),
+                "X-Bolo-TTS-Chars": str(tts_chars),
+                "X-Bolo-TTS-Cost-INR": f"{cost_inr:.4f}",
+                "X-Bolo-Voice-Fallback": fallback_reason[:160],
             },
         )
     return JSONResponse(
@@ -222,6 +256,11 @@ async def synthesize_bolo_reply_speech(
             "engine": "device_tts",
             "voice": resolve_voice_gender(voice),
             "voice_name": voice_name,
+            "lang_code": lang_code,
+            "tts_ms": tts_ms,
+            "tts_chars": tts_chars,
+            "cost_inr": cost_inr,
+            "fallback_reason": fallback_reason,
             "reason": err_reason,
         },
     )
@@ -254,9 +293,10 @@ async def transcribe_bolo_audio(
         language_hint=hint,
     )
     logger.info(
-        "[Bolo STT] bytes=%d secs=%s hint=%s ok=%s reason=%s lang=%s text=%r",
+        "[Bolo STT] wav_bytes=%d duration_sec=%s stt_ms=%d hint=%s ok=%s reason=%s lang=%s stt_transcript=%r",
         len(raw),
         voice_seconds,
+        int(res.get("stt_ms") or 0),
         hint or "auto",
         bool(res.get("ok")),
         res.get("reason") or "",
@@ -587,12 +627,15 @@ async def process_ai_conversation(
 ):
     await _reserve_ai_quota_and_validate_customer(user_payload, db, input_mode=data.input_mode)
 
-    pref_lang = "en" if data.preferred_language == "auto" else data.preferred_language
-    detected_lang = (
-        pref_lang
-        if data.turn_type == "greeting"
-        else detect_turn_language(data.query, pref_lang)
-    )
+    if data.preferred_language == "hi":
+        detected_lang = "hi"
+    else:
+        pref_lang = "en" if data.preferred_language == "auto" else data.preferred_language
+        detected_lang = (
+            pref_lang
+            if data.turn_type == "greeting"
+            else detect_turn_language(data.query, pref_lang)
+        )
     shortcut = _fast_path_conversation_shortcut(data, detected_lang)
     if shortcut is not None:
         return shortcut
@@ -646,17 +689,26 @@ async def process_ai_conversation(
 async def stream_ai_conversation(
     data: AIConversationRequest,
     user_payload: dict = Depends(get_current_user_payload),
-    db: AsyncSession = Depends(get_db),
 ):
-    """Streaming SSE endpoint for low-latency Bolo two-way voice and chat replies."""
-    await _reserve_ai_quota_and_validate_customer(user_payload, db, input_mode=data.input_mode)
+    """Streaming SSE endpoint for low-latency Bolo two-way voice and chat replies.
+    Uses explicit `AsyncSessionLocal()` context managers inside both quota check and
+    generator `finally:` so SQLAlchemy asyncpg connections never leak to GC.
+    """
+    async with AsyncSessionLocal() as quota_db:
+        try:
+            await _reserve_ai_quota_and_validate_customer(user_payload, quota_db, input_mode=data.input_mode)
+        finally:
+            await quota_db.close()
 
-    pref_lang = "en" if data.preferred_language == "auto" else data.preferred_language
-    detected_lang = (
-        pref_lang
-        if data.turn_type == "greeting"
-        else detect_turn_language(data.query, pref_lang)
-    )
+    if data.preferred_language == "hi":
+        detected_lang = "hi"
+    else:
+        pref_lang = "en" if data.preferred_language == "auto" else data.preferred_language
+        detected_lang = (
+            pref_lang
+            if data.turn_type == "greeting"
+            else detect_turn_language(data.query, pref_lang)
+        )
     history = _sanitize_conversation_history(data.history)
     raw_trimmed = data.query.strip()
     low_trimmed = raw_trimmed.lower()
@@ -665,6 +717,7 @@ async def stream_ai_conversation(
         def _sse(payload: Dict[str, Any]) -> str:
             return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
+        t_llm_start = _time.monotonic()
         # Fast-path opening call greeting in <5 ms so Bolo speaks immediately after 1 mic tap.
         if data.turn_type == "greeting":
             greet = build_deterministic_conversation_response(
@@ -722,28 +775,35 @@ async def stream_ai_conversation(
         used_provider = "gemini"
         ui_events: List[Dict[str, Any]] = []
         sent_deltas = False
-        async for ev in stream_conversational_with_failover(
-            query=raw_trimmed,
-            turn_type=data.turn_type,
-            preferred_language=detected_lang,
-            voice_gender=data.preferred_voice,
-            history=history,
-            cart_items=data.cart_items,
-            active_search=data.active_search,
-            user_payload=user_payload,
-            latitude=data.latitude,
-            longitude=data.longitude,
-            db=db,
-            gemini_stream_fn=stream_conversational_response,
-        ):
-            if ev.get("type") == "delta" and ev.get("delta"):
-                sent_deltas = True
-                yield _sse({"type": "delta", "delta": ev["delta"]})
-            elif ev.get("type") == "final":
-                result = ev.get("data")
-                used_provider = str(ev.get("provider") or "fallback")
-                ui_events = ev.get("ui_events") or []
+        async with AsyncSessionLocal() as stream_db:
+            try:
+                async for ev in stream_conversational_with_failover(
+                    query=raw_trimmed,
+                    turn_type=data.turn_type,
+                    preferred_language=detected_lang,
+                    voice_gender=data.preferred_voice,
+                    history=history,
+                    cart_items=data.cart_items,
+                    active_search=data.active_search,
+                    user_payload=user_payload,
+                    latitude=data.latitude,
+                    longitude=data.longitude,
+                    db=stream_db,
+                    gemini_stream_fn=stream_conversational_response,
+                ):
+                    if ev.get("type") == "delta" and ev.get("delta"):
+                        sent_deltas = True
+                        yield _sse({"type": "delta", "delta": ev["delta"]})
+                    elif ev.get("type") == "final":
+                        result = ev.get("data")
+                        used_provider = str(ev.get("provider") or "fallback")
+                        ui_events = ev.get("ui_events") or []
+            finally:
+                if stream_db.in_transaction():
+                    await stream_db.rollback()
+                await stream_db.close()
 
+        llm_ms = int((_time.monotonic() - t_llm_start) * 1000)
         if not isinstance(result, dict):
             used_provider = "fallback"
         final_resp = _finalize_conversation_response(
@@ -757,9 +817,10 @@ async def stream_ai_conversation(
         if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
             yield _sse({"type": "delta", "delta": final_resp.reply})
         logger.info(
-            "[Bolo Turn] turn_type=%s provider=%s action=%s lang=%s ui_events=%d query=%r reply=%r",
+            "[Bolo Turn] turn_type=%s llm_provider=%s llm_ms=%d action=%s lang=%s ui_events=%d query=%r reply=%r",
             data.turn_type,
             final_resp.ai_provider or used_provider,
+            llm_ms,
             final_resp.action,
             final_resp.detected_language,
             len(ui_events),
