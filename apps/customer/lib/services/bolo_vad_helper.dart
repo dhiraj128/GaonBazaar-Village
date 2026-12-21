@@ -24,8 +24,11 @@ class BoloVadDetector {
   int _speechMs = 0;
   int _silenceMs = 0;
   int _idleSinceSpeechMs = 0;
+  double _peakRms = 0.0;
 
   bool get isSpeakingNow => _inSpeech;
+  double get currentNoiseFloor => _noiseFloor;
+  double get currentThreshold => (_noiseFloor * 2.2).clamp(0.06, 0.22);
 
   void reset({bool keepNoiseFloor = true}) {
     _pcmBuffer.clear();
@@ -33,6 +36,7 @@ class BoloVadDetector {
     _speechMs = 0;
     _silenceMs = 0;
     _idleSinceSpeechMs = 0;
+    _peakRms = 0.0;
     if (!keepNoiseFloor) {
       _noiseFloor = 0.03;
       _calibrationFrames = 0;
@@ -55,6 +59,7 @@ class BoloVadDetector {
         _silenceMs = 0;
         _idleSinceSpeechMs = 0;
         _speechMs = frameMs;
+        _peakRms = normalizedRms;
         _pcmBuffer.addAll(pcm);
         return BoloVadEvent.speechStart;
       }
@@ -70,6 +75,7 @@ class BoloVadDetector {
 
     _pcmBuffer.addAll(pcm);
     _speechMs += frameMs;
+    if (normalizedRms > _peakRms) _peakRms = normalizedRms;
     if (isVoice) {
       _silenceMs = 0;
     } else {
@@ -83,12 +89,13 @@ class BoloVadDetector {
     return BoloVadEvent.none;
   }
 
-  /// Returns a complete RIFF/WAV byte buffer and active spoken duration in seconds, then resets.
-  ({Uint8List wavBytes, int activeSeconds}) takeWavAndReset() {
+  /// Returns a complete RIFF/WAV byte buffer, active spoken duration, and peak RMS, then resets.
+  ({Uint8List wavBytes, int activeSeconds, double peakRms}) takeWavAndReset() {
     final raw = Uint8List.fromList(_pcmBuffer);
     final secs = (_speechMs / 1000.0).ceil().clamp(1, 30);
+    final peak = _peakRms;
     reset();
-    return (wavBytes: pcm16kMonoToWav(raw), activeSeconds: secs);
+    return (wavBytes: pcm16kMonoToWav(raw), activeSeconds: secs, peakRms: peak);
   }
 
   static Uint8List pcm16kMonoToWav(Uint8List pcm, {int sampleRate = 16000}) {

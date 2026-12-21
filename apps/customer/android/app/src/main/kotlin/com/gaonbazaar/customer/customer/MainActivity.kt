@@ -12,10 +12,12 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.speech.tts.TextToSpeech
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -25,6 +27,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
 
 class MainActivity : FlutterActivity() {
@@ -42,6 +45,73 @@ class MainActivity : FlutterActivity() {
     private var utterance = 0L
     private var pendingSpeech: MethodChannel.Result? = null
     private var whenReady: (() -> Unit)? = null
+    private var mp3Player: MediaPlayer? = null
+    private var mp3Result: MethodChannel.Result? = null
+    private var mp3TempFile: File? = null
+
+    private fun stopMp3Playback(completed: Boolean = false) {
+        val player = mp3Player
+        mp3Player = null
+        if (player != null) {
+            try {
+                if (player.isPlaying) player.stop()
+            } catch (_: Exception) {}
+            try {
+                player.release()
+            } catch (_: Exception) {}
+        }
+        val tmp = mp3TempFile
+        mp3TempFile = null
+        try {
+            tmp?.delete()
+        } catch (_: Exception) {}
+        val pending = mp3Result
+        mp3Result = null
+        pending?.success(completed)
+    }
+
+    private fun playMp3Bytes(bytes: ByteArray, result: MethodChannel.Result) {
+        if (bytes.isEmpty()) {
+            result.success(false)
+            return
+        }
+        stopSpeech()
+        stopMp3Playback(false)
+        try {
+            val tmp = File.createTempFile("bolo_tts_", ".mp3", cacheDir)
+            tmp.writeBytes(bytes)
+            mp3TempFile = tmp
+            mp3Result = result
+            val player = MediaPlayer()
+            mp3Player = player
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            player.setDataSource(tmp.absolutePath)
+            player.setOnPreparedListener {
+                Log.i("BoloTTS", "edge_tts mp3 start bytes=${bytes.size} durationMs=${it.duration}")
+                it.start()
+            }
+            player.setOnCompletionListener {
+                runOnUiThread {
+                    Log.i("BoloTTS", "edge_tts mp3 complete bytes=${bytes.size}")
+                    stopMp3Playback(true)
+                }
+            }
+            player.setOnErrorListener { _, what, extra ->
+                Log.w("BoloTTS", "edge_tts mp3 error what=$what extra=$extra")
+                runOnUiThread { stopMp3Playback(false) }
+                true
+            }
+            player.prepareAsync()
+        } catch (e: Exception) {
+            Log.w("BoloTTS", "edge_tts mp3 failed: ${e.message}")
+            stopMp3Playback(false)
+        }
+    }
 
     private fun stopSpeech() {
         utterance++
@@ -85,32 +155,47 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun applyTtsVoice(engine: TextToSpeech, locale: Locale, voiceGender: String) {
+    private fun applyTtsVoice(engine: TextToSpeech, locale: Locale, voiceGender: String): Boolean {
         val wantMale = voiceGender.lowercase() == "male"
         try {
             val voices = engine.voices
             if (voices != null && voices.isNotEmpty()) {
-                val langTag = "${locale.language}-${locale.country}".lowercase()
-                val sameLocale = voices.filter {
-                    val vLoc = "${it.locale.language}-${it.locale.country}".lowercase()
-                    vLoc == langTag || it.locale.language.equals(locale.language, ignoreCase = true)
+                // Strictly require Indian English (en-IN) or Hindi (hi-IN); never fall back to en-GB/en-US.
+                val indianVoices = voices.filter { v ->
+                    val country = v.locale.country.uppercase(Locale.ROOT)
+                    val lang = v.locale.language.lowercase(Locale.ROOT)
+                    country == "IN" && (lang == "en" || lang == "hi")
                 }
-                val candidates = if (sameLocale.isNotEmpty()) sameLocale else voices.toList()
+                val exactLangIndian = indianVoices.filter {
+                    it.locale.language.equals(locale.language, ignoreCase = true)
+                }
+                val candidates = when {
+                    exactLangIndian.isNotEmpty() -> exactLangIndian
+                    indianVoices.isNotEmpty() -> indianVoices
+                    else -> emptyList()
+                }
+                if (candidates.isEmpty()) {
+                    Log.w(
+                        "BoloTTS",
+                        "No en-IN or hi-IN voice installed (engine=${engine.defaultEngine}, totalVoices=${voices.size})"
+                    )
+                    return false
+                }
                 val sorted = candidates.sortedWith(
                     compareByDescending<android.speech.tts.Voice> { !it.isNetworkConnectionRequired }
                         .thenByDescending { it.quality }
                 )
-                val femaleTokens = listOf("female", "woman", "hia", "hie", "enc", "ene", "isf", "smf", "sfg")
-                val maleTokens = listOf("male", "man", "hib", "hid", "end", "enf", "ism", "smm")
+                val femaleTokens = listOf("female", "woman", "hia", "hie", "enc", "ene", "isf", "smf", "sfg", "iob", "iod")
+                val maleTokens = listOf("male", "man", "hib", "hid", "end", "enf", "ism", "smm", "ioc", "ioe")
                 val chosen = sorted.firstOrNull { v ->
-                    val n = v.name.lowercase()
-                    val feat = v.features.joinToString(" ").lowercase()
+                    val n = v.name.lowercase(Locale.ROOT)
+                    val feat = v.features.joinToString(" ").lowercase(Locale.ROOT)
                     val hay = "$n $feat"
                     if (wantMale) maleTokens.any { hay.contains(it) } else femaleTokens.any { hay.contains(it) }
                 } ?: sorted.firstOrNull()
                 if (chosen != null) {
                     engine.voice = chosen
-                    val hay = "${chosen.name} ${chosen.features.joinToString(" ")}".lowercase()
+                    val hay = "${chosen.name} ${chosen.features.joinToString(" ")}".lowercase(Locale.ROOT)
                     val matchedRequested = if (wantMale) {
                         maleTokens.any { hay.contains(it) }
                     } else {
@@ -119,13 +204,19 @@ class MainActivity : FlutterActivity() {
                     // Warm natural rate; subtle pitch shift only when device exposes a single gender voice.
                     engine.setPitch(if (matchedRequested) 1.0f else (if (wantMale) 0.90f else 1.06f))
                     engine.setSpeechRate(0.96f)
-                    return
+                    Log.i(
+                        "BoloTTS",
+                        "device_tts engine=${engine.defaultEngine} requested=${locale.language}-${locale.country} " +
+                            "gender=${if (wantMale) "male" else "female"} selectedVoice=${chosen.name} " +
+                            "selectedLocale=${chosen.locale.language}-${chosen.locale.country} inCount=${indianVoices.size}"
+                    )
+                    return true
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("BoloTTS", "applyTtsVoice error: ${e.message}")
         }
-        engine.setPitch(if (wantMale) 0.90f else 1.06f)
-        engine.setSpeechRate(0.96f)
+        return false
     }
 
     private fun speak(
@@ -136,6 +227,7 @@ class MainActivity : FlutterActivity() {
         result: MethodChannel.Result
     ) {
         if (!queue) {
+            stopMp3Playback(false)
             stopSpeech()
         } else {
             utterance++
@@ -145,18 +237,31 @@ class MainActivity : FlutterActivity() {
         val id = utterance.toString()
         val play = {
             val engine = tts
-            val locale = Locale(if (hindi) "hi" else "en", "IN")
-            var langStatus = engine?.setLanguage(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
-            if (langStatus < 0 && hindi) {
-                langStatus = engine?.setLanguage(Locale("en", "IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+            val requestedLocale = Locale(if (hindi) "hi" else "en", "IN")
+            val altIndianLocale = Locale(if (hindi) "en" else "hi", "IN")
+            var activeLocale = requestedLocale
+            var langStatus = engine?.setLanguage(requestedLocale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+            if (langStatus < 0) {
+                activeLocale = altIndianLocale
+                langStatus = engine?.setLanguage(altIndianLocale) ?: TextToSpeech.LANG_NOT_SUPPORTED
             }
-            if (engine != null && langStatus >= 0) {
-                applyTtsVoice(engine, locale, voiceGender)
+            val voiceApplied = if (engine != null && langStatus >= 0) {
+                applyTtsVoice(engine, activeLocale, voiceGender)
+            } else {
+                false
             }
-            val mode = if (queue) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
-            if (engine == null || langStatus < 0 ||
-                engine.speak(text, mode, null, id) == TextToSpeech.ERROR) {
+            if (!voiceApplied) {
+                Log.w(
+                    "BoloTTS",
+                    "Refusing non-IN device TTS voice fallback (requested=${requestedLocale.language}-${requestedLocale.country} langStatus=$langStatus)"
+                )
                 finishSpeech(id, false)
+            } else {
+                val mode = if (queue) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+                if (engine == null ||
+                    engine.speak(text, mode, null, id) == TextToSpeech.ERROR) {
+                    finishSpeech(id, false)
+                }
             }
         }
         ensureTtsInitialized(play)
@@ -198,11 +303,21 @@ class MainActivity : FlutterActivity() {
                         if (bytes != null) liveAudioEngine.playWavBytes(bytes)
                         result.success(true)
                     }
+                    "playMp3Bytes" -> {
+                        val bytes = call.argument<ByteArray>("mp3")
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            playMp3Bytes(bytes, result)
+                        } else {
+                            result.success(false)
+                        }
+                    }
                     "clearPlayback" -> {
+                        stopMp3Playback(false)
                         liveAudioEngine.clearPlayback()
                         result.success(true)
                     }
                     "stopLiveAudio" -> {
+                        stopMp3Playback(false)
                         liveAudioEngine.stopSession()
                         result.success(true)
                     }
@@ -531,6 +646,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         try {
+            stopMp3Playback(false)
             liveAudioEngine.stopSession()
             recognizer.cancel()
             stopSpeech()

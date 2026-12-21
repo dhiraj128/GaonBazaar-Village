@@ -3,16 +3,138 @@
 Default `BOLO_VOICE_PROVIDER=free_hybrid` guarantees ₹0 spend on billed Google Cloud keys:
 - STT: Groq free-tier `whisper-large-v3-turbo` (`BOLO_GROQ_API_KEY`)
 - LLM+Tools: Unbilled `BOLO_GEMINI_API_KEY` -> Groq fallback -> grounded `bolo_tools.py`
-- TTS: On-device Indian `en-IN`/`hi-IN` voices (`device_tts`)
+- TTS: Microsoft Edge neural Indian voices (`edge-tts==7.4.2`) when `BOLO_TTS_PROVIDER=edge_tts`,
+  falling back explicitly to on-device Indian `en-IN`/`hi-IN` voices (`device_tts`).
 
 Future providers (`gemini_live`, `sarvam`) can be enabled via `BOLO_VOICE_PROVIDER`
 without changing Customer UI code.
 """
 from abc import ABC, abstractmethod
+import logging
 import re
 from typing import Any, Dict, List, Optional
 
 from app.core.config import settings
+
+logger = logging.getLogger("gaonbazaar.bolo.tts")
+
+EDGE_TTS_VOICE_MAP: Dict[tuple[str, str], str] = {
+    ("hi", "female"): "hi-IN-SwaraNeural",
+    ("hi", "male"): "hi-IN-MadhurNeural",
+    ("en", "female"): "en-IN-NeerjaNeural",
+    ("en", "male"): "en-IN-PrabhatNeural",
+}
+
+
+def resolve_edge_tts_voice(gender: str, language: str = "en", text: str = "") -> str:
+    """Maps gender + language/script to a neural Indian Edge TTS voice."""
+    norm_gender = "male" if (gender or "").strip().lower() == "male" else "female"
+    has_devanagari = bool(re.search(r"[\u0900-\u097f]", text or ""))
+    lang_low = (language or "").strip().lower()
+    norm_lang = "hi" if (has_devanagari or lang_low.startswith("hi")) else "en"
+    return EDGE_TTS_VOICE_MAP[(norm_lang, norm_gender)]
+
+
+async def synthesize_edge_tts_mp3(
+    *,
+    text: str,
+    gender: str,
+    language: str = "en",
+) -> Dict[str, Any]:
+    """Synthesizes neural Indian MP3 speech via `edge-tts` with exactly one retry on transient empty/incomplete audio."""
+    clean_text = re.sub(r"\s+", " ", (text or "").strip())[:360]
+    voice_name = resolve_edge_tts_voice(gender, language, clean_text)
+    if not clean_text:
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": voice_name,
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": "empty_text",
+        }
+
+    try:
+        import edge_tts
+        from edge_tts.exceptions import (
+            ConnectionClosedBeforeAudio,
+            IncompleteAudio,
+            NoAudioReceived,
+        )
+    except Exception as exc:
+        reason = f"edge_tts_import_error:{type(exc).__name__}"
+        logger.warning("Bolo edge-tts import failed: %s", reason)
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": voice_name,
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": reason,
+        }
+
+    retryable = (NoAudioReceived, IncompleteAudio, ConnectionClosedBeforeAudio)
+    last_reason = ""
+    for attempt in (1, 2):
+        chunks: List[bytes] = []
+        try:
+            comm = edge_tts.Communicate(
+                clean_text,
+                voice_name,
+                rate="+0%",
+                connect_timeout=6,
+                receive_timeout=12,
+                max_retries=1,
+            )
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio" and chunk.get("data"):
+                    chunks.append(bytes(chunk["data"]))
+            mp3_bytes = b"".join(chunks)
+            if not mp3_bytes:
+                raise NoAudioReceived("Empty audio payload from edge-tts")
+            logger.info(
+                "[Bolo edge-tts] ok voice=%s attempt=%d bytes=%d text=%r",
+                voice_name,
+                attempt,
+                len(mp3_bytes),
+                clean_text[:80],
+            )
+            return {
+                "available": True,
+                "engine": "edge_tts",
+                "voice": voice_name,
+                "media_type": "audio/mpeg",
+                "audio_bytes": mp3_bytes,
+                "error_reason": "",
+            }
+        except retryable as exc:
+            last_reason = f"{type(exc).__name__}: {str(exc)[:140]}"
+            logger.warning(
+                "[Bolo edge-tts] transient failure voice=%s attempt=%d err=%s",
+                voice_name,
+                attempt,
+                last_reason,
+            )
+            if attempt == 1:
+                continue
+        except Exception as exc:
+            last_reason = f"{type(exc).__name__}: {str(exc)[:180]}"
+            logger.warning(
+                "[Bolo edge-tts] failed voice=%s attempt=%d err=%s",
+                voice_name,
+                attempt,
+                last_reason,
+            )
+            break
+
+    return {
+        "available": False,
+        "engine": "device_tts",
+        "voice": voice_name,
+        "media_type": "",
+        "audio_bytes": b"",
+        "error_reason": last_reason or "unknown_edge_tts_error",
+    }
 
 
 def sanitize_spoken_reply(text: str, *, max_sentences: int = 3, max_chars: int = 360) -> str:
@@ -69,22 +191,23 @@ class BoloVoiceProvider(ABC):
 
 
 class FreeHybridVoiceProvider(BoloVoiceProvider):
-    """Default ₹0-risk provider: Groq Whisper STT + Bolo Free-Tier LLM + Device TTS."""
+    """Default ₹0-risk provider: Groq Whisper STT + Bolo Free-Tier LLM + Edge TTS (with IN device fallback)."""
     name = "free_hybrid"
 
     def describe(self) -> Dict[str, Any]:
         key, src = settings.RESOLVED_BOLO_GEMINI_KEY_WITH_SOURCE
+        tts_mode = "edge_tts" if settings.RESOLVED_BOLO_TTS_PROVIDER == "edge_tts" else "device_tts"
         return {
             "provider": self.name,
             "stt": "groq_whisper" if settings.RESOLVED_BOLO_GROQ_API_KEY else "none",
             "llm": "bolo_gemini" if key else ("groq" if settings.RESOLVED_BOLO_GROQ_API_KEY else "deterministic_tools"),
-            "tts": "device_tts",
+            "tts": tts_mode,
             "gemini_key_source": src,
             "allow_billed_key": settings.RESOLVED_BOLO_ALLOW_BILLED_KEY,
         }
 
     def uses_server_tts(self) -> bool:
-        return False
+        return settings.RESOLVED_BOLO_TTS_PROVIDER == "edge_tts"
 
     def allows_gemini_live_ws(self) -> bool:
         return False

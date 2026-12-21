@@ -1,5 +1,6 @@
 from datetime import datetime, time, timedelta, timezone
 import json
+import logging
 import re
 import secrets
 from typing import Any, Dict, List, Optional
@@ -69,6 +70,7 @@ from app.services.play_reviewer import is_reviewer_payload, is_reviewer_store_id
 from app.services.pilot_isolation import can_viewer_access_cohort, is_pilot_payload, is_pilot_record
 
 router = APIRouter(prefix="/ai", tags=["AI Voice Assistant"])
+logger = logging.getLogger("gaonbazaar.bolo.api")
 
 
 @router.get("/diagnostic")
@@ -141,14 +143,39 @@ async def get_bolo_voice_preview(
     if str(user_payload.get("role") or "").lower() != "customer":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
     preview = await synthesize_voice_preview(gender=voice, language=lang)
-    if preview.get("available") and preview.get("wav_bytes"):
+    audio_b = preview.get("audio_bytes") or preview.get("wav_bytes")
+    media_type = str(preview.get("media_type") or ("audio/wav" if preview.get("wav_bytes") else "audio/mpeg"))
+    engine = str(preview.get("engine") or "device_tts")
+    voice_name = str(preview.get("voice") or resolve_voice_gender(voice))
+    err_reason = str(preview.get("error_reason") or "")
+    logger.info(
+        "[Bolo TTS] endpoint=voice-preview gender=%s lang=%s available=%s engine=%s voice=%s bytes=%d err=%s",
+        resolve_voice_gender(voice),
+        lang,
+        bool(preview.get("available") and audio_b),
+        engine,
+        voice_name,
+        len(audio_b) if audio_b else 0,
+        err_reason,
+    )
+    if preview.get("available") and audio_b:
         return Response(
-            content=preview["wav_bytes"],
-            media_type="audio/wav",
-            headers={"Cache-Control": "private, max-age=3600", "X-Bolo-Voice-Engine": "gemini_live"},
+            content=audio_b,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "private, max-age=3600",
+                "X-Bolo-Voice-Engine": engine,
+                "X-Bolo-Voice-Name": voice_name,
+            },
         )
     return JSONResponse(
-        content={"available": False, "engine": "device_tts", "voice": resolve_voice_gender(voice)},
+        content={
+            "available": False,
+            "engine": "device_tts",
+            "voice": resolve_voice_gender(voice),
+            "voice_name": voice_name,
+            "reason": err_reason,
+        },
     )
 
 
@@ -157,21 +184,46 @@ async def synthesize_bolo_reply_speech(
     body: Dict[str, Any],
     user_payload: dict = Depends(get_current_user_payload),
 ):
-    """Synthesizes natural Gemini Live audio WAV for fallback/typed Bolo replies."""
+    """Synthesizes natural Indian speech audio (`edge_tts` MP3 by default, or `gemini_live` WAV) for Bolo replies."""
     if str(user_payload.get("role") or "").lower() != "customer":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
     text = str(body.get("text") or "").strip()
     voice = str(body.get("voice") or "female")
     lang = str(body.get("language") or body.get("lang") or "en")
     res = await synthesize_voice_speech(text=text, gender=voice, language=lang)
-    if res.get("available") and res.get("wav_bytes"):
+    audio_b = res.get("audio_bytes") or res.get("wav_bytes")
+    media_type = str(res.get("media_type") or ("audio/wav" if res.get("wav_bytes") else "audio/mpeg"))
+    engine = str(res.get("engine") or "device_tts")
+    voice_name = str(res.get("voice") or resolve_voice_gender(voice))
+    err_reason = str(res.get("error_reason") or "")
+    logger.info(
+        "[Bolo TTS] endpoint=speak gender=%s lang=%s available=%s engine=%s voice=%s bytes=%d err=%s text=%r",
+        resolve_voice_gender(voice),
+        lang,
+        bool(res.get("available") and audio_b),
+        engine,
+        voice_name,
+        len(audio_b) if audio_b else 0,
+        err_reason,
+        text[:80],
+    )
+    if res.get("available") and audio_b:
         return Response(
-            content=res["wav_bytes"],
-            media_type="audio/wav",
-            headers={"X-Bolo-Voice-Engine": "gemini_live"},
+            content=audio_b,
+            media_type=media_type,
+            headers={
+                "X-Bolo-Voice-Engine": engine,
+                "X-Bolo-Voice-Name": voice_name,
+            },
         )
     return JSONResponse(
-        content={"available": False, "engine": "device_tts", "voice": resolve_voice_gender(voice)},
+        content={
+            "available": False,
+            "engine": "device_tts",
+            "voice": resolve_voice_gender(voice),
+            "voice_name": voice_name,
+            "reason": err_reason,
+        },
     )
 
 
@@ -200,6 +252,16 @@ async def transcribe_bolo_audio(
         filename=file.filename or "speech.wav",
         mime_type=file.content_type or "audio/wav",
         language_hint=hint,
+    )
+    logger.info(
+        "[Bolo STT] bytes=%d secs=%s hint=%s ok=%s reason=%s lang=%s text=%r",
+        len(raw),
+        voice_seconds,
+        hint or "auto",
+        bool(res.get("ok")),
+        res.get("reason") or "",
+        res.get("detected_language") or "",
+        str(res.get("text") or "")[:120],
     )
     if not res.get("ok"):
         if res.get("limit_reached") or res.get("reason") in ("upstream_429", "rate_limited"):
@@ -694,6 +756,16 @@ async def stream_ai_conversation(
         )
         if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
             yield _sse({"type": "delta", "delta": final_resp.reply})
+        logger.info(
+            "[Bolo Turn] turn_type=%s provider=%s action=%s lang=%s ui_events=%d query=%r reply=%r",
+            data.turn_type,
+            final_resp.ai_provider or used_provider,
+            final_resp.action,
+            final_resp.detected_language,
+            len(ui_events),
+            raw_trimmed[:120],
+            (final_resp.reply or "")[:120],
+        )
         yield _sse({"type": "final", **final_resp.model_dump(exclude_none=True)})
 
     return StreamingResponse(

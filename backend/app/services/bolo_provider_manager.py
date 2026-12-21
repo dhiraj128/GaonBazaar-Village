@@ -30,7 +30,9 @@ from app.services.bolo_usage_service import (
 from app.services.bolo_voice_providers import (
     build_product_cards_reply,
     get_active_bolo_provider,
+    resolve_edge_tts_voice,
     sanitize_spoken_reply,
+    synthesize_edge_tts_mp3,
 )
 from app.services.gemini_service import (
     generate_conversational_response as gemini_rest_generate_turn,
@@ -42,7 +44,7 @@ from app.services.gemini_service import (
 logger = logging.getLogger("gaonbazaar.bolo.provider")
 
 _PROVIDER_COOLDOWN_UNTIL: Dict[str, float] = {}
-_VOICE_PREVIEW_CACHE: Dict[Tuple[str, str], bytes] = {}
+_VOICE_PREVIEW_CACHE: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
 _last_provider_used: ContextVar[str] = ContextVar("last_provider_used", default="gemini")
 
 VOICE_PROFILES: Dict[str, Dict[str, str]] = {
@@ -103,7 +105,10 @@ def get_provider_capabilities() -> Dict[str, Any]:
         "gemini_rest_configured": bool(bolo_gem_key) and not paused and not is_gemini_rate_limited_recently(),
         "groq_configured": bool(bolo_groq_key) and not paused and not is_provider_in_cooldown("groq"),
         "groq_whisper_configured": bool(bolo_groq_key) and not paused and not is_provider_in_cooldown("groq_whisper"),
-        "uses_server_tts": active.uses_server_tts() and not paused,
+        "tts_provider": settings.RESOLVED_BOLO_TTS_PROVIDER if active.name == "free_hybrid" else active.describe().get("tts", "device_tts"),
+        "uses_server_tts": active.uses_server_tts() and (
+            settings.RESOLVED_BOLO_TTS_PROVIDER == "edge_tts" if active.name == "free_hybrid" else not paused
+        ),
         "zero_paid_api_spend": bool(settings.ZERO_PAID_API_SPEND),
         "daily_voice_minutes": settings.RESOLVED_BOLO_DAILY_VOICE_SECONDS // 60,
         "silence_timeout_sec": settings.RESOLVED_BOLO_SILENCE_TIMEOUT_SEC,
@@ -170,7 +175,7 @@ def _pcm24k_to_wav_bytes(pcm_bytes: bytes, sample_rate: int = 24000) -> bytes:
     return header + pcm_bytes
 
 
-_VOICE_SPEECH_CACHE: Dict[Tuple[str, str, str], bytes] = {}
+_VOICE_SPEECH_CACHE: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
 
 
 async def synthesize_voice_speech(
@@ -180,25 +185,80 @@ async def synthesize_voice_speech(
     language: str = "en",
 ) -> Dict[str, Any]:
     """
-    Synthesizes warm, natural 24kHz WAV speech using Gemini Live (`Kore`/`Puck`)
-    so fallback/typed replies match the conversational Live voice instead of robotic TTS.
+    Synthesizes warm, natural Indian speech via `edge-tts==7.4.2` (MP3, default ₹0 mode)
+    or Gemini Live (`Kore`/`Puck`, 24kHz WAV) when `gemini_live` provider is explicitly enabled.
+    Always reports `error_reason` explicitly on fallback instead of failing silently.
     """
-    clean_text = re.sub(r"\s+", " ", (text or "").strip())[:320]
+    clean_text = re.sub(r"\s+", " ", (text or "").strip())[:360]
     if not clean_text:
-        return {"available": False, "engine": "device_tts"}
+        return {"available": False, "engine": "device_tts", "voice": "", "media_type": "", "audio_bytes": b"", "error_reason": "empty_text"}
     norm_gender = resolve_voice_gender(gender)
-    norm_lang = "hi" if (language or "").strip().lower().startswith("hi") else "en"
-    cache_key = (norm_gender, norm_lang, clean_text)
-    if cache_key in _VOICE_SPEECH_CACHE:
-        return {"available": True, "engine": "gemini_live", "wav_bytes": _VOICE_SPEECH_CACHE[cache_key]}
-
+    raw_lang = (language or "").strip().lower()
+    norm_lang = "hi" if (raw_lang.startswith("hi") or re.search(r"[\u0900-\u097f]", clean_text)) else "en"
     active = get_active_bolo_provider()
+    tts_mode = settings.RESOLVED_BOLO_TTS_PROVIDER if active.name == "free_hybrid" else active.describe().get("tts", "device_tts")
+
+    if tts_mode == "edge_tts":
+        cache_key = ("edge_tts", norm_gender, norm_lang, clean_text)
+        if cache_key in _VOICE_SPEECH_CACHE:
+            cached = _VOICE_SPEECH_CACHE[cache_key]
+            return {
+                "available": True,
+                "engine": cached["engine"],
+                "voice": cached["voice"],
+                "media_type": cached["media_type"],
+                "audio_bytes": cached["audio_bytes"],
+                "error_reason": "",
+            }
+        res = await synthesize_edge_tts_mp3(
+            text=clean_text,
+            gender=norm_gender,
+            language=raw_lang or norm_lang,
+        )
+        if res.get("available") and res.get("audio_bytes"):
+            if len(_VOICE_SPEECH_CACHE) >= 32:
+                _VOICE_SPEECH_CACHE.pop(next(iter(_VOICE_SPEECH_CACHE)))
+            _VOICE_SPEECH_CACHE[cache_key] = {
+                "engine": res["engine"],
+                "voice": res["voice"],
+                "media_type": res["media_type"],
+                "audio_bytes": res["audio_bytes"],
+            }
+        return res
+
     if not active.uses_server_tts() or is_voice_paused_for_day():
-        return {"available": False, "engine": "device_tts"}
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": "",
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": "tts_disabled_or_paused",
+        }
+
+    cache_key = ("gemini_live", norm_gender, norm_lang, clean_text)
+    if cache_key in _VOICE_SPEECH_CACHE:
+        cached = _VOICE_SPEECH_CACHE[cache_key]
+        return {
+            "available": True,
+            "engine": "gemini_live",
+            "voice": cached["voice"],
+            "media_type": "audio/wav",
+            "wav_bytes": cached["audio_bytes"],
+            "audio_bytes": cached["audio_bytes"],
+            "error_reason": "",
+        }
 
     api_key = settings.RESOLVED_BOLO_GEMINI_API_KEY
     if not api_key or is_provider_in_cooldown("gemini_live"):
-        return {"available": False, "engine": "device_tts"}
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": "",
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": "gemini_live_not_configured_or_cooldown",
+        }
 
     voice_name = resolve_gemini_voice_name(norm_gender)
     speak_prompt = (
@@ -246,29 +306,57 @@ async def synthesize_voice_speech(
         if "429" in str(exc) or "quota" in str(exc).lower() or "resource_exhausted" in str(exc).lower():
             mark_provider_cooldown("gemini_live", 60.0)
             mark_voice_paused_for_day("upstream_429")
-        return {"available": False, "engine": "device_tts"}
+        return {
+            "available": False,
+            "engine": "device_tts",
+            "voice": voice_name,
+            "media_type": "",
+            "audio_bytes": b"",
+            "error_reason": type(exc).__name__,
+        }
 
     raw_pcm = b"".join(pcm_chunks)
     if not raw_pcm:
-        return {"available": False, "engine": "device_tts"}
+        return {"available": False, "engine": "device_tts", "voice": voice_name, "media_type": "", "audio_bytes": b"", "error_reason": "empty_pcm"}
     wav = _pcm24k_to_wav_bytes(raw_pcm, sample_rate=24000)
     if len(_VOICE_SPEECH_CACHE) >= 24:
         _VOICE_SPEECH_CACHE.pop(next(iter(_VOICE_SPEECH_CACHE)))
-    _VOICE_SPEECH_CACHE[cache_key] = wav
-    return {"available": True, "engine": "gemini_live", "wav_bytes": wav}
+    _VOICE_SPEECH_CACHE[cache_key] = {"engine": "gemini_live", "voice": voice_name, "media_type": "audio/wav", "audio_bytes": wav}
+    return {
+        "available": True,
+        "engine": "gemini_live",
+        "voice": voice_name,
+        "media_type": "audio/wav",
+        "wav_bytes": wav,
+        "audio_bytes": wav,
+        "error_reason": "",
+    }
 
 
 async def synthesize_voice_preview(*, gender: str, language: str = "en") -> Dict[str, Any]:
     """
-    Synthesizes an authentic audio preview WAV using the actual Gemini Live engine
-    (Female: Kore, Male: Puck), cached cleanly in memory. Returns `available=False`
-    when Gemini Live cannot run so the client uses matching device TTS instead.
+    Synthesizes an authentic audio preview using the active server TTS engine
+    (`edge_tts` neural Indian MP3 by default, or `gemini_live` WAV if enabled).
+    Returns `available=False` with explicit `error_reason` on fallback.
     """
     norm_gender = resolve_voice_gender(gender)
     norm_lang = "hi" if (language or "").strip().lower().startswith("hi") else "en"
-    cache_key = (norm_gender, norm_lang)
+    active = get_active_bolo_provider()
+    tts_mode = settings.RESOLVED_BOLO_TTS_PROVIDER if active.name == "free_hybrid" else active.describe().get("tts", "device_tts")
+    cache_key = (tts_mode, norm_gender, norm_lang)
     if cache_key in _VOICE_PREVIEW_CACHE:
-        return {"available": True, "engine": "gemini_live", "wav_bytes": _VOICE_PREVIEW_CACHE[cache_key]}
+        cached = _VOICE_PREVIEW_CACHE[cache_key]
+        out = {
+            "available": True,
+            "engine": cached["engine"],
+            "voice": cached["voice"],
+            "media_type": cached["media_type"],
+            "audio_bytes": cached["audio_bytes"],
+            "error_reason": "",
+        }
+        if cached["media_type"] == "audio/wav":
+            out["wav_bytes"] = cached["audio_bytes"]
+        return out
 
     sample_text = (
         "नमस्ते, मैं बोलो हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?"
@@ -278,8 +366,14 @@ async def synthesize_voice_preview(*, gender: str, language: str = "en") -> Dict
         else "Hi! I'm Bolo, and I'm here to chat and help you shop."
     )
     res = await synthesize_voice_speech(text=sample_text, gender=norm_gender, language=norm_lang)
-    if res.get("available") and res.get("wav_bytes"):
-        _VOICE_PREVIEW_CACHE[cache_key] = res["wav_bytes"]
+    audio_b = res.get("audio_bytes") or res.get("wav_bytes")
+    if res.get("available") and audio_b:
+        _VOICE_PREVIEW_CACHE[cache_key] = {
+            "engine": res.get("engine") or tts_mode,
+            "voice": res.get("voice") or resolve_edge_tts_voice(norm_gender, norm_lang, sample_text),
+            "media_type": res.get("media_type") or "audio/wav",
+            "audio_bytes": audio_b,
+        }
     return res
 
 

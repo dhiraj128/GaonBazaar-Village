@@ -215,6 +215,7 @@ class Settings(BaseSettings):
     AI_CONVERSATION_DAILY_LIMIT: int = 120
     # Dedicated ₹0-risk Bolo voice isolation & limits (never touches billed GEMINI_API_KEY by default)
     BOLO_VOICE_PROVIDER: str = "free_hybrid"  # free_hybrid | gemini_live | sarvam
+    BOLO_TTS_PROVIDER: str = "edge_tts"  # edge_tts | device_tts
     BOLO_GEMINI_API_KEY: str = ""
     BOLO_GROQ_API_KEY: str = ""
     BOLO_ALLOW_BILLED_KEY: bool = False
@@ -230,6 +231,14 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     GROQ_WHISPER_MODEL: str = "whisper-large-v3-turbo"
+
+    @property
+    def RESOLVED_BOLO_TTS_PROVIDER(self) -> str:
+        import os
+        raw = (os.getenv("BOLO_TTS_PROVIDER") or self.BOLO_TTS_PROVIDER or "edge_tts").strip().lower()
+        if raw in ("device_tts", "edge_tts", "gemini_live"):
+            return raw
+        return "edge_tts"
 
     @property
     def RESOLVED_BOLO_ALLOW_BILLED_KEY(self) -> bool:

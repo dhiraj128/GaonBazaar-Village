@@ -1354,7 +1354,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           _emitVoiceSessionState();
         } else if (ev == BoloVadEvent.utteranceReady) {
           final utt = _vad.takeWavAndReset();
-          unawaited(_submitVadUtterance(id, utt.wavBytes, utt.activeSeconds));
+          debugPrint('[BoloDiag] vad=utteranceReady wavBytes=${utt.wavBytes.length} secs=${utt.activeSeconds} peakRms=${utt.peakRms.toStringAsFixed(3)} floor=${_vad.currentNoiseFloor.toStringAsFixed(3)} thresh=${_vad.currentThreshold.toStringAsFixed(3)}');
+          unawaited(_submitVadUtterance(id, utt.wavBytes, utt.activeSeconds, utt.peakRms));
         }
       });
       return true;
@@ -1377,7 +1378,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     }
   }
 
-  Future<void> _submitVadUtterance(int id, Uint8List wavBytes, int activeSeconds) async {
+  Future<void> _submitVadUtterance(
+      int id, Uint8List wavBytes, int activeSeconds, double peakRms) async {
     if (!_current(id) || _vadSendingTurn) return;
     _vadSendingTurn = true;
     final state = AppStateProvider.of(context);
@@ -1399,15 +1401,34 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         voiceSeconds: activeSeconds,
       );
       if (!_current(id)) return;
+      final spoken = (res.data?['text']?.toString() ?? '').trim();
+      final detLang = res.data?['detected_language']?.toString();
+      debugPrint(
+        '[BoloDiag] stt status=${res.statusCode} ok=${res.isSuccess} '
+        'wavBytes=${wavBytes.length} peakRms=${peakRms.toStringAsFixed(3)} '
+        'lang=${detLang ?? "auto"} text="$spoken" err=${res.errorMessage ?? ""}',
+      );
       if (!res.isSuccess) {
         if (res.statusCode == 429) {
           _applyLimitReachedState(res.data);
           return;
         }
-        // If cloud STT is not configured yet (503), gracefully fall back to device SpeechRecognizer
+        // Keep BoloLiveAudioEngine as single mic owner during free_hybrid VAD mode; never spawn SpeechRecognizer.
         if (res.statusCode == 503) {
-          await _closeLiveVoiceResources();
-          if (_current(id)) await _listen(id);
+          debugPrint('[BoloDiag] stt=503 staying in VAD mode (SpeechRecognizer blocked while _usingVadCapture=true)');
+          if (mounted) {
+            setState(() {
+              _busyState = _AssistantBusyState.idle;
+              _isListening = true;
+              _liveCaption = isHi
+                  ? 'आवाज़ सेवा अभी व्यस्त है — दोबारा बोलें या लिखें'
+                  : 'Voice service busy — speak again or type';
+              _showTextComposer = true;
+            });
+            _emitVoiceSessionState();
+          }
+          _vad.reset();
+          _startPulse();
           return;
         }
         if (mounted) {
@@ -1419,11 +1440,12 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           });
           _emitVoiceSessionState();
         }
+        _vad.reset();
+        _startPulse();
         return;
       }
-      final spoken = (res.data?['text']?.toString() ?? '').trim();
-      final detLang = res.data?['detected_language']?.toString();
       if (spoken.isEmpty) {
+        debugPrint('[BoloDiag] stt returned empty text — resuming silent VAD');
         if (mounted) {
           setState(() {
             _busyState = _AssistantBusyState.idle;
@@ -1432,9 +1454,17 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           });
           _emitVoiceSessionState();
         }
+        _vad.reset();
+        _startPulse();
         return;
       }
       await _acceptTurn(id, {'text': spoken, if (detLang != null) 'language': detLang});
+    } catch (e) {
+      debugPrint('[BoloDiag] stt exception=$e');
+      if (_current(id)) {
+        _vad.reset();
+        _startPulse();
+      }
     } finally {
       _vadSendingTurn = false;
     }
@@ -1456,25 +1486,41 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
     try {
       await VoiceService.instance.stopSpeaking();
+      unawaited(_boloLiveChannel.invokeMethod<void>('clearPlayback').catchError((_) {}));
       final prev = await state.apiClient.fetchAssistantVoicePreview(
         voice: clean,
         lang: state.currentLocale,
       );
       if (!mounted) return;
-      final wav = prev['wavBytes'];
-      if (prev['available'] == true && wav is Uint8List && wav.isNotEmpty) {
+      final engine = prev['engine']?.toString() ?? 'device_tts';
+      final voiceName = prev['voice']?.toString() ?? clean;
+      final mime = (prev['mimeType']?.toString() ?? '').toLowerCase();
+      final rawAudio = prev['audioBytes'] ?? prev['wavBytes'];
+      final errReason = prev['errorReason']?.toString() ?? '';
+      debugPrint(
+        '[BoloDiag] voice-preview available=${prev['available']} engine=$engine '
+        'voice=$voiceName mime=$mime bytes=${rawAudio is List ? rawAudio.length : 0} err=$errReason',
+      );
+      if (prev['available'] == true && rawAudio is Uint8List && rawAudio.isNotEmpty) {
         try {
-          await _boloLiveChannel.invokeMethod<void>('playWavPreview', {'wav': wav});
+          if (mime.contains('mpeg') || mime.contains('mp3') || engine == 'edge_tts') {
+            await _boloLiveChannel.invokeMethod<bool>('playMp3Bytes', {'mp3': rawAudio});
+          } else {
+            await _boloLiveChannel.invokeMethod<void>('playWavPreview', {'wav': rawAudio});
+          }
           if (mounted) setState(() => _previewingVoice = null);
           return;
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[BoloDiag] voice-preview playback err=$e — falling back to device_tts');
+        }
       }
       await _assistantChannel.invokeMethod<bool>('speak', {
         'text': sampleText,
         'isHindi': isHi,
         'voiceGender': clean,
       }).timeout(const Duration(seconds: 12));
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[BoloDiag] voice-preview exception=$e');
     } finally {
       if (mounted) setState(() => _previewingVoice = null);
     }
@@ -1540,6 +1586,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       });
       _emitVoiceSessionState();
       await VoiceService.instance.stopSpeaking();
+      unawaited(_boloLiveChannel.invokeMethod<void>('clearPlayback').catchError((_) {}));
       if (_usingVadCapture) {
         _startPulse();
         return;
@@ -1611,40 +1658,35 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   }
 
   Future<bool> _startLiveVoiceSession(int id) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return false;
     final state = AppStateProvider.of(context);
     final isHi = state.isHindi;
-    final probeTimeout = Platform.environment.containsKey('FLUTTER_TEST')
-        ? const Duration(milliseconds: 60)
-        : const Duration(seconds: 2);
     try {
-      // Probe & initialize native full-duplex AEC audio FIRST so unsupported platforms/tests exit immediately.
-      await _boloLiveChannel
-          .invokeMapMethod<String, dynamic>('startLiveAudio')
-          .timeout(probeTimeout);
-      _liveAudioStarted = true;
-      if (!_current(id)) {
-        await _closeLiveVoiceResources();
+      // Check cached or live backend capabilities BEFORE opening AudioRecord/MODE_IN_COMMUNICATION
+      // so free_hybrid mode enters MODE_IN_COMMUNICATION strictly ONCE inside _startSilentVadSession().
+      final cachedCaps = state.boloCapabilities;
+      if (cachedCaps != null && cachedCaps['gemini_live_configured'] == false) {
+        debugPrint('[BoloDiag] startLive skipped via cached caps (provider=${cachedCaps['voice_provider']} tts=${cachedCaps['tts_provider']})');
         return false;
       }
 
-      // Check allowance & single-session readiness
       final ticketRes = await state.apiClient.createAssistantLiveTicket();
-      if (!_current(id)) {
-        await _closeLiveVoiceResources();
-        return false;
-      }
+      if (!_current(id)) return false;
       if (!ticketRes.isSuccess) {
-        await _closeLiveVoiceResources();
+        debugPrint('[BoloDiag] live/ticket status=${ticketRes.statusCode} err=${ticketRes.errorMessage ?? ""}');
         if (ticketRes.statusCode == 429) {
           _endVoice(hint: _voiceErrorFor(isHi ? TurnLanguage.hindi : TurnLanguage.english, statusCode: 429));
           return true;
         }
         return false;
       }
-      final caps = ticketRes.data?['capabilities'] as Map?;
-      if (caps != null && caps['gemini_live_configured'] == false) {
-        await _closeLiveVoiceResources();
-        return false;
+      final capsRaw = ticketRes.data?['capabilities'];
+      if (capsRaw is Map) {
+        state.boloCapabilities = Map<String, dynamic>.from(capsRaw);
+        if (capsRaw['gemini_live_configured'] == false) {
+          debugPrint('[BoloDiag] live/ticket reports gemini_live=false (provider=${capsRaw['voice_provider']} tts=${capsRaw['tts_provider']})');
+          return false;
+        }
       }
       final usage = ticketRes.data?['usage'] as Map?;
       if (usage != null && usage['warning_5min'] == true && mounted) {
@@ -1654,6 +1696,16 @@ class _AiAssistantTabState extends State<AiAssistantTab>
               ? 'आज की बोलो कॉल सीमा में लगभग $minsLeft मिनट शेष हैं।'
               : 'About $minsLeft min of your daily Bolo voice limit remaining today.';
         });
+      }
+
+      // Open full-duplex AudioRecord ONLY after confirming Gemini Live WS is configured on backend.
+      await _boloLiveChannel
+          .invokeMapMethod<String, dynamic>('startLiveAudio')
+          .timeout(const Duration(seconds: 2));
+      _liveAudioStarted = true;
+      if (!_current(id)) {
+        await _closeLiveVoiceResources();
+        return false;
       }
 
       final ticket = ticketRes.data?['ticket']?.toString();
@@ -2261,12 +2313,16 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   static const Set<String> _shortAffirmations = {
     'yes', 'yeah', 'yep', 'ok', 'okay', 'no', 'haan', 'han', 'ha', 'nahi',
     'add', 'remove', 'cancel', 'stop', 'hello', 'hi', 'hey', 'good', 'fine',
-    'हाँ', 'नहीं', 'ठीक',
+    'namaste', 'suno', 'rice', 'chawal', 'aata', 'atta', 'milk', 'doodh',
+    'dal', 'daal', 'sugar', 'cheeni', 'oil', 'tel', 'aloo', 'potato',
+    'onion', 'pyaz', 'bread', 'salt', 'namak', 'chai', 'tea',
+    'हाँ', 'नहीं', 'ठीक', 'नमस्ते', 'सुनो', 'चावल', 'आटा', 'दूध', 'दाल',
   };
 
   bool _isLikelySelfEcho(String candidate) {
     if (_lastSpokenReply.trim().isEmpty) return false;
-    if (DateTime.now().difference(_lastSpokenEndedAt).inMilliseconds > 4200) {
+    // Hardware AEC is active during VOICE_COMMUNICATION; only guard tight tail bleed.
+    if (DateTime.now().difference(_lastSpokenEndedAt).inMilliseconds > 2000) {
       return false;
     }
     final candTokens = candidate
@@ -2276,7 +2332,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         .where((w) => w.isNotEmpty)
         .toList();
     if (candTokens.isEmpty) return true;
-    if (candTokens.length <= 2 && candTokens.any(_shortAffirmations.contains)) {
+    if (candTokens.length <= 4 && candTokens.any(_shortAffirmations.contains)) {
       return false;
     }
     final echoTokens = _lastSpokenReply
@@ -2287,7 +2343,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         .toSet();
     if (echoTokens.isEmpty) return false;
     final matches = candTokens.where(echoTokens.contains).length;
-    return candTokens.length >= 3 && (matches / candTokens.length) >= 0.72;
+    return candTokens.length >= 5 && (matches / candTokens.length) >= 0.85;
   }
 
   Future<void> _speakAndListen(
@@ -2322,35 +2378,62 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         final voiceGender = state.preferredVoice;
         final effLocale = _effectiveTtsLocale(state, language);
         var playedNeural = false;
-        final serverTtsActive = state.boloUsage?['uses_server_tts'] == true;
+        final serverTtsActive =
+            state.boloCapabilities?['uses_server_tts'] == true ||
+                state.boloUsage?['uses_server_tts'] == true;
         if (serverTtsActive &&
             !Platform.environment.containsKey('FLUTTER_TEST') &&
             state.isAuthenticated &&
-            reply.trim().length <= 320) {
-          final wavBytes = await state.apiClient.synthesizeAssistantSpeechBytes(
+            reply.trim().length <= 360) {
+          final synth = await state.apiClient.synthesizeAssistantSpeech(
             text: reply.trim(),
             voice: voiceGender,
             lang: effLocale,
           );
           if (!_current(id)) return;
-          if (wavBytes != null && wavBytes.length > 44) {
-            await _boloLiveChannel.invokeMethod<void>(
-              'playWavPreview',
-              {'wav': Uint8List.fromList(wavBytes)},
-            );
-            playedNeural = true;
-            final durationMs = ((wavBytes.length - 44) * 1000 ~/ 48000) + 250;
-            final steps = (durationMs / 120).ceil().clamp(1, 220);
-            for (int step = 0; step < steps; step++) {
-              if (!_current(id) || !_voiceOutputEnabled) {
-                unawaited(_boloLiveChannel.invokeMethod<void>('clearPlayback'));
-                return;
+          final engine = synth['engine']?.toString() ?? 'device_tts';
+          final voiceName = synth['voice']?.toString() ?? '';
+          final mime = (synth['mimeType']?.toString() ?? '').toLowerCase();
+          final audioBytes = synth['audioBytes'];
+          final errReason = synth['errorReason']?.toString() ?? '';
+          debugPrint(
+            '[BoloDiag] tts available=${synth['available']} engine=$engine '
+            'voice=$voiceName mime=$mime bytes=${audioBytes is List ? audioBytes.length : 0} '
+            'err=$errReason',
+          );
+          if (synth['available'] == true &&
+              audioBytes is List<int> &&
+              audioBytes.length > 44) {
+            final u8 = audioBytes is Uint8List ? audioBytes : Uint8List.fromList(audioBytes);
+            if (mime.contains('mpeg') || mime.contains('mp3') || engine == 'edge_tts') {
+              final ok = await _boloLiveChannel
+                  .invokeMethod<bool>('playMp3Bytes', {'mp3': u8})
+                  .timeout(const Duration(seconds: 30));
+              if (!_current(id)) return;
+              playedNeural = ok == true;
+              if (!playedNeural) {
+                debugPrint('[BoloDiag] playMp3Bytes returned $ok — falling back to IN device_tts');
               }
-              await Future<void>.delayed(const Duration(milliseconds: 120));
+            } else {
+              await _boloLiveChannel.invokeMethod<void>(
+                'playWavPreview',
+                {'wav': u8},
+              );
+              playedNeural = true;
+              final durationMs = ((u8.length - 44) * 1000 ~/ 48000) + 250;
+              final steps = (durationMs / 120).ceil().clamp(1, 220);
+              for (int step = 0; step < steps; step++) {
+                if (!_current(id) || !_voiceOutputEnabled) {
+                  unawaited(_boloLiveChannel.invokeMethod<void>('clearPlayback'));
+                  return;
+                }
+                await Future<void>.delayed(const Duration(milliseconds: 120));
+              }
             }
           }
         }
         if (!playedNeural) {
+          debugPrint('[BoloDiag] tts fallback=device_tts locale=$effLocale gender=$voiceGender');
           final ok = await _assistantChannel.invokeMethod<bool>('speak', {
             'text': reply,
             'isHindi': effLocale == 'hi',
@@ -2359,7 +2442,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           }).timeout(const Duration(seconds: 40));
           if (!_current(id)) return;
           if (ok != true && ok != null) {
-            debugPrint('Assistant TTS returned non-true ($ok); continuing conversation loop.');
+            debugPrint('[BoloDiag] device_tts returned non-true ($ok); continuing conversation loop.');
           }
         }
       }
@@ -2402,6 +2485,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   }
 
   Future<void> _listen(int id) async {
+    if (_usingVadCapture) {
+      debugPrint('[BoloDiag] blocked _listen() while _usingVadCapture=true');
+      return;
+    }
     if (!_current(id)) return;
     final isHi = AppStateProvider.of(context).isHindi;
     setState(() {
@@ -2490,11 +2577,32 @@ class _AiAssistantTabState extends State<AiAssistantTab>
 
   Future<void> _acceptTurn(int id, Map<String, dynamic> turn) async {
     final text = (turn['text'] as String? ?? '').trim();
-    if (text.isEmpty ||
-        _isNoiseOrUnrecognizedUtterance(text) ||
-        _isLikelySelfEcho(text)) {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      if (_current(id)) unawaited(_listen(id));
+    final isNoise = _isNoiseOrUnrecognizedUtterance(text);
+    final isEcho = text.isNotEmpty && !isNoise && _isLikelySelfEcho(text);
+    if (text.isEmpty || isNoise || isEcho) {
+      debugPrint(
+        '[BoloDiag] acceptTurn dropped text="$text" '
+        'reason=${text.isEmpty ? "empty" : (isNoise ? "noise" : "self_echo")} '
+        'vad=$_usingVadCapture',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (!_current(id)) return;
+      // Single mic owner: never launch SpeechRecognizer while BoloLiveAudioEngine owns the mic.
+      if (_usingVadCapture) {
+        if (mounted) {
+          setState(() {
+            _busyState = _AssistantBusyState.idle;
+            _isSpeaking = false;
+            _isListening = !_isMuted && !_isPaused;
+            _liveCaption = '';
+          });
+          _emitVoiceSessionState();
+        }
+        _vad.reset();
+        _startPulse();
+        return;
+      }
+      unawaited(_listen(id));
       return;
     }
     final lang = turnLanguage(
@@ -2528,6 +2636,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     }
 
     final state = AppStateProvider.of(context);
+    final serverTtsActive =
+        state.boloCapabilities?['uses_server_tts'] == true ||
+            state.boloUsage?['uses_server_tts'] == true;
     final history = _buildVoiceHistoryPayload();
     final cartSnapshot = _cartSnapshotPayload(state, state.isHindi);
     final searchSnapshot = _search.toContextJson(_focusedMatches);
@@ -2556,8 +2667,11 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         final chunk = ev['delta']?.toString() ?? '';
         if (chunk.isNotEmpty) {
           sentenceBuf += chunk;
-          // Speak complete sentences progressively as they arrive over SSE.
-          final splitMatch = RegExp(r'^(.{14,}?[.!?।])\s+(.*)$', dotAll: true).firstMatch(sentenceBuf);
+          // Only stream-speak via device TTS when server neural TTS (edge_tts) is inactive,
+          // preventing robotic device TTS from racing ahead of the neural MP3 reply.
+          final splitMatch = !serverTtsActive
+              ? RegExp(r'^(.{14,}?[.!?।])\s+(.*)$', dotAll: true).firstMatch(sentenceBuf)
+              : null;
           if (splitMatch != null && _voiceOutputEnabled) {
             final toSpeak = splitMatch.group(1)!.trim();
             sentenceBuf = splitMatch.group(2) ?? '';
@@ -2588,6 +2702,11 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       }
     }
     if (!_current(id)) return;
+    debugPrint(
+      '[BoloDiag] stream query="$text" errStatus=$errStatus '
+      'provider=${data?['ai_provider'] ?? "none"} action=${data?['action'] ?? "none"} '
+      'reply="${(data?['reply']?.toString() ?? '').replaceAll('\n', ' ')}"',
+    );
 
     final isServerOrNetworkFallback =
         data == null && (errStatus == 0 || errStatus >= 500);

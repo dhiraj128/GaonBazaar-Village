@@ -210,7 +210,8 @@ async def test_voice_preference_usage_preview_and_groq_failover(monkeypatch):
         assert usage.json()["preferred_voice"] == "male"
         assert usage.json()["usage"]["daily_limit_seconds"] == 600
 
-        # When Gemini Live is unconfigured, voice-preview honestly reports device_tts instead of faking Gemini audio
+        # When Gemini Live is unconfigured and device_tts is selected, voice-preview honestly reports device_tts
+        monkeypatch.setenv("BOLO_TTS_PROVIDER", "device_tts")
         monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
         monkeypatch.setattr(settings, "GOOGLE_API_KEY", "")
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -293,6 +294,7 @@ async def test_bolo_refuses_billed_key_and_handles_429_and_hinglish_tools(monkey
     monkeypatch.setattr(settings, "BOLO_GROQ_API_KEY", "")
     monkeypatch.setattr(settings, "GROQ_API_KEY", "")
     monkeypatch.setenv("BOLO_VOICE_PROVIDER", "free_hybrid")
+    monkeypatch.setenv("BOLO_TTS_PROVIDER", "device_tts")
 
     assert settings.RESOLVED_BOLO_GEMINI_API_KEY == ""
     assert settings.RESOLVED_BOLO_GEMINI_KEY_SOURCE == "none"
@@ -303,6 +305,7 @@ async def test_bolo_refuses_billed_key_and_handles_429_and_hinglish_tools(monkey
         assert usage.status_code == 200
         caps = usage.json()["capabilities"]
         assert caps["voice_provider"] == "free_hybrid"
+        assert caps["tts_provider"] == "device_tts"
         assert caps["allow_billed_key"] is False
         assert caps["gemini_key_source"] == "none"
         assert caps["gemini_live_configured"] is False
@@ -427,3 +430,81 @@ async def test_bolo_refuses_billed_key_and_handles_429_and_hinglish_tools(monkey
         assert "कल" in tr_body["message_hi"]
 
         clear_voice_daily_pause()
+
+
+@pytest.mark.asyncio
+async def test_edge_tts_retry_mp3_routes_and_explicit_403_fallback(monkeypatch):
+    import edge_tts
+    from edge_tts.exceptions import NoAudioReceived
+    from app.services.bolo_provider_manager import _VOICE_PREVIEW_CACHE, _VOICE_SPEECH_CACHE
+    from app.services.bolo_voice_providers import resolve_edge_tts_voice
+
+    _VOICE_PREVIEW_CACHE.clear()
+    _VOICE_SPEECH_CACHE.clear()
+    monkeypatch.setenv("BOLO_VOICE_PROVIDER", "free_hybrid")
+    monkeypatch.setenv("BOLO_TTS_PROVIDER", "edge_tts")
+    monkeypatch.setenv("BOLO_ALLOW_BILLED_KEY", "false")
+
+    assert resolve_edge_tts_voice("female", "hi", "नमस्ते") == "hi-IN-SwaraNeural"
+    assert resolve_edge_tts_voice("male", "hi", "नमस्ते") == "hi-IN-MadhurNeural"
+    assert resolve_edge_tts_voice("female", "en", "Hello") == "en-IN-NeerjaNeural"
+    assert resolve_edge_tts_voice("male", "en", "Hello") == "en-IN-PrabhatNeural"
+
+    attempts = []
+
+    class FakeCommunicateRetryThenOk:
+        def __init__(self, text, voice, **kwargs):
+            attempts.append((voice, len(attempts) + 1))
+
+        async def stream(self):
+            if len(attempts) == 1:
+                raise NoAudioReceived("transient empty stream")
+            yield {"type": "audio", "data": b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"\xff\xfb" * 32}
+
+    monkeypatch.setattr(edge_tts, "Communicate", FakeCommunicateRetryThenOk)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = await issue_and_verify_test_token(client, "9912340010", "customer")
+        usage = await client.get("/api/v1/ai/usage", headers=headers)
+        assert usage.status_code == 200
+        assert usage.json()["capabilities"]["tts_provider"] == "edge_tts"
+        assert usage.json()["capabilities"]["uses_server_tts"] is True
+
+        speak = await client.post(
+            "/api/v1/ai/speak",
+            json={"text": "नमस्ते, मैं बोलो हूँ।", "voice": "female", "language": "hi"},
+            headers=headers,
+        )
+        assert speak.status_code == 200
+        assert speak.headers["content-type"].startswith("audio/mpeg")
+        assert speak.headers["x-bolo-voice-engine"] == "edge_tts"
+        assert speak.headers["x-bolo-voice-name"] == "hi-IN-SwaraNeural"
+        assert len(attempts) == 2
+        assert speak.content.startswith(b"ID3")
+
+        prev = await client.get("/api/v1/ai/voice-preview?voice=male&lang=en", headers=headers)
+        assert prev.status_code == 200
+        assert prev.headers["content-type"].startswith("audio/mpeg")
+        assert prev.headers["x-bolo-voice-engine"] == "edge_tts"
+        assert prev.headers["x-bolo-voice-name"] == "en-IN-PrabhatNeural"
+
+        class FakeCommunicate403:
+            def __init__(self, text, voice, **kwargs):
+                pass
+
+            async def stream(self):
+                raise RuntimeError("WSServerHandshakeError: 403 Invalid response status")
+                yield  # pragma: no cover
+
+        _VOICE_SPEECH_CACHE.clear()
+        monkeypatch.setattr(edge_tts, "Communicate", FakeCommunicate403)
+        fallback = await client.post(
+            "/api/v1/ai/speak",
+            json={"text": "Unique uncached check line", "voice": "male", "language": "en"},
+            headers=headers,
+        )
+        assert fallback.status_code == 200
+        f_body = fallback.json()
+        assert f_body["available"] is False
+        assert f_body["engine"] == "device_tts"
+        assert "403" in f_body["reason"]

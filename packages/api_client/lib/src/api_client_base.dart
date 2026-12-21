@@ -2550,28 +2550,52 @@ class GBApiClient {
       final uri = Uri.parse('$baseUrl${Endpoints.aiVoicePreview}').replace(
         queryParameters: {'voice': voice, 'lang': lang},
       );
-      final resp = await _authedHttp.get(uri, headers: _headers()).timeout(const Duration(seconds: 10));
+      final resp = await _authedHttp.get(uri, headers: _headers()).timeout(const Duration(seconds: 15));
       if (resp.statusCode == 200) {
         final ct = (resp.headers['content-type'] ?? '').toLowerCase();
-        if (ct.contains('audio/wav') || ct.contains('audio/')) {
-          return {'available': true, 'engine': 'gemini_live', 'wavBytes': resp.bodyBytes};
+        if (ct.contains('audio/mpeg') || ct.contains('audio/mp3') || ct.contains('audio/wav') || ct.contains('audio/')) {
+          final isMp3 = ct.contains('mpeg') || ct.contains('mp3');
+          return {
+            'available': true,
+            'engine': resp.headers['x-bolo-voice-engine'] ?? (isMp3 ? 'edge_tts' : 'gemini_live'),
+            'voice': resp.headers['x-bolo-voice-name'] ?? '',
+            'mimeType': ct,
+            'audioBytes': resp.bodyBytes,
+            if (!isMp3) 'wavBytes': resp.bodyBytes,
+            'errorReason': '',
+          };
         }
         try {
           final parsed = jsonDecode(resp.body) as Map<String, dynamic>;
-          return parsed;
+          return {
+            ...parsed,
+            'errorReason': parsed['reason']?.toString() ?? '',
+          };
         } catch (_) {}
       }
-    } catch (_) {}
-    return {'available': false, 'engine': 'device_tts'};
+      return {
+        'available': false,
+        'engine': 'device_tts',
+        'errorReason': 'http_${resp.statusCode}',
+      };
+    } catch (e) {
+      return {
+        'available': false,
+        'engine': 'device_tts',
+        'errorReason': _cleanErrorMessage(e),
+      };
+    }
   }
 
-  Future<List<int>?> synthesizeAssistantSpeechBytes({
+  Future<Map<String, dynamic>> synthesizeAssistantSpeech({
     required String text,
     required String voice,
     required String lang,
   }) async {
     final clean = text.trim();
-    if (clean.isEmpty) return null;
+    if (clean.isEmpty) {
+      return {'available': false, 'engine': 'device_tts', 'errorReason': 'empty_text'};
+    }
     try {
       final resp = await _authedHttp
           .post(
@@ -2583,14 +2607,52 @@ class GBApiClient {
               'language': lang,
             }),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
       if (resp.statusCode == 200) {
         final ct = (resp.headers['content-type'] ?? '').toLowerCase();
-        if (ct.contains('audio/wav') || ct.contains('audio/')) {
-          return resp.bodyBytes;
+        if (ct.contains('audio/mpeg') || ct.contains('audio/mp3') || ct.contains('audio/wav') || ct.contains('audio/')) {
+          final isMp3 = ct.contains('mpeg') || ct.contains('mp3');
+          return {
+            'available': true,
+            'engine': resp.headers['x-bolo-voice-engine'] ?? (isMp3 ? 'edge_tts' : 'gemini_live'),
+            'voice': resp.headers['x-bolo-voice-name'] ?? '',
+            'mimeType': ct,
+            'audioBytes': resp.bodyBytes,
+            'errorReason': '',
+          };
         }
+        try {
+          final parsed = jsonDecode(resp.body) as Map<String, dynamic>;
+          return {
+            ...parsed,
+            'errorReason': parsed['reason']?.toString() ?? '',
+          };
+        } catch (_) {}
       }
-    } catch (_) {}
+      return {
+        'available': false,
+        'engine': 'device_tts',
+        'errorReason': 'http_${resp.statusCode}',
+      };
+    } catch (e) {
+      return {
+        'available': false,
+        'engine': 'device_tts',
+        'errorReason': _cleanErrorMessage(e),
+      };
+    }
+  }
+
+  Future<List<int>?> synthesizeAssistantSpeechBytes({
+    required String text,
+    required String voice,
+    required String lang,
+  }) async {
+    final res = await synthesizeAssistantSpeech(text: text, voice: voice, lang: lang);
+    final b = res['audioBytes'];
+    if (res['available'] == true && b is List<int> && b.isNotEmpty) {
+      return b;
+    }
     return null;
   }
 

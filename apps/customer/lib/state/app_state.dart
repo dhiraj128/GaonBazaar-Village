@@ -34,6 +34,7 @@ class CustomerAppState extends ChangeNotifier {
   String preferredVoice = 'female'; // Bolo voice: 'female' or 'male'
   String boloLanguage = 'auto'; // Bolo language mode: 'auto' | 'hi' | 'en'
   Map<String, dynamic>? boloUsage;
+  Map<String, dynamic>? boloCapabilities;
   ThemeMode themeMode = ThemeMode.light; // Explicit Light / Dark (No system)
   bool isInitialized = false;
   bool hasSavedLocale = false;
@@ -674,6 +675,9 @@ class CustomerAppState extends ChangeNotifier {
         final data = res.data!;
         if (data['usage'] is Map<String, dynamic>) {
           boloUsage = Map<String, dynamic>.from(data['usage'] as Map);
+        }
+        if (data['capabilities'] is Map) {
+          boloCapabilities = Map<String, dynamic>.from(data['capabilities'] as Map);
         }
         final v = data['preferred_voice']?.toString();
         if (v == 'male' || v == 'female') {
