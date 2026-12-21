@@ -16,6 +16,7 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.core.app.ActivityCompat
@@ -48,6 +49,7 @@ class MainActivity : FlutterActivity() {
     private var mp3Player: MediaPlayer? = null
     private var mp3Result: MethodChannel.Result? = null
     private var mp3TempFile: File? = null
+    private var lastMp3PrepareMs: Long = 0L
 
     private fun stopMp3Playback(completed: Boolean = false) {
         val player = mp3Player
@@ -91,8 +93,10 @@ class MainActivity : FlutterActivity() {
                     .build()
             )
             player.setDataSource(tmp.absolutePath)
+            val tPrepStart = SystemClock.elapsedRealtime()
             player.setOnPreparedListener {
-                Log.i("BoloTTS", "mp3_play start bytes=${bytes.size} durationMs=${it.duration}")
+                lastMp3PrepareMs = (SystemClock.elapsedRealtime() - tPrepStart).coerceAtLeast(0L)
+                Log.i("BoloTTS", "mp3_play start bytes=${bytes.size} durationMs=${it.duration} prepareMs=$lastMp3PrepareMs")
                 it.start()
             }
             player.setOnCompletionListener {
@@ -310,6 +314,13 @@ class MainActivity : FlutterActivity() {
                         } else {
                             result.success(false)
                         }
+                    }
+                    "stopMp3" -> {
+                        stopMp3Playback(false)
+                        result.success(true)
+                    }
+                    "getLastMp3PrepareMs" -> {
+                        result.success(lastMp3PrepareMs.toInt())
                     }
                     "clearPlayback" -> {
                         stopMp3Playback(false)

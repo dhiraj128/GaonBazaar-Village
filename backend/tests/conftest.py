@@ -209,6 +209,13 @@ async def init_test_db():
     settings.RAZORPAY_KEY_SECRET = TEST_RAZORPAY_KEY_SECRET
     settings.RAZORPAY_WEBHOOK_SECRET = TEST_RAZORPAY_WEBHOOK_SECRET
     OTP_STORAGE.clear()
+    from app.services.bolo_usage_service import (
+        drain_bolo_background_tasks,
+        reset_quota_cache,
+        reset_sarvam_chars_usage,
+    )
+    reset_quota_cache()
+    reset_sarvam_chars_usage()
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
@@ -218,6 +225,8 @@ async def init_test_db():
         await seed_test_database()
         yield
 
+    await drain_bolo_background_tasks()
+    reset_quota_cache()
     await async_engine.dispose()
 
 @pytest.fixture

@@ -793,7 +793,7 @@ async def execute_bolo_tool(
     if tool_name == "check_catalog_facets":
         q = str(params.get("query") or "").strip()
         cat = str(params.get("category") or "").strip()
-        _, products_out, _ = await ctx._load_serviceable_inventory(db)
+        _, products_out, product_by_id = await ctx._load_serviceable_inventory(db)
         return compute_live_catalog_facets(products_out, query=q, category=cat)
 
     if tool_name == "get_gaonbazaar_knowledge":
@@ -820,7 +820,7 @@ async def execute_bolo_tool(
         max_budget = params.get("max_budget")
         cat = str(params.get("category") or "").strip().lower()
         pack = str(params.get("pack_size") or "").strip()
-        _, products_out, _ = await ctx._load_serviceable_inventory(db)
+        _, products_out, product_by_id = await ctx._load_serviceable_inventory(db)
         # Dynamic Clarify-First: on Turn 1 of a broad multi-variant category with zero filters,
         # inspect live stock facets and ask AT MOST ONE concise question (0 premature cards).
         clarify_facets = _should_block_broad_turn1(
@@ -869,7 +869,7 @@ async def execute_bolo_tool(
             ][:6]
         if not cands and re.search(r"\b(show all|all|sab|sabhi|any)\b|सब दिखाओ|सारे दिखाओ|सभी दिखाओ|कोई भी", q.lower()):
             cands = pool[:6]
-        cands = cands[:6]
+        cands = [product_by_id.get(str(c["id"]), c) for c in cands[:6]]
         ctx.last_shown_products = cands
         if cands:
             ctx.ui_events.append({"type": "product_cards", "query": full_q, "products": cands})

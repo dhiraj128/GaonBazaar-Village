@@ -5,6 +5,7 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:localization/localization.dart';
 import 'package:shared_models/shared_models.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../services/assistant_search.dart';
@@ -23,6 +24,35 @@ import 'support_chat_screen.dart';
 const _assistantChannel = MethodChannel('com.gaonbazaar.customer/tts');
 const _boloLiveChannel = MethodChannel('com.gaonbazaar.customer/bolo_live');
 const _boloMicEventChannel = EventChannel('com.gaonbazaar.customer/bolo_mic');
+
+const Duration kBoloIdleResetDuration = Duration(minutes: 30);
+const String kBoloLastActivityMsKey = 'gb_bolo_last_activity_ms';
+const String kBoloLastActivityIstDayKey = 'gb_bolo_last_activity_ist_day';
+
+/// Returns `YYYY-MM-DD` in IST (UTC+05:30) without extra timezone packages.
+String boloIstDayKey(DateTime now) {
+  final ist = now.toUtc().add(const Duration(hours: 5, minutes: 30));
+  final m = ist.month.toString().padLeft(2, '0');
+  final d = ist.day.toString().padLeft(2, '0');
+  return '${ist.year}-$m-$d';
+}
+
+/// True when >= 30 min elapsed since the last turn OR the IST calendar date rolled over.
+bool shouldResetBoloChat({
+  required int? lastActivityMs,
+  required String? lastActivityIstDay,
+  required DateTime now,
+}) {
+  if (lastActivityMs == null || lastActivityMs <= 0) return false;
+  final currentDay = boloIstDayKey(now);
+  if (lastActivityIstDay != null &&
+      lastActivityIstDay.isNotEmpty &&
+      lastActivityIstDay != currentDay) {
+    return true;
+  }
+  final elapsedMs = now.millisecondsSinceEpoch - lastActivityMs;
+  return elapsedMs >= kBoloIdleResetDuration.inMilliseconds;
+}
 
 enum _AssistantBusyState { idle, thinking, searchingStores, updatingCart }
 
@@ -98,6 +128,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   final Set<String> _warmedSpeakers = <String>{};
   final StringBuffer _liveUserBuf = StringBuffer();
   final StringBuffer _liveAssistantBuf = StringBuffer();
+  bool _fillerPlaying = false;
+  bool _turnFillerPlayed = false;
 
   // Per-turn timing & cost telemetry state (zero API keys logged)
   int _lastTurnWavBytes = 0;
@@ -128,8 +160,57 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       if (!mounted) return;
       final state = AppStateProvider.of(context);
       _selectedLocaleId = state.isHindi ? 'hi_IN' : 'en_IN';
+      unawaited(_checkAndApplyIdleReset());
       unawaited(_syncUsageLimits(state));
     });
+  }
+
+  Future<void> _checkAndApplyIdleReset() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastMs = prefs.getInt(kBoloLastActivityMsKey);
+      final lastDay = prefs.getString(kBoloLastActivityIstDayKey);
+      if (shouldResetBoloChat(
+        lastActivityMs: lastMs,
+        lastActivityIstDay: lastDay,
+        now: DateTime.now(),
+      )) {
+        _resetBoloChatState();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _touchBoloActivity() async {
+    try {
+      final now = DateTime.now();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(kBoloLastActivityMsKey, now.millisecondsSinceEpoch);
+      await prefs.setString(kBoloLastActivityIstDayKey, boloIstDayKey(now));
+    } catch (_) {}
+  }
+
+  void _resetBoloChatState({bool clearActivityPrefs = false}) {
+    if (!mounted) return;
+    setState(() {
+      _messages.clear();
+      _voiceHistory.clear();
+      _voiceSpotlight = null;
+      _focusedMatches = const [];
+      _search = AssistantSearch();
+      _lastCartTargetKey = null;
+      _liveCaption = '';
+      _voiceErrorHint = '';
+      _consecutiveBlankTurns = 0;
+    });
+    if (clearActivityPrefs) {
+      unawaited(() async {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove(kBoloLastActivityMsKey);
+          await prefs.remove(kBoloLastActivityIstDayKey);
+        } catch (_) {}
+      }());
+    }
   }
 
   Future<void> _syncUsageLimits(CustomerAppState state) async {
@@ -473,6 +554,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   void didUpdateWidget(AiAssistantTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     // Keep active voice session running seamlessly across Home, Categories, and Cart tabs.
+    // On re-entering Bolo tab, auto-reset chat/filters if >= 30 min idle or new IST day.
+    if (!oldWidget.active && widget.active) {
+      unawaited(_checkAndApplyIdleReset());
+    }
   }
 
   void _emitVoiceSessionState() {
@@ -1245,6 +1330,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     _usingLiveAudio = false;
     _usingVadCapture = false;
     _vadSendingTurn = false;
+    _fillerPlaying = false;
+    _turnFillerPlayed = false;
     _vad.reset();
     _liveRms = 0.0;
     try {
@@ -1396,6 +1483,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       int id, Uint8List wavBytes, int activeSeconds, double peakRms) async {
     if (!_current(id) || _vadSendingTurn) return;
     _vadSendingTurn = true;
+    _turnFillerPlayed = false;
+    _fillerPlaying = false;
+    final vadWatch = Stopwatch()..start();
     final state = AppStateProvider.of(context);
     final isHi = state.isHindi || state.boloLanguage == 'hi';
     if (mounted) {
@@ -1407,69 +1497,131 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       });
       _emitVoiceSessionState();
     }
-    final tStt = Stopwatch()..start();
     try {
       final hint = state.boloLanguage == 'auto' ? null : state.boloLanguage;
+      final prefLang = _effectiveConversationLang(state);
+      final voiceGender = state.preferredVoice;
+      final history = _buildVoiceHistoryPayload();
+      final cartSnapshot = _cartSnapshotPayload(state, state.isHindi);
+      final searchSnapshot = _search.toContextJson(_focusedMatches);
+
       _lastTurnStartAt = DateTime.now();
       _lastTurnWavBytes = wavBytes.length;
       _lastTurnDurationSec = activeSeconds;
+      _lastTurnSttMs = 0;
       _lastTurnLlmMs = 0;
       _lastTurnR1Ms = 0;
       _lastTurnDbToolMs = 0;
       _lastTurnR2Ms = 0;
       _lastTurnTools = '';
+      _lastTurnTranscript = '';
       _lastTurnLlmProvider = '';
       _lastTurnLlmModel = '';
-      final res = await state.apiClient.transcribeAssistantAudio(
+
+      final uploadStartMs = vadWatch.elapsedMilliseconds;
+      int httpHeadersMs = -1;
+      int firstSseMs = -1;
+      int fillerPlayMs = -1;
+      int audioBytesDoneMs = -1;
+      int playerPrepareMs = -1;
+      int playbackStartMs = -1;
+      bool keepAliveReused = false;
+      bool fillerEventEmitted = false;
+      int errStatus = 0;
+      Map<String, dynamic>? limitInfoErr;
+      Map<String, dynamic>? audioEv;
+      Map<String, dynamic>? finalEv;
+      String spoken = '';
+      String? detLangStr;
+
+      await for (final ev in state.apiClient.streamAssistantVoiceTurn(
         audioBytes: wavBytes,
+        preferredLanguage: prefLang,
+        preferredVoice: voiceGender,
         languageHint: hint,
         voiceSeconds: activeSeconds,
-      );
-      tStt.stop();
-      final serverSttMs = (res.data?['stt_ms'] as num?)?.toInt() ?? 0;
-      _lastTurnSttMs = serverSttMs > 0 ? serverSttMs : tStt.elapsedMilliseconds;
+        latitude: state.hasConfirmedAddress ? state.selectedAddress.latitude : null,
+        longitude: state.hasConfirmedAddress ? state.selectedAddress.longitude : null,
+        history: history,
+        cartItems: cartSnapshot.isNotEmpty ? cartSnapshot : null,
+        activeSearch: searchSnapshot,
+      )) {
+        if (!_current(id)) return;
+        final evType = ev['type']?.toString() ?? '';
+        if (evType == '_http_meta') {
+          httpHeadersMs = (ev['httpHeadersMs'] as num?)?.toInt() ?? -1;
+          keepAliveReused = ev['keepAliveReused'] == true;
+        } else if (evType == '_first_sse') {
+          firstSseMs = (ev['firstSseMs'] as num?)?.toInt() ?? -1;
+        } else if (evType == 'transcript') {
+          spoken = (ev['text']?.toString() ?? '').trim();
+          detLangStr = state.boloLanguage == 'hi'
+              ? 'hi'
+              : (state.boloLanguage == 'en'
+                  ? 'en'
+                  : ev['detected_language']?.toString());
+          _lastTurnTranscript = spoken;
+          _lastTurnSttMs = (ev['stt_ms'] as num?)?.toInt() ?? 0;
+          debugPrint(
+            '[BoloDiag] voice-turn stt_ms=$_lastTurnSttMs wav_bytes=${wavBytes.length} '
+            'duration_sec=$activeSeconds peakRms=${peakRms.toStringAsFixed(3)} '
+            'lang=${detLangStr ?? "auto"} text="$spoken"',
+          );
+        } else if (evType == 'status' && ev['status'] == 'searching') {
+          fillerEventEmitted = true;
+          if (!_turnFillerPlayed && _voiceOutputEnabled && !_isMuted) {
+            _turnFillerPlayed = true;
+            fillerPlayMs = vadWatch.elapsedMilliseconds;
+            final fLang = detLangStr == 'en'
+                ? TurnLanguage.english
+                : (detLangStr == 'hi' || detLangStr == 'hinglish'
+                    ? TurnLanguage.hindi
+                    : (isHi ? TurnLanguage.hindi : TurnLanguage.english));
+            unawaited(_playSearchFillerIfAvailable(id, fLang));
+          }
+        } else if (evType == 'audio') {
+          audioEv = ev;
+          audioBytesDoneMs = vadWatch.elapsedMilliseconds;
+          if (_fillerPlaying) {
+            _fillerPlaying = false;
+            await _boloLiveChannel.invokeMethod<void>('stopMp3').catchError((_) {});
+          }
+        } else if (evType == 'final') {
+          finalEv = ev;
+        } else if (evType == 'error') {
+          errStatus = (ev['statusCode'] as num?)?.toInt() ?? 500;
+          if (ev['limit_info'] is Map) {
+            limitInfoErr = Map<String, dynamic>.from(ev['limit_info'] as Map);
+          }
+        }
+      }
+
       if (!_current(id)) return;
-      final spoken = (res.data?['text']?.toString() ?? '').trim();
-      final detLang = state.boloLanguage == 'hi'
-          ? 'hi'
-          : (state.boloLanguage == 'en'
-              ? 'en'
-              : res.data?['detected_language']?.toString());
-      _lastTurnTranscript = spoken;
-      debugPrint(
-        '[BoloDiag] stt status=${res.statusCode} ok=${res.isSuccess} '
-        'wav_bytes=${wavBytes.length} duration_sec=$activeSeconds '
-        'stt_ms=$_lastTurnSttMs peakRms=${peakRms.toStringAsFixed(3)} '
-        'lang=${detLang ?? "auto"} text="$spoken" err=${res.errorMessage ?? ""}',
-      );
-      if (!res.isSuccess) {
-        if (res.statusCode == 429) {
-          _applyLimitReachedState(res.data);
+      if (_fillerPlaying) {
+        _fillerPlaying = false;
+        await _boloLiveChannel.invokeMethod<void>('stopMp3').catchError((_) {});
+      }
+
+      if (finalEv == null) {
+        if (errStatus == 429) {
+          _applyLimitReachedState(limitInfoErr);
           return;
         }
-        // Keep BoloLiveAudioEngine as single mic owner during free_hybrid VAD mode; never spawn SpeechRecognizer.
-        if (res.statusCode == 503) {
-          debugPrint('[BoloDiag] stt=503 staying in VAD mode (SpeechRecognizer blocked while _usingVadCapture=true)');
-          if (mounted) {
-            setState(() {
-              _busyState = _AssistantBusyState.idle;
-              _isListening = true;
-              _liveCaption = isHi
-                  ? 'आवाज़ सेवा अभी व्यस्त है — दोबारा बोलें या लिखें'
-                  : 'Voice service busy — speak again or type';
-              _showTextComposer = true;
-            });
-            _emitVoiceSessionState();
-          }
-          _vad.reset();
-          _startPulse();
-          return;
+        if (errStatus == 404 || errStatus == 405) {
+          // Safe fallback only if backend revision doesn't expose /voice-turn/stream yet.
+          debugPrint('[BoloDiag] voice-turn/stream unavailable ($errStatus); keeping VAD alive.');
         }
         if (mounted) {
           setState(() {
             _busyState = _AssistantBusyState.idle;
             _isListening = true;
-            _liveCaption = isHi ? 'नेटवर्क कमजोर है — दोबारा बोलें या लिखें' : 'Weak signal — speak again or type';
+            _liveCaption = errStatus == 503
+                ? (isHi
+                    ? 'आवाज़ सेवा अभी व्यस्त है — दोबारा बोलें या लिखें'
+                    : 'Voice service busy — speak again or type')
+                : (isHi
+                    ? 'नेटवर्क कमजोर है — दोबारा बोलें या लिखें'
+                    : 'Weak signal — speak again or type');
             _showTextComposer = true;
           });
           _emitVoiceSessionState();
@@ -1478,9 +1630,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         _startPulse();
         return;
       }
-      if (spoken.isEmpty) {
+
+      if (finalEv['empty_transcript'] == true || spoken.isEmpty) {
         _consecutiveBlankTurns++;
-        debugPrint('[BoloDiag] stt returned empty text count=$_consecutiveBlankTurns');
+        debugPrint('[BoloDiag] voice-turn empty text count=$_consecutiveBlankTurns');
         if (_consecutiveBlankTurns >= 2) {
           _consecutiveBlankTurns = 0;
           _stopPulse();
@@ -1513,15 +1666,167 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         ));
         return;
       }
+
       _consecutiveBlankTurns = 0;
-      await _acceptTurn(id, {'text': spoken, if (detLang != null) 'language': detLang});
-    } catch (e) {
-      debugPrint('[BoloDiag] stt exception=$e');
-      if (_current(id)) {
+      unawaited(_touchBoloActivity());
+
+      final wf = finalEv['waterfall'] is Map
+          ? Map<String, dynamic>.from(finalEv['waterfall'] as Map)
+          : const <String, dynamic>{};
+      final backendLang = finalEv['detected_language']?.toString() ?? detLangStr;
+      final effLang = state.boloLanguage == 'hi'
+          ? TurnLanguage.hindi
+          : (state.boloLanguage == 'en'
+              ? TurnLanguage.english
+              : switch (backendLang) {
+                  'hi' => TurnLanguage.hindi,
+                  'hinglish' => TurnLanguage.hinglish,
+                  'en' => TurnLanguage.english,
+                  _ => (isHi ? TurnLanguage.hindi : TurnLanguage.english),
+                });
+      _selectedLocaleId = effLang == TurnLanguage.english ? 'en_IN' : 'hi_IN';
+      _voiceHistory.add({'role': 'user', 'text': spoken});
+
+      if (finalEv['ui_events'] is List) {
+        for (final rawEv in (finalEv['ui_events'] as List)) {
+          if (rawEv is Map) {
+            await _applyLiveUiEvent(Map<String, dynamic>.from(rawEv));
+          }
+        }
+        if (!_current(id)) return;
+      }
+
+      final action = finalEv['action']?.toString() ?? 'conversation';
+      final replyText = (finalEv['reply']?.toString() ?? '').trim();
+      final isOpenCartRefusal = action == 'open_cart' || action == 'navigate_checkout';
+      if (isOpenCartRefusal &&
+          !(finalEv['ui_events'] is List && (finalEv['ui_events'] as List).isNotEmpty)) {
+        await _applyLiveUiEvent({'type': 'open_cart'});
+      }
+      if (replyText.isNotEmpty) {
+        _voiceHistory.add({'role': 'assistant', 'text': replyText});
+      }
+      if (mounted) {
+        setState(() {
+          _busyState = _AssistantBusyState.idle;
+          _isSpeaking = _voiceOutputEnabled && !_isMuted && replyText.isNotEmpty;
+          _liveCaption = replyText;
+        });
+        _emitVoiceSessionState();
+      }
+
+      // Play inline SSE Sarvam MP3 directly (no extra /ai/speak round-trip).
+      _lastTurnR1Ms = (wf['llm_r1_ms'] as num?)?.toInt() ?? (finalEv['gemini_r1_ms'] as num?)?.toInt() ?? 0;
+      _lastTurnDbToolMs = (wf['db_tool_ms'] as num?)?.toInt() ?? (finalEv['db_tool_ms'] as num?)?.toInt() ?? 0;
+      _lastTurnR2Ms = (wf['llm_r2_ms'] as num?)?.toInt() ?? (finalEv['gemini_r2_ms'] as num?)?.toInt() ?? 0;
+      _lastTurnTools = finalEv['tool_names'] is List ? (finalEv['tool_names'] as List).join(',') : '';
+      _lastTurnLlmProvider = finalEv['ai_provider']?.toString() ?? '';
+      _lastTurnLlmModel = finalEv['llm_model']?.toString() ?? '';
+
+      final b64Audio = audioEv?['audio_b64']?.toString() ?? '';
+      final engine = audioEv?['engine']?.toString() ?? 'device_tts';
+      final speaker = audioEv?['voice']?.toString() ?? voiceGender;
+      final ttsMs = (audioEv?['tts_ms'] as num?)?.toInt() ?? (wf['tts_ms'] as num?)?.toInt() ?? 0;
+      final ttsChars = (audioEv?['chars'] as num?)?.toInt() ?? replyText.length;
+      final costInr = (audioEv?['cost_inr'] as num?)?.toDouble() ?? 0.0;
+      final mp3BytesLen = (audioEv?['mp3_bytes'] as num?)?.toInt() ?? 0;
+      final cacheHit = audioEv?['cache_hit'] == true || wf['cache_hit'] == true;
+      final fastLane = finalEv['fast_lane'] == true || wf['fast_lane'] == true;
+      final fallbackR = audioEv?['fallback_reason']?.toString() ?? '';
+      var playedNeural = false;
+
+      if (_voiceOutputEnabled && !_isMuted && replyText.isNotEmpty) {
+        if (audioEv?['available'] == true && b64Audio.isNotEmpty) {
+          try {
+            final mp3 = base64Decode(b64Audio);
+            if (mp3.length > 44) {
+              playbackStartMs = vadWatch.elapsedMilliseconds;
+              final playFut = _boloLiveChannel
+                  .invokeMethod<bool>('playMp3Bytes', {'mp3': mp3})
+                  .timeout(const Duration(seconds: 30));
+              await Future<void>.delayed(const Duration(milliseconds: 60));
+              final prep = await _boloLiveChannel
+                  .invokeMethod<int>('getLastMp3PrepareMs')
+                  .catchError((_) => -1);
+              playerPrepareMs = prep ?? -1;
+              debugPrint(
+                '[BoloWaterfall] vad_end_ms=0 wav_bytes=${wavBytes.length} upload_start_ms=$uploadStartMs '
+                'http_headers_ms=$httpHeadersMs first_sse_ms=$firstSseMs filler_play_ms=$fillerPlayMs '
+                'audio_bytes_done_ms=$audioBytesDoneMs player_prepare_ms=$playerPrepareMs '
+                'playback_start_ms=$playbackStartMs total_user_wait_ms=$playbackStartMs '
+                'keep_alive_reused=$keepAliveReused fast_lane=$fastLane cache_hit=$cacheHit '
+                'filler_event_emitted=$fillerEventEmitted '
+                'server_auth_quota_ms=${wf['auth_quota_ms'] ?? -1} server_stt_ms=$_lastTurnSttMs '
+                'server_r1_ms=$_lastTurnR1Ms server_db_tool_ms=$_lastTurnDbToolMs server_r2_ms=$_lastTurnR2Ms '
+                'server_tts_ms=$ttsMs server_total_ms=${wf['total_server_ms'] ?? -1} '
+                'tools="$_lastTurnTools" provider=$_lastTurnLlmProvider model=$_lastTurnLlmModel '
+                'tts_provider=$engine tts_speaker=$speaker tts_chars=$ttsChars '
+                'cost_inr=${costInr.toStringAsFixed(4)} mp3_bytes=${mp3.length} '
+                'fallback=$fallbackR query="$spoken" reply="$replyText"',
+              );
+              final ok = await playFut;
+              playedNeural = ok == true;
+            }
+          } catch (e) {
+            debugPrint('[BoloDiag] inline mp3 playback err=$e');
+          }
+        }
+        if (!_current(id)) return;
+        if (!playedNeural) {
+          playbackStartMs = vadWatch.elapsedMilliseconds;
+          final effLocale = _effectiveTtsLocale(state, effLang);
+          debugPrint(
+            '[BoloWaterfall] vad_end_ms=0 wav_bytes=${wavBytes.length} upload_start_ms=$uploadStartMs '
+            'http_headers_ms=$httpHeadersMs first_sse_ms=$firstSseMs filler_play_ms=$fillerPlayMs '
+            'audio_bytes_done_ms=$audioBytesDoneMs player_prepare_ms=-1 '
+            'playback_start_ms=$playbackStartMs total_user_wait_ms=$playbackStartMs '
+            'keep_alive_reused=$keepAliveReused fast_lane=$fastLane cache_hit=$cacheHit '
+            'filler_event_emitted=$fillerEventEmitted '
+            'server_auth_quota_ms=${wf['auth_quota_ms'] ?? -1} server_stt_ms=$_lastTurnSttMs '
+            'server_r1_ms=$_lastTurnR1Ms server_db_tool_ms=$_lastTurnDbToolMs server_r2_ms=$_lastTurnR2Ms '
+            'server_tts_ms=$ttsMs server_total_ms=${wf['total_server_ms'] ?? -1} '
+            'tts_provider=device_tts mp3_bytes=$mp3BytesLen fallback=$fallbackR query="$spoken" reply="$replyText"',
+          );
+          await _assistantChannel.invokeMethod<bool>('speak', {
+            'text': replyText,
+            'isHindi': effLocale == 'hi',
+            'voiceGender': voiceGender,
+          }).timeout(const Duration(seconds: 40));
+        }
+      }
+
+      if (!_current(id)) return;
+      _lastSpokenReply = replyText;
+      _lastSpokenEndedAt = DateTime.now();
+      if (mounted) {
+        setState(() {
+          _busyState = _AssistantBusyState.idle;
+          _isSpeaking = false;
+          _isListening = !_isMuted && !_isPaused;
+        });
+        _emitVoiceSessionState();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (_current(id) && !_isPaused && !_isMuted) {
         _vad.reset();
         _startPulse();
       }
+    } catch (e) {
+      debugPrint('[BoloDiag] voice-turn exception=$e');
+      if (_current(id)) {
+        _fillerPlaying = false;
+        _vad.reset();
+        _startPulse();
+        if (mounted) {
+          setState(() {
+            _busyState = _AssistantBusyState.idle;
+            _isSpeaking = false;
+            _isListening = !_isMuted && !_isPaused;
+          });
+        }
+      }
     } finally {
+      _fillerPlaying = false;
       _vadSendingTurn = false;
     }
   }
@@ -2110,14 +2415,16 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   }
 
   void _prewarmStaticClips(CustomerAppState state, String voice, String lang) {
-    final normLang = lang.startsWith('hi') ? 'hi' : 'en';
-    final key = '$voice|$normLang';
+    final key = '$voice|both';
     if (!_warmedSpeakers.add(key)) return;
     if (Platform.environment.containsKey('FLUTTER_TEST') || !state.isAuthenticated) {
       return;
     }
-    for (final k in const ['greeting', 'search_filler', 'off_topic_refusal', 'place_order_refusal']) {
-      unawaited(_getOrFetchStaticClip(state, kind: k, voice: voice, lang: normLang));
+    // Pre-cache both HI and EN static clips for this voice once (₹0 repeat cost & instant EN<->HI switch).
+    for (final l in const ['hi', 'en']) {
+      for (final k in const ['fast_greeting', 'search_filler', 'off_topic_refusal', 'place_order_refusal']) {
+        unawaited(_getOrFetchStaticClip(state, kind: k, voice: voice, lang: l));
+      }
     }
   }
 
@@ -2128,10 +2435,14 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     final key = 'search_filler|${state.preferredVoice}|$effLang';
     final cached = _staticClipCache[key];
     if (cached == null || cached.isEmpty) return;
+    _fillerPlaying = true;
     try {
       debugPrint('[BoloDiag] playing cached search_filler bytes=${cached.length} lang=$effLang');
       await _boloLiveChannel.invokeMethod<bool>('playMp3Bytes', {'mp3': cached});
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _fillerPlaying = false;
+    }
   }
 
   Future<void> _startVoiceGreeting(int id) async {
@@ -2579,6 +2890,9 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           final trimmedReply = reply.trim();
           final String? matchedClipKind = switch (trimmedReply) {
             'Hello! हाँ बोलो, क्या चाहिए?' || 'Hello! How can I help?' => 'greeting',
+            'नमस्ते जी! बताइए, आज क्या चाहिए?' ||
+            'Hello! Tell me, what can I help you find today?' =>
+              'fast_greeting',
             'माफ़ कीजिए, मैं सिर्फ Apna GaonBazaar से जुड़ी मदद कर सकता हूँ। बताइए, आज क्या ढूँढूँ?' ||
             'Sorry, I can only help with Apna GaonBazaar. What can I look for today?' =>
               'off_topic_refusal',
@@ -2942,7 +3256,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             }
           }
         }
-      } else if (evType == 'filler') {
+      } else if (evType == 'status' && ev['status'] == 'searching') {
         unawaited(_playSearchFillerIfAvailable(id, lang));
       } else if (evType == 'final') {
         data = ev;
@@ -5060,6 +5374,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                   _isMuted = !_isMuted;
                   if (_isMuted) {
                     _isListening = false;
+                    _fillerPlaying = false;
                     unawaited(VoiceService.instance.stopSpeaking());
                     unawaited(_boloLiveChannel.invokeMethod<void>('clearPlayback').catchError((_) {}));
                   } else if (_session && !_isPaused && !_isSpeaking && !_isProcessing) {
@@ -5183,8 +5498,27 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           ],
         ),
         actions: [
+          IconButton(
+            key: const Key('bolo_new_chat_btn'),
+            tooltip: isHi ? 'नई चैट' : 'New chat',
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            icon: const Icon(Icons.add_comment_outlined, color: Colors.white, size: 20),
+            onPressed: () {
+              _resetBoloChatState(clearActivityPrefs: true);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(isHi ? 'नई बातचीत शुरू हुई' : 'Started a fresh chat'),
+                    duration: const Duration(milliseconds: 1200),
+                  ),
+                );
+              }
+            },
+          ),
           Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 12, left: 4),
             child: Center(
               child: InkWell(
                 key: const Key('bolo_voice_dropdown_pill'),

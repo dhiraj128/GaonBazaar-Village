@@ -62,8 +62,44 @@ REAL_SEARCH_FILLER_TOOLS = frozenset({
     "search_products",
     "find_nearby_stores",
     "compare_products",
+    "get_product_details",
     "repeat_last_order",
+    "track_order",
+    "get_order_status",
 })
+
+# Strict pure-greeting fast lane (zero DB, zero LLM, pre-cached Sarvam MP3).
+_FAST_LANE_EN_GREETINGS = frozenset({"hello", "hi", "hey"})
+_FAST_LANE_HI_GREETINGS = frozenset({"हेलो", "हैलो", "नमस्ते", "namaste", "haan", "हाँ"})
+
+FAST_LANE_GREETING_REPLIES = {
+    "hi": "नमस्ते जी! बताइए, आज क्या चाहिए?",
+    "en": "Hello! Tell me, what can I help you find today?",
+}
+
+
+def match_fast_lane_greeting(
+    text: str,
+    preferred_language: str = "auto",
+) -> Optional[Tuple[str, str]]:
+    """
+    Matches ONLY trimmed pure short greetings with zero product/order intent.
+    Returns `(reply_text, effective_lang)` or `None`.
+    Respects manual `hi` / `en` locks; auto-switches EN<->HI when `auto`.
+    """
+    clean = re.sub(r"[^\w\u0900-\u097f\s]", " ", (text or "").strip().lower())
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if not clean:
+        return None
+    if clean in _FAST_LANE_EN_GREETINGS:
+        raw_lang = "en"
+    elif clean in _FAST_LANE_HI_GREETINGS:
+        raw_lang = "hi"
+    else:
+        return None
+    eff_lang = preferred_language if preferred_language in ("hi", "en") else raw_lang
+    return FAST_LANE_GREETING_REPLIES[eff_lang], eff_lang
+
 
 BOLO_STATIC_CLIPS: Dict[str, Dict[str, str]] = {
     "greeting": {
@@ -71,6 +107,12 @@ BOLO_STATIC_CLIPS: Dict[str, Dict[str, str]] = {
         "hi_male": "Hello! हाँ बोलो, क्या चाहिए?",
         "en_female": "Hello! How can I help?",
         "en_male": "Hello! How can I help?",
+    },
+    "fast_greeting": {
+        "hi_female": "नमस्ते जी! बताइए, आज क्या चाहिए?",
+        "hi_male": "नमस्ते जी! बताइए, आज क्या चाहिए?",
+        "en_female": "Hello! Tell me, what can I help you find today?",
+        "en_male": "Hello! Tell me, what can I help you find today?",
     },
     "platform_intro": {
         "hi_female": "अपना गाँवबाज़ार आपके पास की Gaon Dukaan और Gaon Mitra को जोड़कर घर तक सामान पहुँचाता है।",
@@ -91,10 +133,10 @@ BOLO_STATIC_CLIPS: Dict[str, Dict[str, str]] = {
         "en_male": "I can add items to your cart, but please confirm the order yourself. Tap Open Cart below.",
     },
     "search_filler": {
-        "hi_female": "एक मिनट देख रही हूँ…",
-        "hi_male": "एक मिनट देख रहा हूँ…",
-        "en_female": "Checking right now…",
-        "en_male": "Checking right now…",
+        "hi_female": "एक सेकंड रुकिए, मैं देख के बताती हूँ क्या उपलब्ध है।",
+        "hi_male": "एक सेकंड रुको, मैं देख के बताता हूँ क्या उपलब्ध है।",
+        "en_female": "One second, let me check what's available.",
+        "en_male": "One second, let me check what's available.",
     },
 }
 
@@ -264,25 +306,35 @@ async def synthesize_voice_speech(
     text: str,
     gender: str,
     language: str = "en",
+    force_language: bool = False,
 ) -> Dict[str, Any]:
     """
-    Synthesizes warm, natural Indian speech via `edge-tts==7.4.2` (MP3, default ₹0 mode)
-    or Gemini Live (`Kore`/`Puck`, 24kHz WAV) when `gemini_live` provider is explicitly enabled.
+    Synthesizes warm, natural Indian speech via Sarvam `bulbul:v4-flash` (MP3),
+    `edge-tts==7.4.2`, or Gemini Live WAV. When `force_language=True`, honors the
+    requested `hi`/`en` speaker strictly without inspecting text words (e.g. "Bolo").
     Always reports `error_reason` explicitly on fallback instead of failing silently.
     """
     clean_text = re.sub(r"\s+", " ", (text or "").strip())[:360]
     if not clean_text:
-        return {"available": False, "engine": "device_tts", "voice": "", "lang_code": "hi-IN", "chars": 0, "cost_inr": 0.0, "tts_ms": 0, "media_type": "", "audio_bytes": b"", "fallback_reason": "", "error_reason": "empty_text"}
+        return {"available": False, "engine": "device_tts", "voice": "", "lang_code": "hi-IN", "chars": 0, "cost_inr": 0.0, "tts_ms": 0, "media_type": "", "audio_bytes": b"", "fallback_reason": "", "error_reason": "empty_text", "cache_hit": False}
     norm_gender = resolve_voice_gender(gender)
     raw_lang = (language or "").strip().lower()
-    detected_txt_lang = detect_turn_language(clean_text, "hi" if raw_lang.startswith("hi") else "en")
-    norm_lang = "hi" if (raw_lang.startswith("hi") or raw_lang == "hinglish" or detected_txt_lang in ("hi", "hinglish")) else "en"
+    if force_language:
+        norm_lang = "hi" if (raw_lang.startswith("hi") or raw_lang == "hinglish") else "en"
+    else:
+        detected_txt_lang = detect_turn_language(clean_text, "hi" if raw_lang.startswith("hi") else "en")
+        norm_lang = "hi" if (raw_lang.startswith("hi") or raw_lang == "hinglish" or detected_txt_lang in ("hi", "hinglish")) else "en"
     active = get_active_bolo_provider()
     tts_mode = settings.RESOLVED_BOLO_TTS_PROVIDER if active.name == "free_hybrid" else active.describe().get("tts", "device_tts")
     sarvam_fallback_reason = ""
 
     if tts_mode == "sarvam" or active.name == "sarvam":
-        s_speaker, s_lang_code = resolve_sarvam_speaker(norm_gender, raw_lang or norm_lang, clean_text)
+        s_speaker, s_lang_code = resolve_sarvam_speaker(
+            norm_gender,
+            norm_lang if force_language else (raw_lang or norm_lang),
+            clean_text,
+            force_language=force_language,
+        )
         s_model = settings.RESOLVED_BOLO_SARVAM_MODEL
         cache_key = ("sarvam", s_model, s_speaker, s_lang_code, clean_text)
         if cache_key in _VOICE_SPEECH_CACHE:
@@ -299,11 +351,13 @@ async def synthesize_voice_speech(
                 "audio_bytes": cached["audio_bytes"],
                 "fallback_reason": "",
                 "error_reason": "",
+                "cache_hit": True,
             }
         s_res = await synthesize_sarvam_tts_mp3(
             text=clean_text,
             gender=norm_gender,
-            language=raw_lang or norm_lang,
+            language=norm_lang if force_language else (raw_lang or norm_lang),
+            force_language=force_language,
         )
         if s_res.get("available") and s_res.get("audio_bytes"):
             if len(_VOICE_SPEECH_CACHE) >= 32:
@@ -315,7 +369,7 @@ async def synthesize_voice_speech(
                 "media_type": "audio/mpeg",
                 "audio_bytes": s_res["audio_bytes"],
             }
-            return {**s_res, "fallback_reason": ""}
+            return {**s_res, "fallback_reason": "", "cache_hit": False}
         # Explicit fallback to ₹0 Edge TTS (never pretend Sarvam succeeded!)
         sarvam_fallback_reason = str(s_res.get("error_reason") or "sarvam_failed")
         logger.warning("[Bolo TTS] Sarvam unavailable (%s); falling back to edge_tts.", sarvam_fallback_reason)
@@ -509,8 +563,14 @@ async def synthesize_static_clip(*, kind: str, gender: str, language: str = "hi"
             "audio_bytes": cached["audio_bytes"],
             "fallback_reason": "",
             "error_reason": "",
+            "cache_hit": True,
         }
-    res = await synthesize_voice_speech(text=text, gender=norm_gender, language=norm_lang)
+    res = await synthesize_voice_speech(
+        text=text,
+        gender=norm_gender,
+        language=norm_lang,
+        force_language=True,
+    )
     audio_b = res.get("audio_bytes") or res.get("wav_bytes")
     if res.get("available") and audio_b and not res.get("fallback_reason"):
         _STATIC_CLIP_CACHE[cache_key] = {
@@ -561,7 +621,12 @@ async def synthesize_voice_preview(*, gender: str, language: str = "en") -> Dict
         if norm_lang == "hi"
         else "Hi! I'm Bolo, and I'm here to chat and help you shop."
     )
-    res = await synthesize_voice_speech(text=sample_text, gender=norm_gender, language=norm_lang)
+    res = await synthesize_voice_speech(
+        text=sample_text,
+        gender=norm_gender,
+        language=norm_lang,
+        force_language=True,
+    )
     audio_b = res.get("audio_bytes") or res.get("wav_bytes")
     # Only cache primary engine result (never cache a transient fallback as if it were Sarvam!)
     if res.get("available") and audio_b and not res.get("fallback_reason"):
@@ -1205,7 +1270,7 @@ async def stream_conversational_with_failover(
             filler_queue: asyncio.Queue = asyncio.Queue()
 
             async def _on_tool_start(t_name: str):
-                await filler_queue.put({"type": "filler", "kind": "search_filler", "tool": t_name})
+                await filler_queue.put({"type": "status", "status": "searching", "kind": "search_filler", "tool": t_name})
 
             task = asyncio.create_task(
                 run_gemini_tool_conversation(
@@ -1245,7 +1310,7 @@ async def stream_conversational_with_failover(
         filler_queue_g: asyncio.Queue = asyncio.Queue()
 
         async def _on_groq_tool_start(t_name: str):
-            await filler_queue_g.put({"type": "filler", "kind": "search_filler", "tool": t_name})
+            await filler_queue_g.put({"type": "status", "status": "searching", "kind": "search_filler", "tool": t_name})
 
         task_g = asyncio.create_task(
             run_groq_tool_conversation(
@@ -1306,6 +1371,7 @@ async def stream_conversational_with_failover(
     if turn_type == "user" and isinstance(det, dict) and det.get("action") == "catalog_search":
         cat_q = str(det.get("catalog_query") or query).strip()
         if cat_q:
+            yield {"type": "status", "status": "searching", "kind": "search_filler", "tool": "search_products"}
             tool_out = await execute_bolo_tool(
                 name="search_products",
                 args={"query": cat_q, "pack_size": det.get("pack_size")},

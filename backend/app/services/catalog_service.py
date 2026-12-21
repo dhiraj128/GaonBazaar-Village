@@ -1747,11 +1747,24 @@ def _expand_query_tokens(raw_query: str) -> List[str]:
         return []
     tokens = [t for t in clean.split() if t]
     expanded = set(tokens)
-    for tok in tokens:
-        for grp in HINGLISH_SYNONYM_GROUPS:
-            norm_grp = tuple(_strip_nukta(g).lower() for g in grp)
-            if any(tok == ng or (len(tok) >= 3 and (tok in ng or ng in tok)) for ng in norm_grp):
-                expanded.update(norm_grp)
+    for grp in HINGLISH_SYNONYM_GROUPS:
+        norm_grp = tuple(_strip_nukta(g).lower() for g in grp)
+        matched = False
+        for ng in norm_grp:
+            if " " in ng:
+                if re.search(rf"(?<!\w){re.escape(ng)}(?!\w)", clean):
+                    matched = True
+                    break
+            elif any(
+                tok == ng
+                or (tok.endswith("s") and len(tok) > 3 and tok[:-1] == ng)
+                or (ng.endswith("s") and len(ng) > 3 and ng[:-1] == tok)
+                for tok in tokens
+            ):
+                matched = True
+                break
+        if matched:
+            expanded.update(norm_grp)
     return list(expanded)
 
 

@@ -29,6 +29,7 @@ class GBApiClient {
   http.Client? _cachedHttpClient;
   Zone? _cachedHttpClientZone;
   DateTime? _lastHealthProbeOk;
+  String? _boloKeepAliveBaseUrl;
   Future<void>? _probeInFlight;
   final Map<String, Future<ApiResponse<Map<String, dynamic>>>> _inFlightOtpSends = {};
   Future<bool> Function()? onUnauthorizedRefresh;
@@ -2739,7 +2740,129 @@ class GBApiClient {
     }
   }
 
-  /// Streams SSE events (`type: delta` / `type: final` / `type: error`) from `/ai/conversation/stream`,
+  /// Single-trip multipart SSE voice turn (`/ai/voice-turn/stream`):
+  /// uploads WAV audio once and streams `meta`, `transcript`, `status` (strictly
+  /// `searching` on real DB lookups), `delta`, `audio` (base64 MP3), and `final`.
+  Stream<Map<String, dynamic>> streamAssistantVoiceTurn({
+    required List<int> audioBytes,
+    String filename = 'speech.wav',
+    String preferredLanguage = 'auto',
+    String preferredVoice = 'female',
+    String? languageHint,
+    int? voiceSeconds,
+    double? latitude,
+    double? longitude,
+    List<Map<String, dynamic>>? history,
+    List<Map<String, dynamic>>? cartItems,
+    Map<String, dynamic>? activeSearch,
+  }) async* {
+    final reqWatch = Stopwatch()..start();
+    final reusedHint = _boloKeepAliveBaseUrl == baseUrl;
+
+    Future<http.StreamedResponse> sendOnce() {
+      final req = http.MultipartRequest('POST', Uri.parse('$baseUrl${Endpoints.aiVoiceTurnStream}'));
+      final hdrs = _headers();
+      hdrs.remove('Content-Type');
+      hdrs['Accept'] = 'text/event-stream';
+      hdrs['Connection'] = 'keep-alive';
+      req.headers.addAll(hdrs);
+      req.fields['preferred_language'] = preferredLanguage;
+      req.fields['preferred_voice'] = preferredVoice;
+      if (languageHint != null && languageHint.isNotEmpty) {
+        req.fields['language_hint'] = languageHint;
+      }
+      if (voiceSeconds != null && voiceSeconds > 0) {
+        req.fields['voice_seconds'] = voiceSeconds.toString();
+      }
+      if (latitude != null) req.fields['latitude'] = latitude.toString();
+      if (longitude != null) req.fields['longitude'] = longitude.toString();
+      if (history != null) req.fields['history_json'] = jsonEncode(history);
+      if (cartItems != null && cartItems.isNotEmpty) {
+        req.fields['cart_items_json'] = jsonEncode(cartItems);
+      }
+      if (activeSearch != null) {
+        req.fields['active_search_json'] = jsonEncode(activeSearch);
+      }
+      req.files.add(http.MultipartFile.fromBytes('file', audioBytes, filename: filename));
+      return _httpClient.send(req).timeout(const Duration(seconds: 28));
+    }
+
+    try {
+      var streamed = await sendOnce();
+      if (streamed.statusCode == 401 &&
+          (_authToken ?? '').trim().isNotEmpty &&
+          onUnauthorizedRefresh != null) {
+        await streamed.stream.drain<void>();
+        final refreshed = await _coordinateUnauthorizedRefresh();
+        if (refreshed) {
+          streamed = await sendOnce();
+        }
+      }
+      final headersMs = reqWatch.elapsedMilliseconds;
+      _boloKeepAliveBaseUrl = baseUrl;
+      yield {
+        'type': '_http_meta',
+        'statusCode': streamed.statusCode,
+        'httpHeadersMs': headersMs,
+        'keepAliveReused': reusedHint,
+      };
+
+      if (streamed.statusCode != 200) {
+        final bodyBytes = await streamed.stream.toBytes();
+        String msg = 'Request failed';
+        Map<String, dynamic>? limitInfo;
+        try {
+          final parsed = jsonDecode(utf8.decode(bodyBytes));
+          if (parsed is Map) {
+            if (parsed['detail'] != null) msg = parsed['detail'].toString();
+            if (parsed['limit_reached'] == true || parsed['code'] == 'limit_reached') {
+              limitInfo = Map<String, dynamic>.from(parsed);
+            }
+          }
+        } catch (_) {}
+        yield {
+          'type': 'error',
+          'statusCode': streamed.statusCode,
+          'errorMessage': msg,
+          if (limitInfo != null) 'limit_info': limitInfo,
+        };
+        return;
+      }
+
+      var sawFirstSse = false;
+      var sawFinal = false;
+      final lineStream = streamed.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
+      await for (final line in lineStream) {
+        if (!line.startsWith('data:')) continue;
+        final raw = line.substring(5).trim();
+        if (raw.isEmpty || raw == '[DONE]') continue;
+        if (!sawFirstSse) {
+          sawFirstSse = true;
+          yield {'type': '_first_sse', 'firstSseMs': reqWatch.elapsedMilliseconds};
+        }
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            if (decoded['type'] == 'final') sawFinal = true;
+            yield decoded;
+          }
+        } catch (_) {}
+      }
+      if (!sawFinal) {
+        yield {'type': 'error', 'statusCode': 500, 'errorMessage': 'Incomplete voice stream'};
+      }
+    } catch (e) {
+      yield {
+        'type': 'error',
+        'statusCode': 0,
+        'errorMessage': _cleanErrorMessage(e),
+      };
+    }
+  }
+
+  /// Streams SSE events (`type: delta` / `type: status` / `type: final` / `type: error`) from `/ai/conversation/stream`,
   /// falling back seamlessly to `/ai/conversation` if the stream endpoint is unavailable or mocked.
   Stream<Map<String, dynamic>> streamAssistantConversation({
     required String query,

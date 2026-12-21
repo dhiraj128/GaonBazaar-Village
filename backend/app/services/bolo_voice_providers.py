@@ -43,11 +43,19 @@ def get_shared_bolo_http_client() -> httpx.AsyncClient:
     return _SHARED_POOLED_CLIENT
 
 
-def resolve_sarvam_speaker(gender: str, language: str = "hi", text: str = "") -> Tuple[str, str]:
+def resolve_sarvam_speaker(
+    gender: str,
+    language: str = "hi",
+    text: str = "",
+    *,
+    force_language: bool = False,
+) -> Tuple[str, str]:
     """Maps gender + detected language/script to a verified `bulbul:v4-flash` speaker & BCP-47 code."""
     norm_gender = "male" if (gender or "").strip().lower() == "male" else "female"
     lang_low = (language or "").strip().lower()
-    if lang_low in ("hi", "hi-in", "hinglish") or lang_low.startswith("hi"):
+    if force_language:
+        use_hi = lang_low.startswith("hi") or lang_low == "hinglish"
+    elif lang_low in ("hi", "hi-in", "hinglish") or lang_low.startswith("hi"):
         use_hi = True
     elif lang_low in ("en", "en-in") and not re.search(r"[\u0900-\u097f]", text or ""):
         use_hi = detect_turn_language(text or "", "en") in ("hi", "hinglish")
@@ -73,10 +81,16 @@ async def synthesize_sarvam_tts_mp3(
     text: str,
     gender: str,
     language: str = "hi",
+    force_language: bool = False,
 ) -> Dict[str, Any]:
     """Synthesizes natural Indian MP3 speech via Sarvam `bulbul:v4-flash` with strict daily char cap."""
     clean_text = re.sub(r"\s+", " ", (text or "").strip())[:360]
-    speaker, lang_code = resolve_sarvam_speaker(gender, language, clean_text)
+    speaker, lang_code = resolve_sarvam_speaker(
+        gender,
+        language,
+        clean_text,
+        force_language=force_language,
+    )
     model = settings.RESOLVED_BOLO_SARVAM_MODEL
     chars = len(clean_text)
 

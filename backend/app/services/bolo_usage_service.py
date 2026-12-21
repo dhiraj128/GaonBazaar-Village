@@ -1,16 +1,22 @@
 """Daily IST voice minutes, global turns ceiling, text cap & upstream 429 guard for Bolo."""
+import asyncio
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Dict, Optional
+import logging
+import time as _mono_time
+from typing import Any, Callable, Dict, Optional
 import uuid
+import weakref
 
-from sqlalchemy import func
+from sqlalchemy import case, func, or_
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.core.config import settings
-from app.models.base import AIConversationUsage
+from app.models.base import AIConversationUsage, User
+
+logger = logging.getLogger("gaonbazaar.bolo.usage")
 
 try:
     from zoneinfo import ZoneInfo
@@ -20,6 +26,91 @@ except Exception:  # pragma: no cover
 
 _STALE_SESSION_HEARTBEAT_SECONDS = 45
 _MAX_COMMIT_STEP_SECONDS = 60
+
+# Tracked background tasks so asyncio never drops references or leaks silent exceptions.
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
+
+# Process-level customer active/validity TTL cache (5 min) to avoid cross-region DB hits per turn.
+_CUSTOMER_ACTIVE_TTL_SEC = 300.0
+_CUSTOMER_ACTIVE_CACHE: Dict[str, tuple[bool, float]] = {}
+
+# Process-level IST-day quota cache initialized once from DB on first hit after boot / midnight rollover.
+_QUOTA_SYNC_INTERVAL_SEC = 120.0
+_QUOTA_IST_DATE: Optional[date] = None
+_QUOTA_INITIALIZED: bool = False
+_QUOTA_LAST_SYNC_MONO: float = 0.0
+_QUOTA_GLOBAL_TURNS: int = 0
+_QUOTA_USER_TURNS: Dict[str, int] = {}
+_QUOTA_USER_SECS: Dict[str, int] = {}
+_QUOTA_INIT_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_quota_init_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _QUOTA_INIT_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _QUOTA_INIT_LOCKS[loop] = lock
+    return lock
+
+
+def track_background_task(coro: Any, label: str = "bolo_bg") -> asyncio.Task:
+    """Runs a coroutine in the background with a strong task reference and exception logging."""
+    task = asyncio.create_task(coro, name=label)
+    _BACKGROUND_TASKS.add(task)
+
+    def _on_done(t: asyncio.Task) -> None:
+        _BACKGROUND_TASKS.discard(t)
+        if t.cancelled():
+            return
+        exc = t.exception()
+        if exc is not None:
+            logger.warning("[Bolo BG] task=%s failed: %s: %s", label, type(exc).__name__, str(exc)[:200])
+
+    task.add_done_callback(_on_done)
+    return task
+
+
+async def drain_bolo_background_tasks(timeout_sec: float = 2.0) -> None:
+    """Test/shutdown helper to wait for pending background quota/seconds flushes."""
+    pending = [t for t in list(_BACKGROUND_TASKS) if not t.done()]
+    if not pending:
+        return
+    try:
+        await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=timeout_sec)
+    except Exception:
+        pass
+
+
+def get_cached_user_active(user_id: str) -> Optional[bool]:
+    entry = _CUSTOMER_ACTIVE_CACHE.get(user_id)
+    if entry is None:
+        return None
+    is_active, exp = entry
+    if _mono_time.monotonic() >= exp:
+        _CUSTOMER_ACTIVE_CACHE.pop(user_id, None)
+        return None
+    return is_active
+
+
+def set_cached_user_active(user_id: str, is_active: bool) -> None:
+    if len(_CUSTOMER_ACTIVE_CACHE) >= 2000:
+        _CUSTOMER_ACTIVE_CACHE.pop(next(iter(_CUSTOMER_ACTIVE_CACHE)))
+    _CUSTOMER_ACTIVE_CACHE[user_id] = (bool(is_active), _mono_time.monotonic() + _CUSTOMER_ACTIVE_TTL_SEC)
+
+
+def reset_quota_cache() -> None:
+    """Resets in-memory quota & customer active caches (used in tests and IST rollover)."""
+    global _QUOTA_IST_DATE, _QUOTA_INITIALIZED, _QUOTA_LAST_SYNC_MONO, _QUOTA_GLOBAL_TURNS
+    _QUOTA_IST_DATE = None
+    _QUOTA_INITIALIZED = False
+    _QUOTA_LAST_SYNC_MONO = 0.0
+    _QUOTA_GLOBAL_TURNS = 0
+    _QUOTA_USER_TURNS.clear()
+    _QUOTA_USER_SECS.clear()
+    _CUSTOMER_ACTIVE_CACHE.clear()
 
 # Process-level circuit breaker when upstream free-tier API returns 429 / RESOURCE_EXHAUSTED.
 # Automatically clears when the IST calendar date rolls over to tomorrow.
@@ -435,3 +526,262 @@ async def release_voice_session(
         row.active_session_id = None
         row.active_session_heartbeat_at = None
         await db.commit()
+
+
+def _roll_quota_day_if_needed() -> date:
+    global _QUOTA_IST_DATE, _QUOTA_INITIALIZED, _QUOTA_LAST_SYNC_MONO, _QUOTA_GLOBAL_TURNS
+    today = current_ist_date()
+    if _QUOTA_IST_DATE != today:
+        _QUOTA_IST_DATE = today
+        _QUOTA_INITIALIZED = False
+        _QUOTA_LAST_SYNC_MONO = 0.0
+        _QUOTA_GLOBAL_TURNS = 0
+        _QUOTA_USER_TURNS.clear()
+        _QUOTA_USER_SECS.clear()
+    return today
+
+
+async def ensure_quota_cache_loaded(
+    db: AsyncSession,
+    *,
+    force: bool = False,
+) -> None:
+    """Initializes/reconciles IST-day global & per-user counters from DB once per boot/day/interval."""
+    global _QUOTA_INITIALIZED, _QUOTA_LAST_SYNC_MONO, _QUOTA_GLOBAL_TURNS
+    today = _roll_quota_day_if_needed()
+    now_mono = _mono_time.monotonic()
+    if _QUOTA_INITIALIZED and not force and (now_mono - _QUOTA_LAST_SYNC_MONO) < _QUOTA_SYNC_INTERVAL_SEC:
+        return
+    async with _get_quota_init_lock():
+        today = _roll_quota_day_if_needed()
+        now_mono = _mono_time.monotonic()
+        if _QUOTA_INITIALIZED and not force and (now_mono - _QUOTA_LAST_SYNC_MONO) < _QUOTA_SYNC_INTERVAL_SEC:
+            return
+        res = await db.execute(
+            select(
+                AIConversationUsage.user_id,
+                AIConversationUsage.request_count,
+                AIConversationUsage.active_voice_seconds,
+            ).where(AIConversationUsage.usage_date == today)
+        )
+        rows = res.all()
+        db_total = 0
+        for uid, req_cnt, sec_cnt in rows:
+            u = str(uid)
+            rc = int(req_cnt or 0)
+            sc = int(sec_cnt or 0)
+            db_total += rc
+            _QUOTA_USER_TURNS[u] = max(_QUOTA_USER_TURNS.get(u, 0), rc)
+            _QUOTA_USER_SECS[u] = max(_QUOTA_USER_SECS.get(u, 0), sc)
+        _QUOTA_GLOBAL_TURNS = max(_QUOTA_GLOBAL_TURNS, db_total)
+        _QUOTA_INITIALIZED = True
+        _QUOTA_LAST_SYNC_MONO = _mono_time.monotonic()
+
+
+def _format_cached_usage_status(user_id: str) -> Dict[str, Any]:
+    limit_sec = settings.RESOLVED_BOLO_DAILY_VOICE_SECONDS
+    warn_sec = max(60, min(limit_sec // 2, int(settings.BOLO_LOW_ALLOWANCE_WARNING_SECONDS or 120)))
+    today_ist = _roll_quota_day_if_needed()
+    used_sec = int(_QUOTA_USER_SECS.get(user_id, 0))
+    used_turns = int(_QUOTA_USER_TURNS.get(user_id, 0))
+    remaining_sec = max(0, limit_sec - used_sec)
+    paused = is_voice_paused_for_day()
+    next_midnight_utc = next_ist_midnight_utc(today_ist)
+    next_midnight_ist = next_midnight_utc.astimezone(IST_TZ)
+    return {
+        "usage_date_ist": today_ist.isoformat(),
+        "daily_limit_seconds": limit_sec,
+        "daily_voice_minutes": limit_sec // 60,
+        "silence_timeout_sec": settings.RESOLVED_BOLO_SILENCE_TIMEOUT_SEC,
+        "global_daily_turns_limit": settings.RESOLVED_BOLO_GLOBAL_DAILY_TURNS,
+        "global_daily_turns_used": _QUOTA_GLOBAL_TURNS,
+        "text_daily_limit": settings.RESOLVED_BOLO_TEXT_DAILY_LIMIT,
+        "used_seconds": used_sec,
+        "used_turns": used_turns,
+        "remaining_seconds": 0 if paused else remaining_sec,
+        "warning_threshold_seconds": warn_sec,
+        "warning_5min": (not paused) and (0 < remaining_sec <= warn_sec),
+        "limit_reached": paused or remaining_sec <= 0,
+        "voice_paused_for_day": paused,
+        "voice_pause_reason": get_voice_pause_reason(),
+        "reset_at_utc": next_midnight_utc.isoformat(),
+        "reset_at_ist": next_midnight_ist.isoformat(),
+    }
+
+
+async def _reconcile_quota_bg(db_factory: Callable[[], AsyncSession]) -> None:
+    async with db_factory() as bg_db:
+        try:
+            await ensure_quota_cache_loaded(bg_db, force=True)
+        except Exception as exc:
+            logger.warning("[Bolo Quota BG] reconcile failed: %s: %s", type(exc).__name__, str(exc)[:160])
+        finally:
+            if bg_db.in_transaction():
+                await bg_db.rollback()
+            await bg_db.close()
+
+
+async def _flush_quota_increment_bg(
+    user_id: str,
+    usage_date: date,
+    daily_limit: int,
+    db_factory: Callable[[], AsyncSession],
+) -> None:
+    global _QUOTA_INITIALIZED
+    async with db_factory() as bg_db:
+        try:
+            dialect = bg_db.get_bind().dialect.name
+            usage_insert = sqlite_insert(AIConversationUsage) if dialect == "sqlite" else postgresql_insert(AIConversationUsage)
+            usage_table = AIConversationUsage.__table__
+            stmt = usage_insert.values(
+                user_id=user_id,
+                usage_date=usage_date,
+                request_count=1,
+                active_voice_seconds=0,
+            ).on_conflict_do_update(
+                index_elements=[usage_table.c.user_id],
+                set_={
+                    "usage_date": usage_date,
+                    "request_count": case(
+                        (usage_table.c.usage_date == usage_date, usage_table.c.request_count + 1),
+                        else_=1,
+                    ),
+                    "active_voice_seconds": case(
+                        (usage_table.c.usage_date == usage_date, usage_table.c.active_voice_seconds),
+                        else_=0,
+                    ),
+                },
+                where=or_(
+                    usage_table.c.usage_date != usage_date,
+                    usage_table.c.request_count < daily_limit,
+                ),
+            )
+            await bg_db.execute(stmt)
+            await bg_db.commit()
+        except Exception as exc:
+            # Force re-sync on next hit if DB write failed so restarts & limits stay accurate.
+            _QUOTA_INITIALIZED = False
+            logger.warning("[Bolo Quota BG] flush increment failed user=%s: %s: %s", user_id[:16], type(exc).__name__, str(exc)[:180])
+            if bg_db.in_transaction():
+                await bg_db.rollback()
+        finally:
+            await bg_db.close()
+
+
+async def _commit_voice_turn_seconds_bg(
+    user_id: str,
+    delta_seconds: int,
+    db_factory: Callable[[], AsyncSession],
+) -> None:
+    global _QUOTA_INITIALIZED
+    async with db_factory() as bg_db:
+        try:
+            row = await _ensure_usage_row(user_id, bg_db)
+            limit_sec = settings.RESOLVED_BOLO_DAILY_VOICE_SECONDS
+            row.active_voice_seconds = min(limit_sec, int(row.active_voice_seconds or 0) + delta_seconds)
+            await bg_db.commit()
+            _QUOTA_USER_SECS[user_id] = max(_QUOTA_USER_SECS.get(user_id, 0), int(row.active_voice_seconds or 0))
+        except Exception as exc:
+            _QUOTA_INITIALIZED = False
+            logger.warning("[Bolo Quota BG] commit_voice_turn_seconds failed user=%s: %s: %s", user_id[:16], type(exc).__name__, str(exc)[:180])
+            if bg_db.in_transaction():
+                await bg_db.rollback()
+        finally:
+            await bg_db.close()
+
+
+async def get_voice_usage_status_fast(
+    user_id: str,
+    *,
+    db_factory: Callable[[], AsyncSession],
+) -> Dict[str, Any]:
+    """Returns daily usage status from IST-day in-memory cache (1 DB load per boot/day)."""
+    _roll_quota_day_if_needed()
+    if not _QUOTA_INITIALIZED:
+        async with db_factory() as init_db:
+            try:
+                await ensure_quota_cache_loaded(init_db)
+            finally:
+                if init_db.in_transaction():
+                    await init_db.rollback()
+                await init_db.close()
+    elif (_mono_time.monotonic() - _QUOTA_LAST_SYNC_MONO) >= _QUOTA_SYNC_INTERVAL_SEC:
+        track_background_task(_reconcile_quota_bg(db_factory), "bolo_quota_reconcile")
+    return _format_cached_usage_status(user_id)
+
+
+def schedule_commit_voice_turn_seconds_bg(
+    user_id: str,
+    elapsed_seconds: int,
+    *,
+    db_factory: Callable[[], AsyncSession],
+) -> Dict[str, Any]:
+    """Updates voice seconds atomically in memory & persists asynchronously on a fresh DB session."""
+    _roll_quota_day_if_needed()
+    delta = max(0, min(int(elapsed_seconds), _MAX_COMMIT_STEP_SECONDS))
+    limit_sec = settings.RESOLVED_BOLO_DAILY_VOICE_SECONDS
+    _QUOTA_USER_SECS[user_id] = min(limit_sec, int(_QUOTA_USER_SECS.get(user_id, 0)) + delta)
+    if delta > 0:
+        track_background_task(
+            _commit_voice_turn_seconds_bg(user_id, delta, db_factory),
+            "bolo_commit_voice_secs",
+        )
+    return _format_cached_usage_status(user_id)
+
+
+async def reserve_ai_quota_fast(
+    user_id: str,
+    *,
+    input_mode: str = "voice",
+    db_factory: Callable[[], AsyncSession],
+) -> tuple[bool, str, Dict[str, Any]]:
+    """
+    Fast synchronous-in-memory quota check & atomic increment backed by async DB flush.
+    Returns `(allowed, reason, meta)` where `reason` is '' or 'inactive_customer' |
+    'global_daily_turns' | 'text_daily_limit' | 'daily_voice_limit'.
+    """
+    global _QUOTA_GLOBAL_TURNS
+    today = _roll_quota_day_if_needed()
+    cached_active = get_cached_user_active(user_id)
+    if cached_active is None or not _QUOTA_INITIALIZED:
+        async with db_factory() as init_db:
+            try:
+                if not _QUOTA_INITIALIZED:
+                    await ensure_quota_cache_loaded(init_db)
+                if cached_active is None:
+                    u_row = (await init_db.execute(select(User.is_active).where(User.id == user_id))).first()
+                    is_act = True if u_row is None else bool(u_row[0])
+                    set_cached_user_active(user_id, is_act)
+                    cached_active = is_act
+            finally:
+                if init_db.in_transaction():
+                    await init_db.rollback()
+                await init_db.close()
+    elif (_mono_time.monotonic() - _QUOTA_LAST_SYNC_MONO) >= _QUOTA_SYNC_INTERVAL_SEC:
+        track_background_task(_reconcile_quota_bg(db_factory), "bolo_quota_reconcile")
+
+    if cached_active is False:
+        return False, "inactive_customer", {"global_turns": _QUOTA_GLOBAL_TURNS}
+
+    global_limit = settings.RESOLVED_BOLO_GLOBAL_DAILY_TURNS
+    if _QUOTA_GLOBAL_TURNS >= global_limit:
+        return False, "global_daily_turns", {"global_turns": _QUOTA_GLOBAL_TURNS, "global_limit": global_limit}
+
+    daily_limit = (
+        min(settings.RESOLVED_BOLO_TEXT_DAILY_LIMIT, settings.AI_CONVERSATION_DAILY_LIMIT)
+        if input_mode == "text"
+        else settings.AI_CONVERSATION_DAILY_LIMIT
+    )
+    user_turns = int(_QUOTA_USER_TURNS.get(user_id, 0))
+    if user_turns >= daily_limit:
+        reason = "text_daily_limit" if input_mode == "text" else "daily_voice_limit"
+        return False, reason, {"user_turns": user_turns, "daily_limit": daily_limit, "usage_date": today}
+
+    # Atomic in-memory increment (single event loop thread) + background DB flush.
+    _QUOTA_GLOBAL_TURNS += 1
+    _QUOTA_USER_TURNS[user_id] = user_turns + 1
+    track_background_task(
+        _flush_quota_increment_bg(user_id, today, daily_limit, db_factory),
+        "bolo_flush_quota",
+    )
+    return True, "", {"global_turns": _QUOTA_GLOBAL_TURNS, "user_turns": user_turns + 1}

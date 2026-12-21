@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime, time, timedelta, timezone
 import json
 import logging
@@ -41,7 +42,9 @@ from app.services.ai_service import (
 )
 from app.services.bolo_live_relay import handle_bolo_live_websocket, issue_live_ws_ticket
 from app.services.bolo_provider_manager import (
+    BOLO_STATIC_CLIPS,
     get_provider_capabilities,
+    match_fast_lane_greeting,
     resolve_voice_gender,
     run_conversational_with_failover,
     stream_conversational_with_failover,
@@ -59,9 +62,12 @@ from app.services.bolo_usage_service import (
     get_sarvam_chars_used_today,
     get_voice_pause_reason,
     get_voice_usage_status,
+    get_voice_usage_status_fast,
     is_voice_paused_for_day,
     next_ist_midnight_utc,
     record_bolo_turn_telemetry,
+    reserve_ai_quota_fast,
+    schedule_commit_voice_turn_seconds_bg,
 )
 from app.services.bolo_voice_providers import sanitize_spoken_reply
 from app.services.catalog_service import is_legacy_bad_image_url
@@ -335,12 +341,13 @@ async def transcribe_bolo_audio(
     language_hint: Optional[str] = Form(default=None),
     voice_seconds: Optional[int] = Form(default=None),
     user_payload: dict = Depends(get_current_user_payload),
-    db: AsyncSession = Depends(get_db),
 ):
     if str(user_payload.get("role") or "").lower() != "customer":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
     user_id = str(user_payload.get("sub") or "")
-    usage = await get_voice_usage_status(user_id, db)
+    t_recv = _time.monotonic()
+    usage = await get_voice_usage_status_fast(user_id, db_factory=AsyncSessionLocal)
+    auth_quota_ms = int((_time.monotonic() - t_recv) * 1000)
     if usage.get("limit_reached") or is_voice_paused_for_day():
         reason = get_voice_pause_reason() or "daily_voice_limit"
         return JSONResponse(
@@ -361,9 +368,10 @@ async def transcribe_bolo_audio(
         wav_bytes=len(raw),
     )
     logger.info(
-        "[Bolo STT] wav_bytes=%d duration_sec=%s stt_ms=%d hint=%s ok=%s reason=%s lang=%s stt_transcript=%r",
+        "[Bolo STT] wav_bytes=%d duration_sec=%s auth_quota_ms=%d stt_ms=%d hint=%s ok=%s reason=%s lang=%s stt_transcript=%r",
         len(raw),
         voice_seconds,
+        auth_quota_ms,
         int(res.get("stt_ms") or 0),
         hint or "auto",
         bool(res.get("ok")),
@@ -382,7 +390,11 @@ async def transcribe_bolo_audio(
             detail="Speech transcription fallback is unavailable.",
         )
     if voice_seconds and int(voice_seconds) > 0:
-        usage = await commit_voice_turn_seconds(user_id, int(voice_seconds), db)
+        usage = schedule_commit_voice_turn_seconds_bg(
+            user_id,
+            int(voice_seconds),
+            db_factory=AsyncSessionLocal,
+        )
     return {**res, "usage": usage}
 
 
@@ -421,7 +433,7 @@ async def bolo_live_websocket_endpoint(
 
 async def _reserve_ai_quota_and_validate_customer(
     user_payload: dict,
-    db: AsyncSession,
+    db: Optional[AsyncSession] = None,
     *,
     input_mode: str = "voice",
 ) -> str:
@@ -437,66 +449,31 @@ async def _reserve_ai_quota_and_validate_customer(
             detail="Valid customer account required",
         )
 
-    global_turns = await get_global_daily_turns(db)
-    if global_turns >= settings.RESOLVED_BOLO_GLOBAL_DAILY_TURNS:
-        lim = build_limit_reached_payload(reason="global_daily_turns")
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=lim["message_en"],
-            headers={"X-Bolo-Limit-Reason": "global_daily_turns"},
-        )
-
-    now = datetime.now(timezone.utc)
-    usage_date = current_ist_date()
-    daily_limit = (
-        min(settings.RESOLVED_BOLO_TEXT_DAILY_LIMIT, settings.AI_CONVERSATION_DAILY_LIMIT)
-        if input_mode == "text"
-        else settings.AI_CONVERSATION_DAILY_LIMIT
+    allowed, reason, _meta = await reserve_ai_quota_fast(
+        user_id,
+        input_mode=input_mode,
+        db_factory=AsyncSessionLocal,
     )
-    dialect = db.get_bind().dialect.name
-    if dialect == "sqlite":
-        usage_insert = sqlite_insert(AIConversationUsage)
-    elif dialect == "postgresql":
-        usage_insert = postgresql_insert(AIConversationUsage)
-    else:
-        raise RuntimeError(f"AI conversation quota accounting is unsupported for database dialect: {dialect}")
-
-    usage_table = AIConversationUsage.__table__
-    usage_statement = usage_insert.values(
-        user_id=user_id,
-        usage_date=usage_date,
-        request_count=1,
-        active_voice_seconds=0,
-    ).on_conflict_do_update(
-        index_elements=[usage_table.c.user_id],
-        set_={
-            "usage_date": usage_date,
-            "request_count": case(
-                (usage_table.c.usage_date == usage_date, usage_table.c.request_count + 1),
-                else_=1,
-            ),
-            "active_voice_seconds": case(
-                (usage_table.c.usage_date == usage_date, usage_table.c.active_voice_seconds),
-                else_=0,
-            ),
-        },
-        where=or_(
-            usage_table.c.usage_date != usage_date,
-            usage_table.c.request_count < daily_limit,
-        ),
-    ).returning(usage_table.c.request_count)
-    reservation = await db.execute(usage_statement)
-    reserved_count = reservation.scalar_one_or_none()
-    await db.commit()
-    if reserved_count is None:
-        next_day_utc = next_ist_midnight_utc(usage_date)
-        retry_after = max(1, int((next_day_utc - now).total_seconds()))
-        reason = "text_daily_limit" if input_mode == "text" else "daily_voice_limit"
-        lim = build_limit_reached_payload(reason=reason)
+    if not allowed:
+        if reason == "inactive_customer":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Customer account is inactive",
+            )
+        if reason == "global_daily_turns":
+            lim = build_limit_reached_payload(reason="global_daily_turns")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=lim["message_en"],
+                headers={"X-Bolo-Limit-Reason": "global_daily_turns"},
+            )
+        next_day_utc = next_ist_midnight_utc(current_ist_date())
+        retry_after = max(1, int((next_day_utc - datetime.now(timezone.utc)).total_seconds()))
+        lim = build_limit_reached_payload(reason=reason or "daily_voice_limit")
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=lim["message_en"],
-            headers={"Retry-After": str(retry_after), "X-Bolo-Limit-Reason": reason},
+            headers={"Retry-After": str(retry_after), "X-Bolo-Limit-Reason": reason or "daily_voice_limit"},
         )
     return user_id
 
@@ -775,14 +752,12 @@ async def stream_ai_conversation(
     user_payload: dict = Depends(get_current_user_payload),
 ):
     """Streaming SSE endpoint for low-latency Bolo two-way voice and chat replies.
-    Uses explicit `AsyncSessionLocal()` context managers inside both quota check and
-    generator `finally:` so SQLAlchemy asyncpg connections never leak to GC.
+    Uses in-memory IST quota cache (~0 ms after boot) and explicit `AsyncSessionLocal()`
+    context managers in generator `finally:` so asyncpg connections never leak to GC.
     """
-    async with AsyncSessionLocal() as quota_db:
-        try:
-            await _reserve_ai_quota_and_validate_customer(user_payload, quota_db, input_mode=data.input_mode)
-        finally:
-            await quota_db.close()
+    t_recv = _time.monotonic()
+    await _reserve_ai_quota_and_validate_customer(user_payload, input_mode=data.input_mode)
+    auth_quota_ms = int((_time.monotonic() - t_recv) * 1000)
 
     if data.preferred_language == "hi":
         detected_lang = "hi"
@@ -803,6 +778,7 @@ async def stream_ai_conversation(
             return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
         t_llm_start = _time.monotonic()
+        filler_event_emitted = False
         # Fast-path opening call greeting in <5 ms so Bolo speaks immediately after 1 mic tap.
         if data.turn_type == "greeting":
             greet = build_deterministic_conversation_response(
@@ -879,8 +855,14 @@ async def stream_ai_conversation(
                     if ev.get("type") == "delta" and ev.get("delta"):
                         sent_deltas = True
                         yield _sse({"type": "delta", "delta": ev["delta"]})
-                    elif ev.get("type") == "filler":
-                        yield _sse({"type": "filler", "kind": ev.get("kind") or "search_filler", "tool": ev.get("tool") or ""})
+                    elif ev.get("type") == "status" and ev.get("status") == "searching":
+                        filler_event_emitted = True
+                        yield _sse({
+                            "type": "status",
+                            "status": "searching",
+                            "kind": ev.get("kind") or "search_filler",
+                            "tool": ev.get("tool") or "",
+                        })
                     elif ev.get("type") == "final":
                         result = ev.get("data")
                         used_provider = str(ev.get("provider") or "fallback")
@@ -909,8 +891,9 @@ async def stream_ai_conversation(
             llm_ms=llm_ms,
         )
         logger.info(
-            "[Bolo Turn] turn_type=%s llm_provider=%s llm_model=%s gemini_r1_ms=%s db_tool_ms=%s gemini_r2_ms=%s llm_ms=%d tools=%s action=%s lang=%s ui_events=%d error_count=%d est_cost_inr=%.4f ist_day_sarvam_chars=%d/%d query=%r reply=%r",
+            "[Bolo Turn] turn_type=%s auth_quota_ms=%d llm_provider=%s llm_model=%s gemini_r1_ms=%s db_tool_ms=%s gemini_r2_ms=%s llm_ms=%d tools=%s filler_event=%s action=%s lang=%s ui_events=%d error_count=%d est_cost_inr=%.4f ist_day_sarvam_chars=%d/%d query=%r reply=%r",
             data.turn_type,
+            auth_quota_ms,
             final_resp.ai_provider or used_provider,
             final_resp.llm_model or "",
             final_resp.gemini_r1_ms if final_resp.gemini_r1_ms is not None else 0,
@@ -918,6 +901,7 @@ async def stream_ai_conversation(
             final_resp.gemini_r2_ms if final_resp.gemini_r2_ms is not None else 0,
             llm_ms,
             final_resp.tool_names or [],
+            filler_event_emitted,
             final_resp.action,
             final_resp.detected_language,
             len(ui_events),
@@ -935,6 +919,439 @@ async def stream_ai_conversation(
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+def _safe_parse_json_list(raw: Optional[str]) -> List[Dict[str, Any]]:
+    if not raw or not raw.strip():
+        return []
+    try:
+        val = json.loads(raw)
+        return [x for x in val if isinstance(x, dict)] if isinstance(val, list) else []
+    except Exception:
+        return []
+
+
+def _safe_parse_json_dict(raw: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not raw or not raw.strip():
+        return None
+    try:
+        val = json.loads(raw)
+        return val if isinstance(val, dict) else None
+    except Exception:
+        return None
+
+
+@router.post("/voice-turn/stream")
+async def stream_bolo_voice_turn(
+    file: UploadFile = File(...),
+    preferred_language: str = Form(default="auto"),
+    preferred_voice: str = Form(default="female"),
+    language_hint: Optional[str] = Form(default=None),
+    voice_seconds: Optional[int] = Form(default=None),
+    latitude: Optional[float] = Form(default=None),
+    longitude: Optional[float] = Form(default=None),
+    history_json: Optional[str] = Form(default=None),
+    cart_items_json: Optional[str] = Form(default=None),
+    active_search_json: Optional[str] = Form(default=None),
+    user_payload: dict = Depends(get_current_user_payload),
+):
+    """
+    Single-trip SSE voice turn: STT (Groq Whisper) -> zero-DB greeting fast lane or
+    LLM/tools (`status: searching` strictly on real DB lookup tools) -> Sarvam MP3 TTS.
+    Keeps `/transcribe` and `/conversation/stream` intact for Play Store `1.0.9+7019`.
+    """
+    t_recv_mono = _time.monotonic()
+    server_recv_iso = datetime.now(timezone.utc).isoformat()
+    user_id = await _reserve_ai_quota_and_validate_customer(user_payload, input_mode="voice")
+    auth_quota_ms = int((_time.monotonic() - t_recv_mono) * 1000)
+
+    raw_audio = await file.read(1024 * 1024 * 4)
+    norm_pref_lang = (preferred_language or "auto").strip().lower()
+    if norm_pref_lang not in ("auto", "hi", "en", "hinglish"):
+        norm_pref_lang = "auto"
+    norm_voice = resolve_voice_gender(preferred_voice)
+    hint = None if (language_hint or "").strip().lower() in ("", "auto") else language_hint
+    history = _sanitize_conversation_history(_safe_parse_json_list(history_json))
+    cart_items = _safe_parse_json_list(cart_items_json)
+    active_search = _safe_parse_json_dict(active_search_json)
+
+    # Check voice-pause / daily seconds cap synchronously from in-memory cache.
+    usage = await get_voice_usage_status_fast(user_id, db_factory=AsyncSessionLocal)
+    if usage.get("limit_reached") or is_voice_paused_for_day():
+        reason = get_voice_pause_reason() or "daily_voice_limit"
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content=build_limit_reached_payload(reason=reason, usage=usage),
+        )
+
+    async def event_stream():
+        def _sse(payload: Dict[str, Any]) -> str:
+            return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        stt_ms = 0
+        llm_r1_ms = 0
+        db_tool_ms = 0
+        llm_r2_ms = 0
+        tts_ms = 0
+        cache_hit = False
+        fast_lane = False
+        filler_event_emitted = False
+
+        async def _emit_tts_event(reply_text: str, lang_for_tts: str, *, static_kind: Optional[str] = None, force_lang: bool = True) -> tuple[int, bool, Dict[str, Any]]:
+            nonlocal tts_ms, cache_hit
+            clean_txt = (reply_text or "").strip()
+            if not clean_txt:
+                return 0, False, {}
+            t_t = _time.monotonic()
+            if static_kind:
+                t_res = await synthesize_static_clip(kind=static_kind, gender=norm_voice, language=lang_for_tts)
+            else:
+                t_res = await synthesize_voice_speech(
+                    text=clean_txt,
+                    gender=norm_voice,
+                    language=lang_for_tts,
+                    force_language=force_lang,
+                )
+            audio_b = t_res.get("audio_bytes") or t_res.get("wav_bytes") or b""
+            measured_tts_ms = int(t_res.get("tts_ms") if t_res.get("tts_ms") is not None else (_time.monotonic() - t_t) * 1000)
+            is_hit = bool(t_res.get("cache_hit"))
+            tts_ms = measured_tts_ms
+            cache_hit = is_hit
+            cost_inr = float(t_res.get("cost_inr") or 0.0)
+            chars = int(t_res.get("chars") or len(clean_txt))
+            engine = str(t_res.get("engine") or "device_tts")
+            speaker = str(t_res.get("voice") or norm_voice)
+            lang_code = str(t_res.get("lang_code") or ("hi-IN" if lang_for_tts.startswith("hi") else "en-IN"))
+            fallback_r = str(t_res.get("fallback_reason") or "")
+            err_r = str(t_res.get("error_reason") or "")
+            record_bolo_turn_telemetry(
+                is_error=not bool(t_res.get("available") and audio_b),
+                fallback_reason=fallback_r or err_r,
+                tts_ms=measured_tts_ms,
+                tts_chars=chars if not is_hit else 0,
+                mp3_bytes=len(audio_b) if audio_b else 0,
+            )
+            if t_res.get("available") and audio_b:
+                yield_meta = {
+                    "type": "audio",
+                    "available": True,
+                    "engine": engine,
+                    "voice": speaker,
+                    "lang_code": lang_code,
+                    "media_type": str(t_res.get("media_type") or "audio/mpeg"),
+                    "audio_b64": base64.b64encode(audio_b).decode("ascii"),
+                    "mp3_bytes": len(audio_b),
+                    "tts_ms": measured_tts_ms,
+                    "chars": chars,
+                    "cost_inr": cost_inr,
+                    "cache_hit": is_hit,
+                    "fallback_reason": fallback_r,
+                }
+            else:
+                yield_meta = {
+                    "type": "audio",
+                    "available": False,
+                    "engine": "device_tts",
+                    "voice": speaker,
+                    "lang_code": lang_code,
+                    "mp3_bytes": 0,
+                    "tts_ms": measured_tts_ms,
+                    "chars": chars,
+                    "cost_inr": 0.0,
+                    "cache_hit": False,
+                    "fallback_reason": fallback_r or err_r,
+                }
+            return measured_tts_ms, is_hit, yield_meta
+
+        # 1) Groq Whisper STT (off-path voice seconds commit -> 0 ms DB wait)
+        stt_res = await transcribe_audio_with_groq(
+            audio_bytes=raw_audio,
+            filename=file.filename or "speech.wav",
+            mime_type=file.content_type or "audio/wav",
+            language_hint=hint,
+        )
+        stt_ms = int(stt_res.get("stt_ms") or 0)
+        record_bolo_turn_telemetry(
+            is_error=not bool(stt_res.get("ok")),
+            stt_ms=stt_ms,
+            wav_bytes=len(raw_audio),
+        )
+        if not stt_res.get("ok"):
+            if stt_res.get("limit_reached") or stt_res.get("reason") in ("upstream_429", "rate_limited"):
+                yield _sse({
+                    "type": "error",
+                    "statusCode": 429,
+                    "errorMessage": "Upstream voice limit reached",
+                    "limit_info": build_limit_reached_payload(reason="upstream_429", usage=usage),
+                })
+                return
+            yield _sse({
+                "type": "error",
+                "statusCode": 503,
+                "errorMessage": "Speech transcription unavailable.",
+            })
+            return
+
+        if voice_seconds and int(voice_seconds) > 0:
+            schedule_commit_voice_turn_seconds_bg(user_id, int(voice_seconds), db_factory=AsyncSessionLocal)
+
+        spoken = str(stt_res.get("text") or "").strip()
+        if norm_pref_lang == "hi":
+            detected_lang = "hi"
+        elif norm_pref_lang == "en":
+            detected_lang = "en"
+        else:
+            detected_lang = str(stt_res.get("detected_language") or detect_turn_language(spoken, "en"))
+
+        yield _sse({
+            "type": "transcript",
+            "text": spoken,
+            "detected_language": detected_lang,
+            "stt_ms": stt_ms,
+            "wav_bytes": len(raw_audio),
+        })
+
+        if not spoken:
+            total_server_ms = int((_time.monotonic() - t_recv_mono) * 1000)
+            yield _sse({
+                "type": "final",
+                "action": "conversation",
+                "reply": "",
+                "empty_transcript": True,
+                "detected_language": detected_lang,
+                "ai_provider": "empty_stt",
+                "waterfall": {
+                    "server_recv": server_recv_iso,
+                    "auth_quota_ms": auth_quota_ms,
+                    "stt_ms": stt_ms,
+                    "llm_r1_ms": 0,
+                    "db_tool_ms": 0,
+                    "llm_r2_ms": 0,
+                    "tts_ms": 0,
+                    "total_server_ms": total_server_ms,
+                    "cache_hit": False,
+                    "fast_lane": False,
+                    "filler_event_emitted": False,
+                },
+            })
+            return
+
+        # 2) Zero-DB, zero-LLM greeting fast lane (0 filler events!)
+        fg = match_fast_lane_greeting(spoken, norm_pref_lang)
+        if fg is not None:
+            fast_lane = True
+            fg_reply, fg_lang = fg
+            yield _sse({"type": "delta", "delta": fg_reply})
+            _, _, audio_ev = await _emit_tts_event(fg_reply, fg_lang, static_kind="fast_greeting", force_lang=True)
+            if audio_ev:
+                yield _sse(audio_ev)
+            total_server_ms = int((_time.monotonic() - t_recv_mono) * 1000)
+            record_bolo_turn_telemetry(is_turn=True, is_error=False, llm_ms=0)
+            waterfall = {
+                "server_recv": server_recv_iso,
+                "auth_quota_ms": auth_quota_ms,
+                "stt_ms": stt_ms,
+                "llm_r1_ms": 0,
+                "db_tool_ms": 0,
+                "llm_r2_ms": 0,
+                "tts_ms": tts_ms,
+                "total_server_ms": total_server_ms,
+                "cache_hit": cache_hit,
+                "fast_lane": True,
+                "filler_event_emitted": False,
+            }
+            logger.info(
+                "[BoloWaterfall] server_recv=%s auth_quota_ms=%d stt_ms=%d llm_r1_ms=0 db_tool_ms=0 llm_r2_ms=0 tts_ms=%d total_server_ms=%d cache_hit=%s fast_lane=True filler_event_emitted=False lang=%s query=%r",
+                server_recv_iso,
+                auth_quota_ms,
+                stt_ms,
+                tts_ms,
+                total_server_ms,
+                cache_hit,
+                fg_lang,
+                spoken[:80],
+            )
+            yield _sse({
+                "type": "final",
+                "action": "conversation",
+                "reply": fg_reply,
+                "detected_language": fg_lang,
+                "ai_provider": "fast_lane_greeting",
+                "fast_lane": True,
+                "waterfall": waterfall,
+            })
+            return
+
+        # 3) Fast policy / off-topic shortcuts (zero DB, zero LLM, ZERO filler events!)
+        req_obj = AIConversationRequest(
+            turn_type="user",
+            query=spoken,
+            preferred_language=norm_pref_lang,
+            preferred_voice=norm_voice,
+            input_mode="voice",
+            latitude=latitude,
+            longitude=longitude,
+            history=history,
+            cart_items=cart_items or None,
+            active_search=active_search,
+        )
+        shortcut = _fast_path_conversation_shortcut(req_obj, detected_lang)
+        if shortcut is not None and shortcut.action in ("open_cart", "conversation"):
+            fast_lane = True
+            sc_lang = "hi" if shortcut.detected_language in ("hi", "hinglish") else "en"
+            sc_kind = "place_order_refusal" if shortcut.action == "open_cart" else "off_topic_refusal"
+            sc_reply = BOLO_STATIC_CLIPS.get(sc_kind, {}).get(f"{sc_lang}_{norm_voice}") or (shortcut.reply or "")
+            if sc_reply:
+                yield _sse({"type": "delta", "delta": sc_reply})
+            _, _, audio_ev = await _emit_tts_event(sc_reply, sc_lang, static_kind=sc_kind, force_lang=True)
+            if audio_ev:
+                yield _sse(audio_ev)
+            total_server_ms = int((_time.monotonic() - t_recv_mono) * 1000)
+            record_bolo_turn_telemetry(is_turn=True, is_error=False, llm_ms=0)
+            waterfall = {
+                "server_recv": server_recv_iso,
+                "auth_quota_ms": auth_quota_ms,
+                "stt_ms": stt_ms,
+                "llm_r1_ms": 0,
+                "db_tool_ms": 0,
+                "llm_r2_ms": 0,
+                "tts_ms": tts_ms,
+                "total_server_ms": total_server_ms,
+                "cache_hit": cache_hit,
+                "fast_lane": True,
+                "filler_event_emitted": False,
+            }
+            logger.info(
+                "[BoloWaterfall] server_recv=%s auth_quota_ms=%d stt_ms=%d llm_r1_ms=0 db_tool_ms=0 llm_r2_ms=0 tts_ms=%d total_server_ms=%d cache_hit=%s fast_lane=True filler_event_emitted=False action=%s lang=%s query=%r",
+                server_recv_iso,
+                auth_quota_ms,
+                stt_ms,
+                tts_ms,
+                total_server_ms,
+                cache_hit,
+                shortcut.action,
+                sc_lang,
+                spoken[:80],
+            )
+            payload_sc = {**shortcut.model_dump(exclude_none=True), "reply": sc_reply, "fast_lane": True, "waterfall": waterfall}
+            yield _sse({"type": "final", **payload_sc})
+            return
+
+        # 4) Full conversational + live DB tools stream (`status: searching` emitted ONLY on real lookup tools!)
+        t_llm_start = _time.monotonic()
+        result: Optional[Dict[str, Any]] = None
+        used_provider = "gemini"
+        ui_events: List[Dict[str, Any]] = []
+        sent_deltas = False
+        async with AsyncSessionLocal() as stream_db:
+            try:
+                async for ev in stream_conversational_with_failover(
+                    query=spoken,
+                    turn_type="user",
+                    preferred_language=detected_lang,
+                    voice_gender=norm_voice,
+                    history=history,
+                    cart_items=cart_items or None,
+                    active_search=active_search,
+                    user_payload=user_payload,
+                    latitude=latitude,
+                    longitude=longitude,
+                    db=stream_db,
+                    gemini_stream_fn=stream_conversational_response,
+                ):
+                    if ev.get("type") == "delta" and ev.get("delta"):
+                        sent_deltas = True
+                        yield _sse({"type": "delta", "delta": ev["delta"]})
+                    elif ev.get("type") == "status" and ev.get("status") == "searching":
+                        filler_event_emitted = True
+                        yield _sse({
+                            "type": "status",
+                            "status": "searching",
+                            "kind": ev.get("kind") or "search_filler",
+                            "tool": ev.get("tool") or "",
+                        })
+                    elif ev.get("type") == "final":
+                        result = ev.get("data")
+                        used_provider = str(ev.get("provider") or "fallback")
+                        ui_events = ev.get("ui_events") or []
+            finally:
+                if stream_db.in_transaction():
+                    await stream_db.rollback()
+                await stream_db.close()
+
+        llm_ms = int((_time.monotonic() - t_llm_start) * 1000)
+        if not isinstance(result, dict):
+            used_provider = "fallback"
+        final_resp = _finalize_conversation_response(
+            result=result,
+            used_provider=used_provider,
+            data=req_obj,
+            detected_lang=detected_lang,
+            history=history,
+            ui_events=ui_events,
+        )
+        llm_r1_ms = int(final_resp.gemini_r1_ms or 0)
+        db_tool_ms = int(final_resp.db_tool_ms or 0)
+        llm_r2_ms = int(final_resp.gemini_r2_ms or 0)
+        if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
+            yield _sse({"type": "delta", "delta": final_resp.reply})
+
+        tts_lang = "hi" if final_resp.detected_language in ("hi", "hinglish") else "en"
+        _, _, audio_ev = await _emit_tts_event(final_resp.reply or "", tts_lang, force_lang=True)
+        if audio_ev:
+            yield _sse(audio_ev)
+
+        total_server_ms = int((_time.monotonic() - t_recv_mono) * 1000)
+        telem_turn = record_bolo_turn_telemetry(
+            is_turn=True,
+            is_error=(final_resp.ai_provider or used_provider) == "fallback",
+            llm_ms=llm_ms,
+        )
+        waterfall = {
+            "server_recv": server_recv_iso,
+            "auth_quota_ms": auth_quota_ms,
+            "stt_ms": stt_ms,
+            "llm_r1_ms": llm_r1_ms,
+            "db_tool_ms": db_tool_ms,
+            "llm_r2_ms": llm_r2_ms,
+            "tts_ms": tts_ms,
+            "total_server_ms": total_server_ms,
+            "cache_hit": cache_hit,
+            "fast_lane": False,
+            "filler_event_emitted": filler_event_emitted,
+        }
+        logger.info(
+            "[BoloWaterfall] server_recv=%s auth_quota_ms=%d stt_ms=%d llm_r1_ms=%d db_tool_ms=%d llm_r2_ms=%d tts_ms=%d total_server_ms=%d cache_hit=%s fast_lane=False filler_event_emitted=%s tools=%s lang=%s error_count=%d est_cost_inr=%.4f ist_day_sarvam_chars=%d/%d query=%r",
+            server_recv_iso,
+            auth_quota_ms,
+            stt_ms,
+            llm_r1_ms,
+            db_tool_ms,
+            llm_r2_ms,
+            tts_ms,
+            total_server_ms,
+            cache_hit,
+            filler_event_emitted,
+            final_resp.tool_names or [],
+            final_resp.detected_language,
+            telem_turn["error_count"],
+            telem_turn["est_cost_inr"],
+            telem_turn["ist_day_sarvam_chars"],
+            telem_turn["sarvam_daily_char_cap"],
+            spoken[:100],
+        )
+        yield _sse({"type": "final", **final_resp.model_dump(exclude_none=True), "fast_lane": False, "waterfall": waterfall})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
     )
