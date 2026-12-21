@@ -28,10 +28,13 @@ from app.schemas.ai import (
     VoicePreferenceRequest,
 )
 from app.services.ai_service import (
+    OFF_TOPIC_REFUSAL_EN,
+    OFF_TOPIC_REFUSAL_HI,
     build_deterministic_conversation_response,
     detect_turn_language,
     is_greeting_or_chat_only,
     is_noise_or_filler,
+    is_off_topic_query,
     is_support_or_out_of_scope_query,
     is_voice_checkout_or_payment_attempt,
     parse_ai_shopping_query,
@@ -42,6 +45,7 @@ from app.services.bolo_provider_manager import (
     resolve_voice_gender,
     run_conversational_with_failover,
     stream_conversational_with_failover,
+    synthesize_static_clip,
     synthesize_voice_preview,
     synthesize_voice_speech,
     transcribe_audio_with_groq,
@@ -133,6 +137,45 @@ async def save_bolo_voice_preference(
     user.preferred_voice = voice_clean
     await db.commit()
     return {"preferred_voice": voice_clean}
+
+
+@router.get("/clip")
+async def get_bolo_static_clip(
+    kind: str = Query("greeting"),
+    voice: str = Query("female"),
+    lang: str = Query("hi"),
+    user_payload: dict = Depends(get_current_user_payload),
+):
+    """Serves permanently cached tiny Sarvam MP3 clips (greeting, platform_intro, refusals, search_filler)."""
+    if str(user_payload.get("role") or "").lower() != "customer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer account required")
+    clip = await synthesize_static_clip(kind=kind, gender=voice, language=lang)
+    audio_b = clip.get("audio_bytes") or clip.get("wav_bytes")
+    if clip.get("available") and audio_b:
+        return Response(
+            content=audio_b,
+            media_type=str(clip.get("media_type") or "audio/mpeg"),
+            headers={
+                "Cache-Control": "private, max-age=86400",
+                "X-Bolo-Clip-Kind": str(clip.get("kind") or kind),
+                "X-Bolo-Voice-Engine": str(clip.get("engine") or "sarvam"),
+                "X-Bolo-Voice-Name": str(clip.get("voice") or resolve_voice_gender(voice)),
+                "X-Bolo-Voice-Lang": str(clip.get("lang_code") or ("hi-IN" if lang.lower().startswith("hi") else "en-IN")),
+                "X-Bolo-TTS-Ms": str(int(clip.get("tts_ms") or 0)),
+                "X-Bolo-TTS-Chars": str(int(clip.get("chars") or 0)),
+                "X-Bolo-TTS-Cost-INR": f"{float(clip.get('cost_inr') or 0.0):.4f}",
+                "X-Bolo-Voice-Fallback": str(clip.get("fallback_reason") or "")[:160],
+            },
+        )
+    return JSONResponse(
+        content={
+            "available": False,
+            "kind": str(clip.get("kind") or kind),
+            "text": str(clip.get("text") or ""),
+            "engine": "device_tts",
+            "reason": str(clip.get("error_reason") or ""),
+        },
+    )
 
 
 @router.get("/voice-preview")
@@ -465,6 +508,15 @@ def _fast_path_conversation_shortcut(data: AIConversationRequest, detected_lang:
             ui_events=[{"type": "open_cart"}],
         )
 
+    if data.turn_type == "user" and is_off_topic_query(data.query):
+        refusal = OFF_TOPIC_REFUSAL_HI if detected_lang in ("hi", "hinglish") else OFF_TOPIC_REFUSAL_EN
+        return AIConversationResponse(
+            action="conversation",
+            reply=refusal,
+            detected_language=detected_lang,
+            ai_provider="scope_guard",
+        )
+
     if data.turn_type == "user" and re.search(
         r"\b(track(?: my)? order|where is my order|order status|delivery status)\b|ऑर्डर कहाँ|ऑर्डर ट्रैक",
         data.query.lower(),
@@ -610,6 +662,10 @@ def _finalize_conversation_response(
         detected_language=final_lang,
         ai_provider=used_provider,
         llm_model=llm_model,
+        gemini_r1_ms=result.get("gemini_r1_ms"),
+        db_tool_ms=result.get("db_tool_ms"),
+        gemini_r2_ms=result.get("gemini_r2_ms"),
+        tool_names=result.get("tool_names") or None,
         ui_events=ui_events or None,
     )
 
@@ -793,6 +849,8 @@ async def stream_ai_conversation(
                     if ev.get("type") == "delta" and ev.get("delta"):
                         sent_deltas = True
                         yield _sse({"type": "delta", "delta": ev["delta"]})
+                    elif ev.get("type") == "filler":
+                        yield _sse({"type": "filler", "kind": ev.get("kind") or "search_filler", "tool": ev.get("tool") or ""})
                     elif ev.get("type") == "final":
                         result = ev.get("data")
                         used_provider = str(ev.get("provider") or "fallback")
@@ -816,11 +874,15 @@ async def stream_ai_conversation(
         if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
             yield _sse({"type": "delta", "delta": final_resp.reply})
         logger.info(
-            "[Bolo Turn] turn_type=%s llm_provider=%s llm_model=%s llm_ms=%d action=%s lang=%s ui_events=%d query=%r reply=%r",
+            "[Bolo Turn] turn_type=%s llm_provider=%s llm_model=%s gemini_r1_ms=%s db_tool_ms=%s gemini_r2_ms=%s llm_ms=%d tools=%s action=%s lang=%s ui_events=%d query=%r reply=%r",
             data.turn_type,
             final_resp.ai_provider or used_provider,
             final_resp.llm_model or "",
+            final_resp.gemini_r1_ms if final_resp.gemini_r1_ms is not None else 0,
+            final_resp.db_tool_ms if final_resp.db_tool_ms is not None else 0,
+            final_resp.gemini_r2_ms if final_resp.gemini_r2_ms is not None else 0,
             llm_ms,
+            final_resp.tool_names or [],
             final_resp.action,
             final_resp.detected_language,
             len(ui_events),

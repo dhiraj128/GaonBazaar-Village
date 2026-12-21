@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.models.base import Address, MonthlyRationList, Order, Store, StoreProduct
 from app.services.ai_service import parse_ai_shopping_query
-from app.services.bolo_knowledge import retrieve_gaonbazaar_knowledge
+from app.services.bolo_knowledge import get_platform_info, retrieve_gaonbazaar_knowledge
 from app.services.catalog_service import _parse_json_dict, _parse_json_list, is_legacy_bad_image_url
 from app.services.geo_service import (
     calculate_haversine_distance,
@@ -122,12 +122,16 @@ class BoloToolContext:
         longitude: Optional[float] = None,
         cart_items: Optional[List[Dict[str, Any]]] = None,
         preferred_language: str = "en",
+        history: Optional[List[Dict[str, Any]]] = None,
     ):
         self.user_payload = user_payload
         self.user_id = str(user_payload.get("sub") or "")
         self.latitude = latitude
         self.longitude = longitude
         self.preferred_language = preferred_language
+        self.history: List[Dict[str, Any]] = [
+            dict(h) for h in (history or []) if isinstance(h, dict)
+        ]
         self.cart_items: List[Dict[str, Any]] = [
             dict(it) for it in (cart_items or []) if isinstance(it, dict)
         ]
@@ -442,6 +446,40 @@ def get_tool_declarations_for_gemini() -> List[Dict[str, Any]]:
             "parameters": {"type": "OBJECT", "properties": {}},
         },
         {
+            "name": "get_platform_info",
+            "description": (
+                "Fast local lookup of verified Apna GaonBazaar facts from apna_gaonbazaar_kb.json. "
+                "Topics: overview, gaon_dukaan, gaon_mitra, categories, delivery_area_fees, ordering_cart, "
+                "tracking, payments, cancellations, returns_refunds, login_privacy_deletion, support_grievance, bolo_capabilities."
+            ),
+            "behavior": "NON_BLOCKING",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "topic": {"type": "STRING", "description": "Topic ID or natural question about Apna GaonBazaar"},
+                },
+                "required": ["topic"],
+            },
+        },
+        {
+            "name": "check_catalog_facets",
+            "description": (
+                "Lightweight live catalog facet check for broad multi-variant categories "
+                "(Fashion/shirts/t-shirts/jeans/kurtis/sarees/clothing, Footwear/shoes/slippers, Mobiles/phones, Laptops, Electronics). "
+                "Call FIRST before search_products on broad queries with no audience/color/size/budget filter to discover which "
+                "audience groups (Men, Women, Kids), colors, sizes, and price range are actually in stock. Shows ZERO cards."
+            ),
+            "behavior": "NON_BLOCKING",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "query": {"type": "STRING", "description": "Broad item or category word e.g. 'shirt', 'shoes', 'clothes', 'phone'"},
+                    "category": {"type": "STRING", "description": "Optional category e.g. 'Fashion', 'Footwear', 'Mobiles'"},
+                },
+                "required": ["query"],
+            },
+        },
+        {
             "name": "get_gaonbazaar_knowledge",
             "description": "Look up verified Apna GaonBazaar policies, delivery rules, payment methods, 120s cancellation policy, Vendor/Runner onboarding, or app guidance.",
             "behavior": "NON_BLOCKING",
@@ -522,6 +560,202 @@ def _find_product_match(
     return None
 
 
+_BROAD_FAMILY_MAP: List[Tuple[re.Pattern, str]] = [
+    (
+        re.compile(
+            r"\b(shirt|shirts|t-?shirt|tshirts?|top|tops|kurti|kurtis|kurta|kurtas|saree|sarees|sari|"
+            r"jeans|pant|pants|trouser|clothes|clothing|apparel|fashion|wear|kapde|kapda|dress|dresses)\b|"
+            r"शर्ट|साट|टी-?शर्ट|टीशर्ट|कुर्ती|कुर्ता|साड़ी|जींस|कपड़े|कपड़ा|फ़ैशन|फैशन|पोशाक",
+            re.IGNORECASE,
+        ),
+        "Fashion",
+    ),
+    (
+        re.compile(
+            r"\b(shoe|shoes|sandal|sandals|slipper|slippers|chappal|footwear|boot|boots|juta|joota|jooti)\b|"
+            r"जूते|जूता|चप्पल|सैंडल|फुटवियर",
+            re.IGNORECASE,
+        ),
+        "Footwear",
+    ),
+    (
+        re.compile(
+            r"\b(phone|phones|mobile|mobiles|smartphone|smartphones|handset)\b|मोबाइल|फोन|स्मार्टफोन",
+            re.IGNORECASE,
+        ),
+        "Mobiles",
+    ),
+    (
+        re.compile(
+            r"\b(laptop|laptops|computer|notebook)\b|लैपटॉप|कंप्यूटर",
+            re.IGNORECASE,
+        ),
+        "Laptops",
+    ),
+    (
+        re.compile(
+            r"\b(tv|television|speaker|electronics|gadget|inverter|camera|cctv)\b|टीवी|इलेक्ट्रॉनिक्स|स्पीकर",
+            re.IGNORECASE,
+        ),
+        "Electronics",
+    ),
+]
+
+_AUDIENCE_FILTER_RE = re.compile(
+    r"\b(men|mens|men's|man|male|gent|gents|boy|boys|aadmi|ladke|purush|"
+    r"women|womens|women's|woman|female|lady|ladies|girl|girls|aurat|mahila|ladki|"
+    r"kid|kids|kids'|child|children|bacche|bachche|bacchon|unisex)\b|"
+    r"आदमी|पुरुष|लड़के|महिला|औरत|लड़की|बच्चे|बच्चों|किड्स|मेन|वुमन|विमेन",
+    re.IGNORECASE,
+)
+
+_SPECIFIC_FILTER_RE = re.compile(
+    r"\b(black|white|blue|red|green|yellow|pink|navy|grey|gray|brown|indigo|orange|gold|silver|"
+    r"size\s*[xsml0-9]|uk\s*\d|small|medium|large|xl|xxl|30|32|34|36|38|40|42|"
+    r"under|below|upto|up to|within|less than|rs\.?|inr|₹|show all|all|sab|sari|sabhi|any|anything|koi bhi)\b|"
+    r"काला|काले|सफेद|सफ़ेद|नीला|लाल|हरा|पीला|गुलाबी|ब्राउन|भूरा|साइज़|साइज|रंग|अंडर|कम|तक|"
+    r"सब दिखाओ|सारे दिखाओ|सभी दिखाओ|सब|सभी|कोई भी",
+    re.IGNORECASE,
+)
+
+
+def detect_broad_clarify_category(query: str, explicit_category: str = "") -> Optional[str]:
+    text = f"{query or ''} {explicit_category or ''}".strip()
+    if not text:
+        return None
+    for pat, cat in _BROAD_FAMILY_MAP:
+        if pat.search(text):
+            return cat
+    low_cat = (explicit_category or "").strip().lower()
+    if low_cat in ("fashion", "clothing", "footwear", "mobiles", "laptops", "electronics"):
+        return explicit_category.strip().capitalize()
+    return None
+
+
+def _has_already_clarified_recently(history: Optional[List[Dict[str, Any]]]) -> bool:
+    """Guarantees at most ONE round of clarification (never interrogate 2-4 rounds in a row)."""
+    for h in (history or [])[-4:]:
+        if h.get("role") == "assistant":
+            txt = str(h.get("text") or "").lower()
+            if ("?" in txt or "？" in txt) and any(
+                tok in txt
+                for tok in ("men", "women", "kids", "budget", "color", "colour", "size", "बजट", "रंग", "साइज़", "साइज", "बच्चों", "महिला", "पुरुष", "किसके")
+            ):
+                return True
+    return False
+
+
+def _detect_item_audiences(item: Dict[str, Any]) -> List[str]:
+    blob = " ".join([
+        str(item.get("name_en") or ""),
+        str(item.get("name_hi") or ""),
+        str(item.get("subcategory") or ""),
+        str(item.get("tags") or ""),
+    ]).lower()
+    found: List[str] = []
+    if re.search(r"\b(men|men's|mens|gents|male)\b|पुरुष|मेन", blob):
+        found.append("Men")
+    if re.search(r"\b(women|women's|womens|ladies|saree|kurti|female)\b|महिला|साड़ी|कुर्ती|विमेन|वुमन", blob):
+        found.append("Women")
+    if re.search(r"\b(kid|kids|kids'|child|children|boy|boys|girl|girls)\b|बच्चों|किड्स", blob):
+        found.append("Kids")
+    return found
+
+
+def compute_live_catalog_facets(
+    products_out: List[Dict[str, Any]],
+    *,
+    query: str,
+    category: str = "",
+) -> Dict[str, Any]:
+    target_cat = detect_broad_clarify_category(query, category)
+    if not target_cat:
+        return {"should_clarify": False, "category": None, "matched_count": 0, "audience_groups": []}
+
+    cat_low = target_cat.lower()
+    cat_items = [
+        p for p in products_out
+        if str(p.get("category") or "").strip().lower() == cat_low
+    ]
+    if not cat_items:
+        return {"should_clarify": False, "category": target_cat, "matched_count": 0, "audience_groups": []}
+
+    audiences_set: set[str] = set()
+    colors_set: set[str] = set()
+    sizes_set: set[str] = set()
+    prices: List[float] = []
+    for p in cat_items:
+        for aud in _detect_item_audiences(p):
+            audiences_set.add(aud)
+        price_val = float(p.get("price") or 0.0)
+        if price_val > 0:
+            prices.append(price_val)
+        for v in (p.get("variants") or []):
+            if isinstance(v, dict):
+                col = str(v.get("colour") or v.get("color") or "").strip()
+                sz = str(v.get("size") or v.get("ram") or v.get("storage") or "").strip()
+                if col:
+                    colors_set.add(col)
+                if sz:
+                    sizes_set.add(sz)
+
+    # Canonical display order while ONLY including audiences actually present in stock!
+    aud_order = [a for a in ("Men", "Women", "Kids") if a in audiences_set]
+    colors = sorted(colors_set)[:6]
+    sizes = sorted(sizes_set)[:6]
+    price_range = {"min": round(min(prices)), "max": round(max(prices))} if prices else None
+    should_clarify = len(aud_order) >= 2 or len(cat_items) >= 4
+
+    if aud_order:
+        if len(aud_order) == 2:
+            aud_label_hi = f"{aud_order[0]} या {aud_order[1]}"
+            aud_label_en = f"{aud_order[0]} or {aud_order[1]}"
+        else:
+            aud_label_hi = ", ".join(aud_order[:-1]) + f" या {aud_order[-1]}"
+            aud_label_en = ", ".join(aud_order[:-1]) + f", or {aud_order[-1]}"
+        q_hi = f"{aud_label_hi} के लिए देख रहे हैं — कोई color, size या budget भी बताएँ?"
+        q_en = f"Is that for {aud_label_en} — any color, size, or budget in mind?"
+    else:
+        q_hi = "कोई खास budget, color या size चाहिए?"
+        q_en = "Any budget, brand, or size preference in mind?"
+
+    return {
+        "category": target_cat,
+        "matched_count": len(cat_items),
+        "audience_groups": aud_order,
+        "colors": colors,
+        "sizes": sizes,
+        "price_range": price_range,
+        "should_clarify": should_clarify,
+        "suggested_question_hi": q_hi,
+        "suggested_question_en": q_en,
+    }
+
+
+def _should_block_broad_turn1(
+    *,
+    query: str,
+    category: str,
+    max_budget: Any,
+    history: Optional[List[Dict[str, Any]]],
+    products_out: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    if max_budget is not None:
+        return None
+    target_cat = detect_broad_clarify_category(query, category)
+    if not target_cat:
+        return None
+    q_low = (query or "").strip().lower()
+    if _AUDIENCE_FILTER_RE.search(q_low) or _SPECIFIC_FILTER_RE.search(q_low):
+        return None
+    if _has_already_clarified_recently(history):
+        return None
+    facets = compute_live_catalog_facets(products_out, query=query, category=target_cat)
+    if not facets.get("should_clarify"):
+        return None
+    return facets
+
+
 async def execute_bolo_tool(
     *,
     name: str,
@@ -540,6 +774,16 @@ async def execute_bolo_tool(
             "error": "autonomous_order_forbidden",
             "message": "Customer must personally review checkout and authorize payment or order placement.",
         }
+
+    if tool_name == "get_platform_info":
+        topic = str(params.get("topic") or params.get("query") or "overview")
+        return get_platform_info(topic, max_items=3)
+
+    if tool_name == "check_catalog_facets":
+        q = str(params.get("query") or "").strip()
+        cat = str(params.get("category") or "").strip()
+        _, products_out, _ = await ctx._load_serviceable_inventory(db)
+        return compute_live_catalog_facets(products_out, query=q, category=cat)
 
     if tool_name == "get_gaonbazaar_knowledge":
         q = str(params.get("query") or "")
@@ -566,12 +810,35 @@ async def execute_bolo_tool(
         cat = str(params.get("category") or "").strip().lower()
         pack = str(params.get("pack_size") or "").strip()
         _, products_out, _ = await ctx._load_serviceable_inventory(db)
+        # Dynamic Clarify-First: on Turn 1 of a broad multi-variant category with zero filters,
+        # inspect live stock facets and ask AT MOST ONE concise question (0 premature cards).
+        clarify_facets = _should_block_broad_turn1(
+            query=q,
+            category=cat,
+            max_budget=max_budget,
+            history=ctx.history,
+            products_out=products_out,
+        )
+        if clarify_facets is not None:
+            return {
+                "needs_clarification": True,
+                "category": clarify_facets["category"],
+                "audience_groups": clarify_facets["audience_groups"],
+                "colors": clarify_facets["colors"],
+                "sizes": clarify_facets["sizes"],
+                "price_range": clarify_facets["price_range"],
+                "suggested_question_hi": clarify_facets["suggested_question_hi"],
+                "suggested_question_en": clarify_facets["suggested_question_en"],
+                "count": 0,
+                "products": [],
+                "instruction": "Do NOT list products yet. Ask ONE short warm clarifying question mentioning ALL available audience_groups (and optional color/size/budget).",
+            }
         pool = [
             p for p in products_out
             if (not cat or cat in str(p.get("category") or "").lower() or cat in str(p.get("subcategory") or "").lower())
             and (max_budget is None or float(p.get("price") or 0.0) <= float(max_budget))
         ]
-        full_q = f"{q} {pack}".strip()
+        full_q = re.sub(r"साट", "shirt", f"{q} {pack}".strip())
         parsed = parse_ai_shopping_query(full_q, pool)
         cands = [
             c for c in (parsed.get("candidate_products") or [])
@@ -580,14 +847,17 @@ async def execute_bolo_tool(
         if not cands and isinstance(parsed.get("matched_product"), dict):
             cands = [parsed["matched_product"]]
         if not cands and q:
-            low_q = q.lower()
+            low_q = re.sub(r"साट", "shirt", q.lower())
             cands = [
                 p for p in pool
                 if low_q in str(p.get("name_en") or "").lower()
                 or low_q in str(p.get("name_hi") or "").lower()
                 or low_q in str(p.get("aliases") or "").lower()
                 or low_q in str(p.get("brand") or "").lower()
+                or low_q in str(p.get("subcategory") or "").lower()
             ][:6]
+        if not cands and re.search(r"\b(show all|all|sab|sabhi|any)\b|सब दिखाओ|सारे दिखाओ|सभी दिखाओ|कोई भी", q.lower()):
+            cands = pool[:6]
         cands = cands[:6]
         ctx.last_shown_products = cands
         if cands:

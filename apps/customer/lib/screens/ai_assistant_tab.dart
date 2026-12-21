@@ -92,7 +92,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   bool _liveAudioStarted = false;
   double _liveRms = 0.0;
   int _silenceTimeoutSec = 25;
-  BoloVadDetector _vad = BoloVadDetector(trailingSilenceMs: 1400, silenceTimeoutMs: 25000);
+  int _consecutiveBlankTurns = 0;
+  BoloVadDetector _vad = BoloVadDetector(trailingSilenceMs: 1000, silenceTimeoutMs: 25000);
+  final Map<String, Uint8List> _staticClipCache = <String, Uint8List>{};
+  final Set<String> _warmedSpeakers = <String>{};
   final StringBuffer _liveUserBuf = StringBuffer();
   final StringBuffer _liveAssistantBuf = StringBuffer();
 
@@ -101,6 +104,10 @@ class _AiAssistantTabState extends State<AiAssistantTab>
   int _lastTurnDurationSec = 0;
   int _lastTurnSttMs = 0;
   int _lastTurnLlmMs = 0;
+  int _lastTurnR1Ms = 0;
+  int _lastTurnDbToolMs = 0;
+  int _lastTurnR2Ms = 0;
+  String _lastTurnTools = '';
   String _lastTurnTranscript = '';
   String _lastTurnLlmProvider = '';
   String _lastTurnLlmModel = '';
@@ -134,7 +141,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       if (t != null && t >= 10) {
         _silenceTimeoutSec = t;
         _vad = BoloVadDetector(
-          trailingSilenceMs: 1400,
+          trailingSilenceMs: 1000,
           silenceTimeoutMs: _silenceTimeoutSec * 1000,
         );
       }
@@ -473,12 +480,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     if (cb == null || _isDisposing || !mounted) return;
     final isHi = AppStateProvider.of(context).isHindi;
     final String statusLabel;
-    if (_busyState == _AssistantBusyState.searchingStores) {
-      statusLabel = isHi ? 'दुकानों में खोज रहे हैं...' : 'Searching stores...';
-    } else if (_busyState == _AssistantBusyState.updatingCart) {
-      statusLabel = isHi ? 'कार्ट अपडेट हो रहा है...' : 'Updating cart...';
-    } else if (_busyState == _AssistantBusyState.thinking) {
-      statusLabel = isHi ? 'सोच रहे हैं…' : 'Thinking...';
+    if (_busyState != _AssistantBusyState.idle) {
+      statusLabel = isHi ? 'बोलो • सक्रिय' : 'Bolo • Active';
     } else if (_isPaused) {
       statusLabel = isHi ? 'बोलो • रुका हुआ' : 'Bolo • Paused';
     } else if (_isMuted) {
@@ -1400,7 +1403,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         _isListening = false;
         _busyState = _AssistantBusyState.thinking;
         _liveRms = 0.0;
-        _liveCaption = isHi ? 'समझ रहे हैं…' : 'Understanding…';
+        _liveCaption = '';
       });
       _emitVoiceSessionState();
     }
@@ -1411,7 +1414,12 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       _lastTurnWavBytes = wavBytes.length;
       _lastTurnDurationSec = activeSeconds;
       _lastTurnLlmMs = 0;
+      _lastTurnR1Ms = 0;
+      _lastTurnDbToolMs = 0;
+      _lastTurnR2Ms = 0;
+      _lastTurnTools = '';
       _lastTurnLlmProvider = '';
+      _lastTurnLlmModel = '';
       final res = await state.apiClient.transcribeAssistantAudio(
         audioBytes: wavBytes,
         languageHint: hint,
@@ -1471,19 +1479,41 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         return;
       }
       if (spoken.isEmpty) {
-        debugPrint('[BoloDiag] stt returned empty text — resuming silent VAD');
+        _consecutiveBlankTurns++;
+        debugPrint('[BoloDiag] stt returned empty text count=$_consecutiveBlankTurns');
+        if (_consecutiveBlankTurns >= 2) {
+          _consecutiveBlankTurns = 0;
+          _stopPulse();
+          if (mounted) {
+            setState(() {
+              _busyState = _AssistantBusyState.idle;
+              _isListening = false;
+              _isPaused = true;
+              _liveCaption = '';
+            });
+            _emitVoiceSessionState();
+          }
+          _vad.reset();
+          return;
+        }
+        final nudge = isHi ? 'एक बार फिर बोलिए?' : 'Could you say that once more?';
         if (mounted) {
           setState(() {
             _busyState = _AssistantBusyState.idle;
             _isListening = true;
-            _liveCaption = '';
+            _liveCaption = nudge;
           });
           _emitVoiceSessionState();
         }
-        _vad.reset();
-        _startPulse();
+        unawaited(_continueVoiceWithReply(
+          id,
+          nudge,
+          isHi ? TurnLanguage.hindi : TurnLanguage.english,
+          addBubble: false,
+        ));
         return;
       }
+      _consecutiveBlankTurns = 0;
       await _acceptTurn(id, {'text': spoken, if (detLang != null) 'language': detLang});
     } catch (e) {
       debugPrint('[BoloDiag] stt exception=$e');
@@ -1529,7 +1559,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
       );
       if (prev['available'] == true && rawAudio is Uint8List && rawAudio.isNotEmpty) {
         try {
-          if (mime.contains('mpeg') || mime.contains('mp3') || engine == 'edge_tts') {
+          if (mime.contains('mpeg') || mime.contains('mp3') || engine == 'edge_tts' || engine == 'sarvam') {
             await _boloLiveChannel.invokeMethod<bool>('playMp3Bytes', {'mp3': rawAudio});
           } else {
             await _boloLiveChannel.invokeMethod<void>('playWavPreview', {'wav': rawAudio});
@@ -2052,17 +2082,128 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     }
   }
 
+  Future<Uint8List?> _getOrFetchStaticClip(
+    CustomerAppState state, {
+    required String kind,
+    required String voice,
+    required String lang,
+  }) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST') || !state.isAuthenticated) {
+      return null;
+    }
+    final normLang = lang.startsWith('hi') ? 'hi' : 'en';
+    final key = '$kind|$voice|$normLang';
+    final hit = _staticClipCache[key];
+    if (hit != null && hit.isNotEmpty) return hit;
+    final res = await state.apiClient.fetchAssistantStaticClip(
+      kind: kind,
+      voice: voice,
+      lang: normLang,
+    );
+    final raw = res['audioBytes'];
+    if (res['available'] == true && raw is List<int> && raw.length > 44) {
+      final u8 = raw is Uint8List ? raw : Uint8List.fromList(raw);
+      _staticClipCache[key] = u8;
+      return u8;
+    }
+    return null;
+  }
+
+  void _prewarmStaticClips(CustomerAppState state, String voice, String lang) {
+    final normLang = lang.startsWith('hi') ? 'hi' : 'en';
+    final key = '$voice|$normLang';
+    if (!_warmedSpeakers.add(key)) return;
+    if (Platform.environment.containsKey('FLUTTER_TEST') || !state.isAuthenticated) {
+      return;
+    }
+    for (final k in const ['greeting', 'search_filler', 'off_topic_refusal', 'place_order_refusal']) {
+      unawaited(_getOrFetchStaticClip(state, kind: k, voice: voice, lang: normLang));
+    }
+  }
+
+  Future<void> _playSearchFillerIfAvailable(int id, TurnLanguage lang) async {
+    if (!_current(id) || !_voiceOutputEnabled || _isMuted) return;
+    final state = AppStateProvider.of(context);
+    final effLang = _effectiveTtsLocale(state, lang);
+    final key = 'search_filler|${state.preferredVoice}|$effLang';
+    final cached = _staticClipCache[key];
+    if (cached == null || cached.isEmpty) return;
+    try {
+      debugPrint('[BoloDiag] playing cached search_filler bytes=${cached.length} lang=$effLang');
+      await _boloLiveChannel.invokeMethod<bool>('playMp3Bytes', {'mp3': cached});
+    } catch (_) {}
+  }
+
   Future<void> _startVoiceGreeting(int id) async {
     _lastTurnStartAt = null;
     _lastTurnWavBytes = 0;
     _lastTurnDurationSec = 0;
     _lastTurnSttMs = 0;
     _lastTurnLlmMs = 0;
+    _lastTurnR1Ms = 0;
+    _lastTurnDbToolMs = 0;
+    _lastTurnR2Ms = 0;
+    _lastTurnTools = '';
     _lastTurnTranscript = '';
     _lastTurnLlmProvider = 'fast_greeting';
     _lastTurnLlmModel = '';
+    _consecutiveBlankTurns = 0;
     final state = AppStateProvider.of(context);
-    final language = state.isHindi ? TurnLanguage.hindi : TurnLanguage.english;
+    final prefEff = _effectiveConversationLang(state);
+    final language = (prefEff == 'hi' || prefEff == 'hinglish' || (prefEff == 'auto' && state.isHindi))
+        ? TurnLanguage.hindi
+        : TurnLanguage.english;
+    final effLangCode = language == TurnLanguage.english ? 'en' : 'hi';
+    final localGreet = language == TurnLanguage.english
+        ? 'Hello! How can I help?'
+        : 'Hello! हाँ बोलो, क्या चाहिए?';
+    final serverTtsActive =
+        state.boloCapabilities?['uses_server_tts'] == true ||
+            state.boloUsage?['uses_server_tts'] == true;
+    // Instant pre-cached Sarvam greeting clip (0 ms wait on SSE round-trip!)
+    if (serverTtsActive && !Platform.environment.containsKey('FLUTTER_TEST') && state.isAuthenticated) {
+      final cachedClip = await _getOrFetchStaticClip(
+        state,
+        kind: 'greeting',
+        voice: state.preferredVoice,
+        lang: effLangCode,
+      );
+      _prewarmStaticClips(state, state.preferredVoice, effLangCode);
+      if (!_current(id)) return;
+      if (cachedClip != null && cachedClip.isNotEmpty) {
+        _voiceHistory.add({'role': 'assistant', 'text': localGreet});
+        if (mounted) {
+          setState(() {
+            _liveCaption = localGreet;
+            _busyState = _AssistantBusyState.idle;
+            _isSpeaking = _voiceOutputEnabled && !_isMuted;
+          });
+          _emitVoiceSessionState();
+        }
+        try {
+          await _boloLiveChannel
+              .invokeMethod<bool>('playMp3Bytes', {'mp3': cachedClip})
+              .timeout(const Duration(seconds: 12));
+        } catch (_) {}
+        if (!_current(id)) return;
+        if (mounted) {
+          setState(() {
+            _isSpeaking = false;
+            _isListening = !_isMuted && !_isPaused;
+          });
+          _emitVoiceSessionState();
+        }
+        _lastSpokenReply = localGreet;
+        _lastSpokenEndedAt = DateTime.now();
+        if (_usingVadCapture) {
+          _vad.reset();
+          _startPulse();
+        } else {
+          unawaited(_listen(id));
+        }
+        return;
+      }
+    }
     Map<String, dynamic>? finalData;
     String? streamedErr;
     int? streamedErrCode;
@@ -2342,10 +2483,11 @@ class _AiAssistantTabState extends State<AiAssistantTab>
         .replaceAll(RegExp(r'[^a-z0-9\u0900-\u097f\s]'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
+    // Preserve short/accented Hindi/English words (2+ chars like 'साट', 'जी', 'hi', 'ok', 'no').
     if (cleaned.length < 2) return true;
     const fillers = {
       'uh', 'uhh', 'um', 'umm', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'ahh',
-      'er', 'err', 'oh', 'ooh', 'blah', 'shh', 'wait', 'ruko', 'ek minute',
+      'er', 'err', 'oh', 'ooh', 'blah', 'shh',
     };
     final words = cleaned.split(' ');
     return words.length <= 2 && words.every((w) => fillers.contains(w));
@@ -2434,11 +2576,43 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             state.isAuthenticated &&
             reply.trim().length <= 360) {
           final tTts = Stopwatch()..start();
-          final synth = await state.apiClient.synthesizeAssistantSpeech(
-            text: reply.trim(),
-            voice: voiceGender,
-            lang: effLocale,
-          );
+          final trimmedReply = reply.trim();
+          final String? matchedClipKind = switch (trimmedReply) {
+            'Hello! हाँ बोलो, क्या चाहिए?' || 'Hello! How can I help?' => 'greeting',
+            'माफ़ कीजिए, मैं सिर्फ Apna GaonBazaar से जुड़ी मदद कर सकता हूँ। बताइए, आज क्या ढूँढूँ?' ||
+            'Sorry, I can only help with Apna GaonBazaar. What can I look for today?' =>
+              'off_topic_refusal',
+            'मैं सामान cart में जोड़ सकती हूँ, पर final order या payment आप खुद करें। नीचे Open Cart दबाएँ।' ||
+            'मैं सामान cart में जोड़ सकता हूँ, पर final order या payment आप खुद करें। नीचे Open Cart दबाएँ।' ||
+            'I can add items to your cart, but please confirm the order yourself. Tap Open Cart below.' =>
+              'place_order_refusal',
+            _ => null,
+          };
+          final Map<String, dynamic> synth;
+          final Uint8List? cachedStatic = matchedClipKind != null
+              ? _staticClipCache['$matchedClipKind|$voiceGender|$effLocale']
+              : null;
+          if (cachedStatic != null && cachedStatic.length > 44) {
+            synth = {
+              'available': true,
+              'engine': 'sarvam_cache',
+              'voice': voiceGender,
+              'langCode': effLocale == 'hi' ? 'hi-IN' : 'en-IN',
+              'ttsMs': 0,
+              'ttsChars': trimmedReply.length,
+              'costInr': 0.0,
+              'fallbackReason': '',
+              'mimeType': 'audio/mpeg',
+              'audioBytes': cachedStatic,
+              'errorReason': '',
+            };
+          } else {
+            synth = await state.apiClient.synthesizeAssistantSpeech(
+              text: trimmedReply,
+              voice: voiceGender,
+              lang: effLocale,
+            );
+          }
           tTts.stop();
           if (!_current(id)) return;
           final engine = synth['engine']?.toString() ?? 'device_tts';
@@ -2511,11 +2685,13 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             : (_lastTurnSttMs + _lastTurnLlmMs + usedTtsMs);
         debugPrint(
           '[BoloTurn] wav_bytes=$_lastTurnWavBytes duration_sec=$_lastTurnDurationSec '
-          'stt_ms=$_lastTurnSttMs llm_ms=$_lastTurnLlmMs tts_ms=$usedTtsMs total_turn_ms=$totalTurnMs '
+          'stt_ms=$_lastTurnSttMs r1_ms=$_lastTurnR1Ms db_tool_ms=$_lastTurnDbToolMs r2_ms=$_lastTurnR2Ms '
+          'llm_ms=$_lastTurnLlmMs tts_ms=$usedTtsMs total_turn_ms=$totalTurnMs '
+          'tools="$_lastTurnTools" '
           'stt_transcript="${_lastTurnTranscript.replaceAll('"', "'")}" '
           'llm_provider=$_lastTurnLlmProvider llm_model=$_lastTurnLlmModel tts_provider=$usedTtsProvider '
           'tts_speaker=$usedTtsSpeaker tts_chars=$usedTtsChars '
-          'cost_inr=${usedCostInr.toStringAsFixed(4)} audio_bytes=$usedAudioBytes '
+          'cost_inr=${usedCostInr.toStringAsFixed(4)} mp3_bytes=$usedAudioBytes '
           'fallback=$usedFallback',
         );
       }
@@ -2766,6 +2942,8 @@ class _AiAssistantTabState extends State<AiAssistantTab>
             }
           }
         }
+      } else if (evType == 'filler') {
+        unawaited(_playSearchFillerIfAvailable(id, lang));
       } else if (evType == 'final') {
         data = ev;
       } else if (evType == 'error') {
@@ -2776,10 +2954,17 @@ class _AiAssistantTabState extends State<AiAssistantTab>
     tLlm.stop();
     if (!_current(id)) return;
     _lastTurnLlmMs = tLlm.elapsedMilliseconds;
+    _lastTurnR1Ms = (data?['gemini_r1_ms'] as num?)?.toInt() ?? 0;
+    _lastTurnDbToolMs = (data?['db_tool_ms'] as num?)?.toInt() ?? 0;
+    _lastTurnR2Ms = (data?['gemini_r2_ms'] as num?)?.toInt() ?? 0;
+    _lastTurnTools = data?['tool_names'] is List
+        ? (data!['tool_names'] as List).join(',')
+        : '';
     _lastTurnLlmProvider = data?['ai_provider']?.toString() ?? 'none';
     _lastTurnLlmModel = data?['llm_model']?.toString() ?? '';
     debugPrint(
-      '[BoloDiag] stream query="$text" errStatus=$errStatus llm_ms=$_lastTurnLlmMs '
+      '[BoloDiag] stream query="$text" errStatus=$errStatus r1_ms=$_lastTurnR1Ms db_tool_ms=$_lastTurnDbToolMs '
+      'r2_ms=$_lastTurnR2Ms llm_ms=$_lastTurnLlmMs tools="$_lastTurnTools" '
       'provider=$_lastTurnLlmProvider model=$_lastTurnLlmModel action=${data?['action'] ?? "none"} '
       'reply="${(data?['reply']?.toString() ?? '').replaceAll('\n', ' ')}"',
     );
@@ -4012,18 +4197,11 @@ class _AiAssistantTabState extends State<AiAssistantTab>
           ? 'नीचे लिखकर चैट या सर्च जारी रखें'
           : 'Resets tomorrow • Continue in chat below';
       orbColor = Colors.grey.shade600;
-    } else if (_busyState == _AssistantBusyState.searchingStores) {
-      statusLabel = isHi ? 'दुकानों में खोज रहे हैं…' : 'Searching stores…';
-      subCaption = isHi ? 'नज़दीकी स्टॉक देख रहे हैं' : 'Checking live nearby stock';
-      orbColor = const Color(0xFF0E7A65);
-    } else if (_busyState == _AssistantBusyState.updatingCart) {
-      statusLabel = isHi ? 'कार्ट अपडेट हो रहा है…' : 'Updating cart…';
-      subCaption = isHi ? 'बिल दोबारा गिन रहे हैं' : 'Refreshing cart total';
-      orbColor = const Color(0xFF0E7A65);
-    } else if (_busyState == _AssistantBusyState.thinking) {
-      statusLabel = isHi ? 'सोच रहे हैं…' : 'Thinking…';
-      subCaption = isHi ? 'बोलो जवाब तैयार कर रहा है' : 'Preparing your reply';
-      orbColor = const Color(0xFF0E7A65);
+    } else if (_busyState != _AssistantBusyState.idle) {
+      // Calm animated orb/pulse only during waits — no rotating Thinking / Understanding / Searching labels.
+      statusLabel = '';
+      subCaption = '';
+      orbColor = CustomerPalette.primaryGreen;
     } else if (_isPaused) {
       statusLabel = isHi ? 'रुका हुआ' : 'Paused';
       subCaption = _liveCaption.isNotEmpty

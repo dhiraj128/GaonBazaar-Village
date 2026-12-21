@@ -28,7 +28,7 @@ def test_gaonbazaar_knowledge_retrieval_accurate():
     facts = retrieve_gaonbazaar_knowledge("How does cancellation and platform fee work?")
     joined = " ".join(f["fact_en"] for f in facts)
     assert "120-second" in joined
-    assert "Rs 3" in joined
+    assert "₹3.00" in joined or "Rs 3" in joined
 
     partner_facts = retrieve_gaonbazaar_knowledge("How can a shopkeeper or delivery partner join Gaon Dukaan?")
     p_joined = " ".join(f["fact_en"] for f in partner_facts)
@@ -538,7 +538,9 @@ async def test_sarvam_bulbul_v4_flash_cap_fallback_groq_models_and_hindi_mirrori
     assert detect_turn_language("mujhe pyaaz chahiye", "en") == "hinglish"
     assert detect_turn_language("kaise ho?", "en") == "hinglish"
     assert detect_turn_language("नमस्ते", "en") == "hi"
-    assert detect_turn_language("Hello", "hi") == "hi"
+    # Clear English switches dynamically; manual `preferred_language="hi"` lock is enforced at the API route (tested below)
+    assert detect_turn_language("Hello", "hi") == "en"
+    assert detect_turn_language("100", "hi") == "hi"
     assert detect_turn_language("Hello", "en") == "en"
     assert resolve_sarvam_speaker("female", "hi", "नमस्ते") == ("simran_hi_conversation", "hi-IN")
     assert resolve_sarvam_speaker("male", "hi", "mujhe pyaaz chahiye") == ("shubh_hi_ecomm", "hi-IN")

@@ -2653,6 +2653,40 @@ class GBApiClient {
     }
   }
 
+  Future<Map<String, dynamic>> fetchAssistantStaticClip({
+    required String kind,
+    required String voice,
+    required String lang,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        '$baseUrl/ai/clip?kind=${Uri.encodeQueryComponent(kind)}&voice=${Uri.encodeQueryComponent(voice)}&lang=${Uri.encodeQueryComponent(lang)}',
+      );
+      final resp = await _authedHttp
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 12));
+      if (resp.statusCode == 200) {
+        final ct = (resp.headers['content-type'] ?? '').toLowerCase();
+        if (ct.contains('audio/')) {
+          return {
+            'available': true,
+            'kind': resp.headers['x-bolo-clip-kind'] ?? kind,
+            'engine': resp.headers['x-bolo-voice-engine'] ?? 'sarvam',
+            'voice': resp.headers['x-bolo-voice-name'] ?? '',
+            'langCode': resp.headers['x-bolo-voice-lang'] ?? '',
+            'ttsMs': int.tryParse(resp.headers['x-bolo-tts-ms'] ?? '') ?? 0,
+            'ttsChars': int.tryParse(resp.headers['x-bolo-tts-chars'] ?? '') ?? 0,
+            'costInr': double.tryParse(resp.headers['x-bolo-tts-cost-inr'] ?? '') ?? 0.0,
+            'fallbackReason': resp.headers['x-bolo-voice-fallback'] ?? '',
+            'mimeType': ct,
+            'audioBytes': resp.bodyBytes,
+          };
+        }
+      }
+    } catch (_) {}
+    return {'available': false, 'kind': kind};
+  }
+
   Future<List<int>?> synthesizeAssistantSpeechBytes({
     required String text,
     required String voice,
@@ -2739,7 +2773,7 @@ class GBApiClient {
           'Accept': 'text/event-stream',
         })
         ..body = payload;
-      return _httpClient.send(req).timeout(const Duration(seconds: 8));
+      return _httpClient.send(req).timeout(const Duration(seconds: 18));
     }
 
     try {

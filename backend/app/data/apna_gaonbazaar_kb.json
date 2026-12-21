@@ -1,0 +1,202 @@
+{
+  "version": "2026-12-21",
+  "source": "Verified strictly from GaonBazaar-Village repository policies, backend config, and live Supabase store_products categories.",
+  "brand": {
+    "name": "Apna GaonBazaar",
+    "name_hi": "अपना गाँवबाज़ार",
+    "website": "https://www.apnagaonbazaar.in",
+    "vendor_app": "Gaon Dukaan",
+    "vendor_portal": "https://dukaan.apnagaonbazaar.in",
+    "runner_app": "Gaon Mitra",
+    "runner_portal": "https://mitra.apnagaonbazaar.in",
+    "region": "Minapur Block, Muzaffarpur District, Bihar - 843128, India",
+    "customer_email": "contact@apnagaonbazaar.in",
+    "partner_email": "support@apnagaonbazaar.in",
+    "grievance_officer": "Dhiraj Kumar"
+  },
+  "missing_policies_not_in_repo": [
+    "Store operating / opening / closing hours and night order cutoff",
+    "Customer support phone / WhatsApp helpline number (only emails + in-app Support Chat exist)",
+    "Fixed minimum order value or free-delivery threshold (dynamically configurable in Admin)",
+    "Exact street address of the Minapur/Muzaffarpur rural hub and COD deposit clock cutoff",
+    "Guaranteed contractual customer delivery SLA or late-delivery compensation rule",
+    "Promo codes, coupons, referral bonuses, or loyalty rewards program"
+  ],
+  "live_supabase_categories": [
+    {"id": "Grocery", "label_en": "Grocery & Essentials", "label_hi": "किराना व ज़रूरी सामान"},
+    {"id": "Vegetables", "label_en": "Vegetables", "label_hi": "सब्ज़ियाँ"},
+    {"id": "Fruits", "label_en": "Fruits", "label_hi": "फल"},
+    {"id": "Dairy", "label_en": "Dairy & Milk", "label_hi": "दूध व डेयरी"},
+    {"id": "Snacks", "label_en": "Snacks & Drinks", "label_hi": "नाश्ता व पेय"},
+    {"id": "Food", "label_en": "Food & Restaurants", "label_hi": "खाना व रेस्टोरेंट"},
+    {"id": "Fashion", "label_en": "Fashion & Clothing", "label_hi": "कपड़े व फ़ैशन"},
+    {"id": "Footwear", "label_en": "Footwear", "label_hi": "जूते-चप्पल"},
+    {"id": "Mobiles", "label_en": "Mobiles & Smartphones", "label_hi": "मोबाइल फोन"},
+    {"id": "Laptops", "label_en": "Laptops", "label_hi": "लैपटॉप"},
+    {"id": "Electronics", "label_en": "Electronics & TVs", "label_hi": "इलेक्ट्रॉनिक्स व टीवी"},
+    {"id": "MobileAccessories", "label_en": "Mobile Accessories", "label_hi": "मोबाइल एक्सेसरीज़"},
+    {"id": "HomeAppliances", "label_en": "Home Appliances", "label_hi": "होम अप्लायंसेज"},
+    {"id": "Electrical", "label_en": "Electricals", "label_hi": "बिजली का सामान"},
+    {"id": "Beauty", "label_en": "Beauty", "label_hi": "ब्यूटी"},
+    {"id": "PersonalCare", "label_en": "Personal Care", "label_hi": "पर्सनल केयर"},
+    {"id": "Kitchen", "label_en": "Kitchen", "label_hi": "रसोई का सामान"},
+    {"id": "Household", "label_en": "Household", "label_hi": "घरेलू सामान"},
+    {"id": "Cleaning", "label_en": "Cleaning & Laundry", "label_hi": "सफाई व लॉन्ड्री"},
+    {"id": "Stationery", "label_en": "Stationery & School Supplies", "label_hi": "स्टेशनरी"},
+    {"id": "Pooja", "label_en": "Pooja & Religious Items", "label_hi": "पूजा सामग्री"}
+  ],
+  "topics": [
+    {
+      "id": "overview",
+      "aliases": ["about", "what_is", "intro", "mission", "platform", "apna_gaonbazaar"],
+      "title": "About Apna GaonBazaar",
+      "keywords": [
+        "gaonbazaar", "apna", "purpose", "mission", "benefit", "benefits",
+        "marketplace", "village", "rural", "website", "portal", "apnagaonbazaar",
+        "about apna gaonbazaar", "what is apna gaonbazaar", "kya hai", "kaise kaam",
+        "अपना गाँवबाज़ार", "गाँवबाज़ार", "गांवबाजार", "अपना गांव बाजार"
+      ],
+      "fact_en": "Apna GaonBazaar (apnagaonbazaar.in) is a rural hyperlocal marketplace connecting village customers with approved local shops (Gaon Dukaan) and local delivery partners (Gaon Mitra) across Minapur Block, Muzaffarpur, Bihar - 843128.",
+      "fact_hi": "अपना गाँवबाज़ार (apnagaonbazaar.in) आपके पास की सत्यापित स्थानीय दुकानों (Gaon Dukaan) और delivery partners (Gaon Mitra) को जोड़कर घर तक सामान पहुँचाता है।"
+    },
+    {
+      "id": "gaon_dukaan",
+      "aliases": ["vendor", "merchant", "shop", "seller", "shopkeeper", "vendor_signup"],
+      "title": "Gaon Dukaan (Local Shops / Vendors)",
+      "keywords": [
+        "vendor", "shopkeeper", "dukaan", "gaon dukaan", "seller", "merchant", "store", "register",
+        "join", "onboard", "onboarding", "commission", "payout", "settlement", "t+2", "48", "razorpay fee",
+        "दुकानदार", "दुकान", "गाँव दुकान", "कमीशन", "जुड़ना", "रजिस्टर", "विक्रेता"
+      ],
+      "fact_en": "Local shopkeepers join via Gaon Dukaan (dukaan.apnagaonbazaar.in) with 0% platform commission and T+2 (48h) payouts after Aadhaar Secure QR KYC (18+) and Super Admin approval. Online UPI orders carry 2% + 18% GST Razorpay processing fee; COD has ₹0 gateway fee.",
+      "fact_hi": "स्थानीय दुकानदार Gaon Dukaan ऐप से 0% commission पर जुड़ सकते हैं (18+ Aadhaar Secure QR KYC और Admin approval ज़रूरी है)। Payout 48 घंटे (T+2) में मिलता है, और COD पर ₹0 gateway charge लगता है।"
+    },
+    {
+      "id": "gaon_mitra",
+      "aliases": ["runner", "rider", "delivery_partner", "mitra", "runner_signup"],
+      "title": "Gaon Mitra (Local Delivery Partners)",
+      "keywords": [
+        "runner", "rider", "delivery partner", "delivery boy", "mitra", "gaon mitra", "earn", "earning",
+        "earnings", "share", "80%", "cod deposit", "hub", "job", "join", "register", "vehicle",
+        "डिलीवरी पार्टनर", "गाँव मित्र", "राइडर", "रनर", "कमाई", "जुड़ें", "जॉइन"
+      ],
+      "fact_en": "Local delivery partners join via Gaon Mitra (mitra.apnagaonbazaar.in) after 18+ Aadhaar Secure QR KYC and Super Admin approval. Runners earn 80% of the delivery fee (₹12/₹16/₹20/₹28 across 0-8 km) with 0% Razorpay fee deduction and T+2 (48h) payout; COD cash is deposited at the rural hub at shift end.",
+      "fact_hi": "Delivery partners Gaon Mitra ऐप से जुड़ते हैं (18+ Aadhaar Secure QR KYC और Admin approval ज़रूरी है)। उन्हें delivery fee का पूरा 80% (₹12/₹16/₹20/₹28) बिना किसी gateway कटौती के मिलता है।"
+    },
+    {
+      "id": "categories",
+      "aliases": ["catalog", "products", "items", "what_available"],
+      "title": "Product Categories",
+      "keywords": [
+        "category", "categories", "grocery", "vegetables", "fruits", "dairy", "milk", "food",
+        "restaurant", "fashion", "clothes", "clothing", "footwear", "shoes", "electronics", "mobile",
+        "laptop", "appliances", "electrical", "beauty", "personal care", "kitchen", "household",
+        "cleaning", "stationery", "pooja", "snacks", "items", "saman", "milta", "सामान", "श्रेणी", "क्या मिलता"
+      ],
+      "fact_en": "Live categories include Grocery & Essentials, Vegetables, Fruits, Dairy & Milk, Snacks, Food & Restaurants, Fashion & Clothing, Footwear, Mobiles, Laptops, Electronics, Mobile Accessories, Home Appliances, Electricals, Beauty, Personal Care, Kitchen, Household, Cleaning, Stationery, and Pooja items.",
+      "fact_hi": "यहाँ किराना, सब्ज़ियाँ, फल, दूध-डेयरी, नाश्ता, खाना, कपड़े (Fashion), जूते-चप्पल, मोबाइल, लैपटॉप, इलेक्ट्रॉनिक्स, होम अप्लायंसेज, बिजली का सामान, ब्यूटी, पर्सनल केयर, रसोई, सफाई, स्टेशनरी और पूजा सामग्री मिलती है।"
+    },
+    {
+      "id": "delivery_area_fees",
+      "aliases": ["delivery", "fees", "charges", "radius", "pricing", "shipping"],
+      "title": "Delivery Area, Radius & Fee Schedule",
+      "keywords": [
+        "delivery", "radius", "area", "km", "distance", "charge", "charges", "fee", "fees", "tier", "tiers",
+        "platform fee", "cod fee", "handling", "serviceable", "address", "location", "minapur", "muzaffarpur",
+        "डिलीवरी", "चार्ज", "फीस", "शुल्क", "किमी", "दूरी", "एरिया", "कितना"
+      ],
+      "fact_en": "Active stores deliver within an 8.0 km Haversine radius of their shop pin. Every order has a fixed ₹3.00 platform fee and distance-tiered delivery fee: 0-2 km ₹15, 2-4 km ₹20, 4-6 km ₹25, 6-8 km ₹35. Online orders have ₹0 handling fee; COD adds ₹10.00 handling fee.",
+      "fact_hi": "हर खुली दुकान 8 km के दायरे में delivery करती है। तय platform fee ₹3 है, delivery fee दूरी अनुसार ₹15 (0-2 km), ₹20 (2-4 km), ₹25 (4-6 km), ₹35 (6-8 km) है, और ₹10 handling fee सिर्फ COD पर लगती है।"
+    },
+    {
+      "id": "ordering_cart",
+      "aliases": ["order_flow", "cart", "how_to_order", "checkout"],
+      "title": "How Ordering & Cart Work",
+      "keywords": [
+        "how to order", "order kaise", "add to cart", "cart", "checkout", "buy", "purchase", "address",
+        "saved address", "variant", "size", "snapshot", "ऑर्डर कैसे", "कार्ट", "खरीद", "चेकआउट"
+      ],
+      "fact_en": "Confirm your delivery pin, browse nearby approved stores or ask Bolo to find items and add them to Cart, then open Cart/Checkout to verify live totals and confirm payment yourself. Every order saves a frozen address snapshot.",
+      "fact_hi": "अपना delivery pin चुनकर सामान cart में जोड़ें (खुद या Bolo से कहकर), फिर Cart में जाकर total जाँचकर खुद order confirm और payment करें।"
+    },
+    {
+      "id": "tracking",
+      "aliases": ["order_tracking", "track", "delivery_pin", "chat", "call"],
+      "title": "Live Order Tracking & Delivery PIN",
+      "keywords": [
+        "track", "tracking", "status", "live map", "eta", "route", "pin", "delivery pin", "handover",
+        "chat", "call", "contact rider", "my orders", "ट्रैक", "ट्रैकिंग", "लोकेशन", "कब आएगा", "पिन"
+      ],
+      "fact_en": "Track active orders in Account -> My Orders with live map route, distance/ETA, in-app Chat (with location sharing), Call, and your 4-digit delivery confirmation PIN. Vendor phone numbers stay private from customers.",
+      "fact_hi": "Account -> My Orders में आप live map route, ETA, Chat, Call और अपना 4-digit delivery PIN देख सकते हैं।"
+    },
+    {
+      "id": "payments",
+      "aliases": ["payment", "upi", "cards", "netbanking", "emi", "cod", "razorpay"],
+      "title": "Payment Methods & Security",
+      "keywords": [
+        "pay", "payment", "upi", "gpay", "google pay", "phonepe", "paytm", "bhim", "card", "debit",
+        "credit", "netbanking", "net banking", "emi", "cod", "cash on delivery", "razorpay", "saved card",
+        "coft", "पेमेंट", "भुगतान", "पैसा", "कार्ड", "नकद", "कैश"
+      ],
+      "fact_en": "Supported modes: UPI (GPay, PhonePe, Paytm, BHIM, UPI ID via Razorpay, ₹0 handling fee), Debit/Credit Cards, Net Banking, eligible EMI (where active in Razorpay), and Cash on Delivery (₹10 handling fee). Raw card numbers, CVVs, and UPI PINs are never stored; saved cards stay gated on RBI COFT activation.",
+      "fact_hi": "आप UPI (GPay, PhonePe, Paytm, BHIM — ₹0 fee), Card, Net Banking, योग्य EMI और COD (₹10 handling fee) से payment कर सकते हैं। हम card number, CVV या UPI PIN कभी save नहीं करते।"
+    },
+    {
+      "id": "cancellations",
+      "aliases": ["cancel", "cancellation", "120s", "2min", "fair_use", "strike"],
+      "title": "120-Second Cancellation & Fair-Use Policy",
+      "keywords": [
+        "cancel", "cancellation", "120", "120s", "2 minute", "2 min", "strike", "strikes", "penalty",
+        "fine", "cod block", "radd", "कैंसिल", "रद्द", "मिनट", "पेनल्टी", "जुर्माना"
+      ],
+      "fact_en": "Self-cancel free of charge within the 120-second (2-minute) window in PLACED/CONFIRMED state with zero strike and 100% online refund. Repeated post-120s abusive cancels trigger 3 progressive strikes (1: 30-day warning, 2: COD paused while online stays active, 3: temporary review); zero monetary fine, and strikes reset on a delivered order.",
+      "fact_hi": "Order देने के 120 seconds (2 मिनट) के अंदर ₹0 charge पर cancel कर सकते हैं। बार-बार late cancel पर 3-step नियम है (warning -> COD रोक -> review), पर कोई नकद जुर्माना नहीं लगता।"
+    },
+    {
+      "id": "returns_refunds",
+      "aliases": ["return", "returns", "exchange", "refund", "refunds", "damage", "missing", "wrong", "claim"],
+      "title": "Category Returns, Damage Claims & Refunds",
+      "keywords": [
+        "return", "returns", "exchange", "refund", "refunds", "damage", "damaged", "missing", "wrong",
+        "expired", "spoiled", "quality", "size mismatch", "photo", "warranty", "working days", "wapas",
+        "रिफंड", "वापस", "वापसी", "एक्सचेंज", "टूटा", "खराब", "कम मिला", "गलत"
+      ],
+      "fact_en": "Report issues from Order Details with photo evidence within: 2h for Food/Fruits/Vegetables/Dairy (no reverse pickup); 24h for Beauty/Grocery/Snacks/PersonalCare/Cleaning/Kitchen/Household/Stationery/Pooja; 48h for Fashion/Footwear (unused, tags intact) and Mobiles/Laptops/Electronics/Accessories/Appliances (DOA/damage/wrong model, brand warranty intact). Approved online refunds return 100% to the original Razorpay source with ₹0 deduction (UPI instant-48h, cards/banks 5-7 working days); unpaid COD gets no monetary refund.",
+      "fact_hi": "Order Details से फोटो के साथ शिकायत करें: खाना-सब्ज़ी-फल-डेयरी (2 घंटे), ब्यूटी व किराना (24 घंटे), कपड़े-जूते व इलेक्ट्रॉनिक्स (48 घंटे)। Online refund 100% उसी खाते में बिना किसी कटौती के लौटता है (UPI तुरंत-48h, card/bank 5-7 working days)।"
+    },
+    {
+      "id": "login_privacy_deletion",
+      "aliases": ["login", "otp", "privacy", "dpdp", "data", "delete_account", "deactivate"],
+      "title": "OTP Login, Privacy & Account Deletion",
+      "keywords": [
+        "login", "otp", "sms", "2factor", "sign in", "privacy", "dpdp", "data", "safe", "security",
+        "delete", "delete account", "deactivate", "export", "aadhaar", "लॉगिन", "ओटीपी", "प्राइवेसी", "सुरक्षित", "डिलीट"
+      ],
+      "fact_en": "Customers sign in via Indian mobile SMS OTP (2Factor.in) — no government ID is ever asked from customers. Following DPDP Act 2023, you can export data, toggle consents, deactivate, or permanently delete your account inside Privacy Center or at apnagaonbazaar.in/delete-account.",
+      "fact_hi": "ग्राहक SMS OTP से login करते हैं और कोई ID नहीं माँगी जाती। Privacy Center या apnagaonbazaar.in/delete-account से आप डेटा डाउनलोड, खाता बंद या हमेशा के लिए डिलीट कर सकते हैं।"
+    },
+    {
+      "id": "support_grievance",
+      "aliases": ["support", "help", "contact", "email", "grievance", "complaint", "sla"],
+      "title": "Customer Support & Grievance Desk",
+      "keywords": [
+        "support", "help", "contact", "email", "grievance", "complaint", "ticket", "chat", "officer",
+        "phone", "helpline", "number", "sla", "48 hours", "15 days", "madad", "सहायता", "मदद", "संपर्क", "शिकायत", "ईमेल"
+      ],
+      "fact_en": "Customer/privacy/grievance desk: contact@apnagaonbazaar.in (in-app: Account -> Help & Support -> Support Chat). Vendor/Runner partner desk: support@apnagaonbazaar.in. Grievance Officer: Dhiraj Kumar. SLA: 48-hour acknowledgement, 15-day resolution. (Note: no support phone/WhatsApp number is listed in our policy docs.)",
+      "fact_hi": "मदद के लिए Account -> Help & Support -> Support Chat खोलें या contact@apnagaonbazaar.in पर लिखें (दुकानदार/राइडर: support@apnagaonbazaar.in)। 48 घंटे में जवाब और 15 दिन में हल मिलता है।"
+    },
+    {
+      "id": "bolo_capabilities",
+      "aliases": ["bolo", "assistant", "limits", "what_can_you_do"],
+      "title": "What Bolo Can & Cannot Do",
+      "keywords": [
+        "bolo", "who are you", "what can you do", "your job", "limit", "limits", "can you order",
+        "can you pay", "बोलो", "तुम कौन", "क्या कर सकते", "सीमा"
+      ],
+      "fact_en": "Bolo helps ONLY with Apna GaonBazaar: answering platform/policy FAQs, finding live nearby items & prices, comparing specs, managing your Cart, and checking order status or stores. Bolo refuses off-topic questions and NEVER places orders or takes payments — tap Open Cart to confirm yourself.",
+      "fact_hi": "मैं सिर्फ Apna GaonBazaar में मदद करता हूँ — सवालों के जवाब, live stock/price खोजना, cart संभालना और order status देखना। मैं खुद order या payment नहीं करता, इसके लिए Open Cart दबाएँ।"
+    }
+  ]
+}

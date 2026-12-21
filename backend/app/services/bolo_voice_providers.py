@@ -29,6 +29,19 @@ from app.services.bolo_usage_service import (
 
 logger = logging.getLogger("gaonbazaar.bolo.tts")
 
+_SHARED_POOLED_CLIENT: Optional[httpx.AsyncClient] = None
+
+
+def get_shared_bolo_http_client() -> httpx.AsyncClient:
+    """Reuses a single keep-alive pooled httpx.AsyncClient across Gemini, Groq, Whisper, and Sarvam."""
+    global _SHARED_POOLED_CLIENT
+    if _SHARED_POOLED_CLIENT is None or _SHARED_POOLED_CLIENT.is_closed:
+        _SHARED_POOLED_CLIENT = httpx.AsyncClient(
+            timeout=12.0,
+            limits=httpx.Limits(max_keepalive_connections=12, max_connections=24, keepalive_expiry=60.0),
+        )
+    return _SHARED_POOLED_CLIENT
+
 
 def resolve_sarvam_speaker(gender: str, language: str = "hi", text: str = "") -> Tuple[str, str]:
     """Maps gender + detected language/script to a verified `bulbul:v4-flash` speaker & BCP-47 code."""
@@ -118,23 +131,45 @@ async def synthesize_sarvam_tts_mp3(
         }
 
     t0 = time.monotonic()
-    payload = {
+    sample_rate = settings.RESOLVED_BOLO_SARVAM_SAMPLE_RATE
+    bitrate = settings.RESOLVED_BOLO_SARVAM_BITRATE
+    payload: Dict[str, Any] = {
+        "text": clean_text,
+        "language_code": lang_code,
+        "model": model,
+        "speaker": speaker,
+        "output_audio_codec": "mp3",
+        "speech_sample_rate": sample_rate,
+        "output_audio_bitrate": bitrate,
+    }
+    minimal_payload: Dict[str, Any] = {
         "text": clean_text,
         "language_code": lang_code,
         "model": model,
         "speaker": speaker,
         "output_audio_codec": "mp3",
     }
+    headers = {
+        "api-subscription-key": api_key,
+        "Content-Type": "application/json",
+    }
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.post(
-                "https://api.sarvam.ai/text-to-speech",
-                headers={
-                    "api-subscription-key": api_key,
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
+        client = get_shared_bolo_http_client()
+        resp = await client.post(
+            "https://api.sarvam.ai/text-to-speech",
+            headers=headers,
+            json=payload,
+        )
+        # If Sarvam rejects optional bitrate/sample_rate on this endpoint, retry once with minimal payload.
+        if resp.status_code == 400:
+            err_preview = (getattr(resp, "text", "") or "").lower()
+            if "bitrate" in err_preview or "sample_rate" in err_preview or "extra" in err_preview or "unknown" in err_preview:
+                logger.info("[Bolo Sarvam TTS] retrying minimal payload after HTTP 400 (%s)", err_preview[:120])
+                resp = await client.post(
+                    "https://api.sarvam.ai/text-to-speech",
+                    headers=headers,
+                    json=minimal_payload,
+                )
         tts_ms = int((time.monotonic() - t0) * 1000)
         if resp.status_code >= 400:
             err_body = (resp.text or "")[:280].replace("\n", " ")
@@ -171,8 +206,10 @@ async def synthesize_sarvam_tts_mp3(
         total_used = record_sarvam_chars(chars)
         cost_inr = estimate_sarvam_cost_inr(chars)
         logger.info(
-            "[Bolo Sarvam TTS] ok model=%s speaker=%s lang=%s chars=%d used_today=%d/%d cost_inr=%.4f bytes=%d tts_ms=%d",
+            "[Bolo Sarvam TTS] ok model=%s sr=%d bitrate=%s speaker=%s lang=%s chars=%d used_today=%d/%d cost_inr=%.4f mp3_bytes=%d tts_ms=%d",
             model,
+            sample_rate,
+            bitrate,
             speaker,
             lang_code,
             chars,
@@ -339,8 +376,8 @@ async def synthesize_edge_tts_mp3(
     }
 
 
-def sanitize_spoken_reply(text: str, *, max_sentences: int = 3, max_chars: int = 360) -> str:
-    """Strips markdown, JSON, raw product IDs, and caps spoken replies to 1-3 short sentences."""
+def sanitize_spoken_reply(text: str, *, max_sentences: int = 2, max_chars: int = 200) -> str:
+    """Strips markdown, JSON, raw product IDs, and caps spoken replies to 1-2 crisp sentences."""
     if not text:
         return ""
     clean = str(text)

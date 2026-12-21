@@ -218,6 +218,8 @@ class Settings(BaseSettings):
     BOLO_TTS_PROVIDER: str = "sarvam"  # sarvam | edge_tts | device_tts
     SARVAM_API_KEY: str = ""
     BOLO_SARVAM_MODEL: str = "bulbul:v4-flash"
+    BOLO_SARVAM_SAMPLE_RATE: int = 16000
+    BOLO_SARVAM_BITRATE: str = "64k"
     BOLO_SARVAM_DAILY_CHAR_CAP: int = 5000
     BOLO_SARVAM_SPEAKER_HI_FEMALE: str = "simran_hi_conversation"
     BOLO_SARVAM_SPEAKER_HI_MALE: str = "shubh_hi_ecomm"
@@ -261,6 +263,22 @@ class Settings(BaseSettings):
         if raw is not None and raw.strip().isdigit():
             return max(0, int(raw.strip()))
         return max(0, int(self.BOLO_SARVAM_DAILY_CHAR_CAP))
+
+    @property
+    def RESOLVED_BOLO_SARVAM_SAMPLE_RATE(self) -> int:
+        import os
+        raw = os.getenv("BOLO_SARVAM_SAMPLE_RATE")
+        if raw is not None and raw.strip().isdigit():
+            val = int(raw.strip())
+            if val in (8000, 16000, 22050, 24000):
+                return val
+        return int(self.BOLO_SARVAM_SAMPLE_RATE) if self.BOLO_SARVAM_SAMPLE_RATE in (8000, 16000, 22050, 24000) else 16000
+
+    @property
+    def RESOLVED_BOLO_SARVAM_BITRATE(self) -> str:
+        import os
+        raw = (os.getenv("BOLO_SARVAM_BITRATE") or self.BOLO_SARVAM_BITRATE or "64k").strip().lower()
+        return raw if raw in ("32k", "64k", "96k", "128k", "192k") else "64k"
 
     @property
     def RESOLVED_BOLO_GROQ_MODEL(self) -> str:

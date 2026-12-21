@@ -4,11 +4,12 @@ enum BoloVadEvent { none, speechStart, utteranceReady, silenceTimeout }
 
 /// Silent energy/VAD turn detector operating on 16kHz 16-bit mono PCM frames
 /// from Android `VOICE_COMMUNICATION` AudioRecord (zero OS start/stop beeps).
+/// Trims leading and trailing dead air before WAV encoding to reduce upload bytes and latency.
 class BoloVadDetector {
   BoloVadDetector({
-    this.trailingSilenceMs = 1400,
+    this.trailingSilenceMs = 1000,
     this.silenceTimeoutMs = 25000,
-    this.minSpeechMs = 350,
+    this.minSpeechMs = 250,
     this.maxUtteranceMs = 14000,
   });
 
@@ -17,7 +18,8 @@ class BoloVadDetector {
   final int minSpeechMs;
   final int maxUtteranceMs;
 
-  final List<int> _pcmBuffer = <int>[];
+  final List<({Uint8List pcm, double rms})> _frames =
+      <({Uint8List pcm, double rms})>[];
   double _noiseFloor = 0.03;
   int _calibrationFrames = 0;
   bool _inSpeech = false;
@@ -31,7 +33,7 @@ class BoloVadDetector {
   double get currentThreshold => (_noiseFloor * 2.2).clamp(0.06, 0.22);
 
   void reset({bool keepNoiseFloor = true}) {
-    _pcmBuffer.clear();
+    _frames.clear();
     _inSpeech = false;
     _speechMs = 0;
     _silenceMs = 0;
@@ -60,7 +62,7 @@ class BoloVadDetector {
         _idleSinceSpeechMs = 0;
         _speechMs = frameMs;
         _peakRms = normalizedRms;
-        _pcmBuffer.addAll(pcm);
+        _frames.add((pcm: Uint8List.fromList(pcm), rms: normalizedRms));
         return BoloVadEvent.speechStart;
       }
       _idleSinceSpeechMs += frameMs;
@@ -73,7 +75,7 @@ class BoloVadDetector {
       return BoloVadEvent.none;
     }
 
-    _pcmBuffer.addAll(pcm);
+    _frames.add((pcm: Uint8List.fromList(pcm), rms: normalizedRms));
     _speechMs += frameMs;
     if (normalizedRms > _peakRms) _peakRms = normalizedRms;
     if (isVoice) {
@@ -89,10 +91,46 @@ class BoloVadDetector {
     return BoloVadEvent.none;
   }
 
-  /// Returns a complete RIFF/WAV byte buffer, active spoken duration, and peak RMS, then resets.
+  /// Trims leading/trailing dead air while preserving 1 frame (~100 ms) of natural padding
+  /// on both sides so initial/final consonants are never clipped.
+  Uint8List _trimDeadAirPcm() {
+    if (_frames.isEmpty) return Uint8List(0);
+    final trimThresh = (currentThreshold * 0.55).clamp(0.025, 0.12);
+    int start = 0;
+    while (start < _frames.length && _frames[start].rms < trimThresh) {
+      start++;
+    }
+    int end = _frames.length - 1;
+    while (end > start && _frames[end].rms < trimThresh) {
+      end--;
+    }
+    if (start >= _frames.length) {
+      // Fallback: keep everything if no frame crossed trimThresh
+      start = 0;
+      end = _frames.length - 1;
+    } else {
+      start = (start - 1).clamp(0, _frames.length - 1);
+      end = (end + 1).clamp(start, _frames.length - 1);
+    }
+    int totalLen = 0;
+    for (int i = start; i <= end; i++) {
+      totalLen += _frames[i].pcm.length;
+    }
+    final out = Uint8List(totalLen);
+    int offset = 0;
+    for (int i = start; i <= end; i++) {
+      final chunk = _frames[i].pcm;
+      out.setRange(offset, offset + chunk.length, chunk);
+      offset += chunk.length;
+    }
+    return out;
+  }
+
+  /// Returns a trimmed RIFF/WAV byte buffer, active spoken duration, and peak RMS, then resets.
   ({Uint8List wavBytes, int activeSeconds, double peakRms}) takeWavAndReset() {
-    final raw = Uint8List.fromList(_pcmBuffer);
-    final secs = (_speechMs / 1000.0).ceil().clamp(1, 30);
+    final raw = _trimDeadAirPcm();
+    final trimmedMs = (raw.length / 32.0).round(); // 16kHz * 2 bytes = 32 bytes/ms
+    final secs = (trimmedMs / 1000.0).ceil().clamp(1, 30);
     final peak = _peakRms;
     reset();
     return (wavBytes: pcm16kMonoToWav(raw), activeSeconds: secs, peakRms: peak);

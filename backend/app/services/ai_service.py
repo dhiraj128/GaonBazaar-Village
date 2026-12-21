@@ -212,7 +212,7 @@ GENERAL_CHAT_PATTERNS = re.compile(
     r"\b(how are you|how r u|hows it going|how's it going|whats up|what's up|kaise ho|kaise hain|kya haal|"
     r"i'?m good|im good|i am good|i'?m fine|im fine|i am fine|doing (?:good|well|great)|all good|"
     r"main theek|mai theek|sab theek|theek hoon|thik hu|badhiya|badiya|"
-    r"what can you do|who are you|your name|nice to meet|tell me a joke|what time is it)\b|"
+    r"what can you do|who are you|your name|nice to meet|what time is it)\b|"
     r"कैसे हो|कैसे हैं|क्या हाल|मैं ठीक|सब ठीक|बढ़िया हूँ|क्या कर सकते|आप कौन",
     re.IGNORECASE,
 )
@@ -246,6 +246,8 @@ def is_greeting_or_chat_only(lowered: str) -> bool:
     clean = re.sub(r"\s+", " ", clean).strip()
     if not clean:
         return True
+    if re.search(r"\b(tell me a joke|joke)\b", clean):
+        return False
     if clean in GREETING_ONLY_PHRASES or GENERAL_CHAT_PATTERNS.search(clean):
         return True
     words = clean.split()
@@ -263,6 +265,59 @@ def is_voice_checkout_or_payment_attempt(lowered: str) -> bool:
     if re.search(r"\bcheckout\b", clean):
         return True
     return any(kw in clean for kw in SUPPORT_REDIRECT_KEYWORDS["checkout"])
+
+
+OFF_TOPIC_REFUSAL_HI = "माफ़ कीजिए, मैं सिर्फ Apna GaonBazaar से जुड़ी मदद कर सकता हूँ। बताइए, आज क्या ढूँढूँ?"
+OFF_TOPIC_REFUSAL_EN = "Sorry, I can only help with Apna GaonBazaar. What can I look for today?"
+
+_ON_TOPIC_ALLOW_PATTERN = re.compile(
+    r"\b(gaonbazaar|apna\s*gaon|gaon\s*dukaan|gaon\s*mitra|apnagaonbazaar|bolo|"
+    r"cart|checkout|order|orders|delivery|deliver|rider|runner|vendor|dukaan|shop|store|"
+    r"payment|upi|gpay|phonepe|paytm|card|netbanking|emi|cod|refund|return|exchange|cancel|"
+    r"otp|login|privacy|account|support|grievance|policy|fee|charge|radius|km|category|categories|"
+    r"grocery|groceries|vegetable|vegetables|fruit|fruits|dairy|milk|rice|chawal|atta|aata|dal|"
+    r"onion|pyaaz|pyaz|potato|aloo|tomato|tamatar|bhindi|salt|namak|oil|tel|sugar|cheeni|soap|"
+    r"shirt|t-shirt|tshirt|jeans|kurti|kurta|saree|sari|shoe|shoes|slipper|footwear|clothes|clothing|fashion|"
+    r"phone|mobile|laptop|tv|speaker|inverter|bulb|charger|earbud|fridge|fan|iron|stationery|pooja|biscuit|snack)\b|"
+    r"गाँवबाज़ार|गांवबाजार|गाँव\s*दुकान|गाँव\s*मित्र|बोलो|कार्ट|ऑर्डर|डिलीवरी|पेमेंट|भुगतान|रिफंड|वापस|कैंसिल|रद्द|"
+    r"दुकान|किराना|सब्ज़ी|सब्जी|फल|दूध|चावल|आटा|दाल|प्याज|प्याज़|आलू|टमाटर|भिंडी|नमक|तेल|चीनी|साबुन|"
+    r"शर्ट|साट|कुर्ती|कुर्ता|साड़ी|कपड़े|जूते|चप्पल|मोबाइल|लैपटॉप|बल्ब|पूजा|स्टेशनरी|राशन",
+    re.IGNORECASE,
+)
+
+_OFF_TOPIC_PATTERN = re.compile(
+    r"\b(weather|forecast|temperature|rain tomorrow|climate|"
+    r"politics|election|elections|vote|modi|rahul|bjp|congress|rjd|jdu|president|prime minister|parliament|news|headline|breaking news|"
+    r"cricket|ipl|football|fifa|world cup|match score|virat|dhoni|"
+    r"python|javascript|java code|c\+\+|html code|css code|sql query|write (?:a )?code|write (?:a )?program|coding|debug|algorithm|homework|essay|poem|math problem|solve \d|"
+    r"joke|tell me a joke|riddle|shayari|story|movie|movies|film|bollywood|hollywood|song|songs|music|netflix|youtube|instagram|facebook|whatsapp chat|"
+    r"doctor|medical advice|symptom|prescription|fever medicine|lawyer|legal advice|court case|divorce|stock market|bitcoin|crypto|share price|"
+    r"blinkit|zepto|swiggy|zomato|bigbasket|jiomart|instamart|meesho|amazon|flipkart|myntra)\b|"
+    r"मौसम|बारिश|तापमान|चुनाव|राजनीति|प्रधानमंत्री|मोदी|नेता|समाचार|खबर|क्रिकेट|मैच|स्कोर|"
+    r"कोड|कोडिंग|पायथन|प्रोग्राम|होमवर्क|निबंध|कविता|चुटकुला|जोक|शायरी|कहानी|फिल्म|मूवी|गाना|संगीत|"
+    r"डॉक्टर|बीमारी|इलाज|वकील|कानून|शेयर बाजार|क्रिप्टो|बिटकॉइन|"
+    r"ब्लिंकिट|ज़ेप्टो|जेप्टो|स्विगी|ज़ोमैटो|जोमैटो|अमेज़न|फ्लिपकार्ट|मीशो|बिगबास्केट|जियोमार्ट",
+    re.IGNORECASE,
+)
+
+
+def is_off_topic_query(text: str) -> bool:
+    """True for clearly off-topic questions outside Apna GaonBazaar (never blocks real shopping queries)."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    low = raw.lower()
+    if is_greeting_or_chat_only(low) and "joke" not in low:
+        return False
+    if not _OFF_TOPIC_PATTERN.search(low):
+        return False
+    # Allow explicit competitor comparison only if user says it isn't about shopping? No — prompt asks to refuse competitor/other-app questions.
+    if re.search(r"\b(blinkit|zepto|swiggy|zomato|bigbasket|jiomart|instamart|meesho|amazon|flipkart|myntra)\b|ब्लिंकिट|ज़ेप्टो|जेप्टो|स्विगी|ज़ोमैटो|जोमैटो|अमेज़न|फ्लिपकार्ट|मीशो|बिगबास्केट|जियोमार्ट", low):
+        return True
+    # Allow genuine product queries that happen to contain ambiguous words (e.g. "mobile medicine box", "movie snacks")
+    if re.search(r"\b(buy|price|order|cart|show|available|stock|under\s*₹?\d|kg|pack)\b|चाहिए|दिखा|दाम|स्टॉक", low) and _ON_TOPIC_ALLOW_PATTERN.search(low):
+        return False
+    return True
 
 
 def is_support_or_out_of_scope_query(lowered: str) -> Optional[str]:
@@ -1099,6 +1154,8 @@ def detect_turn_language(text: str, preferred_language: str = "en") -> str:
         return "hinglish"
     if has_devanagari:
         return "hi"
+    if has_english_words:
+        return "en"
     if preferred_language == "hi":
         return "hi"
     return "en"

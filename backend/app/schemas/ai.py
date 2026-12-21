@@ -81,6 +81,10 @@ class AIConversationResponse(BaseModel):
     detected_language: Optional[Literal["en", "hi", "hinglish"]] = None
     ai_provider: Optional[str] = None
     llm_model: Optional[str] = None
+    gemini_r1_ms: Optional[int] = None
+    db_tool_ms: Optional[int] = None
+    gemini_r2_ms: Optional[int] = None
+    tool_names: Optional[List[str]] = None
     ui_events: Optional[List[Dict[str, Any]]] = None
     limit_reached: Optional[bool] = None
     limit_info: Optional[Dict[str, Any]] = None
