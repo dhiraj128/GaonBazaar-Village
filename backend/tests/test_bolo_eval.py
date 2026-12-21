@@ -14,6 +14,8 @@ Covers:
 - `BOLO_ALLOW_BILLED_KEY=false` strict isolation
 - Prints a clean full PASS/FAIL table inside pytest output.
 """
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import base64
 import json
 import uuid
@@ -24,7 +26,7 @@ from httpx import ASGITransport, AsyncClient
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 from app.main import app
-from app.models.base import Address, GlobalCatalogItem, Store, StoreProduct, User
+from app.models.base import Address, GlobalCatalogItem, Order, OrderItem, Store, StoreProduct, User
 from app.services.ai_service import (
     OFF_TOPIC_REFUSAL_EN,
     OFF_TOPIC_REFUSAL_HI,
@@ -50,7 +52,12 @@ from app.services.bolo_tools import (
     get_tool_declarations_for_gemini,
     get_tool_declarations_for_openai,
 )
-from app.services.bolo_usage_service import clear_voice_daily_pause, reset_sarvam_chars_usage
+from app.services.bolo_usage_service import (
+    clear_voice_daily_pause,
+    get_bolo_daily_telemetry_summary,
+    reset_bolo_daily_telemetry,
+    reset_sarvam_chars_usage,
+)
 from tests.conftest import issue_and_verify_test_token
 
 
@@ -326,6 +333,8 @@ async def test_bolo_35_case_eval_suite(monkeypatch):
         )
 
         # --- 34. Pre-cached static Sarvam clip (16000 Hz / 64k, ₹0 on repeat hit) ---
+        import httpx as _httpx
+        _orig_post = _httpx.AsyncClient.post
         sarvam_calls = []
 
         async def mock_sarvam_post(self, url, **kwargs):
@@ -341,7 +350,7 @@ async def test_bolo_35_case_eval_suite(monkeypatch):
                         return {"audios": [base64.b64encode(b"ID3" + b"\x11\x22" * 40).decode()]}
 
                 return FakeSarvamOk()
-            raise AssertionError(f"Unexpected HTTP call: {url}")
+            return await _orig_post(self, url, **kwargs)
 
         monkeypatch.setattr("httpx.AsyncClient.post", mock_sarvam_post)
         c1 = await client.get("/api/v1/ai/clip?kind=greeting&voice=female&lang=hi", headers=headers)
@@ -372,22 +381,181 @@ async def test_bolo_35_case_eval_suite(monkeypatch):
         f"len={len(sys_p)}",
     )
 
+    # --- 36-37. Manual `hi` and `en` language locks enforced at API route ---
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        h_lock = await issue_and_verify_test_token(client, "9912340099", "customer")
+        h_other = await issue_and_verify_test_token(client, "9912340098", "customer")
+        me_lock = await client.get("/api/v1/auth/me", headers=h_lock)
+        me_other = await client.get("/api/v1/auth/me", headers=h_other)
+        cust_id = me_lock.json()["id"] if me_lock.status_code == 200 else user_id
+        other_id = me_other.json()["id"] if me_other.status_code == 200 else "other_cust"
+
+        lock_hi = await client.post(
+            "/api/v1/ai/conversation",
+            json={"turn_type": "user", "query": "Hello", "preferred_language": "hi"},
+            headers=h_lock,
+        )
+        check(36, "Manual 'hi' lock keeps English query in hi", lock_hi.status_code == 200 and lock_hi.json().get("detected_language") == "hi", str(lock_hi.json().get("detected_language")))
+
+        lock_en = await client.post(
+            "/api/v1/ai/conversation",
+            json={"turn_type": "user", "query": "नमस्ते", "preferred_language": "en"},
+            headers=h_lock,
+        )
+        check(37, "Manual 'en' lock keeps Hindi query in en", lock_en.status_code == 200 and lock_en.json().get("detected_language") == "en", str(lock_en.json().get("detected_language")))
+
+        # --- 38-40. Live Order Tracking (found, zero cross-user leakage) & Repeat Last Order ---
+        ord_uid = f"ord_ev_{uuid.uuid4().hex[:8]}"
+        async with AsyncSessionLocal() as db:
+            now_utc = datetime.now(timezone.utc)
+            db.add(
+                Order(
+                    id=ord_uid,
+                    order_id="GB-EVAL-101",
+                    customer_id=cust_id,
+                    store_id=store_id,
+                    status="DELIVERED",
+                    subtotal=64.0,
+                    delivery_fee=15.0,
+                    platform_fee=3.0,
+                    total_amount=82.0,
+                    payment_method="COD",
+                    payment_status="PAID",
+                    delivery_otp="4821",
+                    placed_at=now_utc,
+                    cancel_until=now_utc + timedelta(seconds=120),
+                    delivered_at=now_utc,
+                )
+            )
+            db.add(
+                OrderItem(
+                    order_id=ord_uid,
+                    product_id=sp_ids["Fresh Pyaaz"],
+                    product_name_en="Fresh Pyaaz",
+                    product_name_hi="ताज़ा प्याज",
+                    unit="1 kg",
+                    unit_price=32.0,
+                    quantity=2,
+                    total_price=64.0,
+                )
+            )
+            await db.commit()
+
+            ctx_owner = BoloToolContext(user_payload={"sub": cust_id, "role": "customer"}, latitude=26.3245, longitude=85.2639)
+            os_found = await execute_bolo_tool(name="get_order_status", args={}, ctx=ctx_owner, db=db)
+            check(
+                38,
+                "get_order_status returns owner order + item_count",
+                os_found.get("count") == 1 and os_found["orders"][0]["order_id"] == "GB-EVAL-101" and os_found["orders"][0]["item_count"] == 2 and os_found["orders"][0]["store_name"] == "Eval Apna Store",
+                f"cnt={os_found.get('count')} items={os_found['orders'][0]['item_count'] if os_found.get('orders') else 0}",
+            )
+
+            ctx_other = BoloToolContext(user_payload={"sub": other_id, "role": "customer"}, latitude=26.3245, longitude=85.2639)
+            os_leak = await execute_bolo_tool(name="get_order_status", args={"order_id": "GB-EVAL-101"}, ctx=ctx_other, db=db)
+            check(
+                39,
+                "get_order_status zero cross-user leakage",
+                os_leak.get("count") == 0 and len(os_leak.get("orders") or []) == 0,
+                f"other_cnt={os_leak.get('count')}",
+            )
+
+            rep = await execute_bolo_tool(name="repeat_last_order", args={}, ctx=ctx_owner, db=db)
+            check(
+                40,
+                "repeat_last_order returns cards without placing order",
+                rep.get("found") is True and rep.get("available_count") == 1 and any(e["type"] == "product_cards" for e in ctx_owner.ui_events),
+                f"avail={rep.get('available_count')}",
+            )
+
+        # --- 41. Sarvam pace=0.97 & temperature=0.65 + HTTP 402 fallback ---
+        monkeypatch.setenv("BOLO_SARVAM_PACE", "0.97")
+        monkeypatch.setenv("BOLO_SARVAM_TEMP", "0.65")
+        import edge_tts
+
+        class FakeEdge402:
+            def __init__(self, *a, **kw):
+                pass
+            async def stream(self):
+                yield {"type": "audio", "data": b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"\xaa" * 20}
+
+        monkeypatch.setattr(edge_tts, "Communicate", FakeEdge402)
+        sarvam_seen = []
+
+        async def mock_sarvam_402(self, url, **kwargs):
+            if "api.sarvam.ai" in str(url):
+                sarvam_seen.append(kwargs["json"])
+                class R402:
+                    status_code = 402
+                    text = "payment required"
+                    headers = {}
+                return R402()
+            return await _orig_post(self, url, **kwargs)
+
+        monkeypatch.setattr("httpx.AsyncClient.post", mock_sarvam_402)
+        sp_402 = await client.post("/api/v1/ai/speak", json={"text": "नमस्ते परीक्षण", "voice": "female", "language": "hi"}, headers=h_lock)
+        check(
+            41,
+            "Sarvam sends pace/temp & 402 falls back cleanly",
+            sp_402.status_code == 200
+            and sp_402.headers["x-bolo-voice-engine"] == "edge_tts"
+            and "sarvam_http_402" in sp_402.headers["x-bolo-voice-fallback"]
+            and sarvam_seen
+            and sarvam_seen[0].get("pace") == 0.97
+            and sarvam_seen[0].get("temperature") == 0.65,
+            f"pace={sarvam_seen[0].get('pace') if sarvam_seen else None} eng={sp_402.headers.get('x-bolo-voice-engine')}",
+        )
+
+        # --- 42. Daily telemetry summary (/usage & admin-only /diagnostic) ---
+        usage_r = await client.get("/api/v1/ai/usage", headers=h_lock)
+        diag_anon = await client.get("/api/v1/ai/diagnostic")
+        diag_admin = await client.get("/api/v1/ai/diagnostic", headers={"X-Admin-Key": settings.ADMIN_API_KEY})
+        check(
+            42,
+            "Daily telemetry exposed safely (usage + admin diagnostic)",
+            usage_r.status_code == 200
+            and "daily_summary" in usage_r.json()
+            and diag_anon.status_code == 403
+            and diag_admin.status_code == 200
+            and "daily_telemetry" in diag_admin.json()
+            and diag_admin.json()["daily_telemetry"]["sarvam_daily_char_cap"] == 2000,
+            f"anon={diag_anon.status_code} admin={diag_admin.status_code}",
+        )
+
+    # --- 43. Companion suggestion rule (max 1 + decline respected) ---
+    check(
+        43,
+        "Prompt enforces max-1 companion suggestion & decline stop",
+        "MAX 1" in sys_p and "बस इतना ही" in sys_p and "no thanks" in sys_p,
+        "max_1_verified",
+    )
+
+    # --- 44. Zero en-GB device TTS fallback in MainActivity.kt ---
+    main_kt = Path(__file__).resolve().parents[2] / "apps" / "customer" / "android" / "app" / "src" / "main" / "kotlin" / "com" / "gaonbazaar" / "customer" / "customer" / "MainActivity.kt"
+    kt_src = main_kt.read_text(encoding="utf-8")
+    check(
+        44,
+        "Android device TTS strictly IN-only (no en-GB fallback)",
+        'country == "IN" && (lang == "en" || lang == "hi")' in kt_src and "Refusing non-IN device TTS" in kt_src,
+        "IN_only_verified",
+    )
+
     # Print full PASS/FAIL evaluation table
-    print("\n=== BOLO 35-CASE EVAL SUITE ===")
-    print(f"{'#':>2} | {'Status':<4} | {'Case':<52} | Detail")
-    print("-" * 110)
+    print("\n=== BOLO 44-CASE PRE-LAUNCH EVAL SUITE ===")
+    print(f"{'#':>2} | {'Status':<4} | {'Case':<58} | Detail")
+    print("-" * 116)
     passed = 0
     for idx, label, ok, detail in results:
         tag = "PASS" if ok else "FAIL"
         if ok:
             passed += 1
-        print(f"{idx:>2} | {tag:<4} | {label:<52} | {detail[:45]}")
+        print(f"{idx:>2} | {tag:<4} | {label:<58} | {detail[:42]}")
     print(f"=== SUMMARY: {passed}/{len(results)} PASSED ===\n")
 
     _STATIC_CLIP_CACHE.clear()
     _PROVIDER_COOLDOWN_UNTIL.clear()
     clear_voice_daily_pause()
     reset_sarvam_chars_usage()
+    reset_bolo_daily_telemetry()
 
     failed = [r for r in results if not r[2]]
     assert not failed, f"Eval cases failed: {failed}"

@@ -133,6 +133,8 @@ async def synthesize_sarvam_tts_mp3(
     t0 = time.monotonic()
     sample_rate = settings.RESOLVED_BOLO_SARVAM_SAMPLE_RATE
     bitrate = settings.RESOLVED_BOLO_SARVAM_BITRATE
+    pace = settings.RESOLVED_BOLO_SARVAM_PACE
+    temperature = settings.RESOLVED_BOLO_SARVAM_TEMP
     payload: Dict[str, Any] = {
         "text": clean_text,
         "language_code": lang_code,
@@ -141,6 +143,8 @@ async def synthesize_sarvam_tts_mp3(
         "output_audio_codec": "mp3",
         "speech_sample_rate": sample_rate,
         "output_audio_bitrate": bitrate,
+        "pace": pace,
+        "temperature": temperature,
     }
     minimal_payload: Dict[str, Any] = {
         "text": clean_text,
@@ -160,10 +164,10 @@ async def synthesize_sarvam_tts_mp3(
             headers=headers,
             json=payload,
         )
-        # If Sarvam rejects optional bitrate/sample_rate on this endpoint, retry once with minimal payload.
+        # If Sarvam rejects optional bitrate/sample_rate/pace/temperature on this endpoint, retry once with minimal payload.
         if resp.status_code == 400:
             err_preview = (getattr(resp, "text", "") or "").lower()
-            if "bitrate" in err_preview or "sample_rate" in err_preview or "extra" in err_preview or "unknown" in err_preview:
+            if any(k in err_preview for k in ("bitrate", "sample_rate", "pace", "temperature", "extra", "unknown")):
                 logger.info("[Bolo Sarvam TTS] retrying minimal payload after HTTP 400 (%s)", err_preview[:120])
                 resp = await client.post(
                     "https://api.sarvam.ai/text-to-speech",

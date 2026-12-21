@@ -220,6 +220,8 @@ class Settings(BaseSettings):
     BOLO_SARVAM_MODEL: str = "bulbul:v4-flash"
     BOLO_SARVAM_SAMPLE_RATE: int = 16000
     BOLO_SARVAM_BITRATE: str = "64k"
+    BOLO_SARVAM_PACE: float = 0.97
+    BOLO_SARVAM_TEMP: float = 0.65
     BOLO_SARVAM_DAILY_CHAR_CAP: int = 5000
     BOLO_SARVAM_SPEAKER_HI_FEMALE: str = "simran_hi_conversation"
     BOLO_SARVAM_SPEAKER_HI_MALE: str = "shubh_hi_ecomm"
@@ -279,6 +281,26 @@ class Settings(BaseSettings):
         import os
         raw = (os.getenv("BOLO_SARVAM_BITRATE") or self.BOLO_SARVAM_BITRATE or "64k").strip().lower()
         return raw if raw in ("32k", "64k", "96k", "128k", "192k") else "64k"
+
+    @property
+    def RESOLVED_BOLO_SARVAM_PACE(self) -> float:
+        import os
+        raw = os.getenv("BOLO_SARVAM_PACE")
+        try:
+            val = float(raw) if raw is not None and raw.strip() else float(self.BOLO_SARVAM_PACE)
+        except ValueError:
+            val = 0.97
+        return max(0.5, min(2.0, round(val, 2)))
+
+    @property
+    def RESOLVED_BOLO_SARVAM_TEMP(self) -> float:
+        import os
+        raw = os.getenv("BOLO_SARVAM_TEMP")
+        try:
+            val = float(raw) if raw is not None and raw.strip() else float(self.BOLO_SARVAM_TEMP)
+        except ValueError:
+            val = 0.65
+        return max(0.01, min(1.0, round(val, 2)))
 
     @property
     def RESOLVED_BOLO_GROQ_MODEL(self) -> str:

@@ -430,7 +430,18 @@ def get_tool_declarations_for_gemini() -> List[Dict[str, Any]]:
         },
         {
             "name": "track_order",
-            "description": "Fetch customer's real order history, active order status, delivery PIN, and runner ETA.",
+            "description": "Fetch ONLY this signed-in customer's real order history, active order status, item count, total, delivery PIN, and runner ETA.",
+            "behavior": "NON_BLOCKING",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "order_id": {"type": "STRING", "description": "Optional order ID"},
+                },
+            },
+        },
+        {
+            "name": "get_order_status",
+            "description": "Alias for track_order: check this customer's live order status, item count, total, delivery PIN, and shop/rider names.",
             "behavior": "NON_BLOCKING",
             "parameters": {
                 "type": "OBJECT",
@@ -1063,12 +1074,13 @@ async def execute_bolo_tool(
         ]
         return {"lists": lists_out}
 
-    if tool_name == "track_order":
+    if tool_name in ("track_order", "get_order_status"):
         if not ctx.user_id:
-            return {"orders": []}
-        res = await db.execute(
+            return {"orders": [], "count": 0}
+        target_order_id = str(params.get("order_id") or "").strip()
+        stmt = (
             select(Order)
-            .options(selectinload(Order.store), selectinload(Order.runner))
+            .options(selectinload(Order.store), selectinload(Order.runner), selectinload(Order.items))
             .where(
                 Order.customer_id == ctx.user_id,
                 (Order.payment_method == "COD") | (Order.payment_status.in_(("PAID", "REFUNDED", "PARTIALLY_REFUNDED"))),
@@ -1076,16 +1088,22 @@ async def execute_bolo_tool(
             .order_by(Order.placed_at.desc())
             .limit(5)
         )
+        res = await db.execute(stmt)
         orders_out = []
         for o in res.scalars().all():
+            if target_order_id and target_order_id not in (str(o.id), str(o.order_id or "")):
+                continue
             eta_min = None
             if o.runner and has_valid_coordinates(o.runner.current_latitude, o.runner.current_longitude) and has_valid_coordinates(ctx.latitude, ctx.longitude):
                 d = calculate_haversine_distance(o.runner.current_latitude, o.runner.current_longitude, ctx.latitude, ctx.longitude)
                 eta_min = estimate_delivery_minutes(d)
+            item_cnt = sum(int(getattr(it, "quantity", 1) or 1) for it in (o.items or []))
             orders_out.append({
                 "id": o.id,
                 "order_id": o.order_id or o.id,
-                "store_name": o.store.shop_name if o.store else "Store",
+                "store_name": o.store.shop_name if o.store else None,
+                "runner_name": o.runner.full_name if o.runner else None,
+                "item_count": item_cnt,
                 "status": o.status,
                 "total_amount": o.total_amount,
                 "payment_method": o.payment_method,
@@ -1095,7 +1113,7 @@ async def execute_bolo_tool(
             })
         if orders_out:
             ctx.ui_events.append({"type": "order_cards", "orders": orders_out})
-        return {"orders": orders_out}
+        return {"orders": orders_out, "count": len(orders_out)}
 
     if tool_name == "repeat_last_order":
         if not ctx.user_id:

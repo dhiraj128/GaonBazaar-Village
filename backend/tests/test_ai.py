@@ -654,7 +654,7 @@ async def test_bolo_multilingual_switching_and_deterministic_fallback(monkeypatc
         # English -> Hindi -> Hinglish mid-session switching
         r_en = await client.post(
             "/api/v1/ai/conversation",
-            json={"turn_type": "user", "query": "Show 2 kg sugar", "preferred_language": "en", "history": history},
+            json={"turn_type": "user", "query": "Show 2 kg sugar", "preferred_language": "auto", "history": history},
             headers=headers,
         )
         assert r_en.status_code == 200
@@ -666,7 +666,7 @@ async def test_bolo_multilingual_switching_and_deterministic_fallback(monkeypatc
 
         r_hi = await client.post(
             "/api/v1/ai/conversation",
-            json={"turn_type": "user", "query": "मेरा ऑर्डर कहाँ है", "preferred_language": "en", "history": history},
+            json={"turn_type": "user", "query": "मेरा ऑर्डर कहाँ है", "preferred_language": "auto", "history": history},
             headers=headers,
         )
         assert r_hi.status_code == 200
@@ -675,7 +675,7 @@ async def test_bolo_multilingual_switching_and_deterministic_fallback(monkeypatc
 
         r_hg = await client.post(
             "/api/v1/ai/conversation",
-            json={"turn_type": "user", "query": "paas ki dukaan dikhao", "preferred_language": "en", "history": history},
+            json={"turn_type": "user", "query": "paas ki dukaan dikhao", "preferred_language": "auto", "history": history},
             headers=headers,
         )
         assert r_hg.status_code == 200

@@ -164,6 +164,8 @@ def get_provider_capabilities() -> Dict[str, Any]:
         "sarvam_model": settings.RESOLVED_BOLO_SARVAM_MODEL,
         "sarvam_sample_rate": settings.RESOLVED_BOLO_SARVAM_SAMPLE_RATE,
         "sarvam_bitrate": settings.RESOLVED_BOLO_SARVAM_BITRATE,
+        "sarvam_pace": settings.RESOLVED_BOLO_SARVAM_PACE,
+        "sarvam_temp": settings.RESOLVED_BOLO_SARVAM_TEMP,
         "sarvam_daily_char_cap": settings.RESOLVED_BOLO_SARVAM_DAILY_CHAR_CAP,
         "sarvam_chars_used": get_sarvam_chars_used_today(),
         "static_clip_kinds": sorted(BOLO_STATIC_CLIPS.keys()),
@@ -225,7 +227,9 @@ def build_bolo_system_instruction(*, preferred_language: str, voice_gender: str)
         "at most ONE concise question listing ALL available audience groups in live stock (never hardcode 'Men or Kids', never dump cards on Turn 1). "
         "On the very next turn (even with just 1 filter or 'सब दिखाओ'/'show all'), call `search_products` immediately. "
         "For specific grocery items ('भिंडी', '2 kg Sonam Rice', 'प्याज'), skip audience questions and call `search_products` directly.\n"
-        "6) LIVE TOOLS ONLY & NO ORDER PLACEMENT: Never invent prices/stock. You can add/update/remove cart items, compare, and track orders, "
+        "6) GENTLE COMPANION SUGGESTION (MAX 1): After showing or adding an item, you may optionally suggest at most ONE natural pairing ONLY from verified in-stock items (e.g. pyaaz -> aloo/tamatar). If the customer declines ('नहीं', 'बस इतना ही', 'no thanks'), stop suggesting immediately.\n"
+        "7) LIVE TOOLS ONLY & NO ORDER PLACEMENT: Never invent prices/stock. Use `get_order_status`/`track_order` for order updates (share store/rider names only if present). "
+        "You can add/update/remove cart items, compare, and repeat past orders into cart, "
         "but you CANNOT place/confirm final orders or take payments — warmly ask the customer to tap Open Cart below."
     )
 
@@ -600,8 +604,9 @@ async def transcribe_audio_with_groq(
         data["language"] = language_hint
     else:
         data["prompt"] = (
-            "अपना गाँवबाज़ार Apna GaonBazaar: शर्ट, shirt, कुर्ती, kurti, men, women, kids, "
-            "साइज, size, color, रंग, बजट, bhindi, pyaaz, rice, aata, दूध, प्याज, आलू, भिंडी, टमाटर।"
+            "Apna GaonBazaar, hello, नमस्ते, शर्ट, shirt, kurti, men, women, kids, "
+            "size, साइज़, color, रंग, budget, बजट, bhindi, भिंडी, pyaaz, प्याज़, "
+            "rice, चावल, aata, आटा, cart, order, track"
         )
 
     t0 = time.monotonic()

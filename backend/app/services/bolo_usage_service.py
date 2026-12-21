@@ -69,6 +69,101 @@ def reset_sarvam_chars_usage() -> None:
     _SARVAM_CHARS_USED = 0
 
 
+# Lightweight IST-day process telemetry (zero DB migration) for owner tracking & admin summary.
+_TELEMETRY_IST_DATE: Optional[date] = None
+_TELEMETRY_COUNTERS: Dict[str, Any] = {}
+
+
+def _ensure_telemetry_day() -> Dict[str, Any]:
+    global _TELEMETRY_IST_DATE, _TELEMETRY_COUNTERS
+    today = current_ist_date()
+    if _TELEMETRY_IST_DATE != today or not _TELEMETRY_COUNTERS:
+        _TELEMETRY_IST_DATE = today
+        _TELEMETRY_COUNTERS = {
+            "ist_date": today.isoformat(),
+            "total_turns": 0,
+            "error_count": 0,
+            "fallback_count": 0,
+            "stt_ms_sum": 0,
+            "stt_count": 0,
+            "llm_ms_sum": 0,
+            "llm_count": 0,
+            "tts_ms_sum": 0,
+            "tts_count": 0,
+            "total_tts_chars": 0,
+            "total_mp3_bytes": 0,
+            "total_wav_bytes": 0,
+            "last_fallback_reason": "",
+        }
+    return _TELEMETRY_COUNTERS
+
+
+def record_bolo_turn_telemetry(
+    *,
+    is_turn: bool = False,
+    is_error: bool = False,
+    fallback_reason: str = "",
+    stt_ms: int = 0,
+    llm_ms: int = 0,
+    tts_ms: int = 0,
+    tts_chars: int = 0,
+    mp3_bytes: int = 0,
+    wav_bytes: int = 0,
+) -> Dict[str, Any]:
+    c = _ensure_telemetry_day()
+    if is_turn:
+        c["total_turns"] += 1
+    if is_error:
+        c["error_count"] += 1
+    if fallback_reason:
+        c["fallback_count"] += 1
+        c["last_fallback_reason"] = str(fallback_reason)[:160]
+    if stt_ms > 0:
+        c["stt_ms_sum"] += int(stt_ms)
+        c["stt_count"] += 1
+    if llm_ms > 0:
+        c["llm_ms_sum"] += int(llm_ms)
+        c["llm_count"] += 1
+    if tts_ms > 0:
+        c["tts_ms_sum"] += int(tts_ms)
+        c["tts_count"] += 1
+    if tts_chars > 0:
+        c["total_tts_chars"] += int(tts_chars)
+    if mp3_bytes > 0:
+        c["total_mp3_bytes"] += int(mp3_bytes)
+    if wav_bytes > 0:
+        c["total_wav_bytes"] += int(wav_bytes)
+    return get_bolo_daily_telemetry_summary()
+
+
+def get_bolo_daily_telemetry_summary() -> Dict[str, Any]:
+    c = _ensure_telemetry_day()
+    sarvam_used = get_sarvam_chars_used_today()
+    sarvam_cap = settings.RESOLVED_BOLO_SARVAM_DAILY_CHAR_CAP
+    return {
+        "ist_date": c["ist_date"],
+        "total_turns": c["total_turns"],
+        "error_count": c["error_count"],
+        "fallback_count": c["fallback_count"],
+        "avg_stt_ms": int(c["stt_ms_sum"] / c["stt_count"]) if c["stt_count"] else 0,
+        "avg_llm_ms": int(c["llm_ms_sum"] / c["llm_count"]) if c["llm_count"] else 0,
+        "avg_tts_ms": int(c["tts_ms_sum"] / c["tts_count"]) if c["tts_count"] else 0,
+        "total_tts_chars": c["total_tts_chars"],
+        "total_mp3_bytes": c["total_mp3_bytes"],
+        "total_wav_bytes": c["total_wav_bytes"],
+        "ist_day_sarvam_chars": sarvam_used,
+        "sarvam_daily_char_cap": sarvam_cap,
+        "est_cost_inr": estimate_sarvam_cost_inr(sarvam_used),
+        "last_fallback_reason": c["last_fallback_reason"],
+    }
+
+
+def reset_bolo_daily_telemetry() -> None:
+    global _TELEMETRY_IST_DATE, _TELEMETRY_COUNTERS
+    _TELEMETRY_IST_DATE = None
+    _TELEMETRY_COUNTERS = {}
+
+
 def current_ist_now() -> datetime:
     return datetime.now(IST_TZ)
 

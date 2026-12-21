@@ -54,11 +54,14 @@ from app.services.bolo_usage_service import (
     build_limit_reached_payload,
     commit_voice_turn_seconds,
     current_ist_date,
+    get_bolo_daily_telemetry_summary,
     get_global_daily_turns,
+    get_sarvam_chars_used_today,
     get_voice_pause_reason,
     get_voice_usage_status,
     is_voice_paused_for_day,
     next_ist_midnight_utc,
+    record_bolo_turn_telemetry,
 )
 from app.services.bolo_voice_providers import sanitize_spoken_reply
 from app.services.catalog_service import is_legacy_bad_image_url
@@ -97,6 +100,7 @@ async def gemini_ai_diagnostic(
         )
     diag = get_gemini_diagnostic()
     diag["bolo_providers"] = get_provider_capabilities()
+    diag["daily_telemetry"] = get_bolo_daily_telemetry_summary()
     return diag
 
 
@@ -113,10 +117,17 @@ async def get_bolo_usage(
     usage = await get_voice_usage_status(user_id, db)
     u_row = (await db.execute(select(User.preferred_voice).where(User.id == user_id))).first()
     pref_voice = resolve_voice_gender(u_row[0] if u_row else "female")
+    telem = get_bolo_daily_telemetry_summary()
     return {
         "usage": usage,
         "preferred_voice": pref_voice,
         "capabilities": get_provider_capabilities(),
+        "daily_summary": {
+            "ist_date": telem["ist_date"],
+            "ist_day_sarvam_chars": telem["ist_day_sarvam_chars"],
+            "sarvam_daily_char_cap": telem["sarvam_daily_char_cap"],
+            "est_cost_inr": telem["est_cost_inr"],
+        },
     }
 
 
@@ -264,8 +275,15 @@ async def synthesize_bolo_reply_speech(
     cost_inr = float(res.get("cost_inr") or 0.0)
     fallback_reason = str(res.get("fallback_reason") or "")
     err_reason = str(res.get("error_reason") or "")
+    telem_tts = record_bolo_turn_telemetry(
+        is_error=not bool(res.get("available") and audio_b),
+        fallback_reason=fallback_reason or err_reason,
+        tts_ms=tts_ms,
+        tts_chars=tts_chars,
+        mp3_bytes=len(audio_b) if audio_b else 0,
+    )
     logger.info(
-        "[Bolo TTS] endpoint=speak gender=%s lang=%s available=%s tts_provider=%s tts_speaker=%s tts_chars=%d cost_inr=%.4f tts_ms=%d audio_bytes=%d fallback=%s err=%s text=%r",
+        "[Bolo TTS] endpoint=speak gender=%s lang=%s available=%s tts_provider=%s tts_speaker=%s tts_chars=%d est_cost_inr=%.4f ist_day_sarvam_chars=%d/%d tts_ms=%d mp3_bytes=%d fallback=%s err=%s text=%r",
         resolve_voice_gender(voice),
         lang_code,
         bool(res.get("available") and audio_b),
@@ -273,6 +291,8 @@ async def synthesize_bolo_reply_speech(
         voice_name,
         tts_chars,
         cost_inr,
+        telem_tts["ist_day_sarvam_chars"],
+        telem_tts["sarvam_daily_char_cap"],
         tts_ms,
         len(audio_b) if audio_b else 0,
         fallback_reason,
@@ -334,6 +354,11 @@ async def transcribe_bolo_audio(
         filename=file.filename or "speech.wav",
         mime_type=file.content_type or "audio/wav",
         language_hint=hint,
+    )
+    record_bolo_turn_telemetry(
+        is_error=not bool(res.get("ok")),
+        stt_ms=int(res.get("stt_ms") or 0),
+        wav_bytes=len(raw),
     )
     logger.info(
         "[Bolo STT] wav_bytes=%d duration_sec=%s stt_ms=%d hint=%s ok=%s reason=%s lang=%s stt_transcript=%r",
@@ -593,7 +618,10 @@ def _finalize_conversation_response(
         action = "conversation"
 
     raw_detected = result.get("detected_language")
-    final_lang = raw_detected if raw_detected in ("en", "hi", "hinglish") else detected_lang
+    if data.preferred_language in ("hi", "en"):
+        final_lang = data.preferred_language
+    else:
+        final_lang = raw_detected if raw_detected in ("en", "hi", "hinglish") else detected_lang
     raw_target = result.get("target_query")
     clean_target = raw_target.strip()[:300] if isinstance(raw_target, str) and raw_target.strip() else None
     raw_pack = result.get("pack_size")
@@ -684,12 +712,13 @@ async def process_ai_conversation(
 
     if data.preferred_language == "hi":
         detected_lang = "hi"
+    elif data.preferred_language == "en":
+        detected_lang = "en"
     else:
-        pref_lang = "en" if data.preferred_language == "auto" else data.preferred_language
         detected_lang = (
-            pref_lang
+            "en"
             if data.turn_type == "greeting"
-            else detect_turn_language(data.query, pref_lang)
+            else detect_turn_language(data.query, "en")
         )
     shortcut = _fast_path_conversation_shortcut(data, detected_lang)
     if shortcut is not None:
@@ -757,12 +786,13 @@ async def stream_ai_conversation(
 
     if data.preferred_language == "hi":
         detected_lang = "hi"
+    elif data.preferred_language == "en":
+        detected_lang = "en"
     else:
-        pref_lang = "en" if data.preferred_language == "auto" else data.preferred_language
         detected_lang = (
-            pref_lang
+            "en"
             if data.turn_type == "greeting"
-            else detect_turn_language(data.query, pref_lang)
+            else detect_turn_language(data.query, "en")
         )
     history = _sanitize_conversation_history(data.history)
     raw_trimmed = data.query.strip()
@@ -873,8 +903,13 @@ async def stream_ai_conversation(
         )
         if not sent_deltas and final_resp.action == "conversation" and final_resp.reply:
             yield _sse({"type": "delta", "delta": final_resp.reply})
+        telem_turn = record_bolo_turn_telemetry(
+            is_turn=True,
+            is_error=(final_resp.ai_provider or used_provider) == "fallback" and data.turn_type == "user",
+            llm_ms=llm_ms,
+        )
         logger.info(
-            "[Bolo Turn] turn_type=%s llm_provider=%s llm_model=%s gemini_r1_ms=%s db_tool_ms=%s gemini_r2_ms=%s llm_ms=%d tools=%s action=%s lang=%s ui_events=%d query=%r reply=%r",
+            "[Bolo Turn] turn_type=%s llm_provider=%s llm_model=%s gemini_r1_ms=%s db_tool_ms=%s gemini_r2_ms=%s llm_ms=%d tools=%s action=%s lang=%s ui_events=%d error_count=%d est_cost_inr=%.4f ist_day_sarvam_chars=%d/%d query=%r reply=%r",
             data.turn_type,
             final_resp.ai_provider or used_provider,
             final_resp.llm_model or "",
@@ -886,6 +921,10 @@ async def stream_ai_conversation(
             final_resp.action,
             final_resp.detected_language,
             len(ui_events),
+            telem_turn["error_count"],
+            telem_turn["est_cost_inr"],
+            telem_turn["ist_day_sarvam_chars"],
+            telem_turn["sarvam_daily_char_cap"],
             raw_trimmed[:120],
             (final_resp.reply or "")[:120],
         )
