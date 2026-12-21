@@ -587,6 +587,9 @@ class CustomerCatalogHelpers {
       mrp: product.mrp,
       imageUrl: displayImageUrl,
       quantityInCart: qty,
+      inStock: product.inStock,
+      stockQuantity: product.stockQuantity,
+      isHindi: isHindi,
       onTap: () {
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -708,6 +711,9 @@ class CustomerProductCard extends StatelessWidget {
   final double? mrp;
   final String imageUrl;
   final int quantityInCart;
+  final bool inStock;
+  final int stockQuantity;
+  final bool isHindi;
   final VoidCallback onAdd;
   final VoidCallback onIncrement;
   final VoidCallback onDecrement;
@@ -721,6 +727,9 @@ class CustomerProductCard extends StatelessWidget {
     this.mrp,
     required this.imageUrl,
     required this.quantityInCart,
+    this.inStock = true,
+    this.stockQuantity = 99,
+    this.isHindi = false,
     required this.onAdd,
     required this.onIncrement,
     required this.onDecrement,
@@ -731,6 +740,8 @@ class CustomerProductCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final green = isDark ? GBColors.primaryLight : CustomerPalette.primaryGreen;
+    final isOos = !inStock || stockQuantity <= 0;
+    final isLowStock = !isOos && stockQuantity <= 5;
 
     return InkWell(
       onTap: onTap,
@@ -754,7 +765,36 @@ class CustomerProductCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CustomerSquareProductThumbnail(imageUrl: imageUrl),
+            Stack(
+              children: [
+                CustomerSquareProductThumbnail(imageUrl: imageUrl),
+                if (isOos || isLowStock)
+                  Positioned(
+                    left: 6,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: (isOos ? GBColors.error : Colors.amber.shade900)
+                            .withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        isOos
+                            ? (isHindi ? 'स्टॉक समाप्त' : 'Out of Stock')
+                            : (isHindi ? 'केवल $stockQuantity बचे' : 'Only $stockQuantity left'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 6),
             Text(
               name,
@@ -813,7 +853,23 @@ class CustomerProductCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
-                if (quantityInCart == 0)
+                if (isOos)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.white12 : Colors.grey.shade200,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      isHindi ? 'समाप्त' : 'ADD',
+                      style: TextStyle(
+                        color: isDark ? Colors.white38 : Colors.grey.shade500,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  )
+                else if (quantityInCart == 0)
                   InkWell(
                     onTap: onAdd,
                     borderRadius: BorderRadius.circular(8),

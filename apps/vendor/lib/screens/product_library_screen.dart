@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
+import 'package:shared_models/shared_models.dart';
 import '../state/vendor_state.dart';
 import 'add_product_sheet.dart';
 
@@ -100,10 +101,10 @@ class _ProductLibraryScreenState extends State<ProductLibraryScreen> {
               state,
               initialSearchQuery: _searchCtrl.text.trim(),
             ),
-            icon: const Icon(Icons.add_circle_outline, size: 18, color: GBColors.primary),
+            icon: const Icon(Icons.add_circle_outline, size: 18, color: Colors.white),
             label: Text(
               isHi ? 'नया जोड़ें' : 'Add New',
-              style: const TextStyle(color: GBColors.primary, fontWeight: FontWeight.w700),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
             ),
           ),
         ],
@@ -119,8 +120,8 @@ class _ProductLibraryScreenState extends State<ProductLibraryScreen> {
                 onChanged: _onSearchChanged,
                 decoration: InputDecoration(
                   hintText: isHi
-                      ? 'नाम, हिंदी/Hinglish (pyaz, aloo, doodh, colgate, bulb) खोजें...'
-                      : 'Search English, Hindi, Hinglish (pyaz, aloo, Colgate, bulb)...',
+                      ? 'खोजें: भिंडी, pyaaz, aloo, kurta, charger...'
+                      : 'Search bhindi, pyaaz, aloo, kurta, charger...',
                   prefixIcon: const Icon(Icons.search, color: GBColors.primary),
                   suffixIcon: _searchCtrl.text.isNotEmpty
                       ? IconButton(
@@ -231,22 +232,25 @@ class _ProductLibraryScreenState extends State<ProductLibraryScreen> {
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(color: GBColors.primary.withValues(alpha: 0.3)),
                                 ),
-                                child: ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  leading: const Icon(Icons.add_a_photo_outlined, color: GBColors.primary),
-                                  title: Text(
-                                    isHi ? 'उत्पाद नहीं मिला? नया कस्टम उत्पाद जोड़ें' : 'Item missing? Add New Custom Product',
-                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                                  ),
-                                  subtitle: Text(
-                                    isHi ? 'असली फोटो और कीमत के साथ एडमिन सत्यापन हेतु भेजें' : 'Upload real photo & submit for Admin review',
-                                    style: const TextStyle(fontSize: 11),
-                                  ),
-                                  trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: GBColors.primary),
-                                  onTap: () => showVendorAddProductSheet(
-                                    context,
-                                    state,
-                                    initialSearchQuery: _searchCtrl.text.trim(),
+                                child: Material(
+                                  color: Colors.transparent,
+                                  child: ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: const Icon(Icons.add_a_photo_outlined, color: GBColors.primary),
+                                    title: Text(
+                                      isHi ? 'उत्पाद नहीं मिला? नया कस्टम उत्पाद जोड़ें' : 'Item missing? Add New Custom Product',
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                    ),
+                                    subtitle: Text(
+                                      isHi ? 'असली फोटो और कीमत के साथ एडमिन सत्यापन हेतु भेजें' : 'Upload real photo & submit for Admin review',
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: GBColors.primary),
+                                    onTap: () => showVendorAddProductSheet(
+                                      context,
+                                      state,
+                                      initialSearchQuery: _searchCtrl.text.trim(),
+                                    ),
                                   ),
                                 ),
                               );
@@ -256,8 +260,29 @@ class _ProductLibraryScreenState extends State<ProductLibraryScreen> {
                             final alreadyAdded = state.myProducts.any(
                               (p) => p.globalProductId == item['id'] || p.nameEn == item['name_en'],
                             );
-                            final brand = (item['brand'] ?? '').toString();
-                            final sku = (item['sku_barcode'] ?? '').toString();
+                            final rawBrand = (item['brand'] ?? '').toString().trim();
+                            const dummyBrands = {
+                              'farm fresh',
+                              'farm direct',
+                              'local dairy',
+                              'fresh dairy',
+                              'local kitchen',
+                              'himachal fresh',
+                              'desi farm',
+                              'refined mill',
+                              'desi grain',
+                              'mitti craft',
+                              'gramin vastra',
+                              'campus fit',
+                              'smartphone 5g',
+                              'probook',
+                              'boat / soundmax',
+                            };
+                            final brand = dummyBrands.contains(rawBrand.toLowerCase()) ? '' : rawBrand;
+                            final sku = (item['sku_barcode'] ?? '').toString().trim();
+                            final isEanBarcode = RegExp(r'^\d{8,14}$').hasMatch(sku);
+                            final defaultUnit = (item['default_unit'] ?? '').toString().trim();
+                            final suggestedMrp = (item['suggested_mrp'] as num?)?.toDouble() ?? 0;
 
                             return Container(
                               margin: const EdgeInsets.only(bottom: 10),
@@ -296,23 +321,24 @@ class _ProductLibraryScreenState extends State<ProductLibraryScreen> {
                                           Text(
                                             [
                                               if (brand.isNotEmpty) brand,
-                                              item['category'],
-                                              item['default_unit'],
-                                              if (sku.isNotEmpty) sku,
-                                            ].join(' • '),
+                                              formatCategoryLabel((item['category'] ?? '').toString()),
+                                              if (isEanBarcode && defaultUnit.isNotEmpty) defaultUnit,
+                                            ].where((e) => e.trim().isNotEmpty).join(' • '),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(fontSize: 11, color: Colors.grey),
                                           ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            'MRP ₹${(item['suggested_mrp'] as num?)?.toStringAsFixed(0) ?? '0'}',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 13,
-                                              color: GBColors.primary,
+                                          if (isEanBarcode && suggestedMrp > 0) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'MRP ₹${suggestedMrp.toStringAsFixed(0)}',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 12.5,
+                                                color: GBColors.primary,
+                                              ),
                                             ),
-                                          ),
+                                          ],
                                         ],
                                       ),
                                     ),

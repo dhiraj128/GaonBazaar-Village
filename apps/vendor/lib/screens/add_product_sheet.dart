@@ -32,39 +32,49 @@ const List<Map<String, String>> _fallbackVendorCategories = [
   {'id': 'Stationery', 'name_en': 'Stationery & School Supplies', 'name_hi': 'स्टेशनरी और पढ़ाई'},
 ];
 
-const List<String> _unitTypes = [
-  'kg',
+const List<String> _groceryUnitTypes = [
   'g',
-  'L',
+  'kg',
   'ml',
-  'piece',
-  'packet',
-  'bottle',
-  'jar',
-  'box',
-  'pouch',
-  'dozen',
-  'bundle',
-  'pair',
-  'plate',
-  'set',
+  'L',
+  'Pack',
+  'Piece',
+  'Bottle',
+  'Box',
+  'Dozen',
 ];
 
-const List<String> _quickPresetPacks = [
-  '250 g',
-  '500 g',
-  '1 kg',
-  '2 kg',
-  '5 kg',
-  '250 ml',
-  '500 ml',
-  '1 L',
-  '1 piece',
-  '1 packet',
-  '1 pair',
-  '1 plate',
-  '1 dozen',
-];
+const List<String> _clothingUnitTypes = ['Piece', 'Set', 'Pack'];
+const List<String> _footwearUnitTypes = ['Piece', 'Pair', 'Box'];
+const List<String> _electronicsUnitTypes = ['Piece', 'Set', 'Box'];
+
+const List<String> _clothingSizeOptions = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Free Size'];
+const List<String> _footwearSizeOptions = ['5', '6', '7', '8', '9', '10', '11'];
+
+const Set<String> _dummyCatalogBrands = {
+  'farm fresh',
+  'farm direct',
+  'local dairy',
+  'fresh dairy',
+  'local kitchen',
+  'himachal fresh',
+  'desi farm',
+  'refined mill',
+  'desi grain',
+  'mitti craft',
+  'gramin vastra',
+  'campus fit',
+  'smartphone 5g',
+  'probook',
+  'boat / soundmax',
+};
+
+bool _isRealBrand(String? b) {
+  final clean = (b ?? '').trim();
+  return clean.isNotEmpty && !_dummyCatalogBrands.contains(clean.toLowerCase());
+}
+
+bool _isEanBarcode(String? sku) => RegExp(r'^\d{8,14}$').hasMatch((sku ?? '').trim());
 
 class _VariantDraftRow {
   String id;
@@ -223,6 +233,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
   final ImagePicker _picker = ImagePicker();
   final FocusNode _searchFocus = FocusNode();
   final TextEditingController _catalogSearchCtrl = TextEditingController();
+  final TextEditingController _productNameCtrl = TextEditingController();
   final TextEditingController _nameEnCtrl = TextEditingController();
   final TextEditingController _nameHiCtrl = TextEditingController();
   final TextEditingController _brandCtrl = TextEditingController();
@@ -233,13 +244,18 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
   final TextEditingController _mrpCtrl = TextEditingController();
   final TextEditingController _stockCtrl = TextEditingController();
   final TextEditingController _warrantyCtrl = TextEditingController();
+  final TextEditingController _colorCtrl = TextEditingController();
   final TextEditingController _fabricCtrl = TextEditingController();
   final TextEditingController _fitCtrl = TextEditingController();
   final TextEditingController _ramCtrl = TextEditingController();
   final TextEditingController _storageCtrl = TextEditingController();
   final TextEditingController _processorCtrl = TextEditingController();
   final TextEditingController _screenCtrl = TextEditingController();
+  final TextEditingController _rearCameraCtrl = TextEditingController();
+  final TextEditingController _frontCameraCtrl = TextEditingController();
   final TextEditingController _batteryCtrl = TextEditingController();
+  final TextEditingController _chargingCtrl = TextEditingController();
+  final TextEditingController _networkCtrl = TextEditingController();
   final TextEditingController _wattageCtrl = TextEditingController();
   final TextEditingController _connectorCtrl = TextEditingController();
   final TextEditingController _compatCtrl = TextEditingController();
@@ -249,18 +265,15 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
   final TextEditingController _skinTypeCtrl = TextEditingController();
 
   Timer? _debounce;
-  Timer? _translateDebounce;
   bool _isSearching = false;
   bool _isUploadingPhoto = false;
   bool _isSaving = false;
-  bool _isTranslating = false;
   bool _customMode = false;
   bool _recentExpanded = false;
-  bool _manualEnEdited = false;
-  bool _manualHiEdited = false;
   bool _requiresSerialTracking = false;
   String _foodDietary = 'Veg';
   String _selectedUnitType = 'kg';
+  final Set<String> _selectedSizes = {};
 
   GBProduct? _editingProduct;
   Map<String, dynamic>? _selectedMaster;
@@ -277,9 +290,31 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
 
   String get _canonCat => _selectedCategory.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
   bool get _isFoodCat => const {'food', 'preparedfood', 'restaurant', 'restaurants', 'foodandrestaurants'}.contains(_canonCat);
-  bool get _isFashionCat => const {'fashion', 'clothing', 'fashionandclothing', 'footwear', 'shoes'}.contains(_canonCat);
+  bool get _isClothingCat => const {'fashion', 'clothing', 'fashionandclothing'}.contains(_canonCat);
+  bool get _isFootwearCat => const {'footwear', 'shoes'}.contains(_canonCat);
+  bool get _isFashionCat => _isClothingCat || _isFootwearCat;
   bool get _isElectronicsCat => const {'mobiles', 'smartphones', 'laptops', 'electronics', 'mobileaccessories', 'homeappliances', 'electrical'}.contains(_canonCat);
   bool get _isBeautyCat => const {'beauty', 'beautyproducts', 'beautyandpersonalcare'}.contains(_canonCat);
+
+  List<String> get _activeUnitTypes {
+    if (_isClothingCat) return _clothingUnitTypes;
+    if (_isFootwearCat) return _footwearUnitTypes;
+    if (_isElectronicsCat) return _electronicsUnitTypes;
+    return _groceryUnitTypes;
+  }
+
+  void _syncCategoryUnitDefault() {
+    final allowed = _activeUnitTypes;
+    if (!allowed.contains(_selectedUnitType)) {
+      _selectedUnitType = (_isFashionCat || _isElectronicsCat) ? 'Piece' : allowed.first;
+    }
+    if (_isFashionCat || _isElectronicsCat) {
+      _unitQtyCtrl.clear();
+      _unitCtrl.text = _selectedUnitType;
+    } else {
+      _syncCombinedUnit(notify: false);
+    }
+  }
 
   GBCategory? _matchingCategoryRule() {
     for (final c in widget.state.categories) {
@@ -334,11 +369,11 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _translateDebounce?.cancel();
     _priceCtrl.removeListener(_onPriceChanged);
     _mrpCtrl.removeListener(_onPriceChanged);
     _searchFocus.dispose();
     _catalogSearchCtrl.dispose();
+    _productNameCtrl.dispose();
     _nameEnCtrl.dispose();
     _nameHiCtrl.dispose();
     _brandCtrl.dispose();
@@ -349,13 +384,18 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
     _mrpCtrl.dispose();
     _stockCtrl.dispose();
     _warrantyCtrl.dispose();
+    _colorCtrl.dispose();
     _fabricCtrl.dispose();
     _fitCtrl.dispose();
     _ramCtrl.dispose();
     _storageCtrl.dispose();
     _processorCtrl.dispose();
     _screenCtrl.dispose();
+    _rearCameraCtrl.dispose();
+    _frontCameraCtrl.dispose();
     _batteryCtrl.dispose();
+    _chargingCtrl.dispose();
+    _networkCtrl.dispose();
     _wattageCtrl.dispose();
     _connectorCtrl.dispose();
     _compatCtrl.dispose();
@@ -374,13 +414,19 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
 
   void _clearCategoryFields() {
     _warrantyCtrl.clear();
+    _colorCtrl.clear();
+    _selectedSizes.clear();
     _fabricCtrl.clear();
     _fitCtrl.clear();
     _ramCtrl.clear();
     _storageCtrl.clear();
     _processorCtrl.clear();
     _screenCtrl.clear();
+    _rearCameraCtrl.clear();
+    _frontCameraCtrl.clear();
     _batteryCtrl.clear();
+    _chargingCtrl.clear();
+    _networkCtrl.clear();
     _wattageCtrl.clear();
     _connectorCtrl.clear();
     _compatCtrl.clear();
@@ -410,10 +456,13 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       _duplicateBanner = null;
       _nameEnCtrl.text = product.nameEn;
       _nameHiCtrl.text = product.nameHi;
-      _brandCtrl.text = product.brand ?? '';
+      _productNameCtrl.text = widget.state.isHindi
+          ? (product.nameHi.trim().isNotEmpty ? product.nameHi : product.nameEn)
+          : (product.nameEn.trim().isNotEmpty ? product.nameEn : product.nameHi);
+      _brandCtrl.text = _isRealBrand(product.brand) ? product.brand! : '';
       _skuCtrl.text = product.skuBarcode ?? '';
       _selectedCategory = product.category;
-      _unitCtrl.text = product.unit;
+      _parseUnitIntoFields(product.unit);
       _selectedVariant = product.variant;
       _priceCtrl.text = _fmtNum(product.vendorPrice ?? product.price);
       _mrpCtrl.text = (product.mrp != null && product.mrp! > 0) ? _fmtNum(product.mrp!) : '';
@@ -424,17 +473,26 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       _requiresSerialTracking = product.requiresSerialTracking;
 
       final specs = product.specifications;
+      _colorCtrl.text = (specs['colour'] ?? specs['color'] ?? '').toString();
+      final rawSizes = specs['sizes'];
+      if (rawSizes is List) {
+        _selectedSizes.addAll(rawSizes.map((e) => e.toString().trim()).where((e) => e.isNotEmpty));
+      }
       _fabricCtrl.text = (specs['fabric'] ?? specs['material'] ?? '').toString();
       _fitCtrl.text = (specs['fit'] ?? specs['occasion'] ?? '').toString();
       _ramCtrl.text = (specs['ram'] ?? '').toString();
       _storageCtrl.text = (specs['storage'] ?? '').toString();
       _processorCtrl.text = (specs['processor'] ?? '').toString();
-      _screenCtrl.text = (specs['screen_size'] ?? specs['display'] ?? '').toString();
+      _screenCtrl.text = (specs['display'] ?? specs['screen_size'] ?? '').toString();
+      _rearCameraCtrl.text = (specs['rear_camera'] ?? '').toString();
+      _frontCameraCtrl.text = (specs['front_camera'] ?? '').toString();
       _batteryCtrl.text = (specs['battery'] ?? '').toString();
+      _chargingCtrl.text = (specs['charging'] ?? '').toString();
+      _networkCtrl.text = (specs['network'] ?? '').toString();
       _wattageCtrl.text = (specs['wattage'] ?? '').toString();
       _connectorCtrl.text = (specs['connector_type'] ?? '').toString();
       _compatCtrl.text = (specs['compatibility'] ?? '').toString();
-      _boxContentsCtrl.text = (specs['box_contents'] ?? '').toString();
+      _boxContentsCtrl.text = (specs['in_the_box'] ?? specs['box_contents'] ?? '').toString();
       _prepMinsCtrl.text = (specs['prep_minutes'] ?? '').toString();
       _allergensCtrl.text = (specs['allergens'] ?? '').toString();
       _skinTypeCtrl.text = (specs['skin_hair_type'] ?? specs['shade'] ?? '').toString();
@@ -468,9 +526,38 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       }
 
       _localPreviewBytes = null;
-      _manualEnEdited = true;
-      _manualHiEdited = true;
     });
+  }
+
+  void _parseUnitIntoFields(String rawUnit) {
+    final trimmed = rawUnit.trim();
+    _unitCtrl.text = trimmed;
+    final allowed = _activeUnitTypes;
+    if (trimmed.isEmpty) {
+      _unitQtyCtrl.clear();
+      _selectedUnitType = (_isFashionCat || _isElectronicsCat) ? 'Piece' : allowed.first;
+      return;
+    }
+    final m = RegExp(r'^([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)$').firstMatch(trimmed);
+    if (m != null) {
+      final qty = m.group(1) ?? '';
+      final u = m.group(2) ?? '';
+      final matched = allowed.firstWhere(
+        (opt) => opt.toLowerCase() == u.toLowerCase(),
+        orElse: () => '',
+      );
+      if (matched.isNotEmpty) {
+        _unitQtyCtrl.text = (_isFashionCat || _isElectronicsCat) ? '' : qty;
+        _selectedUnitType = matched;
+        return;
+      }
+    }
+    final direct = allowed.firstWhere(
+      (opt) => opt.toLowerCase() == trimmed.toLowerCase(),
+      orElse: () => '',
+    );
+    _unitQtyCtrl.clear();
+    _selectedUnitType = direct.isNotEmpty ? direct : ((_isFashionCat || _isElectronicsCat) ? 'Piece' : allowed.first);
   }
 
   String _fmtNum(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
@@ -489,9 +576,11 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
     final List<String> variants = rawVariants is List
         ? rawVariants.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
         : <String>[];
-    final brand = (item['brand'] ?? '').toString().trim();
+    final rawBrand = (item['brand'] ?? '').toString().trim();
+    final brand = _isRealBrand(rawBrand) ? rawBrand : '';
+    final sku = (item['sku_barcode'] ?? '').toString().trim();
+    final isEan = _isEanBarcode(sku);
     final defaultUnit = (item['default_unit'] ?? item['unit'] ?? '').toString().trim();
-    final isBrandedSinglePack = brand.isNotEmpty && variants.length <= 1 && defaultUnit.isNotEmpty;
     final mrpVal = (item['suggested_mrp'] as num?)?.toDouble();
 
     setState(() {
@@ -500,41 +589,64 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       _selectedMaster = item;
       _customMode = false;
       _duplicateBanner = null;
-      _nameEnCtrl.text = (item['name_en'] ?? '').toString();
-      _nameHiCtrl.text = (item['name_hi'] ?? '').toString();
+      final en = (item['name_en'] ?? '').toString();
+      final hi = (item['name_hi'] ?? '').toString();
+      _nameEnCtrl.text = en;
+      _nameHiCtrl.text = hi;
+      _productNameCtrl.text = widget.state.isHindi ? (hi.isNotEmpty ? hi : en) : (en.isNotEmpty ? en : hi);
       _brandCtrl.text = brand;
-      _skuCtrl.text = (item['sku_barcode'] ?? '').toString();
+      _skuCtrl.text = sku;
       _selectedCategory = (item['category'] ?? 'Grocery').toString();
-      _requiresSerialTracking = item['requires_serial_tracking'] == true ||
-          const {'mobiles', 'laptops', 'electronics', 'homeappliances'}.contains(_selectedCategory.toLowerCase());
-      _permittedVariants = variants;
-      if (isBrandedSinglePack) {
+      // Keep IMEI / Serial tracking strictly optional and OFF by default (especially for accessories).
+      _requiresSerialTracking = item['requires_serial_tracking'] == true;
+      final rawSpecs = item['specifications'];
+      if (rawSpecs is Map) {
+        final specs = Map<String, dynamic>.from(rawSpecs);
+        _ramCtrl.text = (specs['ram'] ?? '').toString();
+        _storageCtrl.text = (specs['storage'] ?? '').toString();
+        _colorCtrl.text = (specs['colour'] ?? specs['color'] ?? '').toString();
+        _processorCtrl.text = (specs['processor'] ?? '').toString();
+        _screenCtrl.text = (specs['display'] ?? specs['screen_size'] ?? '').toString();
+        _rearCameraCtrl.text = (specs['rear_camera'] ?? '').toString();
+        _frontCameraCtrl.text = (specs['front_camera'] ?? '').toString();
+        _batteryCtrl.text = (specs['battery'] ?? '').toString();
+        _chargingCtrl.text = (specs['charging'] ?? '').toString();
+        _networkCtrl.text = (specs['network'] ?? '').toString();
+        _wattageCtrl.text = (specs['wattage'] ?? '').toString();
+        _connectorCtrl.text = (specs['connector_type'] ?? '').toString();
+        _compatCtrl.text = (specs['compatibility'] ?? '').toString();
+        _boxContentsCtrl.text = (specs['in_the_box'] ?? specs['box_contents'] ?? '').toString();
+        _warrantyCtrl.text = (item['warranty_info'] ?? specs['warranty'] ?? '').toString();
+        _fabricCtrl.text = (specs['fabric'] ?? '').toString();
+        _fitCtrl.text = (specs['fit'] ?? '').toString();
+      } else if ((item['warranty_info'] ?? '').toString().trim().isNotEmpty) {
+        _warrantyCtrl.text = item['warranty_info'].toString().trim();
+      }
+      _permittedVariants = isEan ? variants : [];
+      if (isEan && defaultUnit.isNotEmpty) {
         _selectedVariant = defaultUnit;
-        _unitCtrl.text = defaultUnit;
+        _parseUnitIntoFields(defaultUnit);
       } else {
-        // Generic / multi-pack item: do NOT auto-assign a guessed weight!
+        // Loose / fresh / general catalog item: leave pack size flexible for the vendor.
         _selectedVariant = null;
-        _unitCtrl.clear();
         _unitQtyCtrl.clear();
+        _syncCategoryUnitDefault();
       }
       // Keep selling price & stock explicitly entered by vendor (no guessed defaults).
       _priceCtrl.clear();
       _stockCtrl.clear();
-      if (brand.isNotEmpty && mrpVal != null && mrpVal > 0) {
+      if (isEan && brand.isNotEmpty && mrpVal != null && mrpVal > 0) {
         _mrpCtrl.text = _fmtNum(mrpVal);
       } else {
         _mrpCtrl.clear();
       }
       _imageUrl = (item['image_url'] ?? '').toString();
       _localPreviewBytes = null;
-      _manualEnEdited = true;
-      _manualHiEdited = true;
     });
   }
 
   void _enterCustomProductMode([String? prefillQuery, String? prefillBarcode, String? prefillUnit]) {
     final q = (prefillQuery ?? _catalogSearchCtrl.text).trim();
-    final isHindiQuery = RegExp(r'[\u0900-\u097F]').hasMatch(q);
     setState(() {
       _clearCategoryFields();
       _editingProduct = null;
@@ -543,24 +655,18 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       _duplicateBanner = null;
       _permittedVariants = [];
       _selectedVariant = null;
-      _manualEnEdited = false;
-      _manualHiEdited = false;
+      _nameEnCtrl.clear();
+      _nameHiCtrl.clear();
       if ((prefillBarcode ?? '').isNotEmpty) {
         _skuCtrl.text = prefillBarcode!;
       }
       if ((prefillUnit ?? '').isNotEmpty) {
-        _unitCtrl.text = prefillUnit!;
+        _parseUnitIntoFields(prefillUnit!);
+      } else {
+        _syncCategoryUnitDefault();
       }
-      if (q.isNotEmpty) {
-        if (isHindiQuery && _nameHiCtrl.text.trim().isEmpty) {
-          _nameHiCtrl.text = q;
-          _manualHiEdited = true;
-          _scheduleAutoTranslate(q, 'hi');
-        } else if (!isHindiQuery && _nameEnCtrl.text.trim().isEmpty) {
-          _nameEnCtrl.text = q;
-          _manualEnEdited = true;
-          _scheduleAutoTranslate(q, 'en');
-        }
+      if (q.isNotEmpty && _productNameCtrl.text.trim().isEmpty) {
+        _productNameCtrl.text = q;
       }
     });
   }
@@ -572,23 +678,24 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       _customMode = true;
       _nameEnCtrl.text = _savedDraft.nameEn;
       _nameHiCtrl.text = _savedDraft.nameHi;
+      _productNameCtrl.text = _savedDraft.nameEn.isNotEmpty ? _savedDraft.nameEn : _savedDraft.nameHi;
       _brandCtrl.text = _savedDraft.brand;
       _skuCtrl.text = _savedDraft.sku;
-      _unitCtrl.text = _savedDraft.unit;
+      _selectedCategory = _savedDraft.category;
+      _parseUnitIntoFields(_savedDraft.unit);
       _priceCtrl.text = _savedDraft.price;
       _mrpCtrl.text = _savedDraft.mrp;
       _stockCtrl.text = _savedDraft.stock;
-      _selectedCategory = _savedDraft.category;
       _imageUrl = _savedDraft.imageUrl;
-      _manualEnEdited = _savedDraft.nameEn.isNotEmpty;
-      _manualHiEdited = _savedDraft.nameHi.isNotEmpty;
     });
   }
 
   void _saveDraftQuietly() {
+    final single = _productNameCtrl.text.trim();
+    final isHiInput = RegExp(r'[\u0900-\u097F]').hasMatch(single);
     _savedDraft
-      ..nameEn = _nameEnCtrl.text.trim()
-      ..nameHi = _nameHiCtrl.text.trim()
+      ..nameEn = isHiInput ? _nameEnCtrl.text.trim() : single
+      ..nameHi = isHiInput ? single : _nameHiCtrl.text.trim()
       ..brand = _brandCtrl.text.trim()
       ..sku = _skuCtrl.text.trim()
       ..unit = _unitCtrl.text.trim()
@@ -597,37 +704,6 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       ..stock = _stockCtrl.text.trim()
       ..category = _selectedCategory
       ..imageUrl = _imageUrl;
-  }
-
-  void _scheduleAutoTranslate(String text, String sourceLang) {
-    _translateDebounce?.cancel();
-    final trimmed = text.trim();
-    if (trimmed.length < 2) return;
-    _translateDebounce = Timer(const Duration(milliseconds: 450), () {
-      if (mounted) _triggerAutoTranslate(sourceLang: sourceLang);
-    });
-  }
-
-  Future<void> _triggerAutoTranslate({String? sourceLang}) async {
-    final en = _nameEnCtrl.text.trim();
-    final hi = _nameHiCtrl.text.trim();
-    final srcText = sourceLang == 'hi' ? hi : (sourceLang == 'en' ? en : (en.isNotEmpty ? en : hi));
-    if (srcText.isEmpty) return;
-
-    setState(() => _isTranslating = true);
-    final res = await widget.state.autoTranslateName(srcText, sourceLang: sourceLang);
-    if (!mounted) return;
-    setState(() {
-      _isTranslating = false;
-      final outEn = (res['name_en'] ?? '').trim();
-      final outHi = (res['name_hi'] ?? '').trim();
-      if ((sourceLang == 'hi' || !_manualEnEdited) && outEn.isNotEmpty && _nameEnCtrl.text.trim().isEmpty) {
-        _nameEnCtrl.text = outEn;
-      }
-      if ((sourceLang == 'en' || !_manualHiEdited) && outHi.isNotEmpty && _nameHiCtrl.text.trim().isEmpty) {
-        _nameHiCtrl.text = outHi;
-      }
-    });
   }
 
   void _onSearchChanged(String val) {
@@ -720,11 +796,14 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       final itemMap = Map<String, dynamic>.from(foundCatalog);
       final isExternal = res['external_item'] != null && res['catalog_item'] == null;
       if (isExternal) {
-        _enterCustomProductMode((itemMap['name_en'] ?? '').toString(), barcode);
+        final extName = (itemMap['name_en'] ?? itemMap['name_hi'] ?? '').toString();
+        _enterCustomProductMode(extName, barcode);
+        _productNameCtrl.text = extName;
         _nameEnCtrl.text = (itemMap['name_en'] ?? '').toString();
         _nameHiCtrl.text = (itemMap['name_hi'] ?? itemMap['name_en'] ?? '').toString();
-        _brandCtrl.text = (itemMap['brand'] ?? '').toString();
-        _unitCtrl.text = (itemMap['default_unit'] ?? '1 unit').toString();
+        final extBrand = (itemMap['brand'] ?? '').toString();
+        _brandCtrl.text = _isRealBrand(extBrand) ? extBrand : '';
+        _parseUnitIntoFields((itemMap['default_unit'] ?? '').toString());
         _imageUrl = (itemMap['image_url'] ?? '').toString();
         _skuCtrl.text = barcode;
       } else {
@@ -828,13 +907,20 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
     }
   }
 
-  void _syncCombinedUnit() {
+  void _syncCombinedUnit({bool notify = true}) {
     final qty = _unitQtyCtrl.text.trim();
-    if (qty.isEmpty) return;
-    setState(() {
+    final combined = (_isFashionCat || _isElectronicsCat || qty.isEmpty)
+        ? _selectedUnitType
+        : '$qty $_selectedUnitType';
+    if (notify) {
+      setState(() {
+        _selectedVariant = null;
+        _unitCtrl.text = combined;
+      });
+    } else {
       _selectedVariant = null;
-      _unitCtrl.text = '$qty $_selectedUnitType';
-    });
+      _unitCtrl.text = combined;
+    }
   }
 
   Map<String, dynamic> _buildSpecificationsPayload() {
@@ -844,17 +930,28 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
     }
 
     if (_isFashionCat) {
-      put('fabric', _fabricCtrl.text);
-      put('fit', _fitCtrl.text);
+      put('colour', _colorCtrl.text);
+      if (_selectedSizes.isNotEmpty) specs['sizes'] = _selectedSizes.toList();
+      if (_isClothingCat) {
+        put('fabric', _fabricCtrl.text);
+        put('fit', _fitCtrl.text);
+      }
     } else if (_isElectronicsCat) {
       put('ram', _ramCtrl.text);
       put('storage', _storageCtrl.text);
+      put('colour', _colorCtrl.text);
+      put('display', _screenCtrl.text);
       put('processor', _processorCtrl.text);
-      put('screen_size', _screenCtrl.text);
+      put('rear_camera', _rearCameraCtrl.text);
+      put('front_camera', _frontCameraCtrl.text);
       put('battery', _batteryCtrl.text);
+      put('charging', _chargingCtrl.text);
+      put('network', _networkCtrl.text);
+      put('warranty', _warrantyCtrl.text);
       put('wattage', _wattageCtrl.text);
       put('connector_type', _connectorCtrl.text);
       put('compatibility', _compatCtrl.text);
+      put('in_the_box', _boxContentsCtrl.text);
       put('box_contents', _boxContentsCtrl.text);
     } else if (_isFoodCat) {
       specs['dietary'] = _foodDietary;
@@ -914,9 +1011,17 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
 
   Future<void> _submit() async {
     final isHi = widget.state.isHindi;
-    final nameEn = _nameEnCtrl.text.trim();
-    final nameHi = _nameHiCtrl.text.trim();
-    final unit = _unitCtrl.text.trim();
+    final productName = _productNameCtrl.text.trim();
+    final isHiInput = RegExp(r'[\u0900-\u097F]').hasMatch(productName);
+    final nameEn = _selectedMaster != null
+        ? _nameEnCtrl.text.trim()
+        : (isHiInput ? '' : productName);
+    final nameHi = _selectedMaster != null
+        ? _nameHiCtrl.text.trim()
+        : (isHiInput ? productName : '');
+    final unit = _unitCtrl.text.trim().isNotEmpty
+        ? _unitCtrl.text.trim()
+        : _selectedUnitType;
     double? price = double.tryParse(_priceCtrl.text.trim());
     final mrpText = _mrpCtrl.text.trim();
     final double? mrp = mrpText.isEmpty ? null : double.tryParse(mrpText);
@@ -934,12 +1039,15 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       stock = variantsPayloadPreview.fold<int>(0, (sum, v) => sum + ((v['stock_quantity'] as num?)?.toInt() ?? 0));
     }
 
-    if (nameEn.isEmpty && nameHi.isEmpty) {
-      _showErr(isHi ? 'अंग्रेज़ी या हिंदी में से कम से कम एक नाम दर्ज करें' : 'Please enter product name in English or Hindi');
+    if (productName.isEmpty) {
+      _showErr(isHi ? 'कृपया प्रोडक्ट का नाम दर्ज करें' : 'Please enter product name');
       return;
     }
-    if (unit.isEmpty) {
-      _showErr(isHi ? 'कृपया सही मात्रा व इकाई (जैसे 500 g, 1 L, 1 piece) चुनें' : 'Please enter or select unit / pack size (e.g. 500 g, 1 L, 1 piece)');
+    if (_selectedMaster == null &&
+        _editingProduct == null &&
+        _imageUrl.trim().isEmpty &&
+        _localPreviewBytes == null) {
+      _showErr(isHi ? 'कृपया प्रोडक्ट की फोटो जोड़ें' : 'Please add a product photo');
       return;
     }
     if (price == null || price <= 0) {
@@ -989,6 +1097,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
 
     if (_editingProduct != null) {
       final updates = <String, dynamic>{
+        'product_name': productName,
         'custom_name_en': nameEn.isNotEmpty ? nameEn : null,
         'custom_name_hi': nameHi.isNotEmpty ? nameHi : null,
         'category': _selectedCategory,
@@ -1028,6 +1137,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
     final isNewCustom = _selectedMaster == null;
     final payload = <String, dynamic>{
       if (_selectedMaster != null) 'global_product_id': _selectedMaster!['id'],
+      'product_name': productName,
       if (nameEn.isNotEmpty) 'custom_name_en': nameEn,
       if (nameHi.isNotEmpty) 'custom_name_hi': nameHi,
       'category': _selectedCategory,
@@ -1268,15 +1378,90 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
           ],
 
           if (_isFashionCat) ...[
+            TextField(
+              controller: _colorCtrl,
+              decoration: InputDecoration(
+                isDense: true,
+                labelText: isHi ? 'रंग (वैकल्पिक)' : 'Colour (Optional)',
+                hintText: isHi ? 'जैसे: नीला, लाल, काला' : 'e.g. Blue, Red, Black',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              isHi ? 'साइज चुनें (वैकल्पिक)' : 'Sizes (Optional)',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: (_isFootwearCat ? _footwearSizeOptions : _clothingSizeOptions).map((sz) {
+                final sel = _selectedSizes.contains(sz);
+                return FilterChip(
+                  label: Text(sz, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                  selected: sel,
+                  selectedColor: GBColors.primary.withValues(alpha: 0.16),
+                  onSelected: (v) {
+                    setState(() {
+                      if (v) {
+                        _selectedSizes.add(sz);
+                      } else {
+                        _selectedSizes.remove(sz);
+                      }
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+            if (_isClothingCat) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _fabricCtrl,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        labelText: isHi ? 'कपड़ा (वैकल्पिक)' : 'Fabric (Optional)',
+                        hintText: 'Cotton',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _fitCtrl,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        labelText: isHi ? 'फिट (वैकल्पिक)' : 'Fit (Optional)',
+                        hintText: 'Regular',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 8),
+          ],
+
+          if (_isElectronicsCat) ...[
+            Text(
+              isHi ? 'सभी तकनीकी जानकारी वैकल्पिक हैं' : 'All specifications below are optional',
+              style: const TextStyle(fontSize: 10.5, color: Colors.grey, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
             Row(
               children: [
                 Expanded(
                   child: TextField(
-                    controller: _fabricCtrl,
+                    controller: _ramCtrl,
                     decoration: InputDecoration(
                       isDense: true,
-                      labelText: isHi ? 'कपड़ा / मटेरियल' : 'Fabric / Material',
-                      hintText: '100% Cotton / Mesh',
+                      labelText: 'RAM',
+                      hintText: 'e.g. 6 GB',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
@@ -1284,11 +1469,11 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
-                    controller: _fitCtrl,
+                    controller: _storageCtrl,
                     decoration: InputDecoration(
                       isDense: true,
-                      labelText: isHi ? 'फिट / उपयोग' : 'Fit / Occasion',
-                      hintText: 'Regular / Casual',
+                      labelText: 'Storage',
+                      hintText: 'e.g. 128 GB',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
@@ -1296,76 +1481,28 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
               ],
             ),
             const SizedBox(height: 8),
-          ],
-
-          if (_isElectronicsCat) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            Row(
               children: [
-                SizedBox(
-                  width: 145,
+                Expanded(
                   child: TextField(
-                    controller: _ramCtrl,
+                    controller: _colorCtrl,
                     decoration: InputDecoration(
                       isDense: true,
-                      labelText: 'RAM / Memory',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      labelText: isHi ? 'रंग' : 'Colour',
+                      hintText: 'e.g. Black',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
                 ),
-                SizedBox(
-                  width: 145,
+                const SizedBox(width: 8),
+                Expanded(
                   child: TextField(
-                    controller: _storageCtrl,
+                    controller: _warrantyCtrl,
                     decoration: InputDecoration(
                       isDense: true,
-                      labelText: 'Storage / Capacity',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 145,
-                  child: TextField(
-                    controller: _processorCtrl,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      labelText: isHi ? 'प्रोसेसर / मॉडल' : 'Processor / Model',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 145,
-                  child: TextField(
-                    controller: _screenCtrl,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      labelText: isHi ? 'स्क्रीन / क्षमता' : 'Display / Capacity',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 145,
-                  child: TextField(
-                    controller: _batteryCtrl,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      labelText: isHi ? 'बैटरी (mAh)' : 'Battery',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 145,
-                  child: TextField(
-                    controller: _wattageCtrl,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      labelText: isHi ? 'वॉटेज / पावर' : 'Wattage / Connector',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      labelText: isHi ? 'वॉरंटी' : 'Warranty',
+                      hintText: 'e.g. 1 Year',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
                 ),
@@ -1373,32 +1510,143 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
             ),
             const SizedBox(height: 8),
             TextField(
-              controller: _boxContentsCtrl,
+              controller: _compatCtrl,
               decoration: InputDecoration(
                 isDense: true,
-                labelText: isHi ? 'डिब्बे में शामिल सामान' : 'In the Box',
+                labelText: isHi ? 'संगत मॉडल (वैकल्पिक)' : 'Compatible Model (Optional)',
+                hintText: 'e.g. Redmi Note 12 / Type-C',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
               ),
             ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _warrantyCtrl,
-              decoration: InputDecoration(
-                isDense: true,
-                labelText: isHi ? 'ब्रांड वॉरंटी विवरण' : 'Brand Warranty Summary',
-                hintText: 'e.g. 1 Year Manufacturer Warranty',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            Material(
+              color: Colors.transparent,
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(
+                  isHi ? 'पैकिंग पर IMEI / सीरियल नंबर दर्ज करें' : 'Track IMEI / Serial Number at packing',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                value: _requiresSerialTracking,
+                onChanged: (v) => setState(() => _requiresSerialTracking = v),
               ),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text(
-                isHi ? 'पैकिंग के समय IMEI / सीरियल नंबर दर्ज करना आवश्यक है' : 'Capture IMEI / Serial Number during Order Packing',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            Material(
+              color: Colors.transparent,
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(
+                  isHi ? 'अतिरिक्त तकनीकी जानकारी (वैकल्पिक)' : 'More Specs (Optional)',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                children: [
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _screenCtrl,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            labelText: isHi ? 'डिस्प्ले' : 'Display',
+                            hintText: '6.7" FHD+ 90Hz',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _processorCtrl,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            labelText: isHi ? 'प्रोसेसर' : 'Processor',
+                            hintText: 'Dimensity 6300',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _rearCameraCtrl,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            labelText: isHi ? 'रियर कैमरा' : 'Rear Camera',
+                            hintText: '50 MP + 2 MP',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _frontCameraCtrl,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            labelText: isHi ? 'फ्रंट कैमरा' : 'Front Camera',
+                            hintText: '13 MP',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _batteryCtrl,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            labelText: isHi ? 'बैटरी' : 'Battery',
+                            hintText: '5000 mAh',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _chargingCtrl,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            labelText: isHi ? 'चार्जिंग' : 'Charging',
+                            hintText: '25W Fast',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _networkCtrl,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: isHi ? 'नेटवर्क (4G/5G)' : 'Network (4G/5G)',
+                      hintText: '5G / 4G VoLTE',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _boxContentsCtrl,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: isHi ? 'डिब्बे में शामिल सामान' : 'In the Box',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
               ),
-              value: _requiresSerialTracking,
-              onChanged: (v) => setState(() => _requiresSerialTracking = v),
             ),
           ],
 
@@ -1927,12 +2175,12 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                                       const SizedBox(height: 2),
                                       Text(
                                         [
-                                          if ((item['brand'] ?? '').toString().trim().isNotEmpty) item['brand'],
-                                          item['category'],
-                                          if ((item['brand'] ?? '').toString().trim().isNotEmpty &&
+                                          if (_isRealBrand((item['brand'] ?? '').toString())) item['brand'],
+                                          formatCategoryLabel((item['category'] ?? '').toString()),
+                                          if (_isEanBarcode((item['sku_barcode'] ?? '').toString()) &&
                                               (item['default_unit'] ?? '').toString().isNotEmpty)
                                             item['default_unit'],
-                                        ].where((e) => e != null && e.toString().isNotEmpty).join(' • '),
+                                        ].where((e) => e != null && e.toString().trim().isNotEmpty).join(' • '),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontSize: 11, color: Colors.grey),
@@ -2100,54 +2348,6 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                   ),
                   const SizedBox(height: 12),
 
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          isHi ? 'अंग्रेज़ी या हिंदी में से कोई एक नाम लिखें' : 'Enter either English OR Hindi name',
-                          style: const TextStyle(fontSize: 11.5, color: Colors.grey, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      if (_selectedMaster == null)
-                        TextButton.icon(
-                          onPressed: _isTranslating ? null : () => _triggerAutoTranslate(),
-                          icon: _isTranslating
-                              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Icon(Icons.translate_rounded, size: 15),
-                          label: Text(isHi ? 'ऑटो अनुवाद' : 'Auto Translate', style: const TextStyle(fontSize: 11.5)),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  TextField(
-                    controller: _nameEnCtrl,
-                    readOnly: _selectedMaster != null,
-                    onChanged: (v) {
-                      _manualEnEdited = v.trim().isNotEmpty;
-                      if (_selectedMaster == null) _scheduleAutoTranslate(v, 'en');
-                    },
-                    decoration: InputDecoration(
-                      labelText: isHi ? 'प्रोडक्ट का नाम (English)' : 'Product Name (English)',
-                      hintText: isHi ? 'जैसे: Mustard Oil' : 'e.g. Mustard Oil',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _nameHiCtrl,
-                    readOnly: _selectedMaster != null,
-                    onChanged: (v) {
-                      _manualHiEdited = v.trim().isNotEmpty;
-                      if (_selectedMaster == null) _scheduleAutoTranslate(v, 'hi');
-                    },
-                    decoration: InputDecoration(
-                      labelText: isHi ? 'प्रोडक्ट का नाम (हिंदी)' : 'Product Name (Hindi)',
-                      hintText: isHi ? 'जैसे: सरसों का तेल' : 'e.g. सरसों का तेल',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-
                   DropdownButtonFormField<String>(
                     initialValue: _selectedCategory,
                     decoration: InputDecoration(
@@ -2161,17 +2361,27 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                             ))
                         .toList(),
                     onChanged: (v) {
-                      if (v != null) setState(() => _selectedCategory = v);
+                      if (v != null) {
+                        setState(() {
+                          _selectedCategory = v;
+                          _syncCategoryUnitDefault();
+                        });
+                      }
                     },
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
 
-                  // Pack Size / Measurement Unit (no forced default weight for generic items)
-                  Text(
-                    isHi ? 'मात्रा / पैक साइज (Unit) *' : 'Quantity / Measurement Unit *',
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                  TextField(
+                    controller: _productNameCtrl,
+                    readOnly: _selectedMaster != null,
+                    decoration: InputDecoration(
+                      labelText: isHi ? 'प्रोडक्ट का नाम *' : 'Product Name *',
+                      hintText: isHi ? 'जैसे: भिंडी, Bhindi, प्याज़, Kurta' : 'e.g. Bhindi, Ladyfinger, Pyaaz, Kurta',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 10),
+
                   if (_permittedVariants.length > 1) ...[
                     Wrap(
                       spacing: 8,
@@ -2185,84 +2395,79 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                           onSelected: (_) {
                             setState(() {
                               _selectedVariant = v;
-                              _unitCtrl.text = v;
+                              _parseUnitIntoFields(v);
                             });
                           },
                         );
                       }).toList(),
                     ),
                     const SizedBox(height: 8),
-                  ] else ...[
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: _quickPresetPacks.map((pack) {
-                          final sel = _unitCtrl.text.trim() == pack;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              label: Text(pack, style: const TextStyle(fontSize: 11.5)),
-                              selected: sel,
-                              onSelected: (_) => setState(() {
-                                _selectedVariant = pack;
-                                _unitCtrl.text = pack;
-                              }),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
                   ],
 
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 92,
-                        child: TextField(
-                          controller: _unitQtyCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          onChanged: (_) => _syncCombinedUnit(),
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'मात्रा' : 'Qty',
-                            hintText: '500',
+                  if (_isFashionCat || _isElectronicsCat)
+                    DropdownButtonFormField<String>(
+                      initialValue: _activeUnitTypes.contains(_selectedUnitType)
+                          ? _selectedUnitType
+                          : _activeUnitTypes.first,
+                      isDense: true,
+                      decoration: InputDecoration(
+                        labelText: isHi ? 'इकाई' : 'Unit',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      items: _activeUnitTypes
+                          .map((u) => DropdownMenuItem(value: u, child: Text(u)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) {
+                          setState(() {
+                            _selectedUnitType = v;
+                            _unitCtrl.text = v;
+                          });
+                        }
+                      },
+                    )
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _unitQtyCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => _syncCombinedUnit(),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'मात्रा (वैकल्पिक)' : 'Qty (Optional)',
+                              hintText: 'e.g. 500',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _activeUnitTypes.contains(_selectedUnitType)
+                                ? _selectedUnitType
+                                : _activeUnitTypes.first,
                             isDense: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            decoration: InputDecoration(
+                              labelText: isHi ? 'इकाई' : 'Unit',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            items: _activeUnitTypes
+                                .map((u) => DropdownMenuItem(value: u, child: Text(u)))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() {
+                                  _selectedUnitType = v;
+                                  _syncCombinedUnit(notify: false);
+                                });
+                              }
+                            },
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _selectedUnitType,
-                          isDense: true,
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'इकाई' : 'Type',
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          items: _unitTypes.map((u) => DropdownMenuItem(value: u, child: Text(u))).toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedUnitType = v);
-                              _syncCombinedUnit();
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _unitCtrl,
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'अंतिम यूनिट *' : 'Final Unit *',
-                            hintText: 'e.g. 500 g',
-                            isDense: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
                   const SizedBox(height: 10),
 
                   Row(
@@ -2270,7 +2475,6 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                       Expanded(
                         child: TextField(
                           controller: _brandCtrl,
-                          readOnly: _selectedMaster != null && _brandCtrl.text.isNotEmpty,
                           decoration: InputDecoration(
                             labelText: isHi ? 'ब्रांड (वैकल्पिक)' : 'Brand (Optional)',
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -2282,7 +2486,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                         child: TextField(
                           controller: _skuCtrl,
                           decoration: InputDecoration(
-                            labelText: isHi ? 'बारकोड / SKU' : 'Barcode / SKU',
+                            labelText: isHi ? 'बारकोड' : 'Barcode',
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             suffixIcon: IconButton(
                               icon: const Icon(Icons.qr_code_scanner, size: 18, color: GBColors.primary),
@@ -2378,7 +2582,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                           keyboardType: TextInputType.number,
                           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                           decoration: InputDecoration(
-                            labelText: isHi ? 'स्टॉक मात्रा *' : 'Stock Quantity *',
+                            labelText: isHi ? 'स्टॉक *' : 'Stock *',
                             hintText: isHi ? 'दुकान में उपलब्ध संख्या लिखें' : 'Enter actual count in store',
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                           ),

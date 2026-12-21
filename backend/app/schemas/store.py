@@ -163,12 +163,16 @@ class GlobalCatalogResponse(BaseModel):
     thumbnail_url: Optional[str] = None
     tags: Optional[str]
     aliases: Optional[str] = None
+    specifications: dict = Field(default_factory=dict)
+    warranty_info: Optional[str] = None
+    requires_serial_tracking: bool = False
     image_verified: bool = True
     image_source: Optional[str] = None
     is_active: bool = True
 
 class AddProductToStoreRequest(BaseModel):
     global_product_id: Optional[str] = None
+    product_name: Optional[str] = None
     custom_name_en: Optional[str] = None
     custom_name_hi: Optional[str] = None
     name_en: Optional[str] = None
@@ -178,12 +182,12 @@ class AddProductToStoreRequest(BaseModel):
     brand: Optional[str] = None
     variant: Optional[str] = None
     sku_barcode: Optional[str] = None
-    unit: str
+    unit: Optional[str] = None
     price: Optional[float] = None
     vendor_price: Optional[float] = None
     mrp: Optional[float] = None
     image_url: Optional[str] = None
-    stock_quantity: int = 50
+    stock_quantity: int = 0
     in_stock: bool = True
     is_new_product: Optional[bool] = None
     submit_for_review: Optional[bool] = None

@@ -137,7 +137,8 @@ void main() {
         ProductDetailsScreen(product: prodB, storeName: 'Electrical Store B'),
       ),
     );
-    expect(find.text('Philips'), findsOneWidget);
+    // Philips appears in both the header brand badge and the auto-formatted Product Details table
+    expect(find.text('Philips'), findsNWidgets(2));
     expect(find.text('9W'), findsOneWidget);
 
     await tester.tap(find.text('Add to Cart'));

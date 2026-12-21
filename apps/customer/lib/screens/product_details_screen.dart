@@ -437,20 +437,99 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
             .toList()
         : const [];
 
-    final specEntries = product.specifications.entries
-        .where((e) => !{
-              'addons',
-              'dietary',
-              'prep_minutes',
-              'allergens',
-              'box_contents',
-              'description',
-              'highlights',
-              'category',
-              'subcategory',
-            }.contains(e.key))
-        .where((e) => e.value != null && e.value.toString().trim().isNotEmpty)
-        .toList();
+    final formattedSpecRows = <MapEntry<String, String>>[];
+    String cleanSpecVal(dynamic v) {
+      if (v == null) return '';
+      if (v is List) {
+        return v.map((x) => x.toString().trim()).where((s) => s.isNotEmpty).join(', ');
+      }
+      if (v is Map) return '';
+      final s = v.toString().trim();
+      if (s.isEmpty || s.toLowerCase() == 'null') return '';
+      if ((s.startsWith('[') && s.endsWith(']')) || (s.startsWith('{') && s.endsWith('}'))) return '';
+      return s;
+    }
+
+    final seenKeys = <String>{};
+    void addSpec(String label, dynamic value, {String? keyTag}) {
+      if (keyTag != null) seenKeys.add(keyTag.toLowerCase());
+      final cleaned = cleanSpecVal(value);
+      if (cleaned.isEmpty) return;
+      if (formattedSpecRows.any((r) => r.key.toLowerCase() == label.toLowerCase())) return;
+      formattedSpecRows.add(MapEntry(label, cleaned));
+    }
+
+    final specs = product.specifications;
+    final catLow = product.category.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final isMobOrElec = const {
+      'mobiles', 'smartphones', 'laptops', 'electronics', 'mobileaccessories', 'homeappliances', 'electrical',
+    }.contains(catLow);
+    final isFashionOrFoot = const {
+      'fashion', 'clothing', 'fashionandclothing', 'footwear', 'shoes',
+    }.contains(catLow);
+
+    if (isMobOrElec) {
+      addSpec(isHi ? 'ब्रांड' : 'Brand', product.brand);
+      addSpec(isHi ? 'मॉडल / संगत मॉडल' : 'Compatible Model', specs['compatibility'], keyTag: 'compatibility');
+      addSpec('RAM', specs['ram'], keyTag: 'ram');
+      addSpec(isHi ? 'स्टोरेज' : 'Storage', specs['storage'], keyTag: 'storage');
+      addSpec(isHi ? 'रंग' : 'Colour', specs['colour'] ?? specs['color'], keyTag: 'colour');
+      seenKeys.add('color');
+      addSpec(isHi ? 'डिस्प्ले' : 'Display', specs['display'] ?? specs['screen_size'], keyTag: 'display');
+      seenKeys.add('screen_size');
+      addSpec(isHi ? 'प्रोसेसर' : 'Processor', specs['processor'], keyTag: 'processor');
+      addSpec(isHi ? 'रियर कैमरा' : 'Rear Camera', specs['rear_camera'], keyTag: 'rear_camera');
+      addSpec(isHi ? 'फ्रंट कैमरा' : 'Front Camera', specs['front_camera'], keyTag: 'front_camera');
+      addSpec(isHi ? 'बैटरी' : 'Battery', specs['battery'], keyTag: 'battery');
+      addSpec(isHi ? 'चार्जिंग' : 'Charging', specs['charging'] ?? specs['wattage'], keyTag: 'charging');
+      seenKeys.add('wattage');
+      addSpec(isHi ? 'नेटवर्क' : 'Network', specs['network'], keyTag: 'network');
+      addSpec(isHi ? 'वॉरंटी' : 'Warranty', product.warrantyInfo ?? specs['warranty'], keyTag: 'warranty');
+      addSpec(isHi ? 'बॉक्स में' : 'In the Box', specs['in_the_box'] ?? specs['box_contents'], keyTag: 'in_the_box');
+      seenKeys.add('box_contents');
+    } else if (isFashionOrFoot) {
+      addSpec(isHi ? 'ब्रांड' : 'Brand', product.brand);
+      addSpec(isHi ? 'रंग' : 'Colour', specs['colour'] ?? specs['color'], keyTag: 'colour');
+      seenKeys.add('color');
+      addSpec(isHi ? 'साइज' : 'Sizes', specs['sizes'], keyTag: 'sizes');
+      addSpec(isHi ? 'कपड़ा / मटेरियल' : 'Fabric', specs['fabric'], keyTag: 'fabric');
+      addSpec(isHi ? 'फिट' : 'Fit', specs['fit'], keyTag: 'fit');
+    } else if (_isGroceryOrFreshConsumable) {
+      addSpec(isHi ? 'ब्रांड' : 'Brand', product.brand);
+      addSpec(isHi ? 'इकाई / पैक साइज' : 'Unit / Pack Size', _effectiveUnitText);
+      if (product.nameEn.trim().isNotEmpty && product.nameHi.trim().isNotEmpty && product.nameEn.trim() != product.nameHi.trim()) {
+        addSpec(isHi ? 'अंग्रेज़ी नाम' : 'Hindi Name', isHi ? product.nameEn : product.nameHi);
+      }
+    } else {
+      addSpec(isHi ? 'ब्रांड' : 'Brand', product.brand);
+    }
+
+    const skipKeys = {
+      'addons', 'dietary', 'prep_minutes', 'allergens', 'box_contents', 'in_the_box',
+      'description', 'highlights', 'category', 'subcategory', 'warranty',
+    };
+    const labelMap = {
+      'colour': 'Colour', 'color': 'Colour', 'sizes': 'Sizes', 'fabric': 'Fabric',
+      'fit': 'Fit', 'ram': 'RAM', 'storage': 'Storage', 'compatibility': 'Compatible Model',
+      'display': 'Display', 'screen_size': 'Display', 'processor': 'Processor',
+      'rear_camera': 'Rear Camera', 'front_camera': 'Front Camera', 'battery': 'Battery',
+      'charging': 'Charging', 'network': 'Network', 'wattage': 'Wattage',
+      'connector_type': 'Connector', 'skin_hair_type': 'Skin / Hair Type',
+    };
+    for (final e in specs.entries) {
+      final k = e.key.toLowerCase();
+      if (skipKeys.contains(k) || seenKeys.contains(k)) continue;
+      final niceLabel = labelMap[k] ??
+          e.key
+              .replaceAll('_', ' ')
+              .replaceAllMapped(RegExp(r'([a-z])([A-Z])'), (m) => '${m[1]} ${m[2]}')
+              .split(' ')
+              .where((w) => w.isNotEmpty)
+              .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+              .join(' ');
+      addSpec(niceLabel, e.value, keyTag: k);
+    }
+    final specEntries = formattedSpecRows;
 
     final hasWarrantyData = (product.warrantyInfo ?? '').trim().isNotEmpty ||
         (boxContents ?? '').trim().isNotEmpty ||
@@ -616,7 +695,6 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                     minimumSize: const Size.fromHeight(48),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
                   ),
                   onPressed: _effectiveInStock && _effectiveStock > 0 ? handleBuyNow : null,
                   child: FittedBox(
@@ -624,6 +702,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                     child: Text(
                       isHi ? 'अभी खरीदें' : 'Buy Now',
                       maxLines: 1,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
                     ),
                   ),
                 ),
@@ -758,27 +837,42 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          product.category,
+                          formatCategoryLabel(product.category),
                           style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: green),
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: (_effectiveInStock ? GBColors.success : GBColors.error).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          _effectiveInStock
-                              ? (isHi ? 'उपलब्ध ($_effectiveStock)' : 'In Stock ($_effectiveStock)')
-                              : (isHi ? 'स्टॉक समाप्त' : 'Out of Stock'),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: _effectiveInStock ? GBColors.success : GBColors.error,
+                      if (!_effectiveInStock || _effectiveStock <= 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: GBColors.error.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            isHi ? 'स्टॉक समाप्त' : 'Out of Stock',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: GBColors.error,
+                            ),
+                          ),
+                        )
+                      else if (_effectiveStock <= 5)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade800.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            isHi ? 'केवल $_effectiveStock बचे' : 'Only $_effectiveStock left',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.amber.shade900,
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -1061,16 +1155,24 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                             const SizedBox(height: 8),
                             for (final e in specEntries)
                               Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
+                                padding: const EdgeInsets.only(bottom: 5),
                                 child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Expanded(
                                       flex: 2,
-                                      child: Text(e.key, style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600)),
+                                      child: Text(
+                                        e.key,
+                                        style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600),
+                                      ),
                                     ),
+                                    const SizedBox(width: 8),
                                     Expanded(
                                       flex: 3,
-                                      child: Text(e.value.toString(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                      child: Text(
+                                        e.value,
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                      ),
                                     ),
                                   ],
                                 ),

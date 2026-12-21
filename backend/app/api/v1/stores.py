@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -1022,13 +1023,29 @@ async def add_vendor_product(
     image_url = (data.image_url or "").strip()
     if image_url.upper() in ("MISSING", "NONE", "NULL"):
         image_url = ""
+    raw_single = (data.product_name or "").strip()
     name_en = (data.custom_name_en or data.name_en or "").strip() or None
     name_hi = (data.custom_name_hi or data.name_hi or "").strip() or None
+    if raw_single and not name_en and not name_hi:
+        has_dev = bool(re.search(r"[\u0900-\u097F]", raw_single))
+        if has_dev:
+            name_hi = raw_single
+        else:
+            name_en = raw_single
     category = (data.category or "Grocery").strip()
     subcategory = (data.subcategory or "").strip() or None
     brand = (data.brand or "").strip() or None
     variant = (data.variant or "").strip() or None
     sku_barcode = (data.sku_barcode or "").strip() or None
+    from app.services.catalog_service import DUMMY_BRAND_NAMES
+    if brand and brand.lower() in DUMMY_BRAND_NAMES:
+        brand = None
+
+    default_cat_unit = "Piece" if category.lower() in (
+        "fashion", "footwear", "mobiles", "laptops", "electronics",
+        "mobileaccessories", "homeappliances", "electrical",
+    ) else ""
+    eff_unit = (data.unit or "").strip() or default_cat_unit
 
     matched_global = None
     if data.global_product_id:
@@ -1040,16 +1057,19 @@ async def add_vendor_product(
 
     if matched_global:
         # Preserve vendor's chosen unit/variant/price while auto-populating canonical verified fields
-        if not name_en:
+        if not name_en and not name_hi:
             name_en = matched_global.name_en
-        if not name_hi:
             name_hi = matched_global.name_hi
+        elif name_en and not name_hi:
+            name_hi = matched_global.name_hi
+        elif name_hi and not name_en:
+            name_en = matched_global.name_en
         if not subcategory:
             subcategory = matched_global.subcategory
-        if not brand:
+        if not brand and matched_global.brand and matched_global.brand.strip().lower() not in DUMMY_BRAND_NAMES:
             brand = matched_global.brand
         if not variant:
-            variant = matched_global.variant or data.unit
+            variant = eff_unit or matched_global.variant
         if not sku_barcode:
             sku_barcode = matched_global.sku_barcode
         if not image_url or is_legacy_bad_image_url(image_url):
@@ -1066,13 +1086,23 @@ async def add_vendor_product(
             image_source = "none"
     else:
         if not name_en and not name_hi:
-            raise HTTPException(status_code=400, detail="Product name in English or Hindi is required")
+            raise HTTPException(status_code=400, detail="Product name is required")
         if name_en and not name_hi:
-            tr = translate_product_name(name_en, source_lang="en")
-            name_hi = tr["name_hi"] or name_en
+            src = "hi" if re.search(r"[\u0900-\u097F]", name_en) else "en"
+            tr = translate_product_name(name_en, source_lang=src)
+            if src == "hi":
+                name_hi = name_en
+                name_en = tr["name_en"] or name_hi
+            else:
+                name_hi = tr["name_hi"] or name_en
         elif name_hi and not name_en:
-            tr = translate_product_name(name_hi, source_lang="hi")
-            name_en = tr["name_en"] or name_hi
+            src = "hi" if re.search(r"[\u0900-\u097F]", name_hi) else "en"
+            tr = translate_product_name(name_hi, source_lang=src)
+            if src == "en":
+                name_en = name_hi
+                name_hi = tr["name_hi"] or name_en
+            else:
+                name_en = tr["name_en"] or name_hi
         else:
             name_en = name_en or name_hi
             name_hi = name_hi or name_en
@@ -1088,7 +1118,7 @@ async def add_vendor_product(
         is_master_linked = False
 
     # Duplicate SKU/product check within the same store + unit
-    norm_unit = " ".join((data.unit or "").strip().lower().split())
+    norm_unit = " ".join((eff_unit or "").strip().lower().split())
     existing_store_prods = (
         await db.execute(
             select(StoreProduct).where(
@@ -1107,7 +1137,7 @@ async def add_vendor_product(
         if same_gid or same_sku or same_name:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Product '{name_en}' ({data.unit}) already exists in your inventory. Update its price or stock instead.",
+                detail=f"Product '{name_en}' ({eff_unit}) already exists in your inventory. Update its price or stock instead.",
             )
 
     from app.services.catalog_service import normalize_product_variants
@@ -1139,24 +1169,88 @@ async def add_vendor_product(
     cleaned_gallery = [str(u).strip() for u in (data.gallery_urls or []) if str(u).strip() and not is_legacy_bad_image_url(str(u))]
     if image_url and image_url not in cleaned_gallery:
         cleaned_gallery.insert(0, image_url)
-    specs_dict = dict(data.specifications or {})
-    canon_cat = _canon_category_key(category)
-    requires_serial = bool(data.requires_serial_tracking or canon_cat in ("mobiles", "laptops", "electronics", "homeappliances"))
+    specs_dict: Dict[str, Any] = {}
+    if matched_global and getattr(matched_global, "specifications_json", None):
+        try:
+            parsed_g_specs = json.loads(matched_global.specifications_json)
+            if isinstance(parsed_g_specs, dict):
+                specs_dict.update({k: v for k, v in parsed_g_specs.items() if v not in (None, "", [])})
+        except Exception:
+            pass
+    for k, v in (data.specifications or {}).items():
+        if v not in (None, "", []):
+            specs_dict[k] = v
+    requires_serial = bool(data.requires_serial_tracking)
     warranty_info = (data.warranty_info or "").strip() or (str(specs_dict.get("warranty") or "").strip() or None)
-    stock_qty = sum(int(v.get("stock_quantity") or 0) for v in norm_variants) if norm_variants else data.stock_quantity
-    is_in_stock = any(bool(v.get("in_stock")) for v in norm_variants) if norm_variants else data.in_stock
+    if warranty_info and not specs_dict.get("warranty"):
+        specs_dict["warranty"] = warranty_info
+    stock_qty = sum(int(v.get("stock_quantity") or 0) for v in norm_variants) if norm_variants else max(0, int(data.stock_quantity or 0))
+    is_in_stock = any(bool(v.get("in_stock")) for v in norm_variants) if norm_variants else (bool(data.in_stock) and stock_qty > 0)
+
+    # Auto-enrich global_catalog when a vendor saves a new packaged EAN/UPC barcode item OR a new product with specs
+    enriched_global_id = None
+    is_ean_barcode = bool(sku_barcode and re.fullmatch(r"\d{8,14}", sku_barcode))
+    has_meaningful_specs = bool(specs_dict)
+    if not matched_global and (is_ean_barcode or (has_meaningful_specs and (name_en or "").strip())):
+        candidate_id = (
+            f"cat_bc_{sku_barcode}"
+            if is_ean_barcode
+            else f"cat_sp_{re.sub(r'[^a-z0-9]+', '_', (name_en or '').lower()).strip('_')[:36]}"
+        )
+        filters = [GlobalCatalogItem.id == candidate_id]
+        if is_ean_barcode:
+            filters.append(GlobalCatalogItem.sku_barcode == sku_barcode)
+        exists_bc = (
+            await db.execute(select(GlobalCatalogItem).where(or_(*filters)))
+        ).scalars().first()
+        if exists_bc:
+            enriched_global_id = exists_bc.id
+            if has_meaningful_specs and not (getattr(exists_bc, "specifications_json", None) or "").strip():
+                exists_bc.specifications_json = json.dumps(specs_dict, ensure_ascii=False)
+        else:
+            bc_tags = ",".join(
+                dict.fromkeys(
+                    t.strip().lower()
+                    for t in (category, brand or "", *(name_en or "").split())
+                    if t and t.strip()
+                )
+            )[:200]
+            bc_item = GlobalCatalogItem(
+                id=candidate_id,
+                name_en=name_en,
+                name_hi=name_hi,
+                category=category,
+                subcategory=subcategory,
+                brand=brand,
+                variant=variant or eff_unit or None,
+                permitted_variants=json.dumps([eff_unit] if eff_unit else [], ensure_ascii=False),
+                sku_barcode=sku_barcode if is_ean_barcode else sku_barcode,
+                default_unit=eff_unit,
+                suggested_mrp=float(pricing["mrp"] or pricing["vendor_price"]),
+                image_url=image_url,
+                tags=bc_tags,
+                aliases=",".join(x for x in ((name_en or "").lower(), name_hi or "", sku_barcode or "") if x),
+                specifications_json=json.dumps(specs_dict, ensure_ascii=False) if has_meaningful_specs else None,
+                requires_serial_tracking=False,
+                image_verified=False,
+                image_source=("vendor_barcode" if image_url else "none") if is_ean_barcode else ("vendor_specs" if image_url else "none"),
+                is_active=True,
+            )
+            db.add(bc_item)
+            await db.flush()
+            enriched_global_id = bc_item.id
 
     product = StoreProduct(
         store_id=store.id,
-        global_product_id=matched_global.id if matched_global else data.global_product_id,
+        global_product_id=matched_global.id if matched_global else (enriched_global_id or data.global_product_id),
         custom_name_en=name_en,
         custom_name_hi=name_hi,
         category=category,
         subcategory=subcategory,
         brand=brand,
-        variant=variant or data.unit,
+        variant=variant or eff_unit,
         sku_barcode=sku_barcode,
-        unit=data.unit,
+        unit=eff_unit,
         price=pricing["customer_price"],
         mrp=pricing["mrp"],
         vendor_price=pricing["vendor_price"],

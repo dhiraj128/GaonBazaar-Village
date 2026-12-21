@@ -256,7 +256,6 @@ class _VendorVoiceSearchSheet extends StatefulWidget {
 
 class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
   static const MethodChannel _channel = MethodChannel('com.gaonbazaar.vendor/voice');
-  final TextEditingController _fallbackCtrl = TextEditingController();
 
   bool _listening = false;
   late String _langTag;
@@ -266,6 +265,8 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
   @override
   void initState() {
     super.initState();
+    // Automatically follow app language for Indian English / Hindi / Hinglish recognition
+    // without showing any manual language toggle in the popup.
     _langTag = widget.isHindi ? 'hi-IN' : 'en-IN';
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onPartialResult' && mounted) {
@@ -281,7 +282,6 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
     if (_listening) {
       _channel.invokeMethod('cancelListening').catchError((_) {});
     }
-    _fallbackCtrl.dispose();
     super.dispose();
   }
 
@@ -303,16 +303,16 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
       if (raw['permissionDenied'] == true) {
         setState(() {
           _statusNote = widget.isHindi
-              ? 'माइक की अनुमति नहीं मिली। नीचे टाइप करके भी खोज सकते हैं।'
-              : 'Microphone permission denied. You can also type below.';
+              ? 'माइक की अनुमति दें और फिर कोशिश करें।'
+              : 'Please allow microphone permission and tap Retry.';
         });
         return;
       }
       if (raw['unavailable'] == true) {
         setState(() {
           _statusNote = widget.isHindi
-              ? 'इस डिवाइस पर वॉइस सेवा उपलब्ध नहीं है — नीचे टाइप करें।'
-              : 'On-device speech service is unavailable here — please type below.';
+              ? 'इस डिवाइस पर वॉइस सेवा उपलब्ध नहीं है।'
+              : 'Speech recognition is unavailable on this device.';
         });
         return;
       }
@@ -326,22 +326,22 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
       final err = (raw['error'] ?? (spoken.isNotEmpty ? 'NO_MATCH' : '')).toString();
       setState(() {
         _statusNote = err == 'NO_MATCH' || err == 'TIMEOUT'
-            ? (widget.isHindi ? 'आवाज़ साफ़ नहीं सुनाई दी। फिर से बोलें या नीचे टाइप करें।' : 'Did not catch that clearly. Tap Retry or type below.')
-            : (widget.isHindi ? 'सुनने में समस्या आई ($err)। पुनः प्रयास करें।' : 'Voice capture notice ($err). Tap Retry or type below.');
+            ? (widget.isHindi ? 'आवाज़ साफ़ नहीं सुनाई दी। फिर से सुनें पर टैप करें।' : 'Did not catch that clearly. Tap Retry to speak again.')
+            : (widget.isHindi ? 'सुनने में समस्या आई ($err)। पुनः प्रयास करें।' : 'Voice capture notice ($err). Tap Retry.');
       });
     } on MissingPluginException {
       if (!mounted) return;
       setState(() {
         _listening = false;
         _statusNote = widget.isHindi
-            ? 'वॉइस माइक इस प्लेटफ़ॉर्म पर उपलब्ध नहीं है — नीचे टाइप करके खोजें।'
-            : 'Voice microphone is unavailable on this platform — type below to search.';
+            ? 'इस प्लेटफ़ॉर्म पर वॉइस माइक उपलब्ध नहीं है।'
+            : 'Voice microphone is unavailable on this platform.';
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _listening = false;
-        _statusNote = widget.isHindi ? 'फिर से कोशिश करें या नीचे टाइप करें।' : 'Please retry or type below.';
+        _statusNote = widget.isHindi ? 'फिर से कोशिश करें।' : 'Please tap Retry.';
       });
     }
   }
@@ -350,7 +350,7 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
   Widget build(BuildContext context) {
     final isHi = widget.isHindi;
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.fromLTRB(20, 16, 20, 22 + MediaQuery.of(context).viewInsets.bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -359,49 +359,40 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
             height: 4,
             decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
           ),
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                isHi ? 'बोलकर उत्पाद खोजें' : 'Voice Product Search',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-              ),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'hi-IN', label: Text('हिंदी')),
-                  ButtonSegment(value: 'en-IN', label: Text('EN')),
-                ],
-                selected: {_langTag},
-                onSelectionChanged: (s) {
-                  setState(() => _langTag = s.first);
-                  _startListening();
-                },
-              ),
-            ],
-          ),
           const SizedBox(height: 16),
-          CircleAvatar(
-            radius: 34,
-            backgroundColor: _listening ? GBColors.primary : Colors.grey.shade200,
-            child: Icon(
-              _listening ? Icons.mic : Icons.mic_none_rounded,
-              color: _listening ? Colors.white : GBColors.primary,
-              size: 32,
+          Text(
+            isHi ? 'बोलकर उत्पाद खोजें' : 'Voice Search',
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _listening ? GBColors.primary.withValues(alpha: 0.14) : Colors.transparent,
+            ),
+            child: CircleAvatar(
+              radius: 36,
+              backgroundColor: _listening ? GBColors.primary : Colors.grey.shade200,
+              child: Icon(
+                _listening ? Icons.mic : Icons.mic_none_rounded,
+                color: _listening ? Colors.white : GBColors.primary,
+                size: 34,
+              ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           Text(
             _listening
-                ? (isHi ? 'सुन रहे हैं... उत्पाद का नाम बोलें (उदा: "5 किलो आलू" या "सरसों तेल")' : 'Listening... Speak product name (e.g. "5 kg potato" or "mustard oil")')
+                ? (isHi ? 'सुन रहे हैं... उत्पाद का नाम बोलें' : 'Listening... Speak product name')
                 : (_statusNote ?? (isHi ? 'तैयार' : 'Ready')),
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _listening ? GBColors.primary : Colors.grey.shade700),
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: _listening ? GBColors.primary : Colors.grey.shade700),
           ),
           if (_partial.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
                 color: GBColors.primary.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
@@ -409,7 +400,7 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
               child: Text('"$_partial"', style: const TextStyle(fontWeight: FontWeight.w700)),
             ),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 18),
           Row(
             children: [
               Expanded(
@@ -427,27 +418,6 @@ class _VendorVoiceSearchSheetState extends State<_VendorVoiceSearchSheet> {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _fallbackCtrl,
-            textInputAction: TextInputAction.search,
-            onSubmitted: (val) {
-              if (val.trim().isNotEmpty) {
-                Navigator.of(context).pop(parseSpokenProductQuery(val.trim()));
-              }
-            },
-            decoration: InputDecoration(
-              hintText: isHi ? 'या यहाँ लिखें (उदा: 2 लीटर सरसों तेल)' : 'Or type here (e.g. 2 L mustard oil)',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              suffixIcon: IconButton(
-                icon: const Icon(Icons.arrow_forward, color: GBColors.primary),
-                onPressed: () {
-                  final v = _fallbackCtrl.text.trim();
-                  if (v.isNotEmpty) Navigator.of(context).pop(parseSpokenProductQuery(v));
-                },
-              ),
-            ),
           ),
         ],
       ),

@@ -1,3 +1,37 @@
+String formatCategoryLabel(String raw) {
+  final clean = raw.trim();
+  if (clean.isEmpty) return '';
+  const exact = <String, String>{
+    'mobileaccessories': 'Mobile Accessories',
+    'personalcare': 'Personal Care',
+    'homeappliances': 'Home Appliances',
+    'beauty': 'Beauty & Personal Care',
+    'grocery': 'Grocery & Essentials',
+    'vegetables': 'Fresh Vegetables',
+    'fruits': 'Fresh Fruits',
+    'dairy': 'Dairy & Milk',
+    'food': 'Food & Restaurants',
+    'snacks': 'Food & Snacks',
+    'fashion': 'Fashion & Clothing',
+    'footwear': 'Footwear',
+    'mobiles': 'Mobiles',
+    'laptops': 'Laptops & Computers',
+    'electronics': 'Electronics & TVs',
+    'electrical': 'Electricals',
+    'cleaning': 'Cleaning',
+    'household': 'Household Essentials',
+    'kitchen': 'Home & Kitchen',
+    'stationery': 'Stationery',
+    'pooja': 'Puja & Religious Items',
+  };
+  final compact = clean.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  if (exact.containsKey(compact)) return exact[compact]!;
+  return clean
+      .replaceAllMapped(RegExp(r'([a-z])([A-Z])'), (m) => '${m[1]} ${m[2]}')
+      .replaceAll('_', ' ')
+      .trim();
+}
+
 class GBCategory {
   final String id;
   final String nameEn;
