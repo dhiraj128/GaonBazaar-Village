@@ -4980,10 +4980,11 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.all(9),
                       decoration: BoxDecoration(
-                        color: isDark ? GBColors.surfaceDark : Colors.white,
+                        color: isDark ? GBColors.surfaceDark : CustomerPalette.productCardMintBg,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: isDark ? GBColors.borderDark : const Color(0xFFE3E8E4),
+                          color: isDark ? GBColors.borderDark : CustomerPalette.productCardMintBorder,
+                          width: 1.0,
                         ),
                         boxShadow: [
                           BoxShadow(
@@ -5004,7 +5005,7 @@ class _AiAssistantTabState extends State<AiAssistantTab>
                                   width: 64,
                                   height: 64,
                                   decoration: BoxDecoration(
-                                    color: isDark ? GBColors.surfaceDark : const Color(0xFFF6F7F8),
+                                    color: isDark ? GBColors.surfaceDark : Colors.white,
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(
                                       color: isDark ? GBColors.borderDark : const Color(0xFFE5E7EB),

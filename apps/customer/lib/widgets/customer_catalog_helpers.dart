@@ -17,6 +17,8 @@ class CustomerPalette {
   static const Color dailyEssentialsTint = Color(0xFFDEF0E1);
   static const Color nearbyStoresTint = Color(0xFFDBF0DF);
   static const Color cardWhite = Colors.white;
+  static const Color productCardMintBg = Color(0xFFE6F2E8);
+  static const Color productCardMintBorder = Color(0xFFB8D8BD);
   static const Color primaryGreen = Color(0xFF126B40);
   static const Color primaryGreenDeep = Color(0xFF0C5130);
   static const Color softGreenSurface = Color(0xFFE8F3EC);
@@ -678,7 +680,7 @@ class CustomerSquareProductThumbnail extends StatelessWidget {
         key: const ValueKey('product_thumbnail_frame'),
         width: double.infinity,
         decoration: BoxDecoration(
-          color: isDark ? GBColors.surfaceDark : const Color(0xFFF6F7F8),
+          color: isDark ? GBColors.surfaceDark : Colors.white,
           borderRadius: BorderRadius.circular(borderRadius),
           border: hasResolved
               ? Border.all(
@@ -748,10 +750,11 @@ class CustomerProductCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       child: Container(
         decoration: BoxDecoration(
-          color: isDark ? GBColors.cardDark : CustomerPalette.cardWhite,
+          color: isDark ? GBColors.cardDark : CustomerPalette.productCardMintBg,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: isDark ? GBColors.borderDark : Colors.white.withValues(alpha: 0.9),
+            color: isDark ? GBColors.borderDark : CustomerPalette.productCardMintBorder,
+            width: 1.0,
           ),
           boxShadow: [
             BoxShadow(
