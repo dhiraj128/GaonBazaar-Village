@@ -6,7 +6,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
-from sqlalchemy import or_
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -35,6 +36,7 @@ from app.schemas.store import (
     StoreResponse,
     StoreStatusUpdate,
     VendorImageUploadJsonRequest,
+    VendorProductResponse,
     VendorProductUpdateRequest,
 )
 from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
@@ -44,6 +46,7 @@ from app.services.catalog_service import (
     serialize_category,
     serialize_global_catalog_item,
     serialize_store_product,
+    serialize_vendor_store_product,
     translate_product_name,
     validate_and_store_product_image,
 )
@@ -630,7 +633,7 @@ async def get_store_products(
             StoreProduct.store_id == store_id,
             StoreProduct.in_stock == True,
             StoreProduct.stock_quantity > 0,
-            or_(StoreProduct.approval_status == "APPROVED", StoreProduct.approval_status.is_(None)),
+            or_(func.lower(StoreProduct.approval_status) == "approved", StoreProduct.approval_status.is_(None)),
         )
     )
     if category and category.lower() != "all":
@@ -641,7 +644,9 @@ async def get_store_products(
         query = query.where(StoreProduct.brand.ilike(f"%{brand.strip()}%"))
 
     result = await db.execute(query)
-    products = [serialize_store_product(p) for p in result.scalars().all()]
+    raw_rows = result.scalars().all()
+    is_vendor_caller = bool(role_caller == "vendor" and payload and payload.get("sub") == st_row.owner_id)
+    products = [serialize_vendor_store_product(p) if is_vendor_caller else serialize_store_product(p) for p in raw_rows]
 
     if search and search.strip():
         from app.services.catalog_service import matches_store_product_query
@@ -668,10 +673,12 @@ async def get_store_products(
     elif sort_by == "name":
         products.sort(key=lambda p: str(p.get("name_en") or "").lower())
 
+    if is_vendor_caller:
+        return JSONResponse([VendorProductResponse(**p).model_dump() for p in products])
     return [StoreProductResponse(**p) for p in products]
 
 
-@router.get("/vendor/products", response_model=List[StoreProductResponse])
+@router.get("/vendor/products", response_model=List[VendorProductResponse])
 async def get_vendor_own_products(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
@@ -689,11 +696,11 @@ async def get_vendor_own_products(
         .options(selectinload(StoreProduct.global_item))
         .where(
             StoreProduct.store_id == store.id,
-            or_(StoreProduct.approval_status != "ARCHIVED", StoreProduct.approval_status.is_(None)),
+            or_(func.lower(StoreProduct.approval_status) != "archived", StoreProduct.approval_status.is_(None)),
         )
     )
     products = pres.scalars().all()
-    return [StoreProductResponse(**serialize_store_product(p)) for p in products]
+    return [VendorProductResponse(**serialize_vendor_store_product(p)) for p in products]
 
 
 async def _lookup_openfood_or_beauty_barcode(clean: str) -> Optional[Dict[str, Any]]:
@@ -1007,7 +1014,7 @@ async def upload_vendor_product_image(
     }
 
 
-@router.post("/vendor/products", response_model=StoreProductResponse)
+@router.post("/vendor/products", response_model=VendorProductResponse)
 async def add_vendor_product(
     data: AddProductToStoreRequest,
     payload: dict = Depends(get_current_user_payload),
@@ -1141,7 +1148,11 @@ async def add_vendor_product(
             )
 
     from app.services.catalog_service import normalize_product_variants
-    from app.services.pricing_service import _canon_category_key
+    from app.services.pricing_service import (
+        _canon_category_key,
+        evaluate_approval_status,
+        get_category_markup_rule,
+    )
 
     norm_variants = []
     if data.variants:
@@ -1165,6 +1176,23 @@ async def add_vendor_product(
         pricing = compute_item_pricing(vendor_price=vendor_price, mrp=data.mrp, category=category)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+    # Hybrid approval gate: single source of truth via evaluate_approval_status
+    markup_rule = get_category_markup_rule(category)
+    catalog_mrp_val = (
+        float(matched_global.suggested_mrp)
+        if (matched_global is not None and getattr(matched_global, "suggested_mrp", None) and float(matched_global.suggested_mrp) > 0)
+        else None
+    )
+    # Explicit proposal / missing catalog reference still obeys evaluate_approval_status
+    approval_status, review_reason = evaluate_approval_status(
+        store,
+        markup_rule,
+        pricing["vendor_price"],
+        pricing["mrp"],
+        catalog_mrp_val,
+        is_stock_only_edit=False,
+    )
 
     cleaned_gallery = [str(u).strip() for u in (data.gallery_urls or []) if str(u).strip() and not is_legacy_bad_image_url(str(u))]
     if image_url and image_url not in cleaned_gallery:
@@ -1255,9 +1283,11 @@ async def add_vendor_product(
         mrp=pricing["mrp"],
         vendor_price=pricing["vendor_price"],
         platform_markup=pricing["platform_markup"],
+        admin_markup_override=None,
+        effective_markup=pricing["effective_markup"],
         display_price=pricing["display_price"],
         customer_price=pricing["display_price"],
-        item_margin=pricing["platform_markup"],
+        item_margin=pricing["effective_markup"],
         image_url=image_url,
         gallery_urls_json=json.dumps(cleaned_gallery, ensure_ascii=False) if cleaned_gallery else None,
         specifications_json=json.dumps(specs_dict, ensure_ascii=False) if specs_dict else None,
@@ -1268,6 +1298,8 @@ async def add_vendor_product(
         stock_quantity=stock_qty,
         in_stock=is_in_stock,
         approval_status=approval_status,
+        review_reason=review_reason,
+        rejection_reason=None,
         submitted_by_vendor_id=None if is_master_linked else store.id,
         image_status=image_status,
         image_source=image_source,
@@ -1279,7 +1311,7 @@ async def add_vendor_product(
     await db.commit()
     await db.refresh(product)
 
-    return StoreProductResponse(**serialize_store_product(product))
+    return VendorProductResponse(**serialize_vendor_store_product(product))
 
 @router.patch("/stores/products/{product_id}/stock")
 async def update_product_stock(
@@ -1294,45 +1326,94 @@ async def update_product_stock(
     st = res.scalars().first()
     if not st:
         raise HTTPException(status_code=404, detail="Store not found")
-    pres = await db.execute(select(StoreProduct).where(StoreProduct.id == product_id, StoreProduct.store_id == st.id))
+    pres = await db.execute(
+        select(StoreProduct)
+        .options(selectinload(StoreProduct.global_item))
+        .where(StoreProduct.id == product_id, StoreProduct.store_id == st.id)
+    )
     p = pres.scalars().first()
     if not p:
         raise HTTPException(status_code=404, detail="Product not found in this store")
+    from app.services.pricing_service import evaluate_approval_status, get_category_markup_rule
+
     if data.in_stock is not None:
         p.in_stock = data.in_stock
     if data.stock_quantity is not None:
         p.stock_quantity = data.stock_quantity
-    if data.vendor_price is not None or data.price is not None or data.mrp is not None or data.clear_mrp:
+    is_price_or_mrp_edit = data.vendor_price is not None or data.price is not None or data.mrp is not None or data.clear_mrp
+    if is_price_or_mrp_edit:
         new_v_price = data.vendor_price if data.vendor_price is not None else (data.price if data.price is not None else (p.vendor_price or p.price))
         new_mrp = None if data.clear_mrp else (data.mrp if data.mrp is not None else p.mrp)
+        cur_ov = getattr(p, "admin_markup_override", None)
+        if cur_ov is not None and new_mrp is not None and new_mrp > 0:
+            max_gap = max(0.0, round(float(new_mrp) - float(new_v_price), 2))
+            if float(cur_ov) > max_gap:
+                cur_ov = None
         try:
-            pricing = compute_item_pricing(vendor_price=new_v_price, mrp=new_mrp, category=p.category)
+            pricing = compute_item_pricing(
+                vendor_price=new_v_price,
+                mrp=new_mrp,
+                category=p.category,
+                admin_markup_override=cur_ov,
+            )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         p.vendor_price = pricing["vendor_price"]
         p.platform_markup = pricing["platform_markup"]
+        p.admin_markup_override = cur_ov
+        p.effective_markup = pricing["effective_markup"]
         p.display_price = pricing["display_price"]
         p.customer_price = pricing["display_price"]
-        p.item_margin = pricing["platform_markup"]
+        p.item_margin = pricing["effective_markup"]
         p.price = pricing["display_price"]
         p.mrp = pricing["mrp"]
+
+        gitem = p.global_item if "global_item" in p.__dict__ else None
+        catalog_mrp_val = float(gitem.suggested_mrp) if (gitem is not None and getattr(gitem, "suggested_mrp", None) and float(gitem.suggested_mrp) > 0) else None
+        next_status, next_reason = evaluate_approval_status(
+            st,
+            get_category_markup_rule(p.category),
+            pricing["vendor_price"],
+            pricing["mrp"],
+            catalog_mrp_val,
+            is_stock_only_edit=False,
+        )
+        p.approval_status = next_status
+        p.review_reason = next_reason
+        if next_status == "pending_review":
+            p.rejection_reason = None
+    else:
+        cur_appr = str(getattr(p, "approval_status", "approved") or "approved").strip().lower()
+        if cur_appr == "approved":
+            next_status, next_reason = evaluate_approval_status(
+                st,
+                get_category_markup_rule(p.category),
+                p.vendor_price or p.price,
+                p.mrp,
+                None,
+                is_stock_only_edit=True,
+            )
+            p.approval_status = next_status
+            p.review_reason = next_reason
+
     await db.commit()
+    vp_out = float(p.vendor_price if p.vendor_price is not None else p.price)
+    raw_st = str(getattr(p, "approval_status", "approved") or "approved").strip().lower()
+    norm_st = "pending_review" if raw_st in ("pending_review", "pending_approval") else ("rejected" if raw_st == "rejected" else "approved")
     return {
         "message": "Product updated successfully",
         "product_id": p.id,
         "in_stock": p.in_stock,
         "stock_quantity": p.stock_quantity,
-        "price": p.display_price if p.display_price is not None else p.price,
-        "display_price": p.display_price if p.display_price is not None else (p.customer_price or p.price),
-        "platform_markup": p.platform_markup if p.platform_markup is not None else (p.item_margin or 0.0),
-        "customer_price": p.display_price if p.display_price is not None else (p.customer_price or p.price),
-        "vendor_price": p.vendor_price,
-        "item_margin": p.platform_markup if p.platform_markup is not None else (p.item_margin or 0.0),
-        "mrp": p.mrp
+        "price": vp_out,
+        "vendor_price": vp_out,
+        "mrp": p.mrp,
+        "approval_status": norm_st,
+        "rejection_reason": getattr(p, "rejection_reason", None) if norm_st == "rejected" else None,
     }
 
 
-@router.patch("/vendor/products/{product_id}", response_model=StoreProductResponse)
+@router.patch("/vendor/products/{product_id}", response_model=VendorProductResponse)
 async def update_vendor_product(
     product_id: str,
     data: VendorProductUpdateRequest,
@@ -1423,7 +1504,16 @@ async def update_vendor_product(
             p.stock_quantity = sum(int(v.get("stock_quantity") or 0) for v in norm_vars)
             p.in_stock = any(bool(v.get("in_stock")) for v in norm_vars)
 
-    if data.vendor_price is not None or data.price is not None or data.mrp is not None or data.clear_mrp or (data.category is not None and data.category.strip()):
+    from app.services.pricing_service import evaluate_approval_status, get_category_markup_rule
+    is_price_mrp_cat_edit = (
+        data.vendor_price is not None
+        or data.price is not None
+        or data.mrp is not None
+        or data.clear_mrp
+        or data.variants is not None
+        or (data.category is not None and data.category.strip())
+    )
+    if is_price_mrp_cat_edit:
         new_v_price = (
             data.vendor_price
             if data.vendor_price is not None
@@ -1432,21 +1522,61 @@ async def update_vendor_product(
         if new_v_price <= 0:
             raise HTTPException(status_code=400, detail="Vendor selling price must be greater than 0")
         new_mrp = None if data.clear_mrp else (data.mrp if data.mrp is not None else p.mrp)
+        cur_ov = getattr(p, "admin_markup_override", None)
+        if cur_ov is not None and new_mrp is not None and new_mrp > 0:
+            max_gap = max(0.0, round(float(new_mrp) - float(new_v_price), 2))
+            if float(cur_ov) > max_gap:
+                cur_ov = None
         try:
-            pricing = compute_item_pricing(vendor_price=new_v_price, mrp=new_mrp, category=p.category)
+            pricing = compute_item_pricing(
+                vendor_price=new_v_price,
+                mrp=new_mrp,
+                category=p.category,
+                admin_markup_override=cur_ov,
+            )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         p.vendor_price = pricing["vendor_price"]
         p.platform_markup = pricing["platform_markup"]
+        p.admin_markup_override = cur_ov
+        p.effective_markup = pricing["effective_markup"]
         p.display_price = pricing["display_price"]
         p.customer_price = pricing["display_price"]
-        p.item_margin = pricing["platform_markup"]
+        p.item_margin = pricing["effective_markup"]
         p.price = pricing["display_price"]
         p.mrp = pricing["mrp"]
 
+        gitem = p.global_item if "global_item" in p.__dict__ else None
+        catalog_mrp_val = float(gitem.suggested_mrp) if (gitem is not None and getattr(gitem, "suggested_mrp", None) and float(gitem.suggested_mrp) > 0) else None
+        next_status, next_reason = evaluate_approval_status(
+            st,
+            get_category_markup_rule(p.category),
+            pricing["vendor_price"],
+            pricing["mrp"],
+            catalog_mrp_val,
+            is_stock_only_edit=False,
+        )
+        p.approval_status = next_status
+        p.review_reason = next_reason
+        if next_status == "pending_review":
+            p.rejection_reason = None
+    elif data.stock_quantity is not None or data.in_stock is not None:
+        cur_appr = str(getattr(p, "approval_status", "approved") or "approved").strip().lower()
+        if cur_appr == "approved":
+            next_status, next_reason = evaluate_approval_status(
+                st,
+                get_category_markup_rule(p.category),
+                p.vendor_price or p.price,
+                p.mrp,
+                None,
+                is_stock_only_edit=True,
+            )
+            p.approval_status = next_status
+            p.review_reason = next_reason
+
     await db.commit()
     await db.refresh(p)
-    return StoreProductResponse(**serialize_store_product(p))
+    return VendorProductResponse(**serialize_vendor_store_product(p))
 
 
 @router.delete("/vendor/products/{product_id}")

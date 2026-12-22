@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, WebSocket, status
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from sqlalchemy import case, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -1602,7 +1602,7 @@ async def process_ai_query(
             .options(selectinload(StoreProduct.global_item))
             .where(
                 StoreProduct.store_id.in_(candidate_store_ids),
-                or_(StoreProduct.approval_status == "APPROVED", StoreProduct.approval_status.is_(None)),
+                or_(func.lower(StoreProduct.approval_status) == "approved", StoreProduct.approval_status.is_(None)),
             )
         )
         for sp in sp_res.scalars().all():

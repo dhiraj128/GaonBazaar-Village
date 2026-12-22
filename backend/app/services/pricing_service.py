@@ -13,6 +13,7 @@ VENDOR_PROCESSING_FEE_PCT = Decimal("0.02")
 VENDOR_PROCESSING_GST_PCT = Decimal("0.18")
 NON_UPI_ACTUAL_FEE_SUBMETHODS = {"CARD", "DEBIT_CARD", "CREDIT_CARD", "NETBANKING", "EMI", "CARDLESS_EMI"}
 VALID_MRP_MODES = ("required", "optional", "hidden")
+VALID_REVIEW_MODES = ("auto", "flagged", "always")
 
 
 class PricingValidationError(ValueError):
@@ -26,6 +27,8 @@ class CategoryMarkupRuleSpec:
     allow_below_mrp_markup: bool = False
     min_mrp_gap: Decimal = Decimal("20.00")
     slabs_json: str = "[]"
+    review_mode: str = "flagged"  # auto | flagged | always
+    review_price_threshold: Optional[Decimal] = None
     category_id: Optional[str] = None
     display_name: str = ""
     is_active: bool = True
@@ -112,6 +115,11 @@ _SLAB_FOOD = [
     {"min_price": 0, "max_price": 149.99, "markup_rupees": 3},
     {"min_price": 150, "max_price": None, "markup_rupees": 5},
 ]
+_SLAB_POOJA = [
+    {"min_price": 0, "max_price": 49.99, "markup_rupees": 2},
+    {"min_price": 50, "max_price": 149.99, "markup_rupees": 3},
+    {"min_price": 150, "max_price": None, "markup_rupees": 5},
+]
 _SLAB_CLOTHES = [
     {"min_price": 0, "max_price": 199.99, "markup_rupees": 10},
     {"min_price": 200, "max_price": 499.99, "markup_rupees": 20},
@@ -145,6 +153,8 @@ def _make_rule(
     allow_below_mrp_markup: bool,
     slabs: List[Dict[str, Any]],
     min_mrp_gap: float = 20.0,
+    review_mode: str = "flagged",
+    review_price_threshold: Optional[float] = None,
 ) -> Dict[str, Any]:
     return {
         "id": category_key,
@@ -155,48 +165,52 @@ def _make_rule(
         "allow_below_mrp_markup": allow_below_mrp_markup,
         "min_mrp_gap": float(min_mrp_gap),
         "slabs_json": json.dumps(slabs),
+        "review_mode": review_mode,
+        "review_price_threshold": float(review_price_threshold) if review_price_threshold is not None else None,
         "is_active": True,
     }
 
 
 DEFAULT_CATEGORY_MARKUP_RULES: Dict[str, Dict[str, Any]] = {
     # Rule 1: Packaged FMCG, Snacks, Sealed Branded Grocery, Packaged Dairy & Beverages
-    "snacks": _make_rule("snacks", "Snacks", "Packaged Snacks & FMCG", "required", True, _SLAB_FMCG_2),
-    "grocery": _make_rule("grocery", "Grocery", "Grocery & Branded Packaged Staples", "required", True, _SLAB_FMCG_2),
-    "dairy": _make_rule("dairy", "Dairy", "Dairy & Packaged Beverages", "required", True, _SLAB_FMCG_2),
-    "beauty": _make_rule("beauty", "Beauty", "Beauty Products (Packaged)", "required", True, _SLAB_FMCG_2),
-    "personalcare": _make_rule("personalcare", "PersonalCare", "Personal Care (Packaged)", "required", True, _SLAB_FMCG_2),
-    "cleaning": _make_rule("cleaning", "Cleaning", "Cleaning Products (Packaged)", "required", True, _SLAB_FMCG_2),
-    "stationery": _make_rule("stationery", "Stationery", "Stationery (Packaged)", "required", True, _SLAB_FMCG_2),
-    "pooja": _make_rule("pooja", "Pooja", "Pooja Packaged Items", "required", True, _SLAB_FMCG_2),
+    "snacks": _make_rule("snacks", "Snacks", "Packaged Snacks & FMCG", "required", True, _SLAB_FMCG_2, review_mode="flagged"),
+    "grocery": _make_rule("grocery", "Grocery", "Grocery & Branded Packaged Staples", "required", True, _SLAB_FMCG_2, review_mode="flagged"),
+    "dairy": _make_rule("dairy", "Dairy", "Dairy & Packaged Beverages", "required", True, _SLAB_FMCG_2, review_mode="flagged"),
+    "cleaning": _make_rule("cleaning", "Cleaning", "Cleaning Products (Packaged)", "required", True, _SLAB_FMCG_2, review_mode="flagged"),
+    "stationery": _make_rule("stationery", "Stationery", "Stationery (Packaged)", "required", True, _SLAB_FMCG_2, review_mode="flagged"),
     # Rule 2: Medicines & OTC (and Baby Formula)
-    "medicines": _make_rule("medicines", None, "Medicines & OTC", "required", False, _SLAB_ZERO),
-    "babyformula": _make_rule("babyformula", None, "Baby Formula", "required", False, _SLAB_ZERO),
-    # Rule 3: Fresh Vegetables
-    "vegetables": _make_rule("vegetables", "Vegetables", "Fresh Vegetables", "hidden", False, _SLAB_VEG_3),
-    # Rule 4: Fresh Fruits
-    "fruits": _make_rule("fruits", "Fruits", "Fresh Fruits", "hidden", False, _SLAB_FRUITS),
-    # Rule 5: Loose Kirana / Open Grains & Spices
-    "loosekirana": _make_rule("loosekirana", None, "Loose Kirana / Open Grains & Spices", "hidden", False, _SLAB_LOOSE_KIRANA),
-    # Rule 6: Food / Loose Bakery / Sweets / Eggs / Pooja Flowers
-    "food": _make_rule("food", "Food", "Food, Loose Bakery, Sweets & Eggs", "hidden", False, _SLAB_FOOD),
-    "poojaflowers": _make_rule("poojaflowers", None, "Pooja Flowers & Loose Ritual Items", "hidden", False, _SLAB_FOOD),
-    # Rule 7: Clothes
-    "fashion": _make_rule("fashion", "Fashion", "Clothes & Fashion", "optional", True, _SLAB_CLOTHES),
-    # Rule 8: Mobiles & Electronics
-    "mobiles": _make_rule("mobiles", "Mobiles", "Mobiles & Tablets", "optional", True, _SLAB_MOBILES_ELEC),
-    "laptops": _make_rule("laptops", "Laptops", "Laptops & Computers", "optional", True, _SLAB_MOBILES_ELEC),
-    "electronics": _make_rule("electronics", "Electronics", "Electronics & TVs", "optional", True, _SLAB_MOBILES_ELEC),
-    "homeappliances": _make_rule("homeappliances", "HomeAppliances", "Home Appliances", "optional", True, _SLAB_MOBILES_ELEC),
-    # Rule 9: Unbranded Mobile Accessories
-    "mobileaccessories": _make_rule("mobileaccessories", "MobileAccessories", "Unbranded Mobile Accessories", "hidden", False, _SLAB_MOBILE_ACC),
-    # Rule 10: Footwear
-    "footwear": _make_rule("footwear", "Footwear", "Footwear", "optional", True, _SLAB_FOOTWEAR),
-    # Rule 11: Hardware & Home Utility
-    "electrical": _make_rule("electrical", "Electrical", "Electrical & Hardware", "optional", True, _SLAB_HARDWARE_UTIL),
-    "household": _make_rule("household", "Household", "Household & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL),
-    "kitchen": _make_rule("kitchen", "Kitchen", "Kitchen & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL),
-    "hardware": _make_rule("hardware", None, "Hardware & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL),
+    "medicines": _make_rule("medicines", None, "Medicines & OTC", "required", False, _SLAB_ZERO, review_mode="flagged"),
+    "babyformula": _make_rule("babyformula", None, "Baby Formula", "required", False, _SLAB_ZERO, review_mode="flagged"),
+    # Rule 3: Fresh Vegetables (+3 fixed, auto-approved)
+    "vegetables": _make_rule("vegetables", "Vegetables", "Fresh Vegetables", "hidden", False, _SLAB_VEG_3, review_mode="auto"),
+    # Rule 4: Fresh Fruits (<50 -> 2, 50+ -> 3, auto-approved)
+    "fruits": _make_rule("fruits", "Fruits", "Fresh Fruits", "hidden", False, _SLAB_FRUITS, review_mode="auto"),
+    # Rule 5: Loose Kirana / Open Grains & Spices (<15 -> 0, 15..49.99 -> 2, 50+ -> 3, auto-approved)
+    "loosekirana": _make_rule("loosekirana", None, "Loose Kirana / Open Grains & Spices", "hidden", False, _SLAB_LOOSE_KIRANA, review_mode="auto"),
+    # Rule 6: Food / Loose Bakery / Sweets / Eggs / Pooja Flowers (<150 -> 3, 150+ -> 5, flagged >= 500)
+    "food": _make_rule("food", "Food", "Food, Loose Bakery, Sweets & Eggs", "hidden", False, _SLAB_FOOD, review_mode="flagged", review_price_threshold=500.0),
+    "poojaflowers": _make_rule("poojaflowers", None, "Pooja Flowers & Loose Ritual Items", "hidden", False, _SLAB_FOOD, review_mode="flagged", review_price_threshold=500.0),
+    # Rule 7: Pooja Items (optional MRP, <50 -> 2, 50..149.99 -> 3, 150+ -> 5, flagged >= 200)
+    "pooja": _make_rule("pooja", "Pooja", "Pooja Items", "optional", True, _SLAB_POOJA, review_mode="flagged", review_price_threshold=200.0),
+    # Rule 8: Beauty & Personal Care (required MRP, below-MRP +2, flagged >= 200)
+    "beauty": _make_rule("beauty", "Beauty", "Beauty Products (Packaged)", "required", True, _SLAB_FMCG_2, review_mode="flagged", review_price_threshold=200.0),
+    "personalcare": _make_rule("personalcare", "PersonalCare", "Personal Care (Packaged)", "required", True, _SLAB_FMCG_2, review_mode="flagged", review_price_threshold=200.0),
+    # Rule 9: Clothes (optional MRP, always review)
+    "fashion": _make_rule("fashion", "Fashion", "Clothes & Fashion", "optional", True, _SLAB_CLOTHES, review_mode="always"),
+    # Rule 10: Mobiles & Electronics (optional MRP, always review)
+    "mobiles": _make_rule("mobiles", "Mobiles", "Mobiles & Tablets", "optional", True, _SLAB_MOBILES_ELEC, review_mode="always"),
+    "laptops": _make_rule("laptops", "Laptops", "Laptops & Computers", "optional", True, _SLAB_MOBILES_ELEC, review_mode="always"),
+    "electronics": _make_rule("electronics", "Electronics", "Electronics & TVs", "optional", True, _SLAB_MOBILES_ELEC, review_mode="always"),
+    "homeappliances": _make_rule("homeappliances", "HomeAppliances", "Home Appliances", "optional", True, _SLAB_MOBILES_ELEC, review_mode="always"),
+    # Rule 11: Unbranded Mobile Accessories (hidden MRP, flagged >= 200)
+    "mobileaccessories": _make_rule("mobileaccessories", "MobileAccessories", "Unbranded Mobile Accessories", "hidden", False, _SLAB_MOBILE_ACC, review_mode="flagged", review_price_threshold=200.0),
+    # Rule 12: Footwear (optional MRP, flagged >= 200)
+    "footwear": _make_rule("footwear", "Footwear", "Footwear", "optional", True, _SLAB_FOOTWEAR, review_mode="flagged", review_price_threshold=200.0),
+    # Rule 13: Hardware & Home Utility (optional MRP, flagged >= 200)
+    "electrical": _make_rule("electrical", "Electrical", "Electrical & Hardware", "optional", True, _SLAB_HARDWARE_UTIL, review_mode="flagged", review_price_threshold=200.0),
+    "household": _make_rule("household", "Household", "Household & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL, review_mode="flagged", review_price_threshold=200.0),
+    "kitchen": _make_rule("kitchen", "Kitchen", "Kitchen & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL, review_mode="flagged", review_price_threshold=200.0),
+    "hardware": _make_rule("hardware", None, "Hardware & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL, review_mode="flagged", review_price_threshold=200.0),
 }
 
 ACTIVE_CATEGORY_MARKUP_RULES: Dict[str, Dict[str, Any]] = {
@@ -270,6 +284,7 @@ def _coerce_rule_spec(rule: Any) -> CategoryMarkupRuleSpec:
     if isinstance(rule, CategoryMarkupRuleSpec):
         return rule
     if isinstance(rule, dict):
+        raw_thresh = rule.get("review_price_threshold")
         return CategoryMarkupRuleSpec(
             category_key=str(rule.get("category_key") or rule.get("id") or "grocery"),
             category_id=rule.get("category_id"),
@@ -278,8 +293,11 @@ def _coerce_rule_spec(rule: Any) -> CategoryMarkupRuleSpec:
             allow_below_mrp_markup=bool(rule.get("allow_below_mrp_markup", False)),
             min_mrp_gap=Decimal(str(rule.get("min_mrp_gap") if rule.get("min_mrp_gap") is not None else "20.00")),
             slabs_json=rule.get("slabs_json") if isinstance(rule.get("slabs_json"), str) else json.dumps(rule.get("slabs_json") or rule.get("slabs") or []),
+            review_mode=str(rule.get("review_mode") or "flagged").strip().lower(),
+            review_price_threshold=Decimal(str(raw_thresh)) if raw_thresh not in (None, "") else None,
             is_active=bool(rule.get("is_active", True)),
         )
+    raw_thresh = getattr(rule, "review_price_threshold", None)
     return CategoryMarkupRuleSpec(
         category_key=str(getattr(rule, "category_key", "grocery")),
         category_id=getattr(rule, "category_id", None),
@@ -288,6 +306,8 @@ def _coerce_rule_spec(rule: Any) -> CategoryMarkupRuleSpec:
         allow_below_mrp_markup=bool(getattr(rule, "allow_below_mrp_markup", False)),
         min_mrp_gap=Decimal(str(getattr(rule, "min_mrp_gap", Decimal("20.00")) if getattr(rule, "min_mrp_gap", None) is not None else "20.00")),
         slabs_json=str(getattr(rule, "slabs_json", "[]") or "[]"),
+        review_mode=str(getattr(rule, "review_mode", "flagged") or "flagged").strip().lower(),
+        review_price_threshold=Decimal(str(raw_thresh)) if raw_thresh not in (None, "") else None,
         is_active=bool(getattr(rule, "is_active", True)),
     )
 
@@ -307,6 +327,8 @@ def set_category_markup_rule(
     allow_below_mrp_markup: bool,
     min_mrp_gap: Any,
     slabs_json: Union[str, List[Dict[str, Any]]],
+    review_mode: str = "flagged",
+    review_price_threshold: Any = None,
     category_id: Optional[str] = None,
     display_name: Optional[str] = None,
     is_active: bool = True,
@@ -315,11 +337,20 @@ def set_category_markup_rule(
     mode = str(mrp_mode or "optional").strip().lower()
     if mode not in VALID_MRP_MODES:
         raise PricingValidationError(f"Invalid mrp_mode '{mrp_mode}'. Must be one of {VALID_MRP_MODES}")
+    rmode = str(review_mode or "flagged").strip().lower()
+    if rmode not in VALID_REVIEW_MODES:
+        raise PricingValidationError(f"Invalid review_mode '{review_mode}'. Must be one of {VALID_REVIEW_MODES}")
     gap_dec = Decimal(str(min_mrp_gap if min_mrp_gap is not None else "20.00")).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
     if gap_dec < Decimal("0"):
         raise PricingValidationError("min_mrp_gap cannot be negative")
+    thresh_val: Optional[float] = None
+    if review_price_threshold not in (None, ""):
+        thresh_dec = Decimal(str(review_price_threshold)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if thresh_dec < Decimal("0"):
+            raise PricingValidationError("review_price_threshold cannot be negative")
+        thresh_val = float(thresh_dec)
     slabs = validate_slabs_list(slabs_json)
     existing = ACTIVE_CATEGORY_MARKUP_RULES.get(key) or DEFAULT_CATEGORY_MARKUP_RULES.get(key) or {}
     updated = {
@@ -331,6 +362,8 @@ def set_category_markup_rule(
         "allow_below_mrp_markup": bool(allow_below_mrp_markup),
         "min_mrp_gap": float(gap_dec),
         "slabs_json": json.dumps(slabs),
+        "review_mode": rmode,
+        "review_price_threshold": thresh_val,
         "is_active": bool(is_active),
     }
     ACTIVE_CATEGORY_MARKUP_RULES[key] = updated
@@ -355,6 +388,8 @@ def get_category_pricing_rule(category: Optional[str]) -> Dict[str, Any]:
         "allow_below_mrp_markup": bool(mrule["allow_below_mrp_markup"]),
         "min_mrp_gap": float(mrule["min_mrp_gap"]),
         "slabs_json": mrule["slabs_json"],
+        "review_mode": mrule.get("review_mode", "flagged"),
+        "review_price_threshold": mrule.get("review_price_threshold"),
         "category_key": mrule["category_key"],
     })
     return base
@@ -606,10 +641,15 @@ def lookup_slab(slabs_json: Union[str, List[Dict[str, Any]]], vendor_price: Deci
     return Decimal("0.00")
 
 
-def calculate_item_pricing(vendor_price: Any, mrp: Any, rule: Any) -> Tuple[Decimal, Decimal]:
+def calculate_item_pricing(
+    vendor_price: Any,
+    mrp: Any,
+    rule: Any,
+    admin_markup_override: Any = None,
+) -> Tuple[Decimal, Decimal, Decimal]:
     """
     Single pure backend pricing function.
-    Returns (platform_markup, display_price) as quantized Decimals.
+    Returns (platform_markup, effective_markup, display_price) as quantized Decimals.
     """
     if vendor_price is None:
         raise PricingValidationError("Invalid selling price")
@@ -643,19 +683,83 @@ def calculate_item_pricing(vendor_price: Any, mrp: Any, rule: Any) -> Tuple[Deci
         if (not spec.allow_below_mrp_markup) or (gap <= spec.min_mrp_gap):
             platform_markup = Decimal("0.00")
         else:
-            raw_markup = lookup_slab(spec.slabs_json, v_dec)
-            platform_markup = min(raw_markup, gap)
+            platform_markup = min(lookup_slab(spec.slabs_json, v_dec), gap)
+
+        if admin_markup_override is not None and str(admin_markup_override).strip() != "":
+            raw_ov = max(Decimal("0.00"), Decimal(str(admin_markup_override)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            effective_markup = min(raw_ov, gap)
+        else:
+            effective_markup = platform_markup
     else:
         platform_markup = lookup_slab(spec.slabs_json, v_dec)
+        if admin_markup_override is not None and str(admin_markup_override).strip() != "":
+            effective_markup = max(Decimal("0.00"), Decimal(str(admin_markup_override)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        else:
+            effective_markup = platform_markup
 
-    display_price = (v_dec + platform_markup).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    display_price = (v_dec + effective_markup).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if has_mrp:
         assert mrp_dec is not None
         if display_price > mrp_dec:
-            platform_markup = max(Decimal("0.00"), (mrp_dec - v_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-            display_price = (v_dec + platform_markup).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            effective_markup = max(Decimal("0.00"), (mrp_dec - v_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            display_price = (v_dec + effective_markup).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-    return platform_markup.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), display_price
+    return (
+        platform_markup.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        effective_markup.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        display_price,
+    )
+
+
+def evaluate_approval_status(
+    vendor: Any,
+    rule: Any,
+    vendor_price: Any,
+    mrp: Any,
+    catalog_mrp: Any,
+    is_stock_only_edit: bool = False,
+) -> Tuple[str, Optional[str]]:
+    """
+    Single pure backend approval gate function.
+    Returns (approval_status, review_reason) where approval_status is
+    'approved' | 'pending_review' | 'rejected'.
+    """
+    if is_stock_only_edit:
+        return "approved", None
+
+    if bool(getattr(vendor, "require_full_product_review", False)):
+        return "pending_review", "VENDOR_REVIEW_LOCK"
+
+    spec = _coerce_rule_spec(rule)
+    rmode = (spec.review_mode or "flagged").strip().lower()
+    if rmode == "always":
+        return "pending_review", "CATEGORY_ALWAYS_REVIEW"
+    if rmode == "auto":
+        return "approved", None
+
+    v_dec = Decimal(str(vendor_price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    mrp_dec: Optional[Decimal] = None
+    if mrp is not None and str(mrp).strip() != "":
+        raw_m = Decimal(str(mrp)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if raw_m > Decimal("0"):
+            mrp_dec = raw_m
+    cat_mrp_dec: Optional[Decimal] = None
+    if catalog_mrp is not None and str(catalog_mrp).strip() != "":
+        raw_cm = Decimal(str(catalog_mrp)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if raw_cm > Decimal("0"):
+            cat_mrp_dec = raw_cm
+
+    if mrp_dec is not None and mrp_dec > Decimal("0"):
+        if (mrp_dec - v_dec) > spec.min_mrp_gap:
+            return "pending_review", "MRP_GAP_OVER_20"
+        if cat_mrp_dec is not None and cat_mrp_dec > Decimal("0") and mrp_dec > cat_mrp_dec:
+            return "pending_review", "MRP_ABOVE_CATALOG"
+
+    price_to_check = mrp_dec if (mrp_dec is not None and mrp_dec > Decimal("0")) else v_dec
+    if spec.review_price_threshold is not None and price_to_check >= spec.review_price_threshold:
+        return "pending_review", "PRICE_OVER_THRESHOLD"
+
+    return "approved", None
 
 
 def compute_item_pricing(
@@ -663,11 +767,12 @@ def compute_item_pricing(
     mrp: Any = None,
     category: Optional[str] = None,
     rule_override: Optional[Any] = None,
+    admin_markup_override: Any = None,
 ) -> Dict[str, Any]:
     """
-    Delegates 100% to calculate_item_pricing(vendor_price, mrp, rule).
-    Returns both canonical fields (platform_markup, display_price) and backward-compatible
-    aliases (item_margin, customer_price).
+    Delegates 100% to calculate_item_pricing(vendor_price, mrp, rule, admin_markup_override).
+    Returns canonical fields (platform_markup, admin_markup_override, effective_markup, display_price)
+    and backward-compatible aliases (item_margin, customer_price).
     """
     rule_dict = get_category_markup_rule(category) if rule_override is None else (
         rule_override if isinstance(rule_override, dict) else vars(_coerce_rule_spec(rule_override))
@@ -680,19 +785,29 @@ def compute_item_pricing(
         if raw_m > Decimal("0"):
             mrp_dec = raw_m
 
-    platform_markup, display_price = calculate_item_pricing(v_dec, mrp_dec, spec)
+    ov_val: Optional[float] = None
+    if admin_markup_override is not None and str(admin_markup_override).strip() != "":
+        ov_val = float(max(Decimal("0.00"), Decimal(str(admin_markup_override)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)))
+
+    platform_markup, effective_markup, display_price = calculate_item_pricing(
+        v_dec, mrp_dec, spec, admin_markup_override=ov_val
+    )
     cat_meta = ACTIVE_CATEGORY_PRICING_RULES.get(_canon_category_key(category)) or DEFAULT_CATEGORY_PRICING_RULES.get(_canon_category_key(category)) or {}
     return {
         "mrp": float(mrp_dec) if mrp_dec is not None else None,
         "vendor_price": float(v_dec),
         "platform_markup": float(platform_markup),
+        "admin_markup_override": ov_val,
+        "effective_markup": float(effective_markup),
         "display_price": float(display_price),
         "customer_price": float(display_price),
-        "item_margin": float(platform_markup),
+        "item_margin": float(effective_markup),
         "mrp_mode": spec.mrp_mode,
         "allow_below_mrp_markup": bool(spec.allow_below_mrp_markup),
         "min_mrp_gap": float(spec.min_mrp_gap),
         "slabs_json": spec.slabs_json,
+        "review_mode": spec.review_mode,
+        "review_price_threshold": float(spec.review_price_threshold) if spec.review_price_threshold is not None else None,
         "rule_applied": f"slab_{spec.category_key}_{spec.mrp_mode}",
         "return_window_hours": int(cat_meta.get("return_window_hours") or 24),
     }

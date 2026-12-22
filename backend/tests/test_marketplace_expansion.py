@@ -226,6 +226,7 @@ async def test_admin_live_category_rule_and_fashion_variant_stock_lifecycle():
                     "allow_below_mrp_markup": True,
                     "min_mrp_gap": 20.0,
                     "slabs_json": json.dumps([{"min_price": 0, "max_price": None, "markup_rupees": 25}]),
+                    "review_mode": "always",
                     "is_active": True,
                 },
             )
@@ -256,16 +257,21 @@ async def test_admin_live_category_rule_and_fashion_variant_stock_lifecycle():
             assert prod_res.status_code in (200, 201)
             prod = prod_res.json()
             assert len(prod["variants"]) == 2
-            # Display price follows updated category_markup_rules slab: 500 + 25 = 525
-            assert prod["variants"][0]["display_price"] == 525.0
-            assert prod["variants"][0]["customer_price"] == 525.0
+            assert prod["approval_status"] == "pending_review"
+            assert "display_price" not in prod and "display_price" not in prod["variants"][0]
+            assert "customer_price" not in prod and "customer_price" not in prod["variants"][0]
+            assert "platform_markup" not in prod and "item_margin" not in prod
 
-            # 3. Approve custom product as Admin
-            await client.post(
-                f"/api/v1/admin/products/{prod['id']}/review",
+            # 3. Approve Fashion product as Admin via real vendor-products review route
+            rev_res = await client.post(
+                f"/api/v1/admin/vendor-products/{prod['id']}/review",
                 headers=a_headers,
-                json={"status": "APPROVED"},
+                json={"status": "approved"},
             )
+            assert rev_res.status_code == 200, rev_res.text
+            # Display price follows updated category_markup_rules slab: 500 + 25 = 525
+            assert rev_res.json()["variants"][0]["display_price"] == 525.0
+            assert rev_res.json()["variants"][0]["customer_price"] == 525.0
 
             addr_id = (await client.get("/api/v1/addresses", headers=c_headers)).json()[0]["id"]
             # 4. Customer orders 2 units of var_m_red using CARD payment submethod
@@ -428,7 +434,7 @@ async def test_food_addons_prep_status_and_2h_window_with_statutory_override():
         )
         assert f_res.status_code in (200, 201)
         f_prod = f_res.json()
-        await client.post(f"/api/v1/admin/products/{f_prod['id']}/review", headers=a_headers, json={"status": "APPROVED"})
+        await client.post(f"/api/v1/admin/vendor-products/{f_prod['id']}/review", headers=a_headers, json={"status": "approved"})
 
         addr_id = (await client.get("/api/v1/addresses", headers=c_headers)).json()[0]["id"]
         cod_ord = await client.post(

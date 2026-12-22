@@ -230,7 +230,7 @@ def _resolve_order_item_options(
         base_vend = float(selected_variant.get("vendor_price") or selected_variant.get("price") or prod.vendor_price or prod.price)
         base_cust = float(selected_variant.get("display_price") or selected_variant.get("customer_price") or selected_variant.get("price") or base_vend)
         base_mrp = selected_variant.get("mrp") if selected_variant.get("mrp") is not None else prod.mrp
-        base_margin = (
+        base_plat_markup = (
             selected_variant.get("platform_markup")
             if selected_variant.get("platform_markup") is not None
             else (
@@ -238,6 +238,12 @@ def _resolve_order_item_options(
                 if selected_variant.get("item_margin") is not None
                 else round(base_cust - base_vend, 2)
             )
+        )
+        base_admin_ov = getattr(prod, "admin_markup_override", None)
+        base_eff_markup = (
+            selected_variant.get("effective_markup")
+            if selected_variant.get("effective_markup") is not None
+            else round(base_cust - base_vend, 2)
         )
         v_id_out = str(selected_variant.get("id") or "")
         v_label_out = str(selected_variant.get("label") or "").strip() or None
@@ -254,10 +260,16 @@ def _resolve_order_item_options(
             else (prod.customer_price if prod.customer_price is not None else prod.price)
         )
         base_mrp = prod.mrp
-        base_margin = float(
+        base_plat_markup = float(
             getattr(prod, "platform_markup", None)
             if getattr(prod, "platform_markup", None) is not None
             else (prod.item_margin if prod.item_margin is not None else round(base_cust - base_vend, 2))
+        )
+        base_admin_ov = getattr(prod, "admin_markup_override", None)
+        base_eff_markup = float(
+            getattr(prod, "effective_markup", None)
+            if getattr(prod, "effective_markup", None) is not None
+            else (prod.platform_markup if getattr(prod, "platform_markup", None) is not None else round(base_cust - base_vend, 2))
         )
         v_id_out = None
         v_label_out = None
@@ -272,15 +284,20 @@ def _resolve_order_item_options(
             vendor_price=round(base_vend + addon_vendor_total, 2),
             mrp=round(base_mrp + addon_vendor_total, 2) if base_mrp is not None else None,
             category=prod_cat,
+            admin_markup_override=base_admin_ov,
         )
         cust_p = pricing["display_price"]
         vend_p = pricing["vendor_price"]
-        item_mrg = pricing["platform_markup"]
+        plat_mrg = pricing["platform_markup"]
+        eff_mrg = pricing["effective_markup"]
+        ov_mrg = pricing["admin_markup_override"]
         eff_mrp = pricing["mrp"]
     else:
         cust_p = round(base_cust, 2)
         vend_p = round(base_vend, 2)
-        item_mrg = round(base_margin, 2)
+        plat_mrg = round(base_plat_markup, 2)
+        eff_mrg = round(base_eff_markup, 2)
+        ov_mrg = base_admin_ov
         eff_mrp = base_mrp
 
     return {
@@ -295,10 +312,12 @@ def _resolve_order_item_options(
         "in_stock": v_in_stock,
         "stock_quantity": v_stock_qty,
         "vendor_price": vend_p,
-        "platform_markup": item_mrg,
+        "platform_markup": plat_mrg,
+        "admin_markup_override": ov_mrg,
+        "effective_markup": eff_mrg,
         "display_price": cust_p,
         "customer_price": cust_p,
-        "item_margin": item_mrg,
+        "item_margin": eff_mrg,
         "mrp": eff_mrp,
         "image_url": v_img,
     }
@@ -572,8 +591,8 @@ async def create_order(
         prod = p_res.scalars().first()
         if not prod:
             raise HTTPException(status_code=400, detail=f"Product {itm.product_id} unavailable in selected store")
-        prod_approval = getattr(prod, "approval_status", "APPROVED") or "APPROVED"
-        if prod_approval in ("REJECTED", "ARCHIVED") or (prod_approval == "PENDING_APPROVAL" and getattr(prod, "image_source", None) == "proposal"):
+        prod_approval = str(getattr(prod, "approval_status", "approved") or "approved").strip().lower()
+        if prod_approval != "approved":
             raise HTTPException(status_code=400, detail=f"Product '{prod.custom_name_en or prod.id}' is unavailable and cannot be ordered")
         if not prod.in_stock:
             raise HTTPException(status_code=400, detail=f"Product '{prod.custom_name_en or prod.id}' is currently out of stock")
@@ -681,6 +700,10 @@ async def create_order(
             "allow_below_mrp_markup": cat_rule.get("allow_below_mrp_markup"),
             "min_mrp_gap": cat_rule.get("min_mrp_gap"),
             "slabs_json": cat_rule.get("slabs_json"),
+            "review_mode": cat_rule.get("review_mode"),
+            "review_price_threshold": cat_rule.get("review_price_threshold"),
+            "admin_markup_override": opt.get("admin_markup_override"),
+            "effective_markup": opt.get("effective_markup"),
             "return_window_hours": ret_hours,
             "return_resolution": cat_rule.get("return_resolution"),
         }
@@ -696,9 +719,11 @@ async def create_order(
             mrp=opt["mrp"],
             vendor_price=opt["vendor_price"],
             platform_markup=opt["platform_markup"],
+            admin_markup_override=opt["admin_markup_override"],
+            effective_markup=opt["effective_markup"],
             display_price=opt["display_price"],
             customer_price=opt["display_price"],
-            item_margin=opt["platform_markup"],
+            item_margin=opt["effective_markup"],
             image_url=opt["image_url"],
             category=prod_cat,
             selected_variant_id=opt["variant_id"],
@@ -3111,11 +3136,11 @@ def _build_order_response_obj(
             quantity=i.quantity,
             total_price=i.total_price,
             mrp=getattr(i, 'mrp', None),
-            vendor_price=(getattr(i, 'vendor_price', None) or i.unit_price) if not is_cust else None,
-            platform_markup=(getattr(i, 'platform_markup', None) if getattr(i, 'platform_markup', None) is not None else (getattr(i, 'item_margin', None) or 0.0)) if not is_cust else None,
-            display_price=getattr(i, 'display_price', None) if getattr(i, 'display_price', None) is not None else (getattr(i, 'customer_price', None) or i.unit_price),
-            customer_price=getattr(i, 'display_price', None) if getattr(i, 'display_price', None) is not None else (getattr(i, 'customer_price', None) or i.unit_price),
-            item_margin=(getattr(i, 'platform_markup', None) if getattr(i, 'platform_markup', None) is not None else (getattr(i, 'item_margin', None) or 0.0)) if not is_cust else None,
+            vendor_price=(getattr(i, 'vendor_price', None) or i.unit_price) if (is_admin or is_vendor_owner) else None,
+            platform_markup=(getattr(i, 'platform_markup', None) if getattr(i, 'platform_markup', None) is not None else (getattr(i, 'item_margin', None) or 0.0)) if is_admin else None,
+            display_price=(getattr(i, 'display_price', None) if getattr(i, 'display_price', None) is not None else (getattr(i, 'customer_price', None) or i.unit_price)) if not (is_vendor_owner and not is_admin) else None,
+            customer_price=(getattr(i, 'display_price', None) if getattr(i, 'display_price', None) is not None else (getattr(i, 'customer_price', None) or i.unit_price)) if not (is_vendor_owner and not is_admin) else None,
+            item_margin=(getattr(i, 'effective_markup', None) if getattr(i, 'effective_markup', None) is not None else (getattr(i, 'item_margin', None) or 0.0)) if is_admin else None,
             image_url=i.image_url,
             category=getattr(i, 'category', None),
             selected_variant_id=getattr(i, 'selected_variant_id', None),

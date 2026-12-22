@@ -48,6 +48,8 @@ async def _load_rules_into_cache(session) -> str:
                 allow_below_mrp_markup=bool(mdata["allow_below_mrp_markup"]),
                 min_mrp_gap=mdata["min_mrp_gap"],
                 slabs_json=mdata["slabs_json"],
+                review_mode=mdata.get("review_mode", "flagged"),
+                review_price_threshold=mdata.get("review_price_threshold"),
                 is_active=bool(mdata["is_active"]),
             )
         return "seed_defaults (table not created yet)"
@@ -62,6 +64,8 @@ async def _load_rules_into_cache(session) -> str:
                 allow_below_mrp_markup=bool(mdata["allow_below_mrp_markup"]),
                 min_mrp_gap=mdata["min_mrp_gap"],
                 slabs_json=mdata["slabs_json"],
+                review_mode=mdata.get("review_mode", "flagged"),
+                review_price_threshold=mdata.get("review_price_threshold"),
                 is_active=bool(mdata["is_active"]),
             )
         return "seed_defaults (table empty)"
@@ -75,6 +79,8 @@ async def _load_rules_into_cache(session) -> str:
             allow_below_mrp_markup=bool(r.allow_below_mrp_markup),
             min_mrp_gap=r.min_mrp_gap,
             slabs_json=r.slabs_json,
+            review_mode=getattr(r, "review_mode", "flagged") or "flagged",
+            review_price_threshold=getattr(r, "review_price_threshold", None),
             is_active=bool(r.is_active),
         )
     return f"database ({len(rows)} rules)"
@@ -116,7 +122,7 @@ async def run_backfill(apply_changes: bool = False) -> Dict[str, Any]:
 
             # Conflict checks (never overwrite invalid rows blindly)
             try:
-                new_mk_dec, new_disp_dec = calculate_item_pricing(vp_raw, mrp_raw, rule)
+                new_plat_dec, new_eff_dec, new_disp_dec = calculate_item_pricing(vp_raw, mrp_raw, rule)
             except PricingValidationError as exc:
                 conflicts.append({
                     "id": r["id"],
@@ -129,9 +135,10 @@ async def run_backfill(apply_changes: bool = False) -> Dict[str, Any]:
                 })
                 continue
 
-            new_mk = float(new_mk_dec)
+            new_plat = float(new_plat_dec)
+            new_eff = float(new_eff_dec)
             new_disp = float(new_disp_dec)
-            if abs(new_disp - old_disp) > 0.001 or abs(new_mk - old_mk) > 0.001:
+            if abs(new_disp - old_disp) > 0.001 or abs(new_eff - old_mk) > 0.001:
                 diff = {
                     "id": r["id"],
                     "name": name,
@@ -140,7 +147,7 @@ async def run_backfill(apply_changes: bool = False) -> Dict[str, Any]:
                     "mrp": float(mrp_raw) if mrp_raw is not None else None,
                     "old_markup": old_mk,
                     "old_display": old_disp,
-                    "new_markup": new_mk,
+                    "new_markup": new_eff,
                     "new_display": new_disp,
                 }
                 changed.append(diff)
@@ -148,7 +155,8 @@ async def run_backfill(apply_changes: bool = False) -> Dict[str, Any]:
                 updates.append({
                     "id": r["id"],
                     "vendor_price": float(Decimal(str(vp_raw))),
-                    "platform_markup": new_mk,
+                    "platform_markup": new_plat,
+                    "effective_markup": new_eff,
                     "display_price": new_disp,
                 })
             else:
@@ -156,14 +164,22 @@ async def run_backfill(apply_changes: bool = False) -> Dict[str, Any]:
 
         if apply_changes and updates:
             for u in updates:
+                # Preserve existing live approval_status during migration (normalize APPROVED -> approved only)
                 await session.execute(
                     text(
                         "UPDATE store_products SET "
-                        "vendor_price = :vp, platform_markup = :pm, display_price = :dp, "
-                        "customer_price = :dp, item_margin = :pm, price = :dp "
+                        "vendor_price = :vp, platform_markup = :pm, effective_markup = :em, "
+                        "display_price = :dp, customer_price = :dp, item_margin = :em, price = :dp, "
+                        "approval_status = CASE WHEN LOWER(COALESCE(approval_status, 'approved')) = 'approved' THEN 'approved' ELSE approval_status END "
                         "WHERE id = :id"
                     ),
-                    {"id": u["id"], "vp": u["vendor_price"], "pm": u["platform_markup"], "dp": u["display_price"]},
+                    {
+                        "id": u["id"],
+                        "vp": u["vendor_price"],
+                        "pm": u["platform_markup"],
+                        "em": u["effective_markup"],
+                        "dp": u["display_price"],
+                    },
                 )
             await session.commit()
 

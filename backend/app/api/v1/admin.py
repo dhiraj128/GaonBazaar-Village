@@ -69,15 +69,18 @@ from app.services.aadhaar_secure_qr import evaluate_user_onboarding_kyc
 from app.services.pricing_service import (
     ACTIVE_PRICING_POLICY,
     apply_persisted_platform_settings,
+    calculate_item_pricing,
     calculate_vendor_order_earnings,
     compute_authoritative_runner_ledger,
     compute_authoritative_vendor_ledger,
+    get_category_markup_rule,
     get_category_pricing_rule,
     set_category_markup_rule,
     set_category_pricing_rule,
     validate_slabs_list,
     PricingValidationError,
     VALID_MRP_MODES,
+    VALID_REVIEW_MODES,
 )
 from app.services.pilot_isolation import (
     is_admin_scope_match,
@@ -2662,6 +2665,37 @@ async def update_store_delivery_radius(
         "store_id": store.id,
         "shop_name": store.shop_name,
         "delivery_radius_km": store.delivery_radius_km,
+    }
+
+
+class StoreReviewLockUpdate(BaseModel):
+    require_full_product_review: bool
+
+
+@router.patch("/stores/{store_id}/review-lock")
+async def update_store_review_lock(
+    store_id: str,
+    req: StoreReviewLockUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    store = (await db.execute(select(Store).where(Store.id == store_id))).scalars().first()
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+    store.require_full_product_review = bool(req.require_full_product_review)
+    db.add(AuditLog(
+        actor_id=admin.get("sub") or "super_admin",
+        actor_role=admin.get("role") or "super_admin",
+        action="STORE_REVIEW_LOCK_UPDATED",
+        target_type="STORE",
+        target_id=store.id,
+        details=f"Store {store.shop_name} require_full_product_review set to {store.require_full_product_review}",
+    ))
+    await db.commit()
+    return {
+        "store_id": store.id,
+        "shop_name": store.shop_name,
+        "require_full_product_review": bool(store.require_full_product_review),
     }
 
 
@@ -5316,7 +5350,7 @@ async def get_catalog_image_issues(
 
 @router.get("/vendor-products/pending")
 async def get_pending_vendor_products(
-    status_filter: str = Query("PENDING_APPROVAL", description="PENDING_APPROVAL, REJECTED, APPROVED, or ALL"),
+    status_filter: str = Query("pending_review", description="pending_review, rejected, approved, or all"),
     scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
@@ -5326,9 +5360,16 @@ async def get_pending_vendor_products(
         .join(Store, StoreProduct.store_id == Store.id)
         .options(selectinload(StoreProduct.global_item))
     )
-    flt = (status_filter or "PENDING_APPROVAL").upper()
-    if flt != "ALL":
-        stmt = stmt.where(StoreProduct.approval_status == flt)
+    flt = (status_filter or "pending_review").strip().lower()
+    if flt != "all":
+        if flt in ("pending_review", "pending_approval", "pending"):
+            stmt = stmt.where(func.lower(StoreProduct.approval_status).in_(["pending_review", "pending_approval"]))
+        elif flt == "approved":
+            stmt = stmt.where(func.lower(StoreProduct.approval_status) == "approved")
+        elif flt == "rejected":
+            stmt = stmt.where(func.lower(StoreProduct.approval_status) == "rejected")
+        else:
+            stmt = stmt.where(func.lower(StoreProduct.approval_status) == flt)
 
     res = await db.execute(stmt)
     rows = []
@@ -5338,6 +5379,7 @@ async def get_pending_vendor_products(
         item = serialize_store_product(sp)
         item["shop_name"] = st.shop_name
         item["owner_name"] = st.owner_name
+        item["require_full_product_review"] = bool(getattr(st, "require_full_product_review", False))
         item["is_pilot"] = is_pilot_record(st) or is_pilot_record(sp)
         rows.append(item)
     return rows
@@ -5357,11 +5399,20 @@ async def review_vendor_product(
     if not sp:
         raise HTTPException(status_code=404, detail="Vendor product not found")
 
-    target_status = req.status.strip().upper()
-    if target_status not in ("APPROVED", "REJECTED", "PENDING_APPROVAL"):
-        raise HTTPException(status_code=400, detail="status must be APPROVED, REJECTED, or PENDING_APPROVAL")
+    raw_status = req.status.strip().lower()
+    if raw_status == "approved":
+        target_status = "approved"
+    elif raw_status == "rejected":
+        target_status = "rejected"
+    elif raw_status in ("pending_review", "pending_approval", "pending"):
+        target_status = "pending_review"
+    else:
+        raise HTTPException(status_code=400, detail="status must be approved, rejected, or pending_review")
 
-    # Never alter vendor_price or stock_quantity unintentionally
+    rej_text = (req.rejection_reason if req.rejection_reason is not None else req.notes or "").strip()
+    if target_status == "rejected" and not rej_text:
+        raise HTTPException(status_code=400, detail="A short rejection reason is required when rejecting a product.")
+
     if req.name_en is not None:
         sp.custom_name_en = req.name_en.strip()
     if req.name_hi is not None:
@@ -5380,20 +5431,51 @@ async def review_vendor_product(
         sp.image_url = req.image_url.strip()
         sp.image_source = "admin_verified"
 
-    sp.approval_status = target_status
-    sp.admin_review_notes = (req.notes or "").strip() or None
+    next_mrp = req.mrp if req.mrp is not None else sp.mrp
+    next_ov = None if req.clear_admin_markup_override else (
+        req.admin_markup_override if req.admin_markup_override is not None else getattr(sp, "admin_markup_override", None)
+    )
+    vp_val = float(sp.vendor_price if sp.vendor_price is not None else sp.price)
 
-    if target_status == "APPROVED":
+    if req.mrp is not None or req.admin_markup_override is not None or req.clear_admin_markup_override or target_status == "approved":
+        if next_mrp is not None and float(next_mrp) > 0:
+            if vp_val > float(next_mrp):
+                raise HTTPException(status_code=400, detail="Vendor selling price cannot exceed printed MRP")
+            if req.admin_markup_override is not None and (vp_val + max(0.0, float(req.admin_markup_override))) > float(next_mrp):
+                raise HTTPException(status_code=400, detail="vendor_price + admin_markup_override cannot exceed printed MRP")
+        rule = get_category_markup_rule(sp.category)
+        try:
+            plat_mk, eff_mk, disp_p = calculate_item_pricing(vp_val, next_mrp, rule, admin_markup_override=next_ov)
+        except PricingValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        sp.mrp = float(next_mrp) if (next_mrp is not None and float(next_mrp) > 0) else None
+        sp.platform_markup = float(plat_mk)
+        sp.admin_markup_override = float(next_ov) if next_ov is not None else None
+        sp.effective_markup = float(eff_mk)
+        sp.display_price = float(disp_p)
+        sp.customer_price = float(disp_p)
+        sp.item_margin = float(eff_mk)
+        sp.price = float(disp_p)
+
+    sp.approval_status = target_status
+    sp.admin_review_notes = (req.notes or rej_text or "").strip() or None
+    sp.reviewed_by = _admin.get("sub") or "admin"
+    sp.reviewed_at = datetime.now(timezone.utc)
+
+    if target_status == "approved":
+        sp.rejection_reason = None
+        sp.review_reason = None
         has_img = bool((sp.image_url or "").strip()) and not is_legacy_bad_image_url(sp.image_url)
         if req.image_verified is False:
             sp.image_status = "MISSING_IMAGE" if not (sp.image_url or "").strip() else "PENDING_REVIEW"
         else:
             sp.image_status = "VERIFIED" if has_img else "MISSING_IMAGE"
-    elif target_status == "REJECTED":
+    elif target_status == "rejected":
+        sp.rejection_reason = rej_text
         sp.image_status = "MISSING_IMAGE" if not (sp.image_url or "").strip() else sp.image_status
 
     promoted_catalog_id = None
-    if target_status == "APPROVED" and req.promote_to_catalog and not sp.global_product_id:
+    if target_status == "approved" and req.promote_to_catalog and not sp.global_product_id:
         new_cat_id = f"cat_{generate_uuid()[:10]}"
         new_master = GlobalCatalogItem(
             id=new_cat_id,
@@ -5406,7 +5488,7 @@ async def review_vendor_product(
             permitted_variants=json.dumps([req.default_unit or sp.unit], ensure_ascii=False),
             sku_barcode=sp.sku_barcode,
             default_unit=(req.default_unit or sp.unit),
-            suggested_mrp=req.suggested_mrp or sp.mrp or sp.customer_price or sp.price,
+            suggested_mrp=req.suggested_mrp or sp.mrp or sp.display_price or sp.customer_price or sp.price,
             image_url=sp.image_url or "",
             image_verified=sp.image_status == "VERIFIED",
             image_source=sp.image_source or "admin_promoted",
@@ -5420,10 +5502,10 @@ async def review_vendor_product(
     db.add(AuditLog(
         actor_id=_admin.get("sub") or "admin",
         actor_role=_admin.get("role") or "super_admin",
-        action=f"VENDOR_PRODUCT_{target_status}",
+        action=f"VENDOR_PRODUCT_{target_status.upper()}",
         target_type="STORE_PRODUCT",
         target_id=sp.id,
-        details=f"Product '{sp.custom_name_en}' set to {target_status} (promoted={promoted_catalog_id})"
+        details=f"Product '{sp.custom_name_en}' set to {target_status} (override={sp.admin_markup_override}, mrp={sp.mrp}, promoted={promoted_catalog_id})"
     ))
     await db.commit()
     await db.refresh(sp)
@@ -5572,11 +5654,14 @@ class CategoryMarkupRuleUpdate(BaseModel):
     allow_below_mrp_markup: bool = False
     min_mrp_gap: float = Field(20.0, ge=0.0, le=10000.0)
     slabs_json: str = "[]"
+    review_mode: str = Field("flagged", description="auto | flagged | always")
+    review_price_threshold: Optional[float] = Field(None, ge=0.0)
     display_name: Optional[str] = None
     is_active: bool = True
 
 
 def _serialize_markup_rule(row: CategoryMarkupRule) -> Dict[str, Any]:
+    raw_th = getattr(row, "review_price_threshold", None)
     return {
         "id": row.id,
         "category_key": row.category_key,
@@ -5586,6 +5671,8 @@ def _serialize_markup_rule(row: CategoryMarkupRule) -> Dict[str, Any]:
         "allow_below_mrp_markup": bool(row.allow_below_mrp_markup),
         "min_mrp_gap": float(row.min_mrp_gap if row.min_mrp_gap is not None else 20.0),
         "slabs_json": row.slabs_json or "[]",
+        "review_mode": getattr(row, "review_mode", "flagged") or "flagged",
+        "review_price_threshold": float(raw_th) if raw_th is not None else None,
         "is_active": bool(row.is_active),
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -5617,6 +5704,12 @@ async def update_category_markup_rule(
             status_code=400,
             detail=f"Invalid mrp_mode '{req.mrp_mode}'. Must be one of {VALID_MRP_MODES}.",
         )
+    rmode = (req.review_mode or "flagged").strip().lower()
+    if rmode not in VALID_REVIEW_MODES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid review_mode '{req.review_mode}'. Must be one of {VALID_REVIEW_MODES}.",
+        )
     try:
         validated_slabs = validate_slabs_list(req.slabs_json)
     except PricingValidationError as exc:
@@ -5640,6 +5733,8 @@ async def update_category_markup_rule(
     row.allow_below_mrp_markup = bool(req.allow_below_mrp_markup)
     row.min_mrp_gap = round(float(req.min_mrp_gap), 2)
     row.slabs_json = json.dumps(validated_slabs)
+    row.review_mode = rmode
+    row.review_price_threshold = round(float(req.review_price_threshold), 2) if req.review_price_threshold is not None else None
     if req.display_name is not None and req.display_name.strip():
         row.display_name = req.display_name.strip()[:100]
     row.is_active = bool(req.is_active)
@@ -5653,6 +5748,8 @@ async def update_category_markup_rule(
         allow_below_mrp_markup=bool(row.allow_below_mrp_markup),
         min_mrp_gap=row.min_mrp_gap,
         slabs_json=row.slabs_json,
+        review_mode=row.review_mode,
+        review_price_threshold=row.review_price_threshold,
         is_active=bool(row.is_active),
     )
     from app.api.v1.stores import invalidate_categories_cache

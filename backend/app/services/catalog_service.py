@@ -1587,10 +1587,11 @@ def normalize_product_variants(
             "sku": (str(raw.get("sku") or "").strip() or None),
             "vendor_price": pricing["vendor_price"],
             "platform_markup": pricing["platform_markup"],
+            "effective_markup": pricing["effective_markup"],
             "display_price": pricing["display_price"],
             "price": pricing["display_price"],
             "customer_price": pricing["display_price"],
-            "item_margin": pricing["platform_markup"],
+            "item_margin": pricing["effective_markup"],
             "mrp": pricing["mrp"],
             "stock_quantity": qty,
             "in_stock": in_stk,
@@ -1623,6 +1624,8 @@ def serialize_category(cat: Category) -> Dict[str, Any]:
         "allow_below_mrp_markup": bool(rule.get("allow_below_mrp_markup", False)),
         "min_mrp_gap": float(rule.get("min_mrp_gap", 20.0)),
         "slabs_json": rule.get("slabs_json", "[]"),
+        "review_mode": rule.get("review_mode", "flagged"),
+        "review_price_threshold": rule.get("review_price_threshold"),
         "main_category_id": main_group["id"],
         "main_category_en": main_group["name_en"],
         "main_category_hi": main_group["name_hi"],
@@ -1703,6 +1706,22 @@ def serialize_store_product(p: StoreProduct) -> Dict[str, Any]:
         "Eligible refund/redelivery within 2h of delivery" if r_win == 2 else f"Eligible return/exchange within {r_win}h of delivery"
     )
 
+    raw_appr = str(getattr(p, "approval_status", "approved") or "approved").strip().lower()
+    norm_appr = "pending_review" if raw_appr in ("pending_review", "pending_approval") else ("rejected" if raw_appr == "rejected" else ("archived" if raw_appr == "archived" else "approved"))
+    eff_mk = getattr(p, "effective_markup", None)
+    if eff_mk is None:
+        eff_mk = getattr(p, "platform_markup", None)
+    if eff_mk is None:
+        eff_mk = p.item_margin or 0.0
+    plat_mk = getattr(p, "platform_markup", None)
+    if plat_mk is None:
+        plat_mk = p.item_margin or 0.0
+    disp_p = getattr(p, "display_price", None)
+    if disp_p is None:
+        disp_p = p.customer_price if p.customer_price is not None else p.price
+    reviewed_at_val = getattr(p, "reviewed_at", None)
+    catalog_mrp_val = float(gitem.suggested_mrp) if (gitem is not None and getattr(gitem, "suggested_mrp", None) is not None and float(gitem.suggested_mrp) > 0) else None
+
     return {
         "id": p.id,
         "store_id": p.store_id,
@@ -1717,13 +1736,15 @@ def serialize_store_product(p: StoreProduct) -> Dict[str, Any]:
         "tags": gitem.tags if gitem else None,
         "aliases": gitem.aliases if gitem else None,
         "unit": p.unit,
-        "price": getattr(p, "display_price", None) if getattr(p, "display_price", None) is not None else (p.customer_price or p.price),
-        "display_price": getattr(p, "display_price", None) if getattr(p, "display_price", None) is not None else (p.customer_price or p.price),
+        "price": disp_p,
+        "display_price": disp_p,
         "mrp": p.mrp,
         "vendor_price": p.vendor_price if p.vendor_price is not None else p.price,
-        "platform_markup": getattr(p, "platform_markup", None) if getattr(p, "platform_markup", None) is not None else (p.item_margin or 0.0),
-        "customer_price": getattr(p, "display_price", None) if getattr(p, "display_price", None) is not None else (p.customer_price or p.price),
-        "item_margin": getattr(p, "platform_markup", None) if getattr(p, "platform_markup", None) is not None else (p.item_margin or 0.0),
+        "platform_markup": plat_mk,
+        "admin_markup_override": getattr(p, "admin_markup_override", None),
+        "effective_markup": eff_mk,
+        "customer_price": disp_p,
+        "item_margin": eff_mk,
         "image_url": image_url,
         "thumbnail_url": _thumb_url_for(image_url),
         "gallery_urls": gallery_urls,
@@ -1735,13 +1756,76 @@ def serialize_store_product(p: StoreProduct) -> Dict[str, Any]:
         "requires_serial_tracking": bool(getattr(p, "requires_serial_tracking", False)),
         "in_stock": p.in_stock,
         "stock_quantity": p.stock_quantity,
-        "approval_status": getattr(p, "approval_status", "APPROVED") or "APPROVED",
+        "approval_status": norm_appr,
+        "review_reason": getattr(p, "review_reason", None),
+        "rejection_reason": getattr(p, "rejection_reason", None) if norm_appr == "rejected" else None,
+        "reviewed_by": getattr(p, "reviewed_by", None),
+        "reviewed_at": reviewed_at_val.isoformat() if reviewed_at_val else None,
+        "catalog_mrp": catalog_mrp_val,
         "image_status": image_status,
         "image_source": getattr(p, "image_source", None) or (
             "master_catalog" if p.global_product_id else "vendor_upload"
         ),
         "is_master_linked": bool(getattr(p, "is_master_linked", False) or p.global_product_id),
         "admin_review_notes": getattr(p, "admin_review_notes", None),
+    }
+
+
+def serialize_vendor_store_product(p: StoreProduct) -> Dict[str, Any]:
+    """
+    Strict privacy serializer for ALL Vendor API responses.
+    Omits platform_markup, admin_markup_override, effective_markup, display_price,
+    customer_price, item_margin, review_reason, and internal admin_review_notes.
+    """
+    full = serialize_store_product(p)
+    vend_p = float(full.get("vendor_price") if full.get("vendor_price") is not None else full.get("price") or 0.0)
+    stripped_variants: List[Dict[str, Any]] = []
+    for v in full.get("variants") or []:
+        if not isinstance(v, dict):
+            continue
+        vp = float(v.get("vendor_price") if v.get("vendor_price") is not None else v.get("price") or vend_p)
+        clean_v = {
+            k: val
+            for k, val in v.items()
+            if k not in ("platform_markup", "admin_markup_override", "effective_markup", "display_price", "customer_price", "item_margin")
+        }
+        clean_v["vendor_price"] = vp
+        clean_v["price"] = vp
+        stripped_variants.append(clean_v)
+
+    norm_appr = full.get("approval_status") or "approved"
+    rej_reason = full.get("rejection_reason") if norm_appr == "rejected" else None
+    return {
+        "id": full["id"],
+        "store_id": full["store_id"],
+        "global_product_id": full["global_product_id"],
+        "name_en": full["name_en"],
+        "name_hi": full["name_hi"],
+        "category": full["category"],
+        "subcategory": full["subcategory"],
+        "brand": full["brand"],
+        "variant": full["variant"],
+        "sku_barcode": full["sku_barcode"],
+        "unit": full["unit"],
+        "price": vend_p,
+        "vendor_price": vend_p,
+        "mrp": full["mrp"],
+        "image_url": full["image_url"],
+        "thumbnail_url": full["thumbnail_url"],
+        "gallery_urls": full["gallery_urls"],
+        "specifications": full["specifications"],
+        "variants": stripped_variants,
+        "warranty_info": full["warranty_info"],
+        "return_policy_summary": full["return_policy_summary"],
+        "return_window_hours": full["return_window_hours"],
+        "requires_serial_tracking": full["requires_serial_tracking"],
+        "in_stock": full["in_stock"],
+        "stock_quantity": full["stock_quantity"],
+        "approval_status": norm_appr,
+        "rejection_reason": rej_reason,
+        "image_status": full["image_status"],
+        "image_source": full["image_source"],
+        "is_master_linked": full["is_master_linked"],
     }
 
 
@@ -2438,6 +2522,8 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
                 allow_below_mrp_markup=bool(mdata["allow_below_mrp_markup"]),
                 min_mrp_gap=mdata["min_mrp_gap"],
                 slabs_json=mdata["slabs_json"],
+                review_mode=mdata.get("review_mode", "flagged"),
+                review_price_threshold=mdata.get("review_price_threshold"),
                 is_active=bool(mdata["is_active"]),
             )
             session.add(row)
@@ -2452,6 +2538,8 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
             allow_below_mrp_markup=bool(row.allow_below_mrp_markup),
             min_mrp_gap=row.min_mrp_gap,
             slabs_json=row.slabs_json,
+            review_mode=getattr(row, "review_mode", "flagged") or "flagged",
+            review_price_threshold=getattr(row, "review_price_threshold", None),
             is_active=bool(row.is_active),
         )
 

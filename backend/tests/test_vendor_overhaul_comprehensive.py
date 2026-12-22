@@ -182,8 +182,12 @@ async def test_vendor_overhaul_catalog_barcode_translation_crud_gst_tickets_and_
             },
         )
         assert p_five.status_code == 200
-        assert p_five.json()["customer_price"] == 5.0
-        assert p_five.json()["item_margin"] == 0.0
+        assert p_five.json()["vendor_price"] == 5.0
+        assert "customer_price" not in p_five.json() and "item_margin" not in p_five.json()
+        assert "display_price" not in p_five.json() and "platform_markup" not in p_five.json()
+        p5_cust = next(x for x in (await client.get(f"/api/v1/stores/{store_id}/products")).json() if x["id"] == p_five.json()["id"])
+        assert p5_cust["display_price"] == 5.0
+        assert p5_cust["platform_markup"] == 0.0
 
         # Duplicate exact same product + same unit must fail cleanly (409)
         dup_res = await client.post(
@@ -214,8 +218,11 @@ async def test_vendor_overhaul_catalog_barcode_translation_crud_gst_tickets_and_
             },
         )
         assert p_ten.status_code == 200
-        assert p_ten.json()["customer_price"] == 10.0
-        assert p_ten.json()["item_margin"] == 0.0
+        assert p_ten.json()["vendor_price"] == 10.0
+        assert "customer_price" not in p_ten.json() and "display_price" not in p_ten.json()
+        p10_cust = next(x for x in (await client.get(f"/api/v1/stores/{store_id}/products")).json() if x["id"] == p_ten.json()["id"])
+        assert p10_cust["display_price"] == 10.0
+        assert p10_cust["platform_markup"] == 0.0
 
         # Loose item (no MRP) -> +₹5 fixed markup + auto-translated Hindi name
         p_loose = await client.post(
@@ -232,9 +239,11 @@ async def test_vendor_overhaul_catalog_barcode_translation_crud_gst_tickets_and_
         )
         assert p_loose.status_code == 200
         loose_json = p_loose.json()
-        assert loose_json["customer_price"] == 155.0
-        assert loose_json["item_margin"] == 5.0
+        assert "customer_price" not in loose_json and "item_margin" not in loose_json
         assert "घी" in loose_json["name_hi"]
+        pl_cust = next(x for x in (await client.get(f"/api/v1/stores/{store_id}/products")).json() if x["id"] == loose_json["id"])
+        assert pl_cust["display_price"] == 155.0
+        assert pl_cust["platform_markup"] == 5.0
 
         # Edit loose item via PATCH -> clear_mrp keeps ₹5 markup on new price 160 -> 165
         edit_res = await client.patch(
@@ -243,8 +252,10 @@ async def test_vendor_overhaul_catalog_barcode_translation_crud_gst_tickets_and_
             json={"vendor_price": 160.0, "stock_quantity": 14, "clear_mrp": True},
         )
         assert edit_res.status_code == 200
-        assert edit_res.json()["customer_price"] == 165.0
+        assert "customer_price" not in edit_res.json() and "display_price" not in edit_res.json()
         assert edit_res.json()["stock_quantity"] == 14
+        pl2_cust = next(x for x in (await client.get(f"/api/v1/stores/{store_id}/products")).json() if x["id"] == loose_json["id"])
+        assert pl2_cust["display_price"] == 165.0
 
         # Delete unreferenced product works cleanly
         del_res = await client.delete(f"/api/v1/vendor/products/{loose_json['id']}", headers=v_headers)

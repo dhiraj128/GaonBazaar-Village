@@ -256,7 +256,7 @@ class VendorInventoryScreen extends StatelessWidget {
                                               borderRadius: BorderRadius.circular(4),
                                             ),
                                             child: Text(
-                                              loc.isHindi ? 'एडमिन जाँच बाकी' : 'Pending Approval',
+                                              loc.tr('vendor_status_in_review'),
                                               style: TextStyle(
                                                 fontSize: 10,
                                                 fontWeight: FontWeight.w700,
@@ -272,11 +272,27 @@ class VendorInventoryScreen extends StatelessWidget {
                                               borderRadius: BorderRadius.circular(4),
                                             ),
                                             child: Text(
-                                              loc.isHindi ? 'नामंज़ूर' : 'Rejected',
+                                              loc.tr('vendor_status_needs_fix'),
                                               style: const TextStyle(
                                                 fontSize: 10,
                                                 fontWeight: FontWeight.w700,
                                                 color: GBColors.error,
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: GBColors.success.withValues(alpha: 0.12),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              loc.tr('vendor_status_live'),
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                                color: GBColors.success,
                                               ),
                                             ),
                                           ),
@@ -294,6 +310,19 @@ class VendorInventoryScreen extends StatelessWidget {
                                           ),
                                       ],
                                     ),
+                                    if (p.isRejected && (p.rejectionReason ?? '').trim().isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        p.rejectionReason!.trim(),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: GBColors.error,
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),

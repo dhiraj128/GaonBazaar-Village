@@ -38,10 +38,9 @@ VendorAppState _makeState({required String locale}) {
         nameHi: 'आलू',
         category: 'Vegetables',
         unit: '1 kg',
-        price: 31,
+        price: 28,
         vendorPrice: 28,
-        displayPrice: 31,
-        platformMarkup: 3,
+        approvalStatus: 'approved',
         imageUrl: '',
         inStock: true,
         stockQuantity: 10,
@@ -53,14 +52,28 @@ VendorAppState _makeState({required String locale}) {
         nameHi: 'बिस्किट टिन',
         category: 'Snacks',
         unit: '500 g',
-        price: 252,
+        price: 250,
         vendorPrice: 250,
-        displayPrice: 252,
-        platformMarkup: 2,
         mrp: 300,
+        approvalStatus: 'pending_review',
         imageUrl: '',
         inStock: true,
         stockQuantity: 5,
+      ),
+      GBProduct(
+        id: 'p_rej',
+        storeId: 's1',
+        nameEn: 'Rejected Cap',
+        nameHi: 'अस्वीकृत टोपी',
+        category: 'Fashion',
+        unit: '1 pc',
+        price: 150,
+        vendorPrice: 150,
+        approvalStatus: 'rejected',
+        rejectionReason: 'Photo blurry',
+        imageUrl: '',
+        inStock: false,
+        stockQuantity: 0,
       ),
     ];
   return state;
@@ -111,7 +124,7 @@ void main() {
     expect(prod.platformMarkup, 3.0);
   });
 
-  testWidgets('Vendor Inventory list shows only vendor_price & MRP with zero Customer sees or markup text (EN & HI)',
+  testWidgets('Vendor Inventory list shows only vendor_price, MRP & localized status chips (EN & HI) with rejection reason only on rejected',
       (tester) async {
     SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
     final enState = _makeState(locale: 'en');
@@ -120,6 +133,10 @@ void main() {
 
     expect(find.textContaining('₹28'), findsOneWidget);
     expect(find.textContaining('₹250 • MRP ₹300'), findsOneWidget);
+    expect(find.text('Live'), findsOneWidget);
+    expect(find.text('In Review'), findsOneWidget);
+    expect(find.text('Needs Fix'), findsOneWidget);
+    expect(find.text('Photo blurry'), findsOneWidget);
     expect(find.textContaining('₹31'), findsNothing);
     expect(find.textContaining('₹252'), findsNothing);
     expect(find.textContaining('Customer Sees'), findsNothing);
@@ -131,6 +148,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('₹28'), findsOneWidget);
+    expect(find.text('लाइव'), findsOneWidget);
+    expect(find.text('समीक्षा में'), findsOneWidget);
+    expect(find.text('सुधार आवश्यक'), findsOneWidget);
+    expect(find.text('Live'), findsNothing);
+    expect(find.text('In Review'), findsNothing);
+    expect(find.text('Needs Fix'), findsNothing);
     expect(find.textContaining('ग्राहक मूल्य'), findsNothing);
     expect(find.textContaining('Customer'), findsNothing);
   });

@@ -189,6 +189,7 @@ class Store(Base):
     upi_id = Column(String(100), nullable=True)
     bank_account_info = Column(Text, nullable=True)
     rejection_reason = Column(Text, nullable=True)
+    require_full_product_review = Column(Boolean, default=False, server_default=text("false"), nullable=False)
     created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     
     owner = relationship("User", back_populates="store")
@@ -261,6 +262,8 @@ class CategoryMarkupRule(Base):
     allow_below_mrp_markup = Column(Boolean, nullable=False, default=False)
     min_mrp_gap = Column(Numeric(10, 2), nullable=False, default=20.00)
     slabs_json = Column(Text, nullable=False, default="[]")
+    review_mode = Column(String(16), nullable=False, default="flagged")  # auto | flagged | always
+    review_price_threshold = Column(Numeric(10, 2), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
     updated_at = Column(
         UTCDateTime,
@@ -312,13 +315,19 @@ class StoreProduct(Base):
     mrp = Column(Float, nullable=True) # Optional printed MRP
     vendor_price = Column(Float, nullable=True) # Exact amount vendor receives per unit
     platform_markup = Column(Float, nullable=True) # Server-calculated markup ONLY
-    display_price = Column(Float, nullable=True) # Server-calculated vendor_price + platform_markup
+    admin_markup_override = Column(Float, nullable=True) # Optional Admin override (still capped <= mrp)
+    effective_markup = Column(Float, nullable=True) # Final server-calculated markup applied
+    display_price = Column(Float, nullable=True) # Server-calculated vendor_price + effective_markup
     customer_price = Column(Float, nullable=True) # Backward-compat alias for display_price
-    item_margin = Column(Float, nullable=True) # Backward-compat alias for platform_markup
+    item_margin = Column(Float, nullable=True) # Backward-compat alias for effective_markup
     image_url = Column(String(500), nullable=False)
     in_stock = Column(Boolean, default=True)
     stock_quantity = Column(Integer, default=50)
-    approval_status = Column(String(30), default="APPROVED", nullable=False)  # APPROVED, PENDING_APPROVAL, REJECTED
+    approval_status = Column(String(30), default="approved", nullable=False)  # approved, pending_review, rejected
+    review_reason = Column(String(64), nullable=True)
+    rejection_reason = Column(Text, nullable=True)
+    reviewed_by = Column(String(36), nullable=True)
+    reviewed_at = Column(UTCDateTime, nullable=True)
     submitted_by_vendor_id = Column(String(36), nullable=True)
     admin_review_notes = Column(Text, nullable=True)
     image_status = Column(String(30), default="VERIFIED", nullable=False)  # VERIFIED, PENDING_REVIEW, MISSING_IMAGE, BROKEN_IMAGE
@@ -447,9 +456,11 @@ class OrderItem(Base):
     mrp = Column(Float, nullable=True) # Printed MRP if packaged, null if loose
     vendor_price = Column(Float, nullable=True) # Vendor net earning per unit
     platform_markup = Column(Float, nullable=True) # Server-calculated markup snapshot
+    admin_markup_override = Column(Float, nullable=True) # Admin override snapshot at order time
+    effective_markup = Column(Float, nullable=True) # Final server-calculated markup snapshot
     display_price = Column(Float, nullable=True) # Server-calculated display_price snapshot
     customer_price = Column(Float, nullable=True) # Backward-compat alias for display_price
-    item_margin = Column(Float, nullable=True) # Backward-compat alias for platform_markup
+    item_margin = Column(Float, nullable=True) # Backward-compat alias for effective_markup
     image_url = Column(String(500), nullable=True)
     category = Column(String(50), nullable=True)
     selected_variant_id = Column(String(80), nullable=True)

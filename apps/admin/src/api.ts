@@ -617,7 +617,7 @@ export const adminApi = {
   },
 
   async getPendingVendorProducts(
-    statusFilter: string = 'PENDING_APPROVAL',
+    statusFilter: string = 'pending_review',
     scope?: AdminDataScope
   ): Promise<PendingVendorProduct[]> {
     return apiRequest<PendingVendorProduct[]>(
@@ -628,8 +628,12 @@ export const adminApi = {
   async reviewVendorProduct(
     productId: string,
     payload: {
-      status: 'APPROVED' | 'REJECTED' | 'PENDING_APPROVAL';
+      status: 'approved' | 'rejected' | 'pending_review' | 'APPROVED' | 'REJECTED' | 'PENDING_APPROVAL';
       notes?: string;
+      rejection_reason?: string;
+      admin_markup_override?: number;
+      clear_admin_markup_override?: boolean;
+      mrp?: number;
       image_url?: string;
       image_verified?: boolean;
       promote_to_catalog?: boolean;
@@ -640,6 +644,13 @@ export const adminApi = {
     return apiRequest<PendingVendorProduct>(`/vendor-products/${encodeURIComponent(productId)}/review`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  async setStoreReviewLock(storeId: string, requireFullProductReview: boolean): Promise<{ store_id: string; shop_name: string; require_full_product_review: boolean }> {
+    return apiRequest(`/stores/${encodeURIComponent(storeId)}/review-lock`, {
+      method: 'PATCH',
+      body: JSON.stringify({ require_full_product_review: requireFullProductReview }),
     });
   },
 
@@ -789,6 +800,8 @@ export const adminApi = {
       allow_below_mrp_markup: boolean;
       min_mrp_gap: number;
       slabs_json: string;
+      review_mode: 'auto' | 'flagged' | 'always';
+      review_price_threshold?: number | null;
       display_name?: string;
       is_active: boolean;
     }

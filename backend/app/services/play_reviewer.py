@@ -687,14 +687,15 @@ async def _ensure_sandbox_store_and_products(
                     price=pricing["display_price"],
                     vendor_price=pricing["vendor_price"],
                     platform_markup=pricing["platform_markup"],
+                    effective_markup=pricing["effective_markup"],
                     display_price=pricing["display_price"],
                     customer_price=pricing["display_price"],
-                    item_margin=pricing["platform_markup"],
+                    item_margin=pricing["effective_markup"],
                     mrp=pricing["mrp"],
                     stock_quantity=qty,
                     in_stock=True,
                     image_url=img_url,
-                    approval_status="APPROVED",
+                    approval_status="approved",
                     image_status="VERIFIED",
                     image_source="reviewer_catalog_seed",
                     is_master_linked=False,
@@ -719,15 +720,16 @@ async def _ensure_sandbox_store_and_products(
                 sp.price = pricing["display_price"]
                 sp.vendor_price = pricing["vendor_price"]
                 sp.platform_markup = pricing["platform_markup"]
+                sp.effective_markup = pricing["effective_markup"]
                 sp.display_price = pricing["display_price"]
                 sp.customer_price = pricing["display_price"]
-                sp.item_margin = pricing["platform_markup"]
+                sp.item_margin = pricing["effective_markup"]
                 sp.mrp = pricing["mrp"]
                 sp.in_stock = True
                 if (sp.stock_quantity or 0) < 25:
                     sp.stock_quantity = qty
                 sp.image_url = img_url
-                sp.approval_status = "APPROVED"
+                sp.approval_status = "approved"
                 sp.image_status = "VERIFIED"
                 sp.specifications_json = specs_json
                 sp.variants_json = variants_json

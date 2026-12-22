@@ -601,4 +601,7 @@ const Map<String, String> stringsEn = {
   'vendor_err_mrp_required': 'Printed MRP is required for this category.',
   'vendor_err_price_exceeds_mrp': 'Selling price cannot exceed printed MRP.',
   'vendor_pricing_policy_quiet_note': '0% vendor commission (2% online payment gateway deduction applies). Small category margins apply on non-MRP items or discounts greater than ₹20 below MRP.',
+  'vendor_status_live': 'Live',
+  'vendor_status_in_review': 'In Review',
+  'vendor_status_needs_fix': 'Needs Fix',
 };

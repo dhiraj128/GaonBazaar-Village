@@ -123,6 +123,7 @@ class GBProduct {
   final bool inStock;
   final int stockQuantity;
   final String approvalStatus;
+  final String? rejectionReason;
   final String imageStatus;
   final String? imageSource;
   final bool isMasterLinked;
@@ -158,7 +159,8 @@ class GBProduct {
     this.returnWindowHours = 24,
     this.inStock = true,
     this.stockQuantity = 50,
-    this.approvalStatus = 'APPROVED',
+    this.approvalStatus = 'approved',
+    this.rejectionReason,
     this.imageStatus = 'VERIFIED',
     this.imageSource,
     this.isMasterLinked = false,
@@ -167,8 +169,12 @@ class GBProduct {
 
   String getLocalizedName(bool isHindi) => isHindi ? nameHi : nameEn;
 
-  bool get isPendingApproval => approvalStatus == 'PENDING_APPROVAL';
-  bool get isRejected => approvalStatus == 'REJECTED';
+  bool get isApproved => approvalStatus.toLowerCase() == 'approved';
+  bool get isPendingApproval {
+    final s = approvalStatus.toLowerCase();
+    return s == 'pending_review' || s == 'pending_approval';
+  }
+  bool get isRejected => approvalStatus.toLowerCase() == 'rejected';
   bool get hasVerifiedImage =>
       imageUrl.trim().isNotEmpty && imageStatus != 'MISSING_IMAGE' && imageStatus != 'BROKEN_IMAGE';
 
@@ -231,7 +237,10 @@ class GBProduct {
       returnWindowHours: (json['return_window_hours'] as num?)?.toInt() ?? 24,
       inStock: json['in_stock'] as bool? ?? true,
       stockQuantity: (json['stock_quantity'] as num?)?.toInt() ?? 50,
-      approvalStatus: json['approval_status'] as String? ?? 'APPROVED',
+      approvalStatus: (json['approval_status'] as String? ?? 'approved').toLowerCase() == 'pending_approval'
+          ? 'pending_review'
+          : (json['approval_status'] as String? ?? 'approved').toLowerCase(),
+      rejectionReason: json['rejection_reason'] as String?,
       imageStatus: json['image_status'] as String? ?? ((json['image_url'] as String? ?? '').trim().isNotEmpty ? 'VERIFIED' : 'MISSING_IMAGE'),
       imageSource: json['image_source'] as String?,
       isMasterLinked: json['is_master_linked'] as bool? ?? (json['global_product_id'] != null),
@@ -271,6 +280,7 @@ class GBProduct {
       'in_stock': inStock,
       'stock_quantity': stockQuantity,
       'approval_status': approvalStatus,
+      if (rejectionReason != null) 'rejection_reason': rejectionReason,
       'image_status': imageStatus,
       'image_source': imageSource,
       'is_master_linked': isMasterLinked,
@@ -306,6 +316,7 @@ class GBProduct {
     bool? inStock,
     int? stockQuantity,
     String? approvalStatus,
+    String? rejectionReason,
     String? imageStatus,
     String? imageSource,
     bool? isMasterLinked,
@@ -340,6 +351,7 @@ class GBProduct {
       inStock: inStock ?? this.inStock,
       stockQuantity: stockQuantity ?? this.stockQuantity,
       approvalStatus: approvalStatus ?? this.approvalStatus,
+      rejectionReason: rejectionReason ?? this.rejectionReason,
       imageStatus: imageStatus ?? this.imageStatus,
       imageSource: imageSource ?? this.imageSource,
       isMasterLinked: isMasterLinked ?? this.isMasterLinked,

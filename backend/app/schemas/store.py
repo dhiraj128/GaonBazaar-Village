@@ -51,6 +51,8 @@ class CategoryResponse(BaseModel):
     allow_below_mrp_markup: bool = False
     min_mrp_gap: float = 20.0
     slabs_json: str = "[]"
+    review_mode: str = "flagged"
+    review_price_threshold: Optional[float] = None
     main_category_id: Optional[str] = None
     main_category_en: Optional[str] = None
     main_category_hi: Optional[str] = None
@@ -84,6 +86,8 @@ class StoreProductResponse(BaseModel):
     mrp: Optional[float] = None
     vendor_price: Optional[float] = None
     platform_markup: Optional[float] = None
+    admin_markup_override: Optional[float] = None
+    effective_markup: Optional[float] = None
     display_price: Optional[float] = None
     customer_price: Optional[float] = None
     item_margin: Optional[float] = None
@@ -98,11 +102,50 @@ class StoreProductResponse(BaseModel):
     requires_serial_tracking: bool = False
     in_stock: bool
     stock_quantity: int
-    approval_status: str = "APPROVED"
+    approval_status: str = "approved"
+    review_reason: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    catalog_mrp: Optional[float] = None
     image_status: str = "VERIFIED"
     image_source: Optional[str] = None
     is_master_linked: bool = False
     admin_review_notes: Optional[str] = None
+
+
+class VendorProductResponse(BaseModel):
+    """Strict Vendor-facing product contract: omits platform_markup, admin_markup_override, effective_markup, display_price, and review_reason."""
+    id: str
+    store_id: str
+    global_product_id: Optional[str] = None
+    name_en: str
+    name_hi: str
+    category: str
+    subcategory: Optional[str] = None
+    brand: Optional[str] = None
+    variant: Optional[str] = None
+    sku_barcode: Optional[str] = None
+    unit: str
+    price: float  # Equal to vendor_price
+    vendor_price: float
+    mrp: Optional[float] = None
+    image_url: str
+    thumbnail_url: Optional[str] = None
+    gallery_urls: List[str] = Field(default_factory=list)
+    specifications: dict = Field(default_factory=dict)
+    variants: List[dict] = Field(default_factory=list)
+    warranty_info: Optional[str] = None
+    return_policy_summary: Optional[str] = None
+    return_window_hours: int = 24
+    requires_serial_tracking: bool = False
+    in_stock: bool
+    stock_quantity: int
+    approval_status: str = "approved"
+    rejection_reason: Optional[str] = None
+    image_status: str = "VERIFIED"
+    image_source: Optional[str] = None
+    is_master_linked: bool = False
 
 class StoreResponse(BaseModel):
     id: str
@@ -207,8 +250,12 @@ class AddProductToStoreRequest(BaseModel):
 
 
 class VendorProductReviewRequest(BaseModel):
-    status: str  # APPROVED or REJECTED
+    status: str  # approved | pending_review | rejected (accepts uppercase legacy too)
     notes: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    admin_markup_override: Optional[float] = None
+    clear_admin_markup_override: bool = False
+    mrp: Optional[float] = None
     image_url: Optional[str] = None
     image_verified: Optional[bool] = None
     promote_to_catalog: bool = False
@@ -247,7 +294,6 @@ class VendorProductUpdateRequest(BaseModel):
     price: Optional[float] = None
     vendor_price: Optional[float] = None
     mrp: Optional[float] = None
-    clear_mrp: bool = False
     clear_mrp: bool = False
     stock_quantity: Optional[int] = None
     in_stock: Optional[bool] = None

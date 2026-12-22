@@ -572,11 +572,21 @@ export interface PendingVendorProduct {
   price: number;
   mrp?: number | null;
   vendor_price?: number | null;
+  platform_markup?: number | null;
+  admin_markup_override?: number | null;
+  effective_markup?: number | null;
+  display_price?: number | null;
   customer_price?: number | null;
+  catalog_mrp?: number | null;
   stock_quantity: number;
   in_stock: boolean;
   image_url: string;
   approval_status: string;
+  review_reason?: string | null;
+  rejection_reason?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  require_full_product_review?: boolean;
   image_status: string;
   image_source?: string | null;
   is_master_linked?: boolean;
@@ -768,6 +778,7 @@ export interface StoreItem {
   rating: number;
   payout_upi_id?: string;
   digilocker_verified?: boolean;
+  require_full_product_review?: boolean;
 }
 
 export interface RunnerItem {
@@ -783,4 +794,5 @@ export interface RunnerItem {
   rating: number;
   payout_upi_id?: string;
   digilocker_verified?: boolean;
+  require_full_product_review?: boolean;
 }

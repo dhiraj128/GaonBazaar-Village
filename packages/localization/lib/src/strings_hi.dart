@@ -601,4 +601,7 @@ const Map<String, String> stringsHi = {
   'vendor_err_mrp_required': 'इस श्रेणी में छपी MRP दर्ज करना आवश्यक है।',
   'vendor_err_price_exceeds_mrp': 'बिक्री मूल्य छपी MRP से ज़्यादा नहीं हो सकता।',
   'vendor_pricing_policy_quiet_note': '0% विक्रेता कमीशन (ऑनलाइन भुगतान पर 2% पेमेंट गेटवे कटौती लागू)। बिना MRP वाले सामान या MRP से ₹20 से अधिक छूट पर छोटा श्रेणी मार्जिन लागू होता है।',
+  'vendor_status_live': 'लाइव',
+  'vendor_status_in_review': 'समीक्षा में',
+  'vendor_status_needs_fix': 'सुधार आवश्यक',
 };

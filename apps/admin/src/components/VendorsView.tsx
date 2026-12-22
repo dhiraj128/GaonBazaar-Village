@@ -5,6 +5,7 @@ import {
   ShieldCheck,
   CreditCard,
 } from 'lucide-react';
+import { adminApi } from '../api';
 import type { StoreItem } from '../types';
 
 interface VendorsViewProps {
@@ -17,6 +18,22 @@ export const VendorsView: React.FC<VendorsViewProps> = ({ stores, onApprove, onR
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [reviewLockMap, setReviewLockMap] = useState<Record<string, boolean>>({});
+  const [lockingId, setLockingId] = useState<string | null>(null);
+
+  const handleToggleReviewLock = async (store: StoreItem) => {
+    const current = reviewLockMap[store.id] ?? Boolean(store.require_full_product_review);
+    const next = !current;
+    setLockingId(store.id);
+    try {
+      await adminApi.setStoreReviewLock(store.id, next);
+      setReviewLockMap((prev) => ({ ...prev, [store.id]: next }));
+    } catch (e: any) {
+      alert(`Failed to update review lock: ${e?.message || 'Error'}`);
+    } finally {
+      setLockingId(null);
+    }
+  };
 
   const filteredStores = stores.filter((s) => {
     if (filter === 'pending' && s.is_approved) return false;
@@ -179,9 +196,21 @@ export const VendorsView: React.FC<VendorsViewProps> = ({ stores, onApprove, onR
             </div>
 
             {/* Action Bar */}
-            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-              <div className="text-xs text-slate-400">
-                Commission: <b className="text-emerald-600">0.0% Introductory</b>
+            <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-1">
+                <div className="text-xs text-slate-400">
+                  Commission: <b className="text-emerald-600">0.0% Introductory</b>
+                </div>
+                <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    disabled={lockingId === store.id}
+                    checked={reviewLockMap[store.id] ?? Boolean(store.require_full_product_review)}
+                    onChange={() => void handleToggleReviewLock(store)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Require full product review</span>
+                </label>
               </div>
               <div className="flex items-center space-x-2">
                 {!store.is_approved ? (

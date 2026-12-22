@@ -4,7 +4,7 @@ import re
 import time as _mono_time
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -492,7 +492,7 @@ class BoloToolContext:
                 .outerjoin(GlobalCatalogItem, StoreProduct.global_product_id == GlobalCatalogItem.id)
                 .where(
                     StoreProduct.store_id.in_(candidate_store_ids),
-                    or_(StoreProduct.approval_status == "APPROVED", StoreProduct.approval_status.is_(None)),
+                    or_(func.lower(StoreProduct.approval_status) == "approved", StoreProduct.approval_status.is_(None)),
                 )
             )
             for row in (await db.execute(sp_stmt)).all():
@@ -563,7 +563,10 @@ class BoloToolContext:
             )
             .join(Store, StoreProduct.store_id == Store.id)
             .outerjoin(GlobalCatalogItem, StoreProduct.global_product_id == GlobalCatalogItem.id)
-            .where(StoreProduct.id.in_(clean_ids))
+            .where(
+                StoreProduct.id.in_(clean_ids),
+                or_(func.lower(StoreProduct.approval_status) == "approved", StoreProduct.approval_status.is_(None)),
+            )
         )
         out: Dict[str, Dict[str, Any]] = {}
         for row in (await db.execute(stmt)).all():

@@ -41,8 +41,12 @@ interface CatalogSettingsViewProps {
   onReviewVendorProduct?: (
     productId: string,
     payload: {
-      status: 'APPROVED' | 'REJECTED' | 'PENDING_APPROVAL';
+      status: 'approved' | 'rejected' | 'pending_review' | 'APPROVED' | 'REJECTED' | 'PENDING_APPROVAL';
       notes?: string;
+      rejection_reason?: string;
+      admin_markup_override?: number;
+      clear_admin_markup_override?: boolean;
+      mrp?: number;
       image_url?: string;
       image_verified?: boolean;
       promote_to_catalog?: boolean;
@@ -95,11 +99,14 @@ const CategoryPricingRulesCard: React.FC = () => {
       if (!Array.isArray(parsedSlabs)) {
         throw new Error('slabs_json must be a JSON array');
       }
+      const rawThresh = r.review_price_threshold;
       const updated = await adminApi.updateCategoryMarkupRule(key, {
         mrp_mode: r.mrp_mode === 'required' || r.mrp_mode === 'hidden' ? r.mrp_mode : 'optional',
         allow_below_mrp_markup: Boolean(r.allow_below_mrp_markup),
         min_mrp_gap: Math.max(0, Number(r.min_mrp_gap ?? 20)),
         slabs_json: JSON.stringify(parsedSlabs),
+        review_mode: r.review_mode === 'auto' || r.review_mode === 'always' ? r.review_mode : 'flagged',
+        review_price_threshold: rawThresh === '' || rawThresh === null || rawThresh === undefined ? null : Math.max(0, Number(rawThresh)),
         display_name: r.display_name,
         is_active: r.is_active !== false,
       });
@@ -144,6 +151,8 @@ const CategoryPricingRulesCard: React.FC = () => {
               <th className="px-3 py-2">Below MRP?</th>
               <th className="px-3 py-2">Min Gap (₹)</th>
               <th className="px-3 py-2">Slabs JSON (₹)</th>
+              <th className="px-3 py-2">Review Mode</th>
+              <th className="px-3 py-2">Review ≥ (₹)</th>
               <th className="px-3 py-2">Active</th>
               <th className="px-3 py-2 text-right">Action</th>
             </tr>
@@ -217,6 +226,40 @@ const CategoryPricingRulesCard: React.FC = () => {
                         )
                       }
                       className="w-full p-1.5 border border-slate-200 rounded-lg text-[11px] font-mono"
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <select
+                      value={r.review_mode || 'flagged'}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((x: any) =>
+                            x.category_key === key ? { ...x, review_mode: e.target.value } : x
+                          )
+                        )
+                      }
+                      className="p-1.5 border border-slate-200 rounded-lg text-[11px] font-bold bg-white"
+                    >
+                      <option value="auto">auto</option>
+                      <option value="flagged">flagged</option>
+                      <option value="always">always</option>
+                    </select>
+                  </td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      placeholder="—"
+                      value={r.review_price_threshold ?? ''}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((x: any) =>
+                            x.category_key === key ? { ...x, review_price_threshold: e.target.value } : x
+                          )
+                        )
+                      }
+                      className="w-20 p-1.5 border border-slate-200 rounded-lg text-xs font-bold"
                     />
                   </td>
                   <td className="px-3 py-2">
@@ -304,8 +347,10 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
   const [catSortOrder, setCatSortOrder] = useState(50);
 
   // Vendor Approval Modal / Inline State
-  const [approvalStatusFilter, setApprovalStatusFilter] = useState<'PENDING_APPROVAL' | 'ALL' | 'REJECTED' | 'APPROVED'>('PENDING_APPROVAL');
+  const [approvalStatusFilter, setApprovalStatusFilter] = useState<'pending_review' | 'ALL' | 'rejected' | 'approved'>('pending_review');
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [overrideDrafts, setOverrideDrafts] = useState<Record<string, string>>({});
+  const [mrpDrafts, setMrpDrafts] = useState<Record<string, string>>({});
 
   // Pricing Engine Form State
   const [movInput, setMovInput] = useState<number>(settings?.min_order_value || 99);
@@ -333,9 +378,15 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
   const [promoMaxDiscountInput, setPromoMaxDiscountInput] = useState<number>(50);
   const [isCreatingPromo, setIsCreatingPromo] = useState(false);
 
-  const pendingApprovalsCount = pendingVendorProducts.filter((p) => p.approval_status === 'PENDING_APPROVAL').length;
+  const normStatus = (st?: string) => {
+    const s = String(st || 'approved').toLowerCase();
+    if (s === 'pending_approval' || s === 'pending_review') return 'pending_review';
+    if (s === 'rejected') return 'rejected';
+    return 'approved';
+  };
+  const pendingApprovalsCount = pendingVendorProducts.filter((p) => normStatus(p.approval_status) === 'pending_review').length;
   const filteredApprovals = pendingVendorProducts.filter((p) =>
-    approvalStatusFilter === 'ALL' ? true : p.approval_status === approvalStatusFilter
+    approvalStatusFilter === 'ALL' ? true : normStatus(p.approval_status) === approvalStatusFilter
   );
 
   const openAddCatalogModal = () => {
@@ -483,22 +534,29 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
 
   const handleReviewVendorAction = async (
     product: PendingVendorProduct,
-    status: 'APPROVED' | 'REJECTED',
+    status: 'approved' | 'rejected',
     promote: boolean = false
   ) => {
     if (!onReviewVendorProduct) return;
-    let notes: string | undefined;
-    if (status === 'REJECTED') {
-      const r = window.prompt(`Reason for rejecting "${product.name_en}"?`, 'Unclear or unverified product image');
-      if (r === null) return;
-      notes = r;
+    let rejection_reason: string | undefined;
+    if (status === 'rejected') {
+      const r = window.prompt(`Short rejection reason for "${product.name_en}" (shown to vendor):`, 'MRP or product photo needs correction');
+      if (r === null || !r.trim()) return;
+      rejection_reason = r.trim();
     }
+    const rawOv = overrideDrafts[product.id];
+    const parsedOv = rawOv !== undefined && rawOv.trim() !== '' ? Number(rawOv) : undefined;
+    const rawMrp = mrpDrafts[product.id];
+    const parsedMrp = rawMrp !== undefined && rawMrp.trim() !== '' ? Number(rawMrp) : undefined;
     setReviewingId(product.id);
     try {
       await onReviewVendorProduct(product.id, {
         status,
         promote_to_catalog: promote,
-        notes: notes || (promote ? 'Approved & added to Master Catalog' : 'Verified for store listing'),
+        rejection_reason,
+        notes: rejection_reason || (promote ? 'Approved & added to Master Catalog' : 'Verified for store listing'),
+        ...(parsedOv !== undefined && !Number.isNaN(parsedOv) ? { admin_markup_override: Math.max(0, parsedOv) } : {}),
+        ...(parsedMrp !== undefined && !Number.isNaN(parsedMrp) && parsedMrp > 0 ? { mrp: parsedMrp } : {}),
       });
     } catch (err: any) {
       alert(`Review error: ${err.message}`);
@@ -859,9 +917,9 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
               onChange={(e) => setApprovalStatusFilter(e.target.value as any)}
               className="text-xs px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-bold"
             >
-              <option value="PENDING_APPROVAL">Pending Approval</option>
-              <option value="APPROVED">Approved</option>
-              <option value="REJECTED">Rejected</option>
+              <option value="pending_review">Pending Review</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
               <option value="ALL">All Submissions</option>
             </select>
           </div>
@@ -874,6 +932,15 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredApprovals.map((p) => {
                 const resolved = adminApi.resolveMediaUrl(p.image_url);
+                const st = normStatus(p.approval_status);
+                const vp = Number(p.vendor_price ?? p.price ?? 0);
+                const effMrpStr = mrpDrafts[p.id] ?? (p.mrp ? String(p.mrp) : '');
+                const effMrp = effMrpStr.trim() !== '' ? Number(effMrpStr) : null;
+                const ovStr = overrideDrafts[p.id] ?? (p.admin_markup_override !== null && p.admin_markup_override !== undefined ? String(p.admin_markup_override) : '');
+                const autoMk = Number(p.platform_markup ?? 0);
+                const chosenMk = ovStr.trim() !== '' ? Math.max(0, Number(ovStr) || 0) : autoMk;
+                const previewDisplay = vp + chosenMk;
+                const exceedsMrp = effMrp !== null && effMrp > 0 && previewDisplay > effMrp;
                 return (
                   <div key={p.id} className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex gap-4">
                     <div className="w-24 h-24 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden">
@@ -886,50 +953,95 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
                         </div>
                       )}
                     </div>
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-                          {p.category}
-                        </span>
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                            {p.category}
+                          </span>
+                          {p.review_reason && (
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              {p.review_reason}
+                            </span>
+                          )}
+                        </div>
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                            p.approval_status === 'APPROVED'
+                            st === 'approved'
                               ? 'bg-emerald-100 text-emerald-800'
-                              : p.approval_status === 'REJECTED'
+                              : st === 'rejected'
                               ? 'bg-rose-100 text-rose-800'
                               : 'bg-amber-100 text-amber-800'
                           }`}
                         >
-                          {p.approval_status}
+                          {st}
                         </span>
                       </div>
                       <h4 className="font-bold text-slate-900 text-xs truncate">{p.name_en}</h4>
                       <div className="text-[11px] text-slate-500 truncate">{p.name_hi}</div>
                       <div className="text-[11px] text-slate-600">
                         Store: <span className="font-bold">{p.shop_name || p.store_id}</span> • Vendor Price:{' '}
-                        <span className="font-bold">₹{p.vendor_price ?? p.price}</span> / {p.unit} • Stock: {p.stock_quantity}
+                        <span className="font-bold">₹{vp}</span> / {p.unit} • Stock: {p.stock_quantity}
                       </div>
-                      <div className="flex flex-wrap gap-2 pt-2">
+                      <div className="text-[11px] text-slate-600 flex flex-wrap gap-3">
+                        <span>Entered MRP: <b>{p.mrp ? `₹${p.mrp}` : '—'}</b></span>
+                        {p.catalog_mrp ? <span>Catalog Ref MRP: <b>₹{p.catalog_mrp}</b></span> : null}
+                        <span>Auto Markup: <b>+₹{autoMk}</b></span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] font-bold text-slate-500 block">Edit MRP (₹)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder="Optional"
+                            value={effMrpStr}
+                            onChange={(e) => setMrpDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                            className="w-full px-2 py-1 border border-slate-200 rounded-lg font-bold"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-[10px] font-bold text-slate-500 block">Admin Markup Override (₹)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder={`Auto (+₹${autoMk})`}
+                            value={ovStr}
+                            onChange={(e) => setOverrideDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                            className="w-full px-2 py-1 border border-slate-200 rounded-lg font-bold"
+                          />
+                        </label>
+                      </div>
+                      <div className={`text-[11px] font-bold ${exceedsMrp ? 'text-rose-700' : 'text-emerald-800'}`}>
+                        Admin Preview Display Price: ₹{previewDisplay.toFixed(2)}
+                        {exceedsMrp ? ` — Error: exceeds MRP ₹${effMrp}` : ''}
+                      </div>
+                      {st === 'rejected' && p.rejection_reason && (
+                        <div className="text-[10px] text-rose-700 font-semibold">Reason: {p.rejection_reason}</div>
+                      )}
+                      <div className="flex flex-wrap gap-2 pt-1">
                         <button
-                          disabled={reviewingId === p.id}
-                          onClick={() => handleReviewVendorAction(p, 'APPROVED', false)}
-                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center space-x-1"
+                          disabled={reviewingId === p.id || exceedsMrp}
+                          onClick={() => handleReviewVendorAction(p, 'approved', false)}
+                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center space-x-1 disabled:opacity-50"
                         >
                           <CheckCircle2 className="w-3 h-3" />
                           <span>Approve</span>
                         </button>
                         {!p.global_product_id && (
                           <button
-                            disabled={reviewingId === p.id}
-                            onClick={() => handleReviewVendorAction(p, 'APPROVED', true)}
-                            className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold"
+                            disabled={reviewingId === p.id || exceedsMrp}
+                            onClick={() => handleReviewVendorAction(p, 'approved', true)}
+                            className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold disabled:opacity-50"
                           >
                             Approve + Add to Master
                           </button>
                         )}
                         <button
                           disabled={reviewingId === p.id}
-                          onClick={() => handleReviewVendorAction(p, 'REJECTED', false)}
+                          onClick={() => handleReviewVendorAction(p, 'rejected', false)}
                           className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-[11px] font-bold flex items-center space-x-1"
                         >
                           <XCircle className="w-3 h-3" />
