@@ -594,4 +594,11 @@ const Map<String, String> stringsHi = {
   'kyc_err_age_under_18': 'पंजीकरण के लिए उम्र कम से कम 18 वर्ष होनी चाहिए।',
   'kyc_err_invalid_dob': 'कृपया सही जन्म तिथि (दिन-माह-वर्ष) दर्ज करें।',
   'kyc_err_generic': 'सत्यापन पूरा नहीं हो सका। कृपया विकल्प 3 या विकल्प 4 आज़माएं।',
+  'vendor_selling_price_label': 'आपका बिक्री मूल्य (₹) *',
+  'vendor_your_price_label': 'आपकी कीमत (₹) *',
+  'vendor_mrp_required_label': 'छपी MRP (₹) *',
+  'vendor_mrp_optional_label': 'MRP (वैकल्पिक)',
+  'vendor_err_mrp_required': 'इस श्रेणी में छपी MRP दर्ज करना आवश्यक है।',
+  'vendor_err_price_exceeds_mrp': 'बिक्री मूल्य छपी MRP से ज़्यादा नहीं हो सकता।',
+  'vendor_pricing_policy_quiet_note': '0% विक्रेता कमीशन (ऑनलाइन भुगतान पर 2% पेमेंट गेटवे कटौती लागू)। बिना MRP वाले सामान या MRP से ₹20 से अधिक छूट पर छोटा श्रेणी मार्जिन लागू होता है।',
 };

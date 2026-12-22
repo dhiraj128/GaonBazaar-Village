@@ -1399,10 +1399,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> with Sing
                                       Row(
                                         children: [
                                           Text(
-                                            '₹${p.price.toStringAsFixed(0)}',
+                                            '₹${(p.vendorPrice ?? p.price).toStringAsFixed(0)}',
                                             style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5, color: VendorPalette.primaryAction(context)),
                                           ),
-                                          if (p.mrp != null && p.mrp! > p.price) ...[
+                                          if (p.mrp != null && p.mrp! > 0) ...[
                                             const SizedBox(width: 6),
                                             Text(
                                               'MRP ₹${p.mrp!.toStringAsFixed(0)}',

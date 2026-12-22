@@ -242,6 +242,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
   final TextEditingController _unitCtrl = TextEditingController();
   final TextEditingController _priceCtrl = TextEditingController();
   final TextEditingController _mrpCtrl = TextEditingController();
+  bool _sellingPriceEditedManually = false;
   final TextEditingController _stockCtrl = TextEditingController();
   final TextEditingController _warrantyCtrl = TextEditingController();
   final TextEditingController _colorCtrl = TextEditingController();
@@ -321,6 +322,21 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       if (c.id.toLowerCase() == _selectedCategory.toLowerCase()) return c;
     }
     return null;
+  }
+
+  bool get _isBarcodeMatchedPackaged {
+    final sku = _skuCtrl.text.trim();
+    return RegExp(r'^\d{8,14}$').hasMatch(sku) && _selectedMaster != null;
+  }
+
+  String get _effectiveMrpMode {
+    if (_isBarcodeMatchedPackaged) return 'required';
+    final cat = _matchingCategoryRule();
+    if (cat != null &&
+        (cat.mrpMode == 'required' || cat.mrpMode == 'optional' || cat.mrpMode == 'hidden')) {
+      return cat.mrpMode;
+    }
+    return 'optional';
   }
 
   @override
@@ -466,6 +482,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       _selectedVariant = product.variant;
       _priceCtrl.text = _fmtNum(product.vendorPrice ?? product.price);
       _mrpCtrl.text = (product.mrp != null && product.mrp! > 0) ? _fmtNum(product.mrp!) : '';
+      _sellingPriceEditedManually = true;
       _stockCtrl.text = product.stockQuantity.toString();
       _imageUrl = product.imageUrl;
       _galleryUrls = List<String>.from(product.galleryUrls);
@@ -632,11 +649,15 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
         _unitQtyCtrl.clear();
         _syncCategoryUnitDefault();
       }
-      // Keep selling price & stock explicitly entered by vendor (no guessed defaults).
       _priceCtrl.clear();
       _stockCtrl.clear();
-      if (isEan && brand.isNotEmpty && mrpVal != null && mrpVal > 0) {
+      _sellingPriceEditedManually = false;
+      if (isEan && mrpVal != null && mrpVal > 0) {
         _mrpCtrl.text = _fmtNum(mrpVal);
+        _priceCtrl.text = _fmtNum(mrpVal);
+      } else if (isEan && brand.isNotEmpty && mrpVal != null && mrpVal > 0) {
+        _mrpCtrl.text = _fmtNum(mrpVal);
+        _priceCtrl.text = _fmtNum(mrpVal);
       } else {
         _mrpCtrl.clear();
       }
@@ -1022,8 +1043,10 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
     final unit = _unitCtrl.text.trim().isNotEmpty
         ? _unitCtrl.text.trim()
         : _selectedUnitType;
+    final loc = GBLocalizations.of(context);
+    final mrpMode = _effectiveMrpMode;
     double? price = double.tryParse(_priceCtrl.text.trim());
-    final mrpText = _mrpCtrl.text.trim();
+    final mrpText = mrpMode == 'hidden' ? '' : _mrpCtrl.text.trim();
     final double? mrp = mrpText.isEmpty ? null : double.tryParse(mrpText);
     int? stock = int.tryParse(_stockCtrl.text.trim());
 
@@ -1054,16 +1077,16 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       _showErr(isHi ? 'कृपया सही बिक्री मूल्य (₹) दर्ज करें' : 'Please enter a valid selling price');
       return;
     }
-    if (mrpText.isNotEmpty && (mrp == null || mrp <= 0)) {
+    if (mrpMode == 'required' && (mrp == null || mrp <= 0)) {
+      _showErr(loc.tr('vendor_err_mrp_required'));
+      return;
+    }
+    if (mrpMode != 'hidden' && mrpText.isNotEmpty && (mrp == null || mrp <= 0)) {
       _showErr(isHi ? 'MRP संख्या सही नहीं है' : 'Please enter a valid numeric MRP or leave blank');
       return;
     }
-    if (mrp != null && price > mrp) {
-      _showErr(
-        isHi
-            ? 'बिक्री मूल्य छपी MRP (₹${mrp.toStringAsFixed(0)}) से ज़्यादा नहीं हो सकता'
-            : 'Selling price cannot exceed MRP (₹${mrp.toStringAsFixed(0)})',
-      );
+    if (mrpMode != 'hidden' && mrp != null && price > mrp) {
+      _showErr(loc.tr('vendor_err_price_exceeds_mrp'));
       return;
     }
     if (stock == null || stock < 0) {
@@ -1107,7 +1130,8 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
         'unit': unit,
         'price': price,
         'vendor_price': price,
-        'mrp': mrp,
+        if (mrpMode != 'hidden' && mrp != null && mrp > 0) 'mrp': mrp,
+        if (mrpMode == 'optional' && mrp == null && _editingProduct?.mrp != null) 'clear_mrp': true,
         if (_imageUrl.trim().isNotEmpty) 'image_url': _imageUrl.trim(),
         'gallery_urls': cleanGallery,
         'specifications': specsPayload,
@@ -1148,7 +1172,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       'unit': unit,
       'price': price,
       'vendor_price': price,
-      if (mrp != null && mrp > 0) 'mrp': mrp,
+      if (mrpMode != 'hidden' && mrp != null && mrp > 0) 'mrp': mrp,
       if (_imageUrl.trim().isNotEmpty) 'image_url': _imageUrl.trim(),
       if (cleanGallery.isNotEmpty) 'gallery_urls': cleanGallery,
       if (specsPayload.isNotEmpty) 'specifications': specsPayload,
@@ -1665,11 +1689,13 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  _isFoodCat
-                      ? (isHi ? 'प्लेट / पोर्शन विकल्प' : 'Portion Variants (Half / Full)')
-                      : (isHi ? 'वेरिएंट व अलग स्टॉक (Size / RAM / Colour)' : 'Variants & Per-Option Stock'),
-                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                Expanded(
+                  child: Text(
+                    _isFoodCat
+                        ? (isHi ? 'प्लेट / पोर्शन विकल्प' : 'Portion Variants (Half / Full)')
+                        : (isHi ? 'वेरिएंट व अलग स्टॉक (Size / RAM / Colour)' : 'Variants & Per-Option Stock'),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
                 ),
                 TextButton.icon(
                   onPressed: () {
@@ -1865,16 +1891,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
     if (!categories.any((c) => c['id'] == _selectedCategory) && categories.isNotEmpty) {
       _selectedCategory = categories.first['id']!;
     }
-    final priceVal = double.tryParse(_priceCtrl.text.trim()) ?? 0;
-    final mrpVal = double.tryParse(_mrpCtrl.text.trim());
-    final activeCatRule = _matchingCategoryRule();
-    final pricingPreview = computeVendorPricingPreview(
-      priceVal,
-      mrpVal,
-      category: _selectedCategory,
-      markupPct: activeCatRule?.markupPct,
-      maxMarkupAmount: activeCatRule?.maxMarkupAmount,
-    );
+    final mrpMode = _effectiveMrpMode;
     final recentProducts = widget.state.recentAddedProducts;
 
     return Padding(
@@ -2047,7 +2064,7 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                                 borderRadius: 6,
                               ),
                               title: Text(p.getLocalizedName(isHi), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                              subtitle: Text('₹${p.price.toStringAsFixed(0)} / ${p.unit} • ${isHi ? "स्टॉक" : "Stock"}: ${p.stockQuantity}', style: const TextStyle(fontSize: 11)),
+                              subtitle: Text('₹${(p.vendorPrice ?? p.price).toStringAsFixed(0)} / ${p.unit} • ${isHi ? "स्टॉक" : "Stock"}: ${p.stockQuantity}', style: const TextStyle(fontSize: 11)),
                               trailing: const Icon(Icons.edit_outlined, size: 17, color: GBColors.primary),
                               onTap: () {
                                 setState(() => _recentExpanded = false);
@@ -2499,79 +2516,88 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                   ),
                   const SizedBox(height: 10),
 
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _priceCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'बिक्री मूल्य (₹) *' : 'Selling Price (₹) *',
-                            prefixText: '₹ ',
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _mrpCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: InputDecoration(
-                            labelText: isHi ? 'MRP (वैकल्पिक ₹)' : 'MRP (Optional ₹)',
-                            prefixText: '₹ ',
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  // LIVE PRICING RULE & CUSTOMER PRICE PREVIEW
-                  if (priceVal > 0) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: (pricingPreview.valid ? GBColors.primary : GBColors.error).withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: (pricingPreview.valid ? GBColors.primary : GBColors.error).withValues(alpha: 0.35),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                isHi ? 'आपको मिलेगा: ₹${_fmtNum(pricingPreview.vendorPrice)}' : 'You Receive: ₹${_fmtNum(pricingPreview.vendorPrice)}',
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                              ),
-                              Text(
-                                isHi ? 'ग्राहक मूल्य: ₹${_fmtNum(pricingPreview.customerPrice)}' : 'Customer Sees: ₹${_fmtNum(pricingPreview.customerPrice)}',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: pricingPreview.valid ? GBColors.primary : GBColors.error,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            isHi ? pricingPreview.ruleLabelHi : pricingPreview.ruleLabelEn,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: pricingPreview.valid ? Colors.grey.shade700 : GBColors.error,
-                              fontWeight: FontWeight.w600,
+                  if (mrpMode == 'required')
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const Key('vendor_mrp_field'),
+                            controller: _mrpCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (val) {
+                              if (!_sellingPriceEditedManually) {
+                                final cleaned = val.trim();
+                                if (cleaned != _priceCtrl.text.trim()) {
+                                  _priceCtrl.text = cleaned;
+                                }
+                              }
+                            },
+                            decoration: InputDecoration(
+                              labelText: loc.tr('vendor_mrp_required_label'),
+                              prefixText: '₹ ',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
-                        ],
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            key: const Key('vendor_price_field'),
+                            controller: _priceCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => _sellingPriceEditedManually = true,
+                            decoration: InputDecoration(
+                              labelText: loc.tr('vendor_selling_price_label'),
+                              prefixText: '₹ ',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  else if (mrpMode == 'hidden')
+                    TextField(
+                      key: const Key('vendor_price_field'),
+                      controller: _priceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => _sellingPriceEditedManually = true,
+                      decoration: InputDecoration(
+                        labelText: loc.tr('vendor_your_price_label'),
+                        prefixText: '₹ ',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
+                    )
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const Key('vendor_price_field'),
+                            controller: _priceCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => _sellingPriceEditedManually = true,
+                            decoration: InputDecoration(
+                              labelText: loc.tr('vendor_selling_price_label'),
+                              prefixText: '₹ ',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            key: const Key('vendor_mrp_field'),
+                            controller: _mrpCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: loc.tr('vendor_mrp_optional_label'),
+                              prefixText: '₹ ',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
 
                   const SizedBox(height: 10),
                   Row(

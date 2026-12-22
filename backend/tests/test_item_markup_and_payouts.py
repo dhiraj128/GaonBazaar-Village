@@ -9,50 +9,53 @@ from app.services.pricing_service import (
 )
 
 def test_markup_rule_a_packaged_below_mrp():
-    # Rule A: mrp > 0 and vendor_price < mrp -> min(vendor_price + 2.0, mrp)
-    pricing = compute_item_pricing(vendor_price=40.0, mrp=50.0)
-    assert pricing["customer_price"] == 42.0
-    assert pricing["vendor_price"] == 40.0
+    # Packaged FMCG rule: markup +2 ONLY when mrp - vendor_price > 20
+    pricing = compute_item_pricing(vendor_price=250.0, mrp=300.0, category="Snacks")
+    assert pricing["display_price"] == 252.0
+    assert pricing["customer_price"] == 252.0
+    assert pricing["vendor_price"] == 250.0
+    assert pricing["platform_markup"] == 2.0
     assert pricing["item_margin"] == 2.0
-    assert pricing["mrp"] == 50.0
+    assert pricing["mrp"] == 300.0
 
-def test_markup_rule_a_capped_at_mrp():
-    # When vendor_price + 2.0 would exceed MRP, cap at MRP
-    pricing = compute_item_pricing(vendor_price=49.0, mrp=50.0)
-    assert pricing["customer_price"] == 50.0
-    assert pricing["item_margin"] == 1.0
+def test_markup_rule_a_within_min_gap_is_zero():
+    # gap 1 (49 vs 50) and exact gap 20 (280 vs 300) -> markup 0
+    pricing = compute_item_pricing(vendor_price=49.0, mrp=50.0, category="Snacks")
+    assert pricing["display_price"] == 49.0
+    assert pricing["platform_markup"] == 0.0
+    p20 = compute_item_pricing(vendor_price=280.0, mrp=300.0, category="Snacks")
+    assert p20["display_price"] == 280.0
+    assert p20["platform_markup"] == 0.0
 
 def test_markup_rule_b_packaged_equal_mrp():
-    # Rule B: mrp > 0 and vendor_price == mrp -> customer_price == vendor_price, margin == 0
-    pricing = compute_item_pricing(vendor_price=50.0, mrp=50.0)
-    assert pricing["customer_price"] == 50.0
-    assert pricing["item_margin"] == 0.0
+    pricing = compute_item_pricing(vendor_price=50.0, mrp=50.0, category="Snacks")
+    assert pricing["display_price"] == 50.0
+    assert pricing["platform_markup"] == 0.0
 
 def test_markup_rule_a0_fixed_5_and_10_mrp():
-    # Rule A0: MRP ₹5 or ₹10 -> ₹0 markup (customer_price == vendor_price)
-    p5 = compute_item_pricing(vendor_price=5.0, mrp=5.0)
-    assert p5["customer_price"] == 5.0
-    assert p5["item_margin"] == 0.0
+    p5 = compute_item_pricing(vendor_price=5.0, mrp=5.0, category="Snacks")
+    assert p5["display_price"] == 5.0
+    assert p5["platform_markup"] == 0.0
 
-    p5_below = compute_item_pricing(vendor_price=4.5, mrp=5.0)
-    assert p5_below["customer_price"] == 4.5
-    assert p5_below["item_margin"] == 0.0
+    p5_below = compute_item_pricing(vendor_price=4.5, mrp=5.0, category="Snacks")
+    assert p5_below["display_price"] == 4.5
+    assert p5_below["platform_markup"] == 0.0
 
-    p10 = compute_item_pricing(vendor_price=9.0, mrp=10.0)
-    assert p10["customer_price"] == 9.0
-    assert p10["item_margin"] == 0.0
+    p10 = compute_item_pricing(vendor_price=9.0, mrp=10.0, category="Snacks")
+    assert p10["display_price"] == 9.0
+    assert p10["platform_markup"] == 0.0
 
 
 def test_markup_rule_c_loose_or_no_mrp():
-    # Rule C: mrp is None or 0 or negative -> customer_price = vendor_price + 5.0, margin == 5.0
-    pricing1 = compute_item_pricing(vendor_price=30.0, mrp=None)
-    assert pricing1["customer_price"] == 35.0
-    assert pricing1["item_margin"] == 5.0
+    # Loose Kirana slabs: <15 -> 0, 15..49.99 -> +2, 50+ -> +3
+    pricing1 = compute_item_pricing(vendor_price=30.0, mrp=None, category="LooseKirana")
+    assert pricing1["display_price"] == 32.0
+    assert pricing1["platform_markup"] == 2.0
     assert pricing1["mrp"] is None
 
-    pricing2 = compute_item_pricing(vendor_price=65.0, mrp=0.0)
-    assert pricing2["customer_price"] == 70.0
-    assert pricing2["item_margin"] == 5.0
+    pricing2 = compute_item_pricing(vendor_price=65.0, mrp=0.0, category="LooseKirana")
+    assert pricing2["display_price"] == 68.0
+    assert pricing2["platform_markup"] == 3.0
     assert pricing2["mrp"] is None
 
 def test_markup_validation_vendor_price_exceeds_mrp():

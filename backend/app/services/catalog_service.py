@@ -1586,9 +1586,11 @@ def normalize_product_variants(
             "portion": portion_val,
             "sku": (str(raw.get("sku") or "").strip() or None),
             "vendor_price": pricing["vendor_price"],
-            "price": pricing["customer_price"],
-            "customer_price": pricing["customer_price"],
-            "item_margin": pricing["item_margin"],
+            "platform_markup": pricing["platform_markup"],
+            "display_price": pricing["display_price"],
+            "price": pricing["display_price"],
+            "customer_price": pricing["display_price"],
+            "item_margin": pricing["platform_markup"],
             "mrp": pricing["mrp"],
             "stock_quantity": qty,
             "in_stock": in_stk,
@@ -1617,6 +1619,10 @@ def serialize_category(cat: Category) -> Dict[str, Any]:
         "return_window_hours": int(getattr(cat, "return_window_hours", None) or rule.get("return_window_hours", 24)),
         "return_resolution": getattr(cat, "return_resolution", None) or rule.get("return_resolution", "REFUND_OR_REPLACEMENT"),
         "uses_existing_grocery_rules": bool(rule.get("uses_existing_grocery_rules", True) if uses_groc is None else uses_groc),
+        "mrp_mode": rule.get("mrp_mode", "optional"),
+        "allow_below_mrp_markup": bool(rule.get("allow_below_mrp_markup", False)),
+        "min_mrp_gap": float(rule.get("min_mrp_gap", 20.0)),
+        "slabs_json": rule.get("slabs_json", "[]"),
         "main_category_id": main_group["id"],
         "main_category_en": main_group["name_en"],
         "main_category_hi": main_group["name_hi"],
@@ -1711,11 +1717,13 @@ def serialize_store_product(p: StoreProduct) -> Dict[str, Any]:
         "tags": gitem.tags if gitem else None,
         "aliases": gitem.aliases if gitem else None,
         "unit": p.unit,
-        "price": p.customer_price or p.price,
+        "price": getattr(p, "display_price", None) if getattr(p, "display_price", None) is not None else (p.customer_price or p.price),
+        "display_price": getattr(p, "display_price", None) if getattr(p, "display_price", None) is not None else (p.customer_price or p.price),
         "mrp": p.mrp,
-        "vendor_price": p.vendor_price or p.price,
-        "customer_price": p.customer_price or p.price,
-        "item_margin": p.item_margin or 0.0,
+        "vendor_price": p.vendor_price if p.vendor_price is not None else p.price,
+        "platform_markup": getattr(p, "platform_markup", None) if getattr(p, "platform_markup", None) is not None else (p.item_margin or 0.0),
+        "customer_price": getattr(p, "display_price", None) if getattr(p, "display_price", None) is not None else (p.customer_price or p.price),
+        "item_margin": getattr(p, "platform_markup", None) if getattr(p, "platform_markup", None) is not None else (p.item_margin or 0.0),
         "image_url": image_url,
         "thumbnail_url": _thumb_url_for(image_url),
         "gallery_urls": gallery_urls,
@@ -2406,11 +2414,45 @@ async def ensure_categories_and_catalog_seeded(session) -> None:
         raw_ug = getattr(cat_row, "uses_existing_grocery_rules", None)
         set_category_pricing_rule(
             cat_row.id,
-            markup_pct=float(getattr(cat_row, "markup_pct", None) if getattr(cat_row, "markup_pct", None) is not None else def_rule.get("markup_pct", 0.0)),
-            max_markup_amount=getattr(cat_row, "max_markup_amount", None) if getattr(cat_row, "max_markup_amount", None) is not None else def_rule.get("max_markup_amount"),
-            uses_existing_grocery_rules=bool(def_rule.get("uses_existing_grocery_rules", True) if raw_ug is None else raw_ug),
+            markup_pct=0.0,
+            max_markup_amount=None,
+            uses_existing_grocery_rules=bool(def_rule.get("uses_existing_grocery_rules", False) if raw_ug is None else raw_ug),
             return_window_hours=int(getattr(cat_row, "return_window_hours", None) or def_rule.get("return_window_hours", 24)),
             return_resolution=getattr(cat_row, "return_resolution", None) or def_rule.get("return_resolution", "REFUND_OR_REPLACEMENT"),
+        )
+
+    # 1b. Seed category_markup_rules idempotently (never overwrite Admin-edited rows) & load into cache
+    from app.models.base import CategoryMarkupRule
+    from app.services.pricing_service import DEFAULT_CATEGORY_MARKUP_RULES, set_category_markup_rule
+
+    mr_res = await session.execute(select(CategoryMarkupRule))
+    existing_mrules = {r.category_key: r for r in mr_res.scalars().all()}
+    for ckey, mdata in DEFAULT_CATEGORY_MARKUP_RULES.items():
+        if ckey not in existing_mrules:
+            row = CategoryMarkupRule(
+                id=mdata["id"],
+                category_key=mdata["category_key"],
+                category_id=mdata["category_id"],
+                display_name=mdata["display_name"],
+                mrp_mode=mdata["mrp_mode"],
+                allow_below_mrp_markup=bool(mdata["allow_below_mrp_markup"]),
+                min_mrp_gap=mdata["min_mrp_gap"],
+                slabs_json=mdata["slabs_json"],
+                is_active=bool(mdata["is_active"]),
+            )
+            session.add(row)
+            existing_mrules[ckey] = row
+    await session.flush()
+    for row in existing_mrules.values():
+        set_category_markup_rule(
+            row.category_key,
+            category_id=row.category_id,
+            display_name=row.display_name,
+            mrp_mode=row.mrp_mode,
+            allow_below_mrp_markup=bool(row.allow_below_mrp_markup),
+            min_mrp_gap=row.min_mrp_gap,
+            slabs_json=row.slabs_json,
+            is_active=bool(row.is_active),
         )
 
     # 2. Seed/upgrade global catalog rows cleanly

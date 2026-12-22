@@ -1251,11 +1251,13 @@ async def add_vendor_product(
         variant=variant or eff_unit,
         sku_barcode=sku_barcode,
         unit=eff_unit,
-        price=pricing["customer_price"],
+        price=pricing["display_price"],
         mrp=pricing["mrp"],
         vendor_price=pricing["vendor_price"],
-        customer_price=pricing["customer_price"],
-        item_margin=pricing["item_margin"],
+        platform_markup=pricing["platform_markup"],
+        display_price=pricing["display_price"],
+        customer_price=pricing["display_price"],
+        item_margin=pricing["platform_markup"],
         image_url=image_url,
         gallery_urls_json=json.dumps(cleaned_gallery, ensure_ascii=False) if cleaned_gallery else None,
         specifications_json=json.dumps(specs_dict, ensure_ascii=False) if specs_dict else None,
@@ -1300,17 +1302,19 @@ async def update_product_stock(
         p.in_stock = data.in_stock
     if data.stock_quantity is not None:
         p.stock_quantity = data.stock_quantity
-    if data.vendor_price is not None or data.price is not None or data.mrp is not None:
+    if data.vendor_price is not None or data.price is not None or data.mrp is not None or data.clear_mrp:
         new_v_price = data.vendor_price if data.vendor_price is not None else (data.price if data.price is not None else (p.vendor_price or p.price))
-        new_mrp = data.mrp if data.mrp is not None else p.mrp
+        new_mrp = None if data.clear_mrp else (data.mrp if data.mrp is not None else p.mrp)
         try:
             pricing = compute_item_pricing(vendor_price=new_v_price, mrp=new_mrp, category=p.category)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         p.vendor_price = pricing["vendor_price"]
-        p.customer_price = pricing["customer_price"]
-        p.item_margin = pricing["item_margin"]
-        p.price = pricing["customer_price"]
+        p.platform_markup = pricing["platform_markup"]
+        p.display_price = pricing["display_price"]
+        p.customer_price = pricing["display_price"]
+        p.item_margin = pricing["platform_markup"]
+        p.price = pricing["display_price"]
         p.mrp = pricing["mrp"]
     await db.commit()
     return {
@@ -1318,10 +1322,12 @@ async def update_product_stock(
         "product_id": p.id,
         "in_stock": p.in_stock,
         "stock_quantity": p.stock_quantity,
-        "price": p.price,
-        "customer_price": p.customer_price or p.price,
+        "price": p.display_price if p.display_price is not None else p.price,
+        "display_price": p.display_price if p.display_price is not None else (p.customer_price or p.price),
+        "platform_markup": p.platform_markup if p.platform_markup is not None else (p.item_margin or 0.0),
+        "customer_price": p.display_price if p.display_price is not None else (p.customer_price or p.price),
         "vendor_price": p.vendor_price,
-        "item_margin": p.item_margin,
+        "item_margin": p.platform_markup if p.platform_markup is not None else (p.item_margin or 0.0),
         "mrp": p.mrp
     }
 
@@ -1431,9 +1437,11 @@ async def update_vendor_product(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         p.vendor_price = pricing["vendor_price"]
-        p.customer_price = pricing["customer_price"]
-        p.item_margin = pricing["item_margin"]
-        p.price = pricing["customer_price"]
+        p.platform_markup = pricing["platform_markup"]
+        p.display_price = pricing["display_price"]
+        p.customer_price = pricing["display_price"]
+        p.item_margin = pricing["platform_markup"]
+        p.price = pricing["display_price"]
         p.mrp = pricing["mrp"]
 
     await db.commit()

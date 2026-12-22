@@ -16,6 +16,7 @@ from sqlalchemy import or_, and_, func
 from app.db.session import get_db, AsyncSessionLocal
 from app.models.base import (
     Category,
+    CategoryMarkupRule,
     Store,
     Runner,
     Order,
@@ -72,7 +73,11 @@ from app.services.pricing_service import (
     compute_authoritative_runner_ledger,
     compute_authoritative_vendor_ledger,
     get_category_pricing_rule,
+    set_category_markup_rule,
     set_category_pricing_rule,
+    validate_slabs_list,
+    PricingValidationError,
+    VALID_MRP_MODES,
 )
 from app.services.pilot_isolation import (
     is_admin_scope_match,
@@ -5560,6 +5565,110 @@ async def update_platform_settings(
         "base_delivery_fee": merged.get("base_delivery_fee", ACTIVE_PRICING_POLICY.get("base_delivery_fee", 15.0)),
         "per_km_fee": merged.get("per_km_fee", ACTIVE_PRICING_POLICY.get("per_km_fee", 5.0)),
     }
+
+
+class CategoryMarkupRuleUpdate(BaseModel):
+    mrp_mode: str = Field(..., description="required | optional | hidden")
+    allow_below_mrp_markup: bool = False
+    min_mrp_gap: float = Field(20.0, ge=0.0, le=10000.0)
+    slabs_json: str = "[]"
+    display_name: Optional[str] = None
+    is_active: bool = True
+
+
+def _serialize_markup_rule(row: CategoryMarkupRule) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "category_key": row.category_key,
+        "category_id": row.category_id,
+        "display_name": row.display_name,
+        "mrp_mode": row.mrp_mode,
+        "allow_below_mrp_markup": bool(row.allow_below_mrp_markup),
+        "min_mrp_gap": float(row.min_mrp_gap if row.min_mrp_gap is not None else 20.0),
+        "slabs_json": row.slabs_json or "[]",
+        "is_active": bool(row.is_active),
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@router.get("/pricing/markup-rules")
+async def list_category_markup_rules(
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    rows = (
+        await db.execute(
+            select(CategoryMarkupRule).order_by(CategoryMarkupRule.category_key.asc())
+        )
+    ).scalars().all()
+    return [_serialize_markup_rule(r) for r in rows]
+
+
+@router.put("/pricing/markup-rules/{category_key}")
+async def update_category_markup_rule(
+    category_key: str,
+    req: CategoryMarkupRuleUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    mode = req.mrp_mode.strip().lower()
+    if mode not in VALID_MRP_MODES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid mrp_mode '{req.mrp_mode}'. Must be one of {VALID_MRP_MODES}.",
+        )
+    try:
+        validated_slabs = validate_slabs_list(req.slabs_json)
+    except PricingValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    key = category_key.strip().lower()
+    row = (
+        await db.execute(
+            select(CategoryMarkupRule).where(
+                or_(
+                    CategoryMarkupRule.category_key == key,
+                    CategoryMarkupRule.category_id == category_key.strip(),
+                )
+            )
+        )
+    ).scalars().first()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Markup rule '{category_key}' not found")
+
+    row.mrp_mode = mode
+    row.allow_below_mrp_markup = bool(req.allow_below_mrp_markup)
+    row.min_mrp_gap = round(float(req.min_mrp_gap), 2)
+    row.slabs_json = json.dumps(validated_slabs)
+    if req.display_name is not None and req.display_name.strip():
+        row.display_name = req.display_name.strip()[:100]
+    row.is_active = bool(req.is_active)
+    row.updated_at = datetime.now(timezone.utc)
+
+    set_category_markup_rule(
+        row.category_key,
+        category_id=row.category_id,
+        display_name=row.display_name,
+        mrp_mode=row.mrp_mode,
+        allow_below_mrp_markup=bool(row.allow_below_mrp_markup),
+        min_mrp_gap=row.min_mrp_gap,
+        slabs_json=row.slabs_json,
+        is_active=bool(row.is_active),
+    )
+    from app.api.v1.stores import invalidate_categories_cache
+    invalidate_categories_cache()
+
+    db.add(AuditLog(
+        actor_id=admin.get("sub") or "admin",
+        actor_role="super_admin",
+        action="CATEGORY_MARKUP_RULE_UPDATED",
+        target_type="CATEGORY_MARKUP_RULE",
+        target_id=row.category_key,
+        details=f"Updated {row.category_key}: mrp_mode={row.mrp_mode}, below_mrp={row.allow_below_mrp_markup}, gap={row.min_mrp_gap}, slabs={row.slabs_json}",
+    ))
+    await db.commit()
+    await db.refresh(row)
+    return _serialize_markup_rule(row)
 
 
 class CategoryPricingRuleUpdate(BaseModel):

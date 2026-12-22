@@ -594,4 +594,11 @@ const Map<String, String> stringsEn = {
   'kyc_err_age_under_18': 'Partner age must be at least 18 years for onboarding.',
   'kyc_err_invalid_dob': 'Please enter a valid date of birth (DD-MM-YYYY).',
   'kyc_err_generic': 'Verification could not be completed. Please try Option 3 or Option 4.',
+  'vendor_selling_price_label': 'Your Selling Price (₹) *',
+  'vendor_your_price_label': 'Your Price (₹) *',
+  'vendor_mrp_required_label': 'Printed MRP (₹) *',
+  'vendor_mrp_optional_label': 'MRP (Optional)',
+  'vendor_err_mrp_required': 'Printed MRP is required for this category.',
+  'vendor_err_price_exceeds_mrp': 'Selling price cannot exceed printed MRP.',
+  'vendor_pricing_policy_quiet_note': '0% vendor commission (2% online payment gateway deduction applies). Small category margins apply on non-MRP items or discounts greater than ₹20 below MRP.',
 };

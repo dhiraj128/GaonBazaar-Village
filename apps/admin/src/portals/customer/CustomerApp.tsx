@@ -757,8 +757,8 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
     const addons = opts?.addons || [];
     const addonTotal = addons.reduce((s, a) => s + Number(a.price || 0), 0);
     const baseUnitPrice = selVar
-      ? Number(selVar.customer_price ?? selVar.price ?? selVar.vendor_price)
-      : Number(('customer_price' in prod && prod.customer_price != null ? prod.customer_price : prod.price) || 0);
+      ? Number((selVar as any).display_price ?? selVar.customer_price ?? selVar.price ?? selVar.vendor_price)
+      : Number((prod as any).display_price ?? (('customer_price' in prod && prod.customer_price != null ? prod.customer_price : prod.price) || 0));
     const unitPrice = Number((baseUnitPrice + addonTotal).toFixed(2));
     const maxStock = Math.max(1, selVar ? selVar.stock_quantity || 1 : prod.stock_quantity || 20);
     const key = opts?.cartKeyOverride || buildCartKey(prod.id, selVar?.id, addons);
@@ -1640,7 +1640,7 @@ export const CustomerApp: React.FC<CustomerAppProps> = ({ initialStage = 'auto' 
       for (const p of productsByStore[st.id] || []) {
         if (!p.in_stock || p.stock_quantity <= 0) continue;
         if (!matchesSearchWithHinglish(p, queryText)) continue;
-        const cp = Number(p.customer_price ?? p.price);
+        const cp = Number((p as any).display_price ?? p.customer_price ?? p.price);
         if (maxBudget != null && maxBudget > 0 && cp > maxBudget) continue;
         const nEn = (p.name_en || '').toLowerCase().trim();
         const nHi = (p.name_hi || '').toLowerCase().trim();

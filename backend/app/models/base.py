@@ -250,6 +250,25 @@ class Category(Base):
     created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
 
 
+class CategoryMarkupRule(Base):
+    __tablename__ = "category_markup_rules"
+
+    id = Column(String(60), primary_key=True)
+    category_key = Column(String(60), unique=True, nullable=False, index=True)
+    category_id = Column(String(60), unique=True, nullable=True, index=True)
+    display_name = Column(String(100), nullable=False)
+    mrp_mode = Column(String(16), nullable=False, default="optional")  # required | optional | hidden
+    allow_below_mrp_markup = Column(Boolean, nullable=False, default=False)
+    min_mrp_gap = Column(Numeric(10, 2), nullable=False, default=20.00)
+    slabs_json = Column(Text, nullable=False, default="[]")
+    is_active = Column(Boolean, nullable=False, default=True)
+    updated_at = Column(
+        UTCDateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+
 class GlobalCatalogItem(Base):
     __tablename__ = "global_catalog"
     
@@ -292,8 +311,10 @@ class StoreProduct(Base):
     price = Column(Float, nullable=False) # Customer-facing selling price
     mrp = Column(Float, nullable=True) # Optional printed MRP
     vendor_price = Column(Float, nullable=True) # Exact amount vendor receives per unit
-    customer_price = Column(Float, nullable=True) # Final customer price after platform markup
-    item_margin = Column(Float, nullable=True) # Platform markup margin (customer_price - vendor_price)
+    platform_markup = Column(Float, nullable=True) # Server-calculated markup ONLY
+    display_price = Column(Float, nullable=True) # Server-calculated vendor_price + platform_markup
+    customer_price = Column(Float, nullable=True) # Backward-compat alias for display_price
+    item_margin = Column(Float, nullable=True) # Backward-compat alias for platform_markup
     image_url = Column(String(500), nullable=False)
     in_stock = Column(Boolean, default=True)
     stock_quantity = Column(Integer, default=50)
@@ -425,8 +446,10 @@ class OrderItem(Base):
     total_price = Column(Float, nullable=False)
     mrp = Column(Float, nullable=True) # Printed MRP if packaged, null if loose
     vendor_price = Column(Float, nullable=True) # Vendor net earning per unit
-    customer_price = Column(Float, nullable=True) # Customer price per unit
-    item_margin = Column(Float, nullable=True) # Platform item margin (customer_price - vendor_price)
+    platform_markup = Column(Float, nullable=True) # Server-calculated markup snapshot
+    display_price = Column(Float, nullable=True) # Server-calculated display_price snapshot
+    customer_price = Column(Float, nullable=True) # Backward-compat alias for display_price
+    item_margin = Column(Float, nullable=True) # Backward-compat alias for platform_markup
     image_url = Column(String(500), nullable=True)
     category = Column(String(50), nullable=True)
     selected_variant_id = Column(String(80), nullable=True)

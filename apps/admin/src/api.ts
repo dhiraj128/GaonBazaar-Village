@@ -778,6 +778,27 @@ export const adminApi = {
     });
   },
 
+  async getCategoryMarkupRules(): Promise<any[]> {
+    return apiRequest<any[]>('/pricing/markup-rules');
+  },
+
+  async updateCategoryMarkupRule(
+    categoryKey: string,
+    payload: {
+      mrp_mode: 'required' | 'optional' | 'hidden';
+      allow_below_mrp_markup: boolean;
+      min_mrp_gap: number;
+      slabs_json: string;
+      display_name?: string;
+      is_active: boolean;
+    }
+  ): Promise<any> {
+    return apiRequest(`/pricing/markup-rules/${encodeURIComponent(categoryKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getCategoryPricingRules(): Promise<any[]> {
     return apiRequest<any[]>('/pricing/category-rules');
   },

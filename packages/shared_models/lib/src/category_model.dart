@@ -43,6 +43,7 @@ class GBCategory {
   final bool isActive;
   final double markupPct;
   final double? maxMarkupAmount;
+  final String mrpMode;
   final int returnWindowHours;
   final String returnResolution;
   final String? mainCategoryId;
@@ -61,6 +62,7 @@ class GBCategory {
     this.isActive = true,
     this.markupPct = 0.0,
     this.maxMarkupAmount,
+    this.mrpMode = 'optional',
     this.returnWindowHours = 24,
     this.returnResolution = 'REFUND_OR_REPLACEMENT',
     this.mainCategoryId,
@@ -70,6 +72,12 @@ class GBCategory {
   });
 
   String getLocalizedName(bool isHindi) => isHindi ? nameHi : nameEn;
+
+  static String _parseMrpMode(dynamic raw) {
+    final s = (raw ?? 'optional').toString().trim().toLowerCase();
+    if (s == 'required' || s == 'optional' || s == 'hidden') return s;
+    return 'optional';
+  }
 
   factory GBCategory.fromJson(Map<String, dynamic> json) {
     final rawSubs = json['subcategories'];
@@ -90,6 +98,7 @@ class GBCategory {
       isActive: json['is_active'] != false,
       markupPct: (json['markup_pct'] as num?)?.toDouble() ?? 0.0,
       maxMarkupAmount: (json['max_markup_amount'] as num?)?.toDouble(),
+      mrpMode: _parseMrpMode(json['mrp_mode']),
       returnWindowHours: (json['return_window_hours'] as num?)?.toInt() ?? 24,
       returnResolution: (json['return_resolution'] ?? 'REFUND_OR_REPLACEMENT').toString(),
       mainCategoryId: json['main_category_id'] as String?,
@@ -111,6 +120,7 @@ class GBCategory {
       'is_active': isActive,
       'markup_pct': markupPct,
       if (maxMarkupAmount != null) 'max_markup_amount': maxMarkupAmount,
+      'mrp_mode': mrpMode,
       'return_window_hours': returnWindowHours,
       'return_resolution': returnResolution,
       'main_category_id': mainCategoryId,

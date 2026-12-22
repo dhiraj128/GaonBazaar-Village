@@ -223,7 +223,7 @@ async def test_vendor_overhaul_catalog_barcode_translation_crud_gst_tickets_and_
             headers=v_headers,
             json={
                 "custom_name_en": "Fresh Desi Ghee Loose",
-                "category": "Dairy",
+                "category": "Food",
                 "unit": "250 g",
                 "vendor_price": 150.0,
                 "stock_quantity": 10,

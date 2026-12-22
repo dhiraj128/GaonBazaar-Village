@@ -10,6 +10,8 @@ class GBProductVariant {
   final String? sku;
   final double vendorPrice;
   final double customerPrice;
+  final double displayPrice;
+  final double platformMarkup;
   final double itemMargin;
   final double? mrp;
   final int stockQuantity;
@@ -28,16 +30,20 @@ class GBProductVariant {
     this.sku,
     required this.vendorPrice,
     required this.customerPrice,
+    double? displayPrice,
+    double? platformMarkup,
     this.itemMargin = 0.0,
     this.mrp,
     this.stockQuantity = 0,
     this.inStock = true,
     this.imageUrl = '',
-  });
+  })  : displayPrice = displayPrice ?? customerPrice,
+        platformMarkup = platformMarkup ?? itemMargin;
 
   factory GBProductVariant.fromJson(Map<String, dynamic> json) {
-    final cust = ((json['customer_price'] ?? json['price'] ?? json['vendor_price']) as num?)?.toDouble() ?? 0.0;
+    final cust = ((json['display_price'] ?? json['customer_price'] ?? json['price'] ?? json['vendor_price']) as num?)?.toDouble() ?? 0.0;
     final vend = ((json['vendor_price'] ?? cust) as num?)?.toDouble() ?? cust;
+    final mk = ((json['platform_markup'] ?? json['item_margin']) as num?)?.toDouble() ?? double.parse((cust - vend).toStringAsFixed(2));
     final qty = (json['stock_quantity'] as num?)?.toInt() ?? 0;
     return GBProductVariant(
       id: (json['id'] ?? '').toString(),
@@ -51,7 +57,9 @@ class GBProductVariant {
       sku: json['sku']?.toString(),
       vendorPrice: vend,
       customerPrice: cust,
-      itemMargin: (json['item_margin'] as num?)?.toDouble() ?? double.parse((cust - vend).toStringAsFixed(2)),
+      displayPrice: cust,
+      platformMarkup: mk,
+      itemMargin: mk,
       mrp: (json['mrp'] as num?)?.toDouble(),
       stockQuantity: qty,
       inStock: (json['in_stock'] as bool? ?? true) && (json['stock_quantity'] == null || qty > 0),
@@ -71,9 +79,11 @@ class GBProductVariant {
       if (portion != null) 'portion': portion,
       if (sku != null) 'sku': sku,
       'vendor_price': vendorPrice,
-      'price': customerPrice,
-      'customer_price': customerPrice,
-      'item_margin': itemMargin,
+      'price': displayPrice,
+      'display_price': displayPrice,
+      'platform_markup': platformMarkup,
+      'customer_price': displayPrice,
+      'item_margin': platformMarkup,
       if (mrp != null) 'mrp': mrp,
       'stock_quantity': stockQuantity,
       'in_stock': inStock,
@@ -97,6 +107,8 @@ class GBProduct {
   final double price;
   final double? mrp;
   final double? vendorPrice;
+  final double? displayPrice;
+  final double? platformMarkup;
   final double? customerPrice;
   final double? itemMargin;
   final String imageUrl;
@@ -131,6 +143,8 @@ class GBProduct {
     required this.price,
     this.mrp,
     this.vendorPrice,
+    this.displayPrice,
+    this.platformMarkup,
     this.customerPrice,
     this.itemMargin,
     required this.imageUrl,
@@ -199,11 +213,13 @@ class GBProduct {
       variant: json['variant'] as String?,
       skuBarcode: json['sku_barcode'] as String?,
       unit: json['unit'] as String? ?? '1 kg',
-      price: (json['price'] as num).toDouble(),
+      price: ((json['display_price'] ?? json['customer_price'] ?? json['price']) as num).toDouble(),
       mrp: (json['mrp'] as num?)?.toDouble(),
       vendorPrice: (json['vendor_price'] as num?)?.toDouble(),
-      customerPrice: (json['customer_price'] as num?)?.toDouble(),
-      itemMargin: (json['item_margin'] as num?)?.toDouble(),
+      displayPrice: ((json['display_price'] ?? json['customer_price'] ?? json['price']) as num?)?.toDouble(),
+      platformMarkup: ((json['platform_markup'] ?? json['item_margin']) as num?)?.toDouble(),
+      customerPrice: ((json['display_price'] ?? json['customer_price']) as num?)?.toDouble(),
+      itemMargin: ((json['platform_markup'] ?? json['item_margin']) as num?)?.toDouble(),
       imageUrl: json['image_url'] as String? ?? '',
       thumbnailUrl: json['thumbnail_url'] as String?,
       galleryUrls: parsedGallery,
@@ -239,6 +255,8 @@ class GBProduct {
       'price': price,
       'mrp': mrp,
       if (vendorPrice != null) 'vendor_price': vendorPrice,
+      if (displayPrice != null) 'display_price': displayPrice,
+      if (platformMarkup != null) 'platform_markup': platformMarkup,
       if (customerPrice != null) 'customer_price': customerPrice,
       if (itemMargin != null) 'item_margin': itemMargin,
       'image_url': imageUrl,

@@ -1,8 +1,10 @@
+import json
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from app.core.config import settings
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple, Union
 
 VENDOR_ONLINE_DEDUCTION_POLICY = "razorpay_vendor_2pct_gst18_v1"
 VENDOR_ACTUAL_TXN_DEDUCTION_POLICY = "razorpay_actual_txn_v1"
@@ -10,6 +12,23 @@ LEGACY_EXEMPT_POLICY = "legacy_exempt"
 VENDOR_PROCESSING_FEE_PCT = Decimal("0.02")
 VENDOR_PROCESSING_GST_PCT = Decimal("0.18")
 NON_UPI_ACTUAL_FEE_SUBMETHODS = {"CARD", "DEBIT_CARD", "CREDIT_CARD", "NETBANKING", "EMI", "CARDLESS_EMI"}
+VALID_MRP_MODES = ("required", "optional", "hidden")
+
+
+class PricingValidationError(ValueError):
+    """Raised when vendor_price, MRP, or category markup rules fail validation."""
+
+
+@dataclass
+class CategoryMarkupRuleSpec:
+    category_key: str
+    mrp_mode: str = "optional"  # required | optional | hidden
+    allow_below_mrp_markup: bool = False
+    min_mrp_gap: Decimal = Decimal("20.00")
+    slabs_json: str = "[]"
+    category_id: Optional[str] = None
+    display_name: str = ""
+    is_active: bool = True
 
 
 def _canon_category_key(category: Optional[str]) -> str:
@@ -20,8 +39,15 @@ def _canon_category_key(category: Optional[str]) -> str:
         "restaurant": "food",
         "restaurants": "food",
         "foodandrestaurants": "food",
-        "fashion": "fashion",
+        "bakery": "food",
+        "loosebakery": "food",
+        "sweets": "food",
+        "eggs": "food",
+        "poojaflowers": "poojaflowers",
+        "flowers": "poojaflowers",
+        "clothes": "fashion",
         "clothing": "fashion",
+        "fashion": "fashion",
         "fashionandclothing": "fashion",
         "footwear": "footwear",
         "shoes": "footwear",
@@ -39,6 +65,7 @@ def _canon_category_key(category: Optional[str]) -> str:
         "televisions": "electronics",
         "electronicsandtvs": "electronics",
         "mobileaccessories": "mobileaccessories",
+        "unbrandedmobileaccessories": "mobileaccessories",
         "mobileacc": "mobileaccessories",
         "accessories": "mobileaccessories",
         "homeappliances": "homeappliances",
@@ -46,32 +73,158 @@ def _canon_category_key(category: Optional[str]) -> str:
         "beauty": "beauty",
         "beautyproducts": "beauty",
         "beautyandpersonalcare": "beauty",
+        "personalcare": "personalcare",
+        "medicine": "medicines",
+        "medicines": "medicines",
+        "medicinesotc": "medicines",
+        "otc": "medicines",
+        "pharmacy": "medicines",
+        "babyformula": "babyformula",
+        "loosekirana": "loosekirana",
+        "opengrains": "loosekirana",
+        "opengrainsspices": "loosekirana",
+        "looseloosekirana": "loosekirana",
+        "spices": "loosekirana",
+        "hardware": "hardware",
+        "hardwarehomeutility": "hardware",
+        "homeutility": "hardware",
+        "packagedfmcg": "snacks",
+        "fmcg": "snacks",
+        "beverages": "dairy",
     }
     return aliases.get(raw, raw or "grocery")
 
 
+# Authoritative slab seed definitions (all 21 live DB categories + 5 additional named rules)
+_SLAB_FMCG_2 = [{"min_price": 0, "max_price": None, "markup_rupees": 2}]
+_SLAB_ZERO = [{"min_price": 0, "max_price": None, "markup_rupees": 0}]
+_SLAB_VEG_3 = [{"min_price": 0, "max_price": None, "markup_rupees": 3}]
+_SLAB_FRUITS = [
+    {"min_price": 0, "max_price": 49.99, "markup_rupees": 2},
+    {"min_price": 50, "max_price": None, "markup_rupees": 3},
+]
+_SLAB_LOOSE_KIRANA = [
+    {"min_price": 0, "max_price": 14.99, "markup_rupees": 0},
+    {"min_price": 15, "max_price": 49.99, "markup_rupees": 2},
+    {"min_price": 50, "max_price": None, "markup_rupees": 3},
+]
+_SLAB_FOOD = [
+    {"min_price": 0, "max_price": 149.99, "markup_rupees": 3},
+    {"min_price": 150, "max_price": None, "markup_rupees": 5},
+]
+_SLAB_CLOTHES = [
+    {"min_price": 0, "max_price": 199.99, "markup_rupees": 10},
+    {"min_price": 200, "max_price": 499.99, "markup_rupees": 20},
+    {"min_price": 500, "max_price": None, "markup_rupees": 30},
+]
+_SLAB_MOBILES_ELEC = [
+    {"min_price": 0, "max_price": 199.99, "markup_rupees": 10},
+    {"min_price": 200, "max_price": 4999.99, "markup_rupees": 20},
+    {"min_price": 5000, "max_price": None, "markup_rupees": 30},
+]
+_SLAB_MOBILE_ACC = [
+    {"min_price": 0, "max_price": 199.99, "markup_rupees": 10},
+    {"min_price": 200, "max_price": None, "markup_rupees": 20},
+]
+_SLAB_FOOTWEAR = [
+    {"min_price": 0, "max_price": 299.99, "markup_rupees": 15},
+    {"min_price": 300, "max_price": None, "markup_rupees": 20},
+]
+_SLAB_HARDWARE_UTIL = [
+    {"min_price": 0, "max_price": 99.99, "markup_rupees": 3},
+    {"min_price": 100, "max_price": 299.99, "markup_rupees": 10},
+    {"min_price": 300, "max_price": None, "markup_rupees": 20},
+]
+
+
+def _make_rule(
+    category_key: str,
+    category_id: Optional[str],
+    display_name: str,
+    mrp_mode: str,
+    allow_below_mrp_markup: bool,
+    slabs: List[Dict[str, Any]],
+    min_mrp_gap: float = 20.0,
+) -> Dict[str, Any]:
+    return {
+        "id": category_key,
+        "category_key": category_key,
+        "category_id": category_id,
+        "display_name": display_name,
+        "mrp_mode": mrp_mode,
+        "allow_below_mrp_markup": allow_below_mrp_markup,
+        "min_mrp_gap": float(min_mrp_gap),
+        "slabs_json": json.dumps(slabs),
+        "is_active": True,
+    }
+
+
+DEFAULT_CATEGORY_MARKUP_RULES: Dict[str, Dict[str, Any]] = {
+    # Rule 1: Packaged FMCG, Snacks, Sealed Branded Grocery, Packaged Dairy & Beverages
+    "snacks": _make_rule("snacks", "Snacks", "Packaged Snacks & FMCG", "required", True, _SLAB_FMCG_2),
+    "grocery": _make_rule("grocery", "Grocery", "Grocery & Branded Packaged Staples", "required", True, _SLAB_FMCG_2),
+    "dairy": _make_rule("dairy", "Dairy", "Dairy & Packaged Beverages", "required", True, _SLAB_FMCG_2),
+    "beauty": _make_rule("beauty", "Beauty", "Beauty Products (Packaged)", "required", True, _SLAB_FMCG_2),
+    "personalcare": _make_rule("personalcare", "PersonalCare", "Personal Care (Packaged)", "required", True, _SLAB_FMCG_2),
+    "cleaning": _make_rule("cleaning", "Cleaning", "Cleaning Products (Packaged)", "required", True, _SLAB_FMCG_2),
+    "stationery": _make_rule("stationery", "Stationery", "Stationery (Packaged)", "required", True, _SLAB_FMCG_2),
+    "pooja": _make_rule("pooja", "Pooja", "Pooja Packaged Items", "required", True, _SLAB_FMCG_2),
+    # Rule 2: Medicines & OTC (and Baby Formula)
+    "medicines": _make_rule("medicines", None, "Medicines & OTC", "required", False, _SLAB_ZERO),
+    "babyformula": _make_rule("babyformula", None, "Baby Formula", "required", False, _SLAB_ZERO),
+    # Rule 3: Fresh Vegetables
+    "vegetables": _make_rule("vegetables", "Vegetables", "Fresh Vegetables", "hidden", False, _SLAB_VEG_3),
+    # Rule 4: Fresh Fruits
+    "fruits": _make_rule("fruits", "Fruits", "Fresh Fruits", "hidden", False, _SLAB_FRUITS),
+    # Rule 5: Loose Kirana / Open Grains & Spices
+    "loosekirana": _make_rule("loosekirana", None, "Loose Kirana / Open Grains & Spices", "hidden", False, _SLAB_LOOSE_KIRANA),
+    # Rule 6: Food / Loose Bakery / Sweets / Eggs / Pooja Flowers
+    "food": _make_rule("food", "Food", "Food, Loose Bakery, Sweets & Eggs", "hidden", False, _SLAB_FOOD),
+    "poojaflowers": _make_rule("poojaflowers", None, "Pooja Flowers & Loose Ritual Items", "hidden", False, _SLAB_FOOD),
+    # Rule 7: Clothes
+    "fashion": _make_rule("fashion", "Fashion", "Clothes & Fashion", "optional", True, _SLAB_CLOTHES),
+    # Rule 8: Mobiles & Electronics
+    "mobiles": _make_rule("mobiles", "Mobiles", "Mobiles & Tablets", "optional", True, _SLAB_MOBILES_ELEC),
+    "laptops": _make_rule("laptops", "Laptops", "Laptops & Computers", "optional", True, _SLAB_MOBILES_ELEC),
+    "electronics": _make_rule("electronics", "Electronics", "Electronics & TVs", "optional", True, _SLAB_MOBILES_ELEC),
+    "homeappliances": _make_rule("homeappliances", "HomeAppliances", "Home Appliances", "optional", True, _SLAB_MOBILES_ELEC),
+    # Rule 9: Unbranded Mobile Accessories
+    "mobileaccessories": _make_rule("mobileaccessories", "MobileAccessories", "Unbranded Mobile Accessories", "hidden", False, _SLAB_MOBILE_ACC),
+    # Rule 10: Footwear
+    "footwear": _make_rule("footwear", "Footwear", "Footwear", "optional", True, _SLAB_FOOTWEAR),
+    # Rule 11: Hardware & Home Utility
+    "electrical": _make_rule("electrical", "Electrical", "Electrical & Hardware", "optional", True, _SLAB_HARDWARE_UTIL),
+    "household": _make_rule("household", "Household", "Household & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL),
+    "kitchen": _make_rule("kitchen", "Kitchen", "Kitchen & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL),
+    "hardware": _make_rule("hardware", None, "Hardware & Home Utility", "optional", True, _SLAB_HARDWARE_UTIL),
+}
+
+ACTIVE_CATEGORY_MARKUP_RULES: Dict[str, Dict[str, Any]] = {
+    k: dict(v) for k, v in DEFAULT_CATEGORY_MARKUP_RULES.items()
+}
+
 DEFAULT_CATEGORY_PRICING_RULES: Dict[str, Dict[str, Any]] = {
-    "vegetables": {"category_id": "Vegetables", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 2, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "fruits": {"category_id": "Fruits", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 2, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "grocery": {"category_id": "Grocery", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "dairy": {"category_id": "Dairy", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 2, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "snacks": {"category_id": "Snacks", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "pooja": {"category_id": "Pooja", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "electrical": {"category_id": "Electrical", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 48, "return_resolution": "REPLACEMENT_OR_REFUND", "uses_existing_grocery_rules": True},
-    "personalcare": {"category_id": "PersonalCare", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "cleaning": {"category_id": "Cleaning", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "household": {"category_id": "Household", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "kitchen": {"category_id": "Kitchen", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "stationery": {"category_id": "Stationery", "markup_pct": 0.0, "max_markup_amount": None, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": True},
-    "food": {"category_id": "Food", "markup_pct": 2.0, "max_markup_amount": 10.0, "return_window_hours": 2, "return_resolution": "REFUND_OR_REDELIVERY", "uses_existing_grocery_rules": False},
-    "fashion": {"category_id": "Fashion", "markup_pct": 3.0, "max_markup_amount": 100.0, "return_window_hours": 48, "return_resolution": "RETURN_OR_EXCHANGE", "uses_existing_grocery_rules": False},
-    "footwear": {"category_id": "Footwear", "markup_pct": 3.0, "max_markup_amount": 100.0, "return_window_hours": 48, "return_resolution": "RETURN_OR_EXCHANGE", "uses_existing_grocery_rules": False},
-    "mobiles": {"category_id": "Mobiles", "markup_pct": 2.0, "max_markup_amount": 500.0, "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND", "uses_existing_grocery_rules": False},
-    "laptops": {"category_id": "Laptops", "markup_pct": 2.0, "max_markup_amount": 1500.0, "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND", "uses_existing_grocery_rules": False},
-    "electronics": {"category_id": "Electronics", "markup_pct": 3.0, "max_markup_amount": 1000.0, "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND", "uses_existing_grocery_rules": False},
-    "mobileaccessories": {"category_id": "MobileAccessories", "markup_pct": 3.0, "max_markup_amount": 50.0, "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT", "uses_existing_grocery_rules": False},
-    "homeappliances": {"category_id": "HomeAppliances", "markup_pct": 3.0, "max_markup_amount": 1000.0, "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND", "uses_existing_grocery_rules": False},
-    "beauty": {"category_id": "Beauty", "markup_pct": 2.0, "max_markup_amount": 30.0, "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT", "uses_existing_grocery_rules": False},
+    "vegetables": {"category_id": "Vegetables", "return_window_hours": 2, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "fruits": {"category_id": "Fruits", "return_window_hours": 2, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "grocery": {"category_id": "Grocery", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "dairy": {"category_id": "Dairy", "return_window_hours": 2, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "snacks": {"category_id": "Snacks", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "pooja": {"category_id": "Pooja", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "electrical": {"category_id": "Electrical", "return_window_hours": 48, "return_resolution": "REPLACEMENT_OR_REFUND"},
+    "personalcare": {"category_id": "PersonalCare", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "cleaning": {"category_id": "Cleaning", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "household": {"category_id": "Household", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "kitchen": {"category_id": "Kitchen", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "stationery": {"category_id": "Stationery", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
+    "food": {"category_id": "Food", "return_window_hours": 2, "return_resolution": "REFUND_OR_REDELIVERY"},
+    "fashion": {"category_id": "Fashion", "return_window_hours": 48, "return_resolution": "RETURN_OR_EXCHANGE"},
+    "footwear": {"category_id": "Footwear", "return_window_hours": 48, "return_resolution": "RETURN_OR_EXCHANGE"},
+    "mobiles": {"category_id": "Mobiles", "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND"},
+    "laptops": {"category_id": "Laptops", "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND"},
+    "electronics": {"category_id": "Electronics", "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND"},
+    "mobileaccessories": {"category_id": "MobileAccessories", "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT"},
+    "homeappliances": {"category_id": "HomeAppliances", "return_window_hours": 48, "return_resolution": "DEFECT_REPLACEMENT_OR_REFUND"},
+    "beauty": {"category_id": "Beauty", "return_window_hours": 24, "return_resolution": "REFUND_OR_REPLACEMENT"},
 }
 
 ACTIVE_CATEGORY_PRICING_RULES: Dict[str, Dict[str, Any]] = {
@@ -79,26 +232,139 @@ ACTIVE_CATEGORY_PRICING_RULES: Dict[str, Dict[str, Any]] = {
 }
 
 
-def get_category_pricing_rule(category: Optional[str]) -> Dict[str, Any]:
+def validate_slabs_list(raw_slabs: Union[str, List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    if isinstance(raw_slabs, str):
+        try:
+            parsed = json.loads(raw_slabs)
+        except Exception as exc:
+            raise PricingValidationError(f"Invalid slabs_json: {exc}") from exc
+    else:
+        parsed = raw_slabs
+    if not isinstance(parsed, list):
+        raise PricingValidationError("slabs_json must be a JSON array")
+    cleaned: List[Dict[str, Any]] = []
+    for idx, slab in enumerate(parsed):
+        if not isinstance(slab, dict):
+            raise PricingValidationError(f"Slab #{idx + 1} must be an object")
+        try:
+            min_p = float(slab.get("min_price", 0))
+            raw_max = slab.get("max_price")
+            max_p = None if raw_max in (None, "") else float(raw_max)
+            mk = float(slab.get("markup_rupees", 0))
+        except (TypeError, ValueError) as exc:
+            raise PricingValidationError(f"Invalid numeric value in slab #{idx + 1}") from exc
+        if min_p < 0 or mk < 0:
+            raise PricingValidationError(f"Slab #{idx + 1} values cannot be negative")
+        if max_p is not None and max_p < min_p:
+            raise PricingValidationError(f"Slab #{idx + 1} max_price cannot be less than min_price")
+        cleaned.append({
+            "min_price": min_p,
+            "max_price": max_p,
+            "markup_rupees": mk,
+        })
+    cleaned.sort(key=lambda s: (s["min_price"], float("inf") if s["max_price"] is None else s["max_price"]))
+    return cleaned
+
+
+def _coerce_rule_spec(rule: Any) -> CategoryMarkupRuleSpec:
+    if isinstance(rule, CategoryMarkupRuleSpec):
+        return rule
+    if isinstance(rule, dict):
+        return CategoryMarkupRuleSpec(
+            category_key=str(rule.get("category_key") or rule.get("id") or "grocery"),
+            category_id=rule.get("category_id"),
+            display_name=str(rule.get("display_name") or rule.get("category_id") or ""),
+            mrp_mode=str(rule.get("mrp_mode") or "optional").strip().lower(),
+            allow_below_mrp_markup=bool(rule.get("allow_below_mrp_markup", False)),
+            min_mrp_gap=Decimal(str(rule.get("min_mrp_gap") if rule.get("min_mrp_gap") is not None else "20.00")),
+            slabs_json=rule.get("slabs_json") if isinstance(rule.get("slabs_json"), str) else json.dumps(rule.get("slabs_json") or rule.get("slabs") or []),
+            is_active=bool(rule.get("is_active", True)),
+        )
+    return CategoryMarkupRuleSpec(
+        category_key=str(getattr(rule, "category_key", "grocery")),
+        category_id=getattr(rule, "category_id", None),
+        display_name=str(getattr(rule, "display_name", "")),
+        mrp_mode=str(getattr(rule, "mrp_mode", "optional") or "optional").strip().lower(),
+        allow_below_mrp_markup=bool(getattr(rule, "allow_below_mrp_markup", False)),
+        min_mrp_gap=Decimal(str(getattr(rule, "min_mrp_gap", Decimal("20.00")) if getattr(rule, "min_mrp_gap", None) is not None else "20.00")),
+        slabs_json=str(getattr(rule, "slabs_json", "[]") or "[]"),
+        is_active=bool(getattr(rule, "is_active", True)),
+    )
+
+
+def get_category_markup_rule(category: Optional[str]) -> Dict[str, Any]:
     key = _canon_category_key(category)
-    rule = ACTIVE_CATEGORY_PRICING_RULES.get(key) or DEFAULT_CATEGORY_PRICING_RULES.get(key)
+    rule = ACTIVE_CATEGORY_MARKUP_RULES.get(key) or DEFAULT_CATEGORY_MARKUP_RULES.get(key)
     if rule:
         return dict(rule)
-    return {
+    return dict(DEFAULT_CATEGORY_MARKUP_RULES["grocery"])
+
+
+def set_category_markup_rule(
+    category_key: str,
+    *,
+    mrp_mode: str,
+    allow_below_mrp_markup: bool,
+    min_mrp_gap: Any,
+    slabs_json: Union[str, List[Dict[str, Any]]],
+    category_id: Optional[str] = None,
+    display_name: Optional[str] = None,
+    is_active: bool = True,
+) -> Dict[str, Any]:
+    key = _canon_category_key(category_key)
+    mode = str(mrp_mode or "optional").strip().lower()
+    if mode not in VALID_MRP_MODES:
+        raise PricingValidationError(f"Invalid mrp_mode '{mrp_mode}'. Must be one of {VALID_MRP_MODES}")
+    gap_dec = Decimal(str(min_mrp_gap if min_mrp_gap is not None else "20.00")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    if gap_dec < Decimal("0"):
+        raise PricingValidationError("min_mrp_gap cannot be negative")
+    slabs = validate_slabs_list(slabs_json)
+    existing = ACTIVE_CATEGORY_MARKUP_RULES.get(key) or DEFAULT_CATEGORY_MARKUP_RULES.get(key) or {}
+    updated = {
+        "id": key,
+        "category_key": key,
+        "category_id": category_id if category_id is not None else existing.get("category_id"),
+        "display_name": display_name or existing.get("display_name") or (category_id or key),
+        "mrp_mode": mode,
+        "allow_below_mrp_markup": bool(allow_below_mrp_markup),
+        "min_mrp_gap": float(gap_dec),
+        "slabs_json": json.dumps(slabs),
+        "is_active": bool(is_active),
+    }
+    ACTIVE_CATEGORY_MARKUP_RULES[key] = updated
+    return dict(updated)
+
+
+def reset_category_markup_rules_cache() -> None:
+    ACTIVE_CATEGORY_MARKUP_RULES.clear()
+    ACTIVE_CATEGORY_MARKUP_RULES.update({k: dict(v) for k, v in DEFAULT_CATEGORY_MARKUP_RULES.items()})
+
+
+def get_category_pricing_rule(category: Optional[str]) -> Dict[str, Any]:
+    key = _canon_category_key(category)
+    base = dict(ACTIVE_CATEGORY_PRICING_RULES.get(key) or DEFAULT_CATEGORY_PRICING_RULES.get(key) or {
         "category_id": (category or "Grocery").strip() or "Grocery",
-        "markup_pct": 0.0,
-        "max_markup_amount": None,
         "return_window_hours": 24,
         "return_resolution": "REFUND_OR_REPLACEMENT",
-        "uses_existing_grocery_rules": True,
-    }
+    })
+    mrule = get_category_markup_rule(category)
+    base.update({
+        "mrp_mode": mrule["mrp_mode"],
+        "allow_below_mrp_markup": bool(mrule["allow_below_mrp_markup"]),
+        "min_mrp_gap": float(mrule["min_mrp_gap"]),
+        "slabs_json": mrule["slabs_json"],
+        "category_key": mrule["category_key"],
+    })
+    return base
 
 
 def set_category_pricing_rule(
     category_id: str,
     *,
-    markup_pct: float,
-    max_markup_amount: Optional[float],
+    markup_pct: float = 0.0,
+    max_markup_amount: Optional[float] = None,
     uses_existing_grocery_rules: bool = False,
     return_window_hours: int = 24,
     return_resolution: str = "REFUND_OR_REPLACEMENT",
@@ -106,19 +372,17 @@ def set_category_pricing_rule(
     key = _canon_category_key(category_id)
     updated = {
         "category_id": category_id,
-        "markup_pct": max(0.0, float(markup_pct or 0.0)),
-        "max_markup_amount": (max(0.0, float(max_markup_amount)) if max_markup_amount is not None else None),
         "return_window_hours": max(1, int(return_window_hours or 24)),
         "return_resolution": return_resolution or "REFUND_OR_REPLACEMENT",
-        "uses_existing_grocery_rules": bool(uses_existing_grocery_rules),
     }
     ACTIVE_CATEGORY_PRICING_RULES[key] = updated
-    return dict(updated)
+    return get_category_pricing_rule(category_id)
 
 
 def reset_category_pricing_rules_cache() -> None:
     ACTIVE_CATEGORY_PRICING_RULES.clear()
     ACTIVE_CATEGORY_PRICING_RULES.update({k: dict(v) for k, v in DEFAULT_CATEGORY_PRICING_RULES.items()})
+    reset_category_markup_rules_cache()
 
 def _round_inr(amount: Decimal) -> float:
     return float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
@@ -327,75 +591,110 @@ def _money_decimal(val: Any) -> "Decimal":
     return Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def lookup_slab(slabs_json: Union[str, List[Dict[str, Any]]], vendor_price: Decimal) -> Decimal:
+    """Finds the matching ordered slab markup in Rupees using Decimal arithmetic."""
+    slabs = validate_slabs_list(slabs_json) if slabs_json else []
+    if not slabs:
+        return Decimal("0.00")
+    price_dec = Decimal(str(vendor_price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    for slab in slabs:
+        min_p = Decimal(str(slab["min_price"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        max_raw = slab.get("max_price")
+        max_p = None if max_raw is None else Decimal(str(max_raw)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if price_dec >= min_p and (max_p is None or price_dec <= max_p):
+            return Decimal(str(slab["markup_rupees"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return Decimal("0.00")
+
+
+def calculate_item_pricing(vendor_price: Any, mrp: Any, rule: Any) -> Tuple[Decimal, Decimal]:
+    """
+    Single pure backend pricing function.
+    Returns (platform_markup, display_price) as quantized Decimals.
+    """
+    if vendor_price is None:
+        raise PricingValidationError("Invalid selling price")
+    try:
+        v_dec = Decimal(str(vendor_price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except Exception as exc:
+        raise PricingValidationError("Invalid selling price") from exc
+    if v_dec <= Decimal("0"):
+        raise PricingValidationError("Invalid selling price")
+
+    spec = _coerce_rule_spec(rule)
+    mrp_dec: Optional[Decimal] = None
+    if mrp is not None and str(mrp).strip() != "":
+        try:
+            raw_mrp_dec = Decimal(str(mrp)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        except Exception as exc:
+            raise PricingValidationError("Invalid MRP") from exc
+        if raw_mrp_dec > Decimal("0"):
+            mrp_dec = raw_mrp_dec
+
+    if spec.mrp_mode == "required" and mrp_dec is None:
+        raise PricingValidationError("MRP is required for this category")
+
+    has_mrp = mrp_dec is not None and mrp_dec > Decimal("0")
+
+    if has_mrp:
+        assert mrp_dec is not None
+        if v_dec > mrp_dec:
+            raise PricingValidationError("Selling price cannot exceed printed MRP")
+        gap = mrp_dec - v_dec
+        if (not spec.allow_below_mrp_markup) or (gap <= spec.min_mrp_gap):
+            platform_markup = Decimal("0.00")
+        else:
+            raw_markup = lookup_slab(spec.slabs_json, v_dec)
+            platform_markup = min(raw_markup, gap)
+    else:
+        platform_markup = lookup_slab(spec.slabs_json, v_dec)
+
+    display_price = (v_dec + platform_markup).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if has_mrp:
+        assert mrp_dec is not None
+        if display_price > mrp_dec:
+            platform_markup = max(Decimal("0.00"), (mrp_dec - v_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            display_price = (v_dec + platform_markup).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    return platform_markup.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), display_price
+
+
 def compute_item_pricing(
     vendor_price: float,
     mrp: Any = None,
     category: Optional[str] = None,
-    rule_override: Optional[Dict[str, Any]] = None,
+    rule_override: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
-    Computes platform customer price and platform margin based on vendor price, optional MRP,
-    and category pricing rules using Decimal arithmetic:
-    - Validation: If MRP > 0 and vendor_price > MRP -> raise ValueError("Selling price cannot exceed printed MRP.")
-    - Rule A0 (Fixed ₹5 / ₹10 small packaged MRP items): zero markup (customer_price = vendor_price)
-    - Existing Grocery rules (when uses_existing_grocery_rules=True):
-      * Packaged item below MRP: min(vendor_price + 2.00, mrp)
-      * Packaged item equal MRP: customer_price = vendor_price
-      * Loose / Non-MRP item: vendor_price + 5.00
-    - Non-Grocery category rules (Fashion, Footwear, Food, Mobiles, Laptops, Electronics, MobileAccessories, HomeAppliances, Beauty):
-      * Apply configured category percentage up to optional max_markup_amount cap
-      * Never exceed printed MRP when MRP > 0
+    Delegates 100% to calculate_item_pricing(vendor_price, mrp, rule).
+    Returns both canonical fields (platform_markup, display_price) and backward-compatible
+    aliases (item_margin, customer_price).
     """
+    rule_dict = get_category_markup_rule(category) if rule_override is None else (
+        rule_override if isinstance(rule_override, dict) else vars(_coerce_rule_spec(rule_override))
+    )
+    spec = _coerce_rule_spec(rule_dict)
     v_dec = Decimal(str(vendor_price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    mrp_dec: Any = None
-    if mrp is not None:
-        raw_mrp_dec = Decimal(str(mrp)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        if raw_mrp_dec > Decimal("0"):
-            mrp_dec = raw_mrp_dec
+    mrp_dec: Optional[Decimal] = None
+    if mrp is not None and str(mrp).strip() != "":
+        raw_m = Decimal(str(mrp)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if raw_m > Decimal("0"):
+            mrp_dec = raw_m
 
-    if mrp_dec is not None and v_dec > mrp_dec:
-        raise ValueError("Selling price cannot exceed printed MRP.")
-
-    rule = dict(rule_override) if rule_override else get_category_pricing_rule(category)
-    uses_grocery = bool(rule.get("uses_existing_grocery_rules", True))
-
-    if mrp_dec is not None and mrp_dec in (Decimal("5.00"), Decimal("10.00")):
-        c_dec = v_dec
-        rule_name = "fixed_5_10_zero_markup"
-    elif uses_grocery:
-        if mrp_dec is not None:
-            if v_dec < mrp_dec:
-                c_dec = min(v_dec + Decimal("2.00"), mrp_dec)
-                rule_name = "grocery_packaged_max_2"
-            else:
-                c_dec = v_dec
-                rule_name = "grocery_at_mrp"
-        else:
-            c_dec = v_dec + Decimal("5.00")
-            rule_name = "grocery_loose_5"
-    else:
-        pct = Decimal(str(rule.get("markup_pct") or 0.0))
-        markup_dec = (v_dec * pct / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        max_cap = rule.get("max_markup_amount")
-        if max_cap is not None:
-            cap_dec = Decimal(str(max(0.0, float(max_cap)))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            markup_dec = min(markup_dec, cap_dec)
-        c_dec = (v_dec + markup_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        if mrp_dec is not None:
-            c_dec = min(c_dec, mrp_dec)
-        rule_name = f"category_{_canon_category_key(category)}_{float(pct)}pct"
-
-    margin_dec = (c_dec - v_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    platform_markup, display_price = calculate_item_pricing(v_dec, mrp_dec, spec)
+    cat_meta = ACTIVE_CATEGORY_PRICING_RULES.get(_canon_category_key(category)) or DEFAULT_CATEGORY_PRICING_RULES.get(_canon_category_key(category)) or {}
     return {
         "mrp": float(mrp_dec) if mrp_dec is not None else None,
         "vendor_price": float(v_dec),
-        "customer_price": float(c_dec),
-        "item_margin": float(margin_dec),
-        "rule_applied": rule_name,
-        "markup_pct": float(rule.get("markup_pct") or 0.0),
-        "max_markup_amount": rule.get("max_markup_amount"),
-        "uses_existing_grocery_rules": uses_grocery,
-        "return_window_hours": int(rule.get("return_window_hours") or 24),
+        "platform_markup": float(platform_markup),
+        "display_price": float(display_price),
+        "customer_price": float(display_price),
+        "item_margin": float(platform_markup),
+        "mrp_mode": spec.mrp_mode,
+        "allow_below_mrp_markup": bool(spec.allow_below_mrp_markup),
+        "min_mrp_gap": float(spec.min_mrp_gap),
+        "slabs_json": spec.slabs_json,
+        "rule_applied": f"slab_{spec.category_key}_{spec.mrp_mode}",
+        "return_window_hours": int(cat_meta.get("return_window_hours") or 24),
     }
 
 

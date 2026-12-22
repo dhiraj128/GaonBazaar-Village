@@ -12,7 +12,8 @@ class VendorInventoryScreen extends StatelessWidget {
 
   void _showEditStockDialog(BuildContext context, VendorAppState state, GBProduct product) {
     final loc = GBLocalizations.of(context);
-    final priceCtrl = TextEditingController(text: product.price.toStringAsFixed(0));
+    final vendorBase = product.vendorPrice ?? product.price;
+    final priceCtrl = TextEditingController(text: vendorBase.toStringAsFixed(0));
     final stockCtrl = TextEditingController(text: product.stockQuantity.toString());
 
     showDialog(
@@ -56,8 +57,18 @@ class VendorInventoryScreen extends StatelessWidget {
               foregroundColor: Colors.white,
             ),
             onPressed: () async {
-              final newPrice = double.tryParse(priceCtrl.text.trim()) ?? product.price;
+              final newPrice = double.tryParse(priceCtrl.text.trim()) ?? vendorBase;
               final newStock = int.tryParse(stockCtrl.text.trim()) ?? product.stockQuantity;
+              if (newPrice <= 0) return;
+              if (product.mrp != null && product.mrp! > 0 && newPrice > product.mrp!) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(loc.tr('vendor_err_price_exceeds_mrp')),
+                    backgroundColor: GBColors.error,
+                  ),
+                );
+                return;
+              }
 
               Navigator.of(ctx).pop();
               final res = await state.apiClient.updateProductStock(
@@ -203,7 +214,11 @@ class VendorInventoryScreen extends StatelessWidget {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      '₹${p.price.toStringAsFixed(0)} / ${p.unit} • ${loc.isHindi ? "स्टॉक" : "Stock"}: ${p.stockQuantity}',
+                                      () {
+                                        final vp = (p.vendorPrice ?? p.price).toStringAsFixed(0);
+                                        final mrpSuffix = (p.mrp != null && p.mrp! > 0) ? ' • MRP ₹${p.mrp!.toStringAsFixed(0)}' : '';
+                                        return '₹$vp$mrpSuffix / ${p.unit} • ${loc.isHindi ? "स्टॉक" : "Stock"}: ${p.stockQuantity}';
+                                      }(),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(

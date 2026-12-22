@@ -1,47 +1,247 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vendor/widgets/vendor_media_tools.dart';
+import 'package:localization/localization.dart';
+import 'package:shared_models/shared_models.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vendor/screens/add_product_sheet.dart';
+import 'package:vendor/screens/vendor_inventory_screen.dart';
+import 'package:vendor/state/vendor_state.dart';
+import 'package:api_client/api_client.dart';
+
+class _PricingMockVendorApi extends GBApiClient {
+  @override
+  Future<void> probeAndSelectHost() async {}
+
+  @override
+  Future<ApiResponse<List<Map<String, dynamic>>>> searchGlobalCatalog(String query, {String? category}) async {
+    return ApiResponse(isSuccess: true, statusCode: 200, data: []);
+  }
+}
+
+VendorAppState _makeState({required String locale}) {
+  final state = VendorAppState(apiClient: _PricingMockVendorApi(), skipHostProbe: true)
+    ..currentLocale = locale
+    ..hasSavedLocale = true
+    ..authToken = 'tok'
+    ..currentUser = GBUser(id: 'v1', phone: '9800000001', name: 'Test Vendor', role: 'vendor')
+    ..categories = const [
+      GBCategory(id: 'Snacks', nameEn: 'Snacks', nameHi: 'स्नैक्स', mrpMode: 'required'),
+      GBCategory(id: 'Vegetables', nameEn: 'Vegetables', nameHi: 'सब्ज़ियाँ', mrpMode: 'hidden'),
+      GBCategory(id: 'Fashion', nameEn: 'Fashion', nameHi: 'कपड़े', mrpMode: 'optional'),
+    ]
+    ..myProducts = [
+      GBProduct(
+        id: 'p_veg',
+        storeId: 's1',
+        nameEn: 'Aloo',
+        nameHi: 'आलू',
+        category: 'Vegetables',
+        unit: '1 kg',
+        price: 31,
+        vendorPrice: 28,
+        displayPrice: 31,
+        platformMarkup: 3,
+        imageUrl: '',
+        inStock: true,
+        stockQuantity: 10,
+      ),
+      GBProduct(
+        id: 'p_fmcg',
+        storeId: 's1',
+        nameEn: 'Biscuit Tin',
+        nameHi: 'बिस्किट टिन',
+        category: 'Snacks',
+        unit: '500 g',
+        price: 252,
+        vendorPrice: 250,
+        displayPrice: 252,
+        platformMarkup: 2,
+        mrp: 300,
+        imageUrl: '',
+        inStock: true,
+        stockQuantity: 5,
+      ),
+    ];
+  return state;
+}
+
+Widget _wrap(VendorAppState state, Widget home) {
+  return VendorStateProvider(
+    notifier: state,
+    child: MaterialApp(
+      locale: Locale(state.currentLocale),
+      supportedLocales: const [Locale('en'), Locale('hi')],
+      localizationsDelegates: const [
+        GBLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      home: home,
+    ),
+  );
+}
 
 void main() {
-  group('Category-aware Vendor Pricing Preview', () {
-    test('Preserves legacy Grocery rules untouched', () {
-      expect(computeVendorPricingPreview(5, 5, category: 'Grocery').customerPrice, 5.0);
-      expect(computeVendorPricingPreview(10, 10, category: 'Grocery').customerPrice, 10.0);
-      expect(computeVendorPricingPreview(45, 50, category: 'Grocery').customerPrice, 47.0);
-      expect(computeVendorPricingPreview(50, 50, category: 'Grocery').customerPrice, 50.0);
-      expect(computeVendorPricingPreview(40, null, category: 'Vegetables').customerPrice, 45.0);
+  test('GBProduct and GBCategory read backend display_price and mrp_mode with zero client markup math', () {
+    final cat = GBCategory.fromJson({
+      'id': 'Vegetables',
+      'name_en': 'Vegetables',
+      'name_hi': 'सब्ज़ियाँ',
+      'mrp_mode': 'hidden',
     });
+    expect(cat.mrpMode, 'hidden');
 
-    test('Computes department markups and caps accurately', () {
-      // Food: 2% max ₹10
-      expect(computeVendorPricingPreview(100, null, category: 'Food').customerPrice, 102.0);
-      expect(computeVendorPricingPreview(800, null, category: 'Food').customerPrice, 810.0);
-
-      // Fashion / Footwear: 3% max ₹100, never exceeding MRP
-      expect(computeVendorPricingPreview(500, null, category: 'Fashion').customerPrice, 515.0);
-      expect(computeVendorPricingPreview(5000, null, category: 'Footwear').customerPrice, 5100.0);
-      expect(computeVendorPricingPreview(495, 500, category: 'Fashion').customerPrice, 500.0);
-
-      // Mobiles / Laptops / Electronics / Accessories / HomeAppliances / Beauty
-      expect(computeVendorPricingPreview(12000, null, category: 'Mobiles').customerPrice, 12240.0);
-      expect(computeVendorPricingPreview(40000, null, category: 'Mobiles').customerPrice, 40500.0);
-      expect(computeVendorPricingPreview(45000, null, category: 'Laptops').customerPrice, 45900.0);
-      expect(computeVendorPricingPreview(120000, null, category: 'Laptops').customerPrice, 121500.0);
-      expect(computeVendorPricingPreview(50000, null, category: 'Electronics').customerPrice, 51000.0);
-      expect(computeVendorPricingPreview(3000, null, category: 'MobileAccessories').customerPrice, 3050.0);
-      expect(computeVendorPricingPreview(50000, null, category: 'HomeAppliances').customerPrice, 51000.0);
-      expect(computeVendorPricingPreview(2000, null, category: 'Beauty').customerPrice, 2030.0);
+    final prod = GBProduct.fromJson({
+      'id': 'p1',
+      'store_id': 's1',
+      'name_en': 'Aloo',
+      'name_hi': 'आलू',
+      'category': 'Vegetables',
+      'unit': '1 kg',
+      'price': 31,
+      'display_price': 31,
+      'vendor_price': 28,
+      'platform_markup': 3,
     });
+    expect(prod.price, 31.0);
+    expect(prod.displayPrice, 31.0);
+    expect(prod.vendorPrice, 28.0);
+    expect(prod.platformMarkup, 3.0);
+  });
 
-    test('Supports live Admin rule overrides dynamically', () {
-      final res = computeVendorPricingPreview(
-        500,
-        null,
-        category: 'Fashion',
-        markupPct: 5.0,
-        maxMarkupAmount: 150.0,
-      );
-      expect(res.customerPrice, 525.0);
-      expect(res.markup, 25.0);
-    });
+  testWidgets('Vendor Inventory list shows only vendor_price & MRP with zero Customer sees or markup text (EN & HI)',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
+    final enState = _makeState(locale: 'en');
+    await tester.pumpWidget(_wrap(enState, const VendorInventoryScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('₹28'), findsOneWidget);
+    expect(find.textContaining('₹250 • MRP ₹300'), findsOneWidget);
+    expect(find.textContaining('₹31'), findsNothing);
+    expect(find.textContaining('₹252'), findsNothing);
+    expect(find.textContaining('Customer Sees'), findsNothing);
+    expect(find.textContaining('Customer will see'), findsNothing);
+
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'hi'});
+    final hiState = _makeState(locale: 'hi');
+    await tester.pumpWidget(_wrap(hiState, const VendorInventoryScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('₹28'), findsOneWidget);
+    expect(find.textContaining('ग्राहक मूल्य'), findsNothing);
+    expect(find.textContaining('Customer'), findsNothing);
+  });
+
+  testWidgets('Add/Edit sheet enforces required, hidden, optional MRP modes with zero Customer sees or Yes/No toggle',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'en'});
+    final state = _makeState(locale: 'en');
+
+    // 1. hidden mode (Vegetables)
+    await tester.pumpWidget(
+      _wrap(
+        state,
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showVendorAddProductSheet(
+                ctx,
+                state,
+                editingProduct: state.myProducts[0],
+              ),
+              child: const Text('Open Veg'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open Veg'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('vendor_price_field')), findsOneWidget);
+    expect(find.byKey(const Key('vendor_mrp_field')), findsNothing);
+    expect(find.textContaining('Your Price'), findsOneWidget);
+    expect(find.textContaining('Customer Sees'), findsNothing);
+    expect(find.textContaining('Customer will see'), findsNothing);
+    expect(find.textContaining('You Receive'), findsNothing);
+    expect(find.textContaining('Yes'), findsNothing);
+
+    Navigator.of(tester.element(find.byKey(const Key('vendor_price_field')))).pop();
+    await tester.pumpAndSettle();
+
+    // 2. required mode (Snacks)
+    await tester.pumpWidget(
+      _wrap(
+        state,
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showVendorAddProductSheet(
+                ctx,
+                state,
+                editingProduct: state.myProducts[1],
+              ),
+              child: const Text('Open Snack'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open Snack'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('vendor_mrp_field')), findsOneWidget);
+    expect(find.byKey(const Key('vendor_price_field')), findsOneWidget);
+    expect(find.textContaining('Printed MRP'), findsOneWidget);
+    expect(find.textContaining('Customer Sees'), findsNothing);
+
+    Navigator.of(tester.element(find.byKey(const Key('vendor_price_field')))).pop();
+    await tester.pumpAndSettle();
+
+    // 3. optional mode (Fashion) in Hindi
+    SharedPreferences.setMockInitialValues({'gb_vendor_locale': 'hi'});
+    final hiState = _makeState(locale: 'hi');
+    final fashionItem = GBProduct(
+      id: 'p_fash',
+      storeId: 's1',
+      nameEn: 'Shirt',
+      nameHi: 'शर्ट',
+      category: 'Fashion',
+      unit: '1 pc',
+      price: 370,
+      vendorPrice: 350,
+      displayPrice: 370,
+      platformMarkup: 20,
+      imageUrl: '',
+      inStock: true,
+      stockQuantity: 4,
+    );
+    await tester.pumpWidget(
+      _wrap(
+        hiState,
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showVendorAddProductSheet(
+                ctx,
+                hiState,
+                editingProduct: fashionItem,
+              ),
+              child: const Text('Open Fashion'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open Fashion'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('MRP (वैकल्पिक)'), findsOneWidget);
+    expect(find.textContaining('आपका बिक्री मूल्य'), findsOneWidget);
+    expect(find.textContaining('ग्राहक मूल्य'), findsNothing);
+    expect(find.textContaining('Optional'), findsNothing);
   });
 }

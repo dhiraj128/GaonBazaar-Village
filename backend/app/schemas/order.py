@@ -52,6 +52,8 @@ class OrderItemDetail(BaseModel):
     total_price: float
     mrp: Optional[float] = None
     vendor_price: Optional[float] = None
+    platform_markup: Optional[float] = None
+    display_price: Optional[float] = None
     customer_price: Optional[float] = None
     item_margin: Optional[float] = None
     image_url: Optional[str] = None

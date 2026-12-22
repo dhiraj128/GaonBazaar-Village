@@ -1408,7 +1408,11 @@ def _serialize_store_product(
     store_name_map: Dict[str, str],
     store_coords_map: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    cust_price = float(p.customer_price if getattr(p, "customer_price", None) is not None else p.price)
+    cust_price = float(
+        getattr(p, "display_price", None)
+        if getattr(p, "display_price", None) is not None
+        else (p.customer_price if getattr(p, "customer_price", None) is not None else p.price)
+    )
     img = (p.image_url or "").strip()
     if is_legacy_bad_image_url(img) and p.global_item and (p.global_item.image_url or "").strip():
         if not is_legacy_bad_image_url(p.global_item.image_url):
@@ -1430,6 +1434,7 @@ def _serialize_store_product(
         "brand": getattr(p, "brand", None) or (getattr(p.global_item, "brand", None) if p.global_item else None),
         "unit": p.unit or (p.global_item.default_unit if p.global_item else "1 unit"),
         "price": cust_price,
+        "display_price": cust_price,
         "mrp": float(p.mrp or cust_price),
         "image_url": img,
         "in_stock": bool(p.in_stock and (p.stock_quantity is None or p.stock_quantity > 0)),

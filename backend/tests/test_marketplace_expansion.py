@@ -1,5 +1,6 @@
 import hmac
 import hashlib
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 import pytest
@@ -19,6 +20,7 @@ from app.services.pricing_service import (
     calculate_vendor_order_earnings,
     compute_authoritative_vendor_ledger,
     compute_item_pricing,
+    reset_category_markup_rules_cache,
     reset_category_pricing_rules_cache,
 )
 
@@ -43,33 +45,33 @@ async def _login_phone(client: AsyncClient, phone: str, role: str) -> dict:
 
 def test_category_markup_caps_and_grocery_preservation():
     reset_category_pricing_rules_cache()
-    # 1. Legacy Grocery rules preserved untouched
-    assert compute_item_pricing(5, mrp=5, category="Grocery")["customer_price"] == 5.0
-    assert compute_item_pricing(10, mrp=10, category="Grocery")["customer_price"] == 10.0
-    assert compute_item_pricing(45, mrp=50, category="Grocery")["customer_price"] == 47.0
-    assert compute_item_pricing(50, mrp=50, category="Grocery")["customer_price"] == 50.0
-    assert compute_item_pricing(40, mrp=None, category="Vegetables")["customer_price"] == 45.0
+    # 1. Packaged FMCG (min_mrp_gap=20, +2 only when gap > 20)
+    assert compute_item_pricing(5, mrp=5, category="Grocery")["display_price"] == 5.0
+    assert compute_item_pricing(10, mrp=10, category="Grocery")["display_price"] == 10.0
+    assert compute_item_pricing(280, mrp=300, category="Grocery")["display_price"] == 280.0
+    assert compute_item_pricing(279, mrp=300, category="Grocery")["display_price"] == 281.0
+    assert compute_item_pricing(40, mrp=None, category="Vegetables")["display_price"] == 43.0
 
-    # 2. Food (2% max ₹10)
-    assert compute_item_pricing(100, category="Food")["customer_price"] == 102.0
-    assert compute_item_pricing(800, category="Food")["customer_price"] == 810.0
+    # 2. Food (<150 -> +3, 150+ -> +5)
+    assert compute_item_pricing(100, category="Food")["display_price"] == 103.0
+    assert compute_item_pricing(800, category="Food")["display_price"] == 805.0
 
-    # 3. Fashion / Footwear (3% max ₹100) + MRP cap enforcement
-    assert compute_item_pricing(500, category="Fashion")["customer_price"] == 515.0
-    assert compute_item_pricing(5000, category="Footwear")["customer_price"] == 5100.0
-    assert compute_item_pricing(495, mrp=500, category="Fashion")["customer_price"] == 500.0
+    # 3. Fashion / Footwear (optional MRP slabs)
+    assert compute_item_pricing(500, category="Fashion")["display_price"] == 530.0
+    assert compute_item_pricing(5000, category="Footwear")["display_price"] == 5020.0
+    assert compute_item_pricing(495, mrp=500, category="Fashion")["display_price"] == 495.0
 
-    # 4. Mobiles (2% max ₹500), Laptops (2% max ₹1500), Electronics/HomeAppliances (3% max ₹1000)
-    assert compute_item_pricing(12000, category="Mobiles")["customer_price"] == 12240.0
-    assert compute_item_pricing(40000, category="Mobiles")["customer_price"] == 40500.0
-    assert compute_item_pricing(45000, category="Laptops")["customer_price"] == 45900.0
-    assert compute_item_pricing(120000, category="Laptops")["customer_price"] == 121500.0
-    assert compute_item_pricing(50000, category="Electronics")["customer_price"] == 51000.0
-    assert compute_item_pricing(50000, category="HomeAppliances")["customer_price"] == 51000.0
+    # 4. Mobiles / Laptops / Electronics / HomeAppliances
+    assert compute_item_pricing(12000, category="Mobiles")["display_price"] == 12030.0
+    assert compute_item_pricing(40000, category="Mobiles")["display_price"] == 40030.0
+    assert compute_item_pricing(45000, category="Laptops")["display_price"] == 45030.0
+    assert compute_item_pricing(50000, category="Electronics")["display_price"] == 50030.0
+    assert compute_item_pricing(50000, category="HomeAppliances")["display_price"] == 50030.0
 
-    # 5. MobileAccessories (3% max ₹50), Beauty (2% max ₹30)
-    assert compute_item_pricing(3000, category="MobileAccessories")["customer_price"] == 3050.0
-    assert compute_item_pricing(2000, category="Beauty")["customer_price"] == 2030.0
+    # 5. Unbranded MobileAccessories (hidden: <200 -> 10, 200+ -> 20) & Beauty (packaged required)
+    assert compute_item_pricing(80, category="MobileAccessories")["display_price"] == 90.0
+    assert compute_item_pricing(250, category="MobileAccessories")["display_price"] == 270.0
+    assert compute_item_pricing(200, mrp=250, category="Beauty")["display_price"] == 202.0
 
 
 def test_actual_txn_fee_deductions_and_held_payout_ledger():
@@ -197,6 +199,7 @@ async def test_capabilities_saved_cards_gated_and_token_purge(monkeypatch):
 @pytest.mark.asyncio
 async def test_admin_live_category_rule_and_fashion_variant_stock_lifecycle():
     reset_category_pricing_rules_cache()
+    reset_category_markup_rules_cache()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         a_headers = await _login_phone(client, "9900000001", "admin")
         v_headers = await _login_phone(client, "9800000001", "vendor")
@@ -204,20 +207,29 @@ async def test_admin_live_category_rule_and_fashion_variant_stock_lifecycle():
         r_headers = await _login_phone(client, "9800000003", "runner")
 
         try:
-            # 1. Admin live updates Fashion rule: 5% cap ₹150
+            # 1. Admin live updates Fashion markup rule (+₹25 flat slab) and return rule (48h)
             upd_rule = await client.put(
                 "/api/v1/admin/pricing/category-rules/Fashion",
                 headers=a_headers,
                 json={
-                    "markup_pct": 5.0,
-                    "max_markup_amount": 150.0,
                     "uses_existing_grocery_rules": False,
                     "return_window_hours": 48,
                     "return_resolution": "RETURN_OR_EXCHANGE",
                 },
             )
             assert upd_rule.status_code == 200
-            assert upd_rule.json()["markup_pct"] == 5.0
+            upd_markup = await client.put(
+                "/api/v1/admin/pricing/markup-rules/fashion",
+                headers=a_headers,
+                json={
+                    "mrp_mode": "optional",
+                    "allow_below_mrp_markup": True,
+                    "min_mrp_gap": 20.0,
+                    "slabs_json": json.dumps([{"min_price": 0, "max_price": None, "markup_rupees": 25}]),
+                    "is_active": True,
+                },
+            )
+            assert upd_markup.status_code == 200
 
             # 2. Vendor adds a multi-variant Fashion shirt with gallery_urls
             kurta_suffix = uuid.uuid4().hex[:6]
@@ -244,7 +256,8 @@ async def test_admin_live_category_rule_and_fashion_variant_stock_lifecycle():
             assert prod_res.status_code in (200, 201)
             prod = prod_res.json()
             assert len(prod["variants"]) == 2
-            # Customer price follows updated 5% rule: 500 + 25 = 525
+            # Display price follows updated category_markup_rules slab: 500 + 25 = 525
+            assert prod["variants"][0]["display_price"] == 525.0
             assert prod["variants"][0]["customer_price"] == 525.0
 
             # 3. Approve custom product as Admin
@@ -381,6 +394,7 @@ async def test_admin_live_category_rule_and_fashion_variant_stock_lifecycle():
             assert ex_done.json()["held_vendor_amount"] == 0.0
         finally:
             reset_category_pricing_rules_cache()
+            reset_category_markup_rules_cache()
 
 
 @pytest.mark.asyncio

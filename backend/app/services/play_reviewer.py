@@ -684,10 +684,12 @@ async def _ensure_sandbox_store_and_products(
                     variant=item.get("variant"),
                     sku_barcode=pilot_key or None,
                     unit=str(item.get("unit") or item.get("variant") or "1 unit"),
-                    price=pricing["customer_price"],
+                    price=pricing["display_price"],
                     vendor_price=pricing["vendor_price"],
-                    customer_price=pricing["customer_price"],
-                    item_margin=pricing["item_margin"],
+                    platform_markup=pricing["platform_markup"],
+                    display_price=pricing["display_price"],
+                    customer_price=pricing["display_price"],
+                    item_margin=pricing["platform_markup"],
                     mrp=pricing["mrp"],
                     stock_quantity=qty,
                     in_stock=True,
@@ -714,10 +716,12 @@ async def _ensure_sandbox_store_and_products(
                 sp.brand = item.get("brand")
                 sp.variant = item.get("variant")
                 sp.unit = str(item.get("unit") or item.get("variant") or "1 unit")
-                sp.price = pricing["customer_price"]
+                sp.price = pricing["display_price"]
                 sp.vendor_price = pricing["vendor_price"]
-                sp.customer_price = pricing["customer_price"]
-                sp.item_margin = pricing["item_margin"]
+                sp.platform_markup = pricing["platform_markup"]
+                sp.display_price = pricing["display_price"]
+                sp.customer_price = pricing["display_price"]
+                sp.item_margin = pricing["platform_markup"]
                 sp.mrp = pricing["mrp"]
                 sp.in_stock = True
                 if (sp.stock_quantity or 0) < 25:

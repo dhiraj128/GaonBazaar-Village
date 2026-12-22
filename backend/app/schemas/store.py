@@ -47,6 +47,10 @@ class CategoryResponse(BaseModel):
     return_window_hours: int = 24
     return_resolution: str = "REFUND_OR_REPLACEMENT"
     uses_existing_grocery_rules: bool = True
+    mrp_mode: str = "optional"
+    allow_below_mrp_markup: bool = False
+    min_mrp_gap: float = 20.0
+    slabs_json: str = "[]"
     main_category_id: Optional[str] = None
     main_category_en: Optional[str] = None
     main_category_hi: Optional[str] = None
@@ -79,6 +83,8 @@ class StoreProductResponse(BaseModel):
     price: float
     mrp: Optional[float] = None
     vendor_price: Optional[float] = None
+    platform_markup: Optional[float] = None
+    display_price: Optional[float] = None
     customer_price: Optional[float] = None
     item_margin: Optional[float] = None
     image_url: str
@@ -186,6 +192,7 @@ class AddProductToStoreRequest(BaseModel):
     price: Optional[float] = None
     vendor_price: Optional[float] = None
     mrp: Optional[float] = None
+    clear_mrp: bool = False
     image_url: Optional[str] = None
     stock_quantity: int = 0
     in_stock: bool = True
@@ -240,6 +247,7 @@ class VendorProductUpdateRequest(BaseModel):
     price: Optional[float] = None
     vendor_price: Optional[float] = None
     mrp: Optional[float] = None
+    clear_mrp: bool = False
     clear_mrp: bool = False
     stock_quantity: Optional[int] = None
     in_stock: Optional[bool] = None
@@ -309,4 +317,5 @@ class ProductStockUpdate(BaseModel):
     price: Optional[float] = None
     vendor_price: Optional[float] = None
     mrp: Optional[float] = None
+    clear_mrp: bool = False
 

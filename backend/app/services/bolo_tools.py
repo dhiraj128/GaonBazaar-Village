@@ -137,7 +137,8 @@ def _pack_matches_request(requested_pack: Optional[str], product_unit: str) -> b
 
 def _sanitize_product_dict_from_row(row: Any) -> Dict[str, Any]:
     """Converts a pure scalar StoreProduct+Store+GlobalCatalogItem row into an immutable plain dict."""
-    cust_price = float(row.customer_price if row.customer_price is not None else row.price)
+    raw_dp = getattr(row, "display_price", None)
+    cust_price = float(raw_dp if raw_dp is not None else (row.customer_price if row.customer_price is not None else row.price))
     img = (row.sp_image_url or "").strip()
     if is_legacy_bad_image_url(img) and (row.gc_image_url or "").strip():
         if not is_legacy_bad_image_url(row.gc_image_url):
@@ -162,6 +163,7 @@ def _sanitize_product_dict_from_row(row: Any) -> Dict[str, Any]:
         "variant": row.sp_variant,
         "unit": row.unit or row.gc_default_unit or "1 unit",
         "price": cust_price,
+        "display_price": cust_price,
         "mrp": float(row.mrp or cust_price),
         "image_url": img,
         "in_stock": bool(row.in_stock and (row.stock_quantity is None or stock_qty > 0)),
@@ -465,6 +467,7 @@ class BoloToolContext:
                     StoreProduct.variant.label("sp_variant"),
                     StoreProduct.unit,
                     StoreProduct.price,
+                    StoreProduct.display_price,
                     StoreProduct.customer_price,
                     StoreProduct.mrp,
                     StoreProduct.image_url.label("sp_image_url"),
@@ -537,6 +540,7 @@ class BoloToolContext:
                 StoreProduct.variant.label("sp_variant"),
                 StoreProduct.unit,
                 StoreProduct.price,
+                StoreProduct.display_price,
                 StoreProduct.customer_price,
                 StoreProduct.mrp,
                 StoreProduct.image_url.label("sp_image_url"),

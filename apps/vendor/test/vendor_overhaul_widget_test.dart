@@ -123,36 +123,6 @@ VendorAppState _buildVerifiedState() {
 }
 
 void main() {
-  test('Vendor pricing rules compute exact ₹5/₹10 MRP zero markup, +₹2 capped, and +₹5 loose', () {
-    final p5 = computeVendorPricingPreview(5, 5);
-    expect(p5.customerPrice, 5);
-    expect(p5.markup, 0);
-    expect(p5.valid, isTrue);
-
-    final p10 = computeVendorPricingPreview(9, 10);
-    expect(p10.customerPrice, 9);
-    expect(p10.markup, 0);
-
-    final pCap = computeVendorPricingPreview(49, 50);
-    expect(pCap.customerPrice, 50);
-    expect(pCap.markup, 1);
-
-    final pMrpPlus2 = computeVendorPricingPreview(80, 100);
-    expect(pMrpPlus2.customerPrice, 82);
-    expect(pMrpPlus2.markup, 2);
-
-    final pAtMrp = computeVendorPricingPreview(100, 100);
-    expect(pAtMrp.customerPrice, 100);
-    expect(pAtMrp.markup, 0);
-
-    final pLoose = computeVendorPricingPreview(40, null);
-    expect(pLoose.customerPrice, 45);
-    expect(pLoose.markup, 5);
-
-    final pInvalid = computeVendorPricingPreview(60, 50);
-    expect(pInvalid.valid, isFalse);
-  });
-
   test('parseSpokenProductQuery splits EN and HI weight units cleanly', () {
     final hi = parseSpokenProductQuery('2 लीटर सरसों तेल');
     expect(hi.productQuery, 'सरसों तेल');

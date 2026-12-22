@@ -37,7 +37,6 @@ import {
 } from 'lucide-react';
 import {
   apiFetch,
-  computeVendorPricingWeb,
   DEFAULT_COORDS,
   fileToBase64,
   formatInr,
@@ -920,7 +919,19 @@ export const VendorApp: React.FC = () => {
       showToast(isHi ? 'कृपया सही बिक्री मूल्य (₹) लिखें' : 'Enter a valid selling price');
       return;
     }
-    if (mrpVal != null && (!Number.isFinite(mrpVal) || mrpVal <= 0 || vPrice > mrpVal)) {
+    const activeRuleOnSubmit = categories.find((c) => c.id.toLowerCase() === prodForm.category.toLowerCase()) || null;
+    const isBarcodePackaged = /^\d{8,14}$/.test(prodForm.sku_barcode.trim()) && Boolean(prodForm.global_product_id);
+    const submitMrpMode: 'required' | 'optional' | 'hidden' = isBarcodePackaged
+      ? 'required'
+      : activeRuleOnSubmit?.mrp_mode === 'required' || activeRuleOnSubmit?.mrp_mode === 'hidden'
+      ? activeRuleOnSubmit.mrp_mode
+      : 'optional';
+    const effMrpVal = submitMrpMode === 'hidden' ? null : mrpVal;
+    if (submitMrpMode === 'required' && (effMrpVal == null || !Number.isFinite(effMrpVal) || effMrpVal <= 0)) {
+      showToast(isHi ? 'इस श्रेणी में छपी MRP दर्ज करना आवश्यक है।' : 'Printed MRP is required for this category.');
+      return;
+    }
+    if (effMrpVal != null && (!Number.isFinite(effMrpVal) || effMrpVal <= 0 || vPrice > effMrpVal)) {
       showToast(isHi ? 'बिक्री मूल्य छपी MRP से ज़्यादा नहीं हो सकता' : 'Selling price cannot exceed printed MRP');
       return;
     }
@@ -978,7 +989,8 @@ export const VendorApp: React.FC = () => {
             variant: unit,
             price: vPrice,
             vendor_price: vPrice,
-            mrp: mrpVal,
+            ...(submitMrpMode !== 'hidden' && effMrpVal != null ? { mrp: effMrpVal } : {}),
+            ...(submitMrpMode === 'optional' && effMrpVal == null && editingProduct.mrp != null ? { clear_mrp: true } : {}),
             image_url: prodForm.image_url.trim() || undefined,
             gallery_urls: cleanGallery,
             specifications: specsPayload,
@@ -1004,7 +1016,7 @@ export const VendorApp: React.FC = () => {
             variant: unit,
             vendor_price: vPrice,
             price: vPrice,
-            ...(mrpVal != null ? { mrp: mrpVal } : {}),
+            ...(submitMrpMode !== 'hidden' && effMrpVal != null ? { mrp: effMrpVal } : {}),
             stock_quantity: effectiveStock,
             in_stock: effectiveStock > 0,
             ...(prodForm.image_url.trim() ? { image_url: prodForm.image_url.trim() } : {}),
@@ -1248,12 +1260,12 @@ export const VendorApp: React.FC = () => {
   const gstStatusUp = (store.gst_verification_status || '').toUpperCase();
   const gstApproved = Boolean(gstVal && (gstStatusUp === 'VERIFIED' || gstStatusUp === 'APPROVED'));
   const activeCatRule = categories.find((c) => c.id.toLowerCase() === prodForm.category.toLowerCase()) || null;
-  const pricingPreview = computeVendorPricingWeb(
-    Number(prodForm.vendor_price || 0),
-    prodForm.mrp.trim() ? Number(prodForm.mrp) : null,
-    prodForm.category,
-    activeCatRule
-  );
+  const isBarcodeMatchedWeb = /^\d{8,14}$/.test(prodForm.sku_barcode.trim()) && Boolean(prodForm.global_product_id);
+  const effectiveMrpMode: 'required' | 'optional' | 'hidden' = isBarcodeMatchedWeb
+    ? 'required'
+    : activeCatRule?.mrp_mode === 'required' || activeCatRule?.mrp_mode === 'hidden'
+    ? activeCatRule.mrp_mode
+    : 'optional';
 
   return (
     <div
@@ -2780,10 +2792,36 @@ export const VendorApp: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Price, Optional MRP & Stock */}
-                  <div className="grid grid-cols-3 gap-2">
+                  {/* Price, MRP (driven by category mrp_mode — no toggle) & Stock */}
+                  <div className={`grid gap-2 ${effectiveMrpMode === 'hidden' ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                    {effectiveMrpMode === 'required' && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#4B5563] mb-1">
+                          {isHi ? 'छपी MRP (₹) *' : 'Printed MRP (₹) *'}
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          step="0.5"
+                          value={prodForm.mrp}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setProdForm((prev) => ({
+                              ...prev,
+                              mrp: v,
+                              vendor_price: !editingProduct && (!prev.vendor_price || prev.vendor_price === prev.mrp) ? v : prev.vendor_price,
+                            }));
+                          }}
+                          className="w-full px-2.5 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold"
+                        />
+                      </div>
+                    )}
                     <div>
-                      <label className="block text-[11px] font-bold text-[#4B5563] mb-1">{isHi ? 'बिक्री मूल्य (₹) *' : 'Selling Price ₹ *'}</label>
+                      <label className="block text-[11px] font-bold text-[#4B5563] mb-1">
+                        {effectiveMrpMode === 'hidden'
+                          ? isHi ? 'आपकी कीमत (₹) *' : 'Your Price (₹) *'
+                          : isHi ? 'आपका बिक्री मूल्य (₹) *' : 'Your Selling Price (₹) *'}
+                      </label>
                       <input
                         type="number"
                         required
@@ -2793,16 +2831,20 @@ export const VendorApp: React.FC = () => {
                         className="w-full px-2.5 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-bold"
                       />
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#4B5563] mb-1">{isHi ? 'MRP (वैकल्पिक ₹)' : 'MRP (Optional ₹)'}</label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={prodForm.mrp}
-                        onChange={(e) => setProdForm({ ...prodForm, mrp: e.target.value })}
-                        className="w-full px-2.5 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold"
-                      />
-                    </div>
+                    {effectiveMrpMode === 'optional' && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#4B5563] mb-1">
+                          {isHi ? 'MRP (वैकल्पिक)' : 'MRP (Optional)'}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={prodForm.mrp}
+                          onChange={(e) => setProdForm({ ...prodForm, mrp: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-[10px] border border-[#E5E7EB] text-xs font-semibold"
+                        />
+                      </div>
+                    )}
                     <div>
                       <label className="block text-[11px] font-bold text-[#4B5563] mb-1">{isHi ? 'स्टॉक संख्या *' : 'Stock Qty *'}</label>
                       <input
@@ -3146,19 +3188,6 @@ export const VendorApp: React.FC = () => {
                       </div>
                     );
                   })()}
-
-                  {/* Live Pricing Preview Card */}
-                  {Number(prodForm.vendor_price) > 0 && (
-                    <div className={`p-3 rounded-xl border text-xs ${pricingPreview.valid ? 'bg-[#0C8346]/8 border-[#0C8346]/30' : 'bg-red-50 border-red-200'}`}>
-                      <div className="flex justify-between font-extrabold">
-                        <span>{isHi ? `आपको मिलेगा: ₹${pricingPreview.vendorPrice}` : `You Receive: ₹${pricingPreview.vendorPrice}`}</span>
-                        <span className={pricingPreview.valid ? 'text-[#0C8346]' : 'text-[#DC2626]'}>
-                          {isHi ? `ग्राहक मूल्य: ₹${pricingPreview.customerPrice}` : `Customer Price: ₹${pricingPreview.customerPrice}`}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#4B5563] mt-0.5">{isHi ? pricingPreview.ruleHi : pricingPreview.ruleEn}</div>
-                    </div>
-                  )}
 
                   <div className="flex flex-wrap gap-2 pt-2">
                     <button

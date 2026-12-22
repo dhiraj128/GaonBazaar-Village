@@ -2480,10 +2480,10 @@ class VendorAboutScreen extends StatelessWidget {
       'bodyHi': 'कैटलॉग खोज, बारकोड स्कैन, कैमरा फोटो, गैलरी, बोलकर खोज, मैनुअल एंट्री (MRP वैकल्पिक) व हाल के उत्पाद से सामान जोड़ें।',
     },
     {
-      'titleEn': '6. Transparent Pricing & Markups',
-      'bodyEn': 'Set your exact Vendor Price; any category logistics markup calculation is shown transparently before publishing.',
-      'titleHi': '6. पारदर्शी मूल्य और मार्कअप नियम',
-      'bodyHi': 'अपना विक्रेता मूल्य दर्ज करें; लागू श्रेणी मार्कअप नियम और ग्राहक मूल्य तुरंत दिखाई देते हैं।',
+      'titleEn': '6. Transparent Pricing Policy',
+      'bodyEn': '0% vendor commission (2% online payment gateway deduction applies). Small category margins apply on non-MRP items or discounts greater than ₹20 below MRP.',
+      'titleHi': '6. पारदर्शी मूल्य नीति',
+      'bodyHi': '0% विक्रेता कमीशन (ऑनलाइन भुगतान पर 2% पेमेंट गेटवे कटौती लागू)। बिना MRP वाले सामान या MRP से ₹20 से अधिक छूट पर छोटा श्रेणी मार्जिन लागू होता है।',
     },
     {
       'titleEn': '7. Prepared Food & Kitchen Flow',

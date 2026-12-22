@@ -71,39 +71,44 @@ const DEFAULT_ICON_KEYS = [
 ];
 
 const CategoryPricingRulesCard: React.FC = () => {
-  const [rules, setRules] = useState<CategoryRecord[]>([]);
+  const [rules, setRules] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [savingId, setSavingId] = useState<string | null>(null);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
 
   React.useEffect(() => {
     adminApi
-      .getCategoryPricingRules()
+      .getCategoryMarkupRules()
       .then((res) => setRules(Array.isArray(res) ? res : []))
       .catch(() => setRules([]))
       .finally(() => setLoading(false));
   }, []);
 
-  const handleSaveRule = async (r: CategoryRecord) => {
-    setSavingId(r.id);
+  const handleSaveRule = async (r: any) => {
+    const key = String(r.category_key || r.id);
+    setSavingKey(key);
     setMsg(null);
+    setErrMsg(null);
     try {
-      const updated = await adminApi.updateCategoryPricingRule(r.id, {
-        markup_pct: Number((r as any).markup_pct ?? 0),
-        max_markup_amount:
-          (r as any).max_markup_amount === '' || (r as any).max_markup_amount == null
-            ? null
-            : Number((r as any).max_markup_amount),
-        uses_existing_grocery_rules: Boolean((r as any).uses_existing_grocery_rules),
-        return_window_hours: Math.max(1, Math.floor(Number((r as any).return_window_hours ?? 24))),
-        return_resolution: String((r as any).return_resolution || 'REFUND_OR_REPLACEMENT'),
+      const parsedSlabs = JSON.parse(String(r.slabs_json || '[]'));
+      if (!Array.isArray(parsedSlabs)) {
+        throw new Error('slabs_json must be a JSON array');
+      }
+      const updated = await adminApi.updateCategoryMarkupRule(key, {
+        mrp_mode: r.mrp_mode === 'required' || r.mrp_mode === 'hidden' ? r.mrp_mode : 'optional',
+        allow_below_mrp_markup: Boolean(r.allow_below_mrp_markup),
+        min_mrp_gap: Math.max(0, Number(r.min_mrp_gap ?? 20)),
+        slabs_json: JSON.stringify(parsedSlabs),
+        display_name: r.display_name,
+        is_active: r.is_active !== false,
       });
-      setRules((prev) => prev.map((x) => (x.id === r.id ? updated : x)));
-      setMsg(`Saved category rule for ${r.id} (live immediately without app rebuild).`);
+      setRules((prev) => prev.map((x) => (x.category_key === key ? updated : x)));
+      setMsg(`Saved markup rule for ${key} (active immediately — past orders remain unchanged).`);
     } catch (e: any) {
-      setMsg(`Error saving ${r.id}: ${e?.message || 'Failed'}`);
+      setErrMsg(`Error saving ${key}: ${e?.message || 'Invalid JSON or server error'}`);
     } finally {
-      setSavingId(null);
+      setSavingKey(null);
     }
   };
 
@@ -112,10 +117,10 @@ const CategoryPricingRulesCard: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900">
-            Live Category Markup % Caps & Return Windows
+            Category Markup Rules (Single Source of Truth)
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Adjust percentage markup caps and customer return/exchange windows per department without rebuilding apps.
+            Edit MRP mode, below-MRP toggle, minimum MRP gap (₹), and Rupee slabs per category without rebuilding apps.
           </p>
         </div>
         {loading && <span className="text-xs text-slate-400">Loading...</span>}
@@ -125,109 +130,121 @@ const CategoryPricingRulesCard: React.FC = () => {
           {msg}
         </div>
       )}
+      {errMsg && (
+        <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-900">
+          {errMsg}
+        </div>
+      )}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
             <tr>
-              <th className="px-3 py-2">Category</th>
-              <th className="px-3 py-2">Grocery Rules?</th>
-              <th className="px-3 py-2">Markup %</th>
-              <th className="px-3 py-2">Max Cap (₹)</th>
-              <th className="px-3 py-2">Return Window (h)</th>
-              <th className="px-3 py-2">Resolution Policy</th>
+              <th className="px-3 py-2">Category Rule</th>
+              <th className="px-3 py-2">MRP Mode</th>
+              <th className="px-3 py-2">Below MRP?</th>
+              <th className="px-3 py-2">Min Gap (₹)</th>
+              <th className="px-3 py-2">Slabs JSON (₹)</th>
+              <th className="px-3 py-2">Active</th>
               <th className="px-3 py-2 text-right">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {rules.map((r: any) => (
-              <tr key={r.id} className="hover:bg-slate-50/70">
-                <td className="px-3 py-2 font-bold text-slate-900">
-                  {r.name_en} <span className="text-[10px] text-slate-400 font-mono">({r.id})</span>
-                </td>
-                <td className="px-3 py-2">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(r.uses_existing_grocery_rules)}
-                    onChange={(e) =>
-                      setRules((prev) =>
-                        prev.map((x: any) => (x.id === r.id ? { ...x, uses_existing_grocery_rules: e.target.checked } : x))
-                      )
-                    }
-                  />
-                </td>
-                <td className="px-3 py-2">
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    disabled={Boolean(r.uses_existing_grocery_rules)}
-                    value={r.markup_pct ?? 0}
-                    onChange={(e) =>
-                      setRules((prev) =>
-                        prev.map((x: any) => (x.id === r.id ? { ...x, markup_pct: e.target.value } : x))
-                      )
-                    }
-                    className="w-16 p-1.5 border border-slate-200 rounded-lg text-xs font-bold disabled:bg-slate-100"
-                  />
-                </td>
-                <td className="px-3 py-2">
-                  <input
-                    type="number"
-                    step="5"
-                    min="0"
-                    disabled={Boolean(r.uses_existing_grocery_rules)}
-                    value={r.max_markup_amount ?? ''}
-                    placeholder="None"
-                    onChange={(e) =>
-                      setRules((prev) =>
-                        prev.map((x: any) => (x.id === r.id ? { ...x, max_markup_amount: e.target.value } : x))
-                      )
-                    }
-                    className="w-20 p-1.5 border border-slate-200 rounded-lg text-xs font-bold disabled:bg-slate-100"
-                  />
-                </td>
-                <td className="px-3 py-2">
-                  <input
-                    type="number"
-                    min="1"
-                    value={r.return_window_hours ?? 24}
-                    onChange={(e) =>
-                      setRules((prev) =>
-                        prev.map((x: any) => (x.id === r.id ? { ...x, return_window_hours: e.target.value } : x))
-                      )
-                    }
-                    className="w-16 p-1.5 border border-slate-200 rounded-lg text-xs font-bold"
-                  />
-                </td>
-                <td className="px-3 py-2">
-                  <select
-                    value={r.return_resolution || 'REFUND_OR_REPLACEMENT'}
-                    onChange={(e) =>
-                      setRules((prev) =>
-                        prev.map((x: any) => (x.id === r.id ? { ...x, return_resolution: e.target.value } : x))
-                      )
-                    }
-                    className="p-1.5 border border-slate-200 rounded-lg text-[11px] font-bold bg-white"
-                  >
-                    <option value="REFUND_OR_REPLACEMENT">Refund or Replacement</option>
-                    <option value="RETURN_OR_EXCHANGE">Return or Exchange</option>
-                    <option value="REFUND_OR_REDELIVERY">Refund or Redelivery (Food)</option>
-                    <option value="DEFECT_REPLACEMENT_OR_REFUND">Defect Replacement or Refund</option>
-                    <option value="DEFECT_REPLACEMENT">Defect Replacement</option>
-                  </select>
-                </td>
-                <td className="px-3 py-2 text-right">
-                  <button
-                    type="button"
-                    disabled={savingId === r.id}
-                    onClick={() => void handleSaveRule(r)}
-                    className="px-3 py-1 bg-slate-900 text-white rounded-lg text-[11px] font-bold disabled:opacity-50"
-                  >
-                    {savingId === r.id ? 'Saving...' : 'Save Rule'}
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {rules.map((r: any) => {
+              const key = String(r.category_key || r.id);
+              return (
+                <tr key={key} className="hover:bg-slate-50/70 align-top">
+                  <td className="px-3 py-2 font-bold text-slate-900 whitespace-nowrap">
+                    {r.display_name || r.category_id || key}{' '}
+                    <span className="text-[10px] text-slate-400 font-mono">({key})</span>
+                  </td>
+                  <td className="px-3 py-2">
+                    <select
+                      value={r.mrp_mode || 'optional'}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((x: any) =>
+                            x.category_key === key ? { ...x, mrp_mode: e.target.value } : x
+                          )
+                        )
+                      }
+                      className="p-1.5 border border-slate-200 rounded-lg text-[11px] font-bold bg-white"
+                    >
+                      <option value="required">required</option>
+                      <option value="optional">optional</option>
+                      <option value="hidden">hidden</option>
+                    </select>
+                  </td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(r.allow_below_mrp_markup)}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((x: any) =>
+                            x.category_key === key
+                              ? { ...x, allow_below_mrp_markup: e.target.checked }
+                              : x
+                          )
+                        )
+                      }
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={r.min_mrp_gap ?? 20}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((x: any) =>
+                            x.category_key === key ? { ...x, min_mrp_gap: e.target.value } : x
+                          )
+                        )
+                      }
+                      className="w-16 p-1.5 border border-slate-200 rounded-lg text-xs font-bold"
+                    />
+                  </td>
+                  <td className="px-3 py-2 min-w-[260px]">
+                    <textarea
+                      rows={2}
+                      value={r.slabs_json ?? '[]'}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((x: any) =>
+                            x.category_key === key ? { ...x, slabs_json: e.target.value } : x
+                          )
+                        )
+                      }
+                      className="w-full p-1.5 border border-slate-200 rounded-lg text-[11px] font-mono"
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="checkbox"
+                      checked={r.is_active !== false}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((x: any) =>
+                            x.category_key === key ? { ...x, is_active: e.target.checked } : x
+                          )
+                        )
+                      }
+                    />
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    <button
+                      type="button"
+                      disabled={savingKey === key}
+                      onClick={() => void handleSaveRule(r)}
+                      className="px-3 py-1 bg-slate-900 text-white rounded-lg text-[11px] font-bold disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {savingKey === key ? 'Saving...' : 'Save Rule'}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
