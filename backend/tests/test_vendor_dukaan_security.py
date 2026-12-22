@@ -181,6 +181,7 @@ async def test_vendor_support_evidence_ownership_and_multi_vendor_isolation():
                     "category": "Grocery",
                     "unit": "1 L",
                     "price": 155.0,
+                    "mrp": 170.0,
                     "stock_quantity": 25,
                     "in_stock": True,
                 },

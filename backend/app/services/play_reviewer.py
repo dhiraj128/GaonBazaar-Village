@@ -1176,7 +1176,7 @@ async def _ensure_sandbox_all_records(
             await db.execute(
                 select(func.count(StoreProduct.id)).where(
                     StoreProduct.store_id.in_(list(REVIEWER_STORE_IDS)),
-                    StoreProduct.approval_status == "APPROVED",
+                    func.lower(StoreProduct.approval_status) == "approved",
                 )
             )
         ).scalar()
@@ -1281,7 +1281,7 @@ async def _reviewer_role_sandbox_ready(
                 await db.execute(
                     select(func.count(StoreProduct.id)).where(
                         StoreProduct.store_id.in_(list(REVIEWER_STORE_IDS)),
-                        StoreProduct.approval_status == "APPROVED",
+                        func.lower(StoreProduct.approval_status) == "approved",
                     )
                 )
             ).scalar()
@@ -1341,7 +1341,7 @@ async def _reviewer_role_sandbox_ready(
             await db.execute(
                 select(func.count(StoreProduct.id)).where(
                     StoreProduct.store_id.in_(list(REVIEWER_STORE_IDS)),
-                    StoreProduct.approval_status == "APPROVED",
+                    func.lower(StoreProduct.approval_status) == "approved",
                 )
             )
         ).scalar()

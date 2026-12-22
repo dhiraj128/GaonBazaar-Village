@@ -210,6 +210,15 @@ async def test_dynamic_store_radius_persistence_serviceability_and_checkout():
             )
             assert p_res.status_code == 200
             prod_id = p_res.json()["id"]
+            # Gap Rs 40 > Rs 20 triggers hybrid review gate until Admin approves
+            assert p_res.json()["approval_status"] == "pending_review"
+            assert (
+                await client.post(
+                    f"/api/v1/admin/vendor-products/{prod_id}/review",
+                    headers=admin_headers,
+                    json={"status": "approved"},
+                )
+            ).status_code == 200
 
             # Public delivery config reflects default 8.0 km
             cfg_res = await client.get("/api/v1/addresses/delivery-config")
@@ -683,6 +692,14 @@ async def test_vendor_handoff_pin_reject_godmode_stock_and_runner_return_geofenc
             json={"custom_name_en": "Atta 5kg", "custom_name_hi": "आटा 5kg", "category": "Grocery", "unit": "5 kg", "price": 210.0, "mrp": 240.0, "stock_quantity": 10},
         )
         prod_id = prod_res.json()["id"]
+        assert prod_res.json()["approval_status"] == "pending_review"
+        assert (
+            await client.post(
+                f"/api/v1/admin/vendor-products/{prod_id}/review",
+                headers=admin_headers,
+                json={"status": "approved"},
+            )
+        ).status_code == 200
 
         rn_id = (
             await client.post(

@@ -85,22 +85,22 @@ async def test_vendor_catalog_autofill_upload_and_admin_approval_flow():
             json={
                 "global_product_id": "cat_colgate",
                 "category": "PersonalCare",
-                "unit": "200 g",
-                "variant": "200 g",
-                "price": 102.0,
-                "mrp": 115.0,
+                "unit": "100 g",
+                "variant": "100 g",
+                "price": 52.0,
+                "mrp": 58.0,
                 "stock_quantity": 30,
                 "in_stock": True,
             },
         )
         assert master_add.status_code == 200
         colgate = master_add.json()
-        assert colgate["approval_status"] == "APPROVED"
+        assert colgate["approval_status"] == "approved"
         assert colgate["image_status"] == "VERIFIED"
         assert "cat_colgate.jpg" in colgate["image_url"]
         assert colgate["brand"] == "Colgate"
-        assert colgate["variant"] == "200 g"
-        assert colgate["vendor_price"] == 102.0
+        assert colgate["variant"] == "100 g"
+        assert colgate["vendor_price"] == 52.0
 
         # 2. Invalid image upload must fail cleanly (400); genuine JPEG upload succeeds and serves 200
         bad_up = await client.post(
@@ -133,6 +133,7 @@ async def test_vendor_catalog_autofill_upload_and_admin_approval_flow():
                 "category": "Dairy",
                 "unit": "500 ml",
                 "price": 320.0,
+                "mrp": 335.0,
                 "stock_quantity": 12,
                 "in_stock": True,
                 "is_new_product": True,
@@ -140,7 +141,7 @@ async def test_vendor_catalog_autofill_upload_and_admin_approval_flow():
         )
         assert pending_add.status_code == 200
         pend = pending_add.json()
-        assert pend["approval_status"] == "PENDING_APPROVAL"
+        assert pend["approval_status"] == "pending_review"
         assert pend["image_status"] == "MISSING_IMAGE"
         assert pend["image_url"] == ""
 
@@ -206,7 +207,7 @@ async def test_vendor_catalog_autofill_upload_and_admin_approval_flow():
         )
         assert review_res.status_code == 200
         reviewed = review_res.json()
-        assert reviewed["approval_status"] == "APPROVED"
+        assert reviewed["approval_status"] == "approved"
         assert reviewed["image_status"] == "VERIFIED"
         assert reviewed["image_url"] == up_url
         assert reviewed["vendor_price"] == 320.0

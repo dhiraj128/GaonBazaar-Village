@@ -1113,15 +1113,18 @@ async def add_vendor_product(
         if (matched_global is not None and getattr(matched_global, "suggested_mrp", None) and float(matched_global.suggested_mrp) > 0)
         else None
     )
-    # Explicit proposal / missing catalog reference still obeys evaluate_approval_status
-    approval_status, review_reason = evaluate_approval_status(
-        store,
-        markup_rule,
-        pricing["vendor_price"],
-        pricing["mrp"],
-        catalog_mrp_val,
-        is_stock_only_edit=False,
-    )
+    # Explicit new-product proposals always enter review; otherwise use evaluate_approval_status.
+    if data.is_new_product or data.submit_for_review:
+        approval_status, review_reason = "pending_review", "NEW_PRODUCT_PROPOSAL"
+    else:
+        approval_status, review_reason = evaluate_approval_status(
+            store,
+            markup_rule,
+            pricing["vendor_price"],
+            pricing["mrp"],
+            catalog_mrp_val,
+            is_stock_only_edit=False,
+        )
 
     cleaned_gallery = [str(u).strip() for u in (data.gallery_urls or []) if str(u).strip() and not is_legacy_bad_image_url(str(u))]
     if image_url and image_url not in cleaned_gallery:

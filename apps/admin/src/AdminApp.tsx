@@ -428,8 +428,12 @@ export function AdminApp() {
   const handleReviewVendorProduct = async (
     productId: string,
     payload: {
-      status: 'APPROVED' | 'REJECTED' | 'PENDING_APPROVAL';
+      status: 'approved' | 'rejected' | 'pending_review' | 'APPROVED' | 'REJECTED' | 'PENDING_APPROVAL';
       notes?: string;
+      rejection_reason?: string;
+      admin_markup_override?: number;
+      clear_admin_markup_override?: boolean;
+      mrp?: number;
       image_url?: string;
       image_verified?: boolean;
       promote_to_catalog?: boolean;

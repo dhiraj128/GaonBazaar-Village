@@ -1,7 +1,7 @@
 from typing import List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -450,7 +450,7 @@ async def validate_ration_list_for_cart(
         all_sp_res = await db.execute(
             select(StoreProduct).where(
                 StoreProduct.store_id.in_(cand_ids),
-                or_(StoreProduct.approval_status == "APPROVED", StoreProduct.approval_status.is_(None)),
+                or_(func.lower(StoreProduct.approval_status) == "approved", StoreProduct.approval_status.is_(None)),
             )
         )
         all_sps = all_sp_res.scalars().all()

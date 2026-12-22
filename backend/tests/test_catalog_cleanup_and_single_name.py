@@ -156,11 +156,17 @@ async def test_catalog_cleanup_multilingual_search_single_name_and_barcode_enric
             },
         )
         assert r_bc.status_code == 200, r_bc.text
+        # Missing/unverified vendor EAN barcodes go to Admin Pending Catalog Queue (never pollute global_catalog directly)
         g_lookup = await client.get(f"/api/v1/catalog/global?query={new_barcode}")
         assert g_lookup.status_code == 200
         g_hits = g_lookup.json()
-        assert any(i["sku_barcode"] == new_barcode for i in g_hits), f"Barcode {new_barcode} not enriched into global_catalog"
-        print("BARCODE ENRICH LOOKUP ->", json.dumps([{"id": i["id"], "name_en": i["name_en"], "sku_barcode": i["sku_barcode"], "image_source": i["image_source"]} for i in g_hits if i["sku_barcode"] == new_barcode], ensure_ascii=False))
+        assert not any(i["sku_barcode"] == new_barcode for i in g_hits), f"Unverified barcode {new_barcode} polluted global_catalog"
+        adm_headers = await issue_and_verify_test_token(client, "9800000099", "admin")
+        q_res = await client.get("/api/v1/admin/catalog/pending-submissions?status_filter=pending", headers=adm_headers)
+        assert q_res.status_code == 200, q_res.text
+        q_hits = q_res.json()
+        assert any(i["barcode_normalized"] == new_barcode for i in q_hits), f"Barcode {new_barcode} not queued in pending_catalog_submissions"
+        print("BARCODE QUEUED LOOKUP ->", json.dumps([{"id": i["id"], "name_en": i["name_en"], "barcode_normalized": i["barcode_normalized"]} for i in q_hits if i["barcode_normalized"] == new_barcode], ensure_ascii=False))
 
         # (e) Seeded Indian mobile phone search returns structured specs; adding inherits specs & keeps IMEI OFF by default
         mob_res = await client.get("/api/v1/catalog/global?query=Samsung%20Galaxy%20A16%205G")
@@ -193,7 +199,7 @@ async def test_catalog_cleanup_multilingual_search_single_name_and_barcode_enric
         assert mob_json["specifications"]["processor"] == "MediaTek Dimensity 6300"
         assert mob_json["warranty_info"] == "1 Year Brand Warranty"
 
-        # (f) Brand-new custom phone with specs enriches global_catalog
+        # (f) Brand-new custom phone without barcode does NOT pollute unverified global_catalog directly; stays in store pending review
         r_new_mob = await client.post(
             "/api/v1/vendor/products",
             headers=v_headers,
@@ -213,9 +219,10 @@ async def test_catalog_cleanup_multilingual_search_single_name_and_barcode_enric
             },
         )
         assert r_new_mob.status_code == 200, r_new_mob.text
+        new_mob_json = r_new_mob.json()
+        assert new_mob_json["approval_status"] == "pending_review"
+        assert new_mob_json["specifications"]["processor"] == "Dimensity 6300"
         lava_lookup = await client.get("/api/v1/catalog/global?query=Lava%20Blaze%203")
         assert lava_lookup.status_code == 200
-        lava_item = next((i for i in lava_lookup.json() if "lava blaze 3" in i["name_en"].lower()), None)
-        assert lava_item is not None
-        assert lava_item["specifications"]["processor"] == "Dimensity 6300"
-        print("CUSTOM MOBILE ENRICH ->", json.dumps({"id": lava_item["id"], "name_en": lava_item["name_en"], "specifications": lava_item["specifications"]}, ensure_ascii=False))
+        assert not any("lava blaze 3" in i["name_en"].lower() for i in lava_lookup.json())
+        print("CUSTOM MOBILE KEPT OUT OF GLOBAL CATALOG ->", json.dumps({"id": new_mob_json["id"], "name_en": new_mob_json["name_en"], "approval_status": new_mob_json["approval_status"]}, ensure_ascii=False))

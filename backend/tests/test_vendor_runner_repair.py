@@ -61,6 +61,7 @@ async def test_vendor_and_runner_endpoints_and_actions():
             "category": "Grocery",
             "unit": "1 kg",
             "price": 38.0,
+            "mrp": 45.0,
             "stock_quantity": 40,
             "in_stock": True
         })
@@ -77,7 +78,8 @@ async def test_vendor_and_runner_endpoints_and_actions():
         assert stock_patch.status_code == 200
         assert stock_patch.json()["in_stock"] is False
         assert stock_patch.json()["vendor_price"] == 40.0
-        assert stock_patch.json()["price"] == 45.0
+        # Vendor JSON strictly reports vendor_price (no platform_markup / display_price leak)
+        assert stock_patch.json()["price"] == 40.0
 
         # 9. Register Runner
         r_headers = await issue_and_verify_test_token(client, runner_phone, "runner")

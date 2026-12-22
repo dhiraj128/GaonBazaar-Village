@@ -90,8 +90,6 @@ export interface KycHistoryEvent {
   created_at?: string | null;
 }
 
-export interface CatalogImageIssuesReport {
-
 export interface KycApplicationRecord {
   id: string;
   user_id: string;

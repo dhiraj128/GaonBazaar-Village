@@ -920,7 +920,7 @@ export const VendorApp: React.FC = () => {
       return;
     }
     const activeRuleOnSubmit = categories.find((c) => c.id.toLowerCase() === prodForm.category.toLowerCase()) || null;
-    const isBarcodePackaged = /^\d{8,14}$/.test(prodForm.sku_barcode.trim()) && Boolean(prodForm.global_product_id);
+    const isBarcodePackaged = /^\d{8,14}$/.test(prodForm.sku_barcode.trim()) && Boolean(selectedMaster?.id || editingProduct?.global_product_id);
     const submitMrpMode: 'required' | 'optional' | 'hidden' = isBarcodePackaged
       ? 'required'
       : activeRuleOnSubmit?.mrp_mode === 'required' || activeRuleOnSubmit?.mrp_mode === 'hidden'
@@ -1260,7 +1260,7 @@ export const VendorApp: React.FC = () => {
   const gstStatusUp = (store.gst_verification_status || '').toUpperCase();
   const gstApproved = Boolean(gstVal && (gstStatusUp === 'VERIFIED' || gstStatusUp === 'APPROVED'));
   const activeCatRule = categories.find((c) => c.id.toLowerCase() === prodForm.category.toLowerCase()) || null;
-  const isBarcodeMatchedWeb = /^\d{8,14}$/.test(prodForm.sku_barcode.trim()) && Boolean(prodForm.global_product_id);
+  const isBarcodeMatchedWeb = /^\d{8,14}$/.test(prodForm.sku_barcode.trim()) && Boolean(selectedMaster?.id || editingProduct?.global_product_id);
   const effectiveMrpMode: 'required' | 'optional' | 'hidden' = isBarcodeMatchedWeb
     ? 'required'
     : activeCatRule?.mrp_mode === 'required' || activeCatRule?.mrp_mode === 'hidden'

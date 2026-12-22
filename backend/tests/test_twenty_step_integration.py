@@ -62,7 +62,7 @@ async def test_twenty_step_integrated_journey():
             "category": "Grocery",
             "unit": "5 kg",
             "price": 210.0,
-            "mrp": 240.0,
+            "mrp": 225.0,
             "image_url": selected_cat["image_url"],
             "stock_quantity": 50,
             "in_stock": True
@@ -71,7 +71,16 @@ async def test_twenty_step_integrated_journey():
         product = prod_add.json()
         product_id = product["id"]
         assert product["vendor_price"] == 210.0
-        assert product["price"] == 212.0
+        # Vendor JSON hides platform markup (display_price=210.0 since gap 225-210=15 <= Rs 20)
+        assert product["price"] == 210.0
+        # Linked catalog item has lower suggested_mrp (1 kg reference), so 5 kg sack waits in review until Admin approves
+        assert product["approval_status"] == "pending_review"
+        rev_res = await client.post(
+            f"/api/v1/admin/vendor-products/{product_id}/review",
+            headers=adm_headers,
+            json={"status": "approved"},
+        )
+        assert rev_res.status_code == 200, rev_res.text
         assert product["stock_quantity"] == 50
         
         # STEP 5: Register a test Customer
@@ -106,7 +115,8 @@ async def test_twenty_step_integrated_journey():
         cart_data = cart_check.json()
         assert cart_data["is_serviceable"] is True
         assert cart_data["platform_fee"] == 3.0
-        assert cart_data["subtotal"] == 212.0
+        # Under category slab rule: gap (225 - 210 = Rs 15 <= Rs 20) -> platform markup is Rs 0
+        assert cart_data["subtotal"] == 210.0
         
         # STEP 8: Place a test COD order
         order_res = await client.post("/api/v1/orders", headers=c_headers, json={
@@ -123,7 +133,7 @@ async def test_twenty_step_integrated_journey():
         assert order["status"] == "PLACED"
         assert order["platform_fee"] == 3.0
         assert order["cod_fee"] == 10.0
-        assert order["total_amount"] == 212.0 + order["delivery_fee"] + 3.0 + 10.0
+        assert order["total_amount"] == 210.0 + order["delivery_fee"] + 3.0 + 10.0
         
         # STEP 9: Verify Vendor receives the order
         v_orders = await client.get("/api/v1/vendor/orders", headers=v_headers)

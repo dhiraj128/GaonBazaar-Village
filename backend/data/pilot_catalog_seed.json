@@ -1143,7 +1143,7 @@
       "variant": "1 L",
       "unit": "1 L",
       "vendor_price": 64.0,
-      "mrp": null,
+      "mrp": 66.0,
       "stock_quantity": 25,
       "in_stock": true,
       "image_url": "https://vxewgvrjhjpntfvsmuez.supabase.co/storage/v1/object/public/product-images/cat_milk.jpg",

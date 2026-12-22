@@ -232,6 +232,7 @@ async def test_google_denied_diagnostics_and_cross_app_coordinate_fidelity(monke
             "category": "Grocery",
             "unit": "1 kg",
             "price": 90.0,
+            "mrp": 100.0,
             "stock_quantity": 25,
             "in_stock": True,
         })

@@ -21,6 +21,8 @@ _TEST_SYNC_DB_URL = f"sqlite:///{_TEST_DB_PATH}"
 
 os.environ["DATABASE_URL"] = _TEST_ASYNC_DB_URL
 os.environ["SYNC_DATABASE_URL"] = _TEST_SYNC_DB_URL
+# Keep isolated pilot seeding enabled in pytest's temp SQLite DB (remains disabled by default in production).
+os.environ.setdefault("ENABLE_PILOT_SEED_ON_STARTUP", "true")
 
 from app.core.config import settings
 

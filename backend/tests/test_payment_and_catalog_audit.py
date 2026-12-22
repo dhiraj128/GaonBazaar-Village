@@ -272,6 +272,17 @@ async def test_vendor_barcode_lookup_and_variant_gallery_sync_to_customer():
             },
         )
         assert add_res.status_code == 200
+        created_kurta = add_res.json()
+        # Fashion always requires Admin review before appearing in Customer store feed
+        assert created_kurta["approval_status"] == "pending_review"
+        hidden_feed = await client.get(f"/api/v1/stores/{store_id}/products")
+        assert hidden_feed.status_code == 200 and len(hidden_feed.json()) == 0
+        rev_ok = await client.post(
+            f"/api/v1/admin/vendor-products/{created_kurta['id']}/review",
+            headers=adm_headers,
+            json={"status": "approved"},
+        )
+        assert rev_ok.status_code == 200, rev_ok.text
 
         cust_feed = await client.get(f"/api/v1/stores/{store_id}/products")
         assert cust_feed.status_code == 200
