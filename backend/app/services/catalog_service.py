@@ -3086,6 +3086,145 @@ def translate_product_name(text: str, source_lang: Optional[str] = None) -> Dict
         }
 
 
+def _trim_uniform_background(rgb_img, tolerance: int = 16, safety_px: int = 2):
+    """
+    Trims uniform near-white / near-background outer margins cleanly without clipping
+    the product itself. Pure Pillow (lightweight for Render).
+    """
+    from PIL import Image, ImageChops
+
+    w, h = rgb_img.size
+    if w < 16 or h < 16:
+        return rgb_img
+    corners = [
+        rgb_img.getpixel((0, 0)),
+        rgb_img.getpixel((w - 1, 0)),
+        rgb_img.getpixel((0, h - 1)),
+        rgb_img.getpixel((w - 1, h - 1)),
+    ]
+    avg_c = tuple(int(sum(c[i] for c in corners) / 4) for i in range(3))
+    if min(avg_c) < 220:
+        return rgb_img
+    bg = Image.new("RGB", rgb_img.size, avg_c)
+    diff = ImageChops.difference(rgb_img, bg).convert("L")
+    mask = diff.point(lambda p: 255 if p > tolerance else 0)
+    bbox = mask.getbbox()
+    if not bbox:
+        return rgb_img
+    l, t, r, b = bbox
+    l = max(0, l - safety_px)
+    t = max(0, t - safety_px)
+    r = min(w, r + safety_px)
+    b = min(h, b + safety_px)
+    if (r - l) < max(24, int(w * 0.12)) or (b - t) < max(24, int(h * 0.12)):
+        return rgb_img
+    return rgb_img.crop((l, t, r, b))
+
+
+def check_image_sharpness_and_exposure(rgb_img) -> None:
+    """
+    Lightweight Pillow sharpness & exposure gate (no OpenCV/ML/numpy required).
+    Raises ValueError for pitch-dark frames or severely blurry/flat images.
+    """
+    from PIL import ImageFilter, ImageStat
+
+    gray = rgb_img.convert("L")
+    probe = gray.copy()
+    probe.thumbnail((256, 256))
+    mean_luma = float(ImageStat.Stat(probe).mean[0])
+    if mean_luma < 25.0:
+        raise ValueError(f"Image too dark (mean brightness {mean_luma:.1f}/255)")
+    edges = probe.filter(ImageFilter.FIND_EDGES)
+    if edges.width > 4 and edges.height > 4:
+        edges = edges.crop((1, 1, edges.width - 1, edges.height - 1))
+    edge_stddev = float(ImageStat.Stat(edges).stddev[0])
+    if edge_stddev < 8.0:
+        raise ValueError(f"Image severely blurry or blank (edge sharpness {edge_stddev:.1f})")
+
+
+def format_studio_product_webp(
+    raw_bytes: bytes,
+    *,
+    size: int = 512,
+    padding_pct: float = 0.10,
+    quality: int = 88,
+    brightness: float = 1.0,
+    contrast: float = 1.0,
+    trim_white: bool = True,
+    enforce_min_dim: int = 0,
+    max_aspect_ratio: float = 3.0,
+    check_sharpness: bool = False,
+) -> bytes:
+    """
+    Uniform studio product framing (pure Pillow — safe & light for Render):
+    1. Validate genuine raster bytes (<= 5 MB, JPEG/PNG/WEBP/MPO).
+    2. Enforce optional min resolution (e.g., 350px) & aspect ratio (<= 3.0).
+    3. Optional sharpness & exposure gate (rejects pitch-dark / severely blurry frames).
+    4. Composite alpha onto pure #FFFFFF and trim uniform near-white outer margins.
+    5. Center proportionally inside a 512x512 pure #FFFFFF square with ~10% padding.
+    6. Apply subtle safe brightness/contrast/unsharp normalization and encode crisp WebP.
+    """
+    if not raw_bytes or len(raw_bytes) < 512:
+        raise ValueError("Image bytes empty or too small (likely placeholder icon)")
+    if len(raw_bytes) > 5 * 1024 * 1024:
+        raise ValueError("Image exceeds 5 MB limit")
+
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
+
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as chk:
+            chk.verify()
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            if img.format not in ("JPEG", "PNG", "WEBP", "MPO"):
+                raise ValueError(f"Unsupported image format: {img.format}")
+            img = ImageOps.exif_transpose(img)
+            w_px, h_px = img.size
+            min_required = max(64, int(enforce_min_dim or 0))
+            if w_px < min_required or h_px < min_required:
+                raise ValueError(
+                    f"Image resolution too low ({w_px}x{h_px}; minimum {min_required}x{min_required})"
+                )
+            aspect = float(w_px) / float(h_px) if h_px else 999.0
+            if max_aspect_ratio > 0 and (aspect > max_aspect_ratio or aspect < (1.0 / max_aspect_ratio)):
+                raise ValueError(
+                    f"Extreme distorted aspect ratio ({aspect:.2f}; allowed {1.0/max_aspect_ratio:.2f}-{max_aspect_ratio:.2f})"
+                )
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[-1])
+                rgb = bg
+            else:
+                rgb = img.convert("RGB")
+
+            if check_sharpness:
+                check_image_sharpness_and_exposure(rgb)
+
+            if trim_white:
+                rgb = _trim_uniform_background(rgb)
+
+            b_val = max(0.6, min(1.6, float(brightness)))
+            c_val = max(0.6, min(1.6, float(contrast)))
+            if abs(b_val - 1.0) > 0.005:
+                rgb = ImageEnhance.Brightness(rgb).enhance(b_val)
+            effective_c = 1.04 if abs(c_val - 1.0) <= 0.005 else c_val
+            rgb = ImageEnhance.Contrast(rgb).enhance(effective_c)
+
+            pad = max(0.0, min(0.30, float(padding_pct)))
+            inner = max(64, int(round(size * (1.0 - 2.0 * pad))))
+            rgb.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+            rgb = rgb.filter(ImageFilter.UnsharpMask(radius=0.8, percent=55, threshold=3))
+
+            canvas = Image.new("RGB", (size, size), (255, 255, 255))
+            offset = ((size - rgb.width) // 2, (size - rgb.height) // 2)
+            canvas.paste(rgb, offset)
+            buf = io.BytesIO()
+            canvas.save(buf, format="WEBP", quality=max(70, min(95, int(quality))), method=4)
+            return buf.getvalue()
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError(f"Invalid image data: {exc}") from exc
+
+
 async def validate_and_store_product_image(
     raw_bytes: bytes,
     folder: str = "vendors",

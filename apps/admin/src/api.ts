@@ -553,6 +553,40 @@ export const adminApi = {
     return apiRequest<CatalogItem[]>('/catalog');
   },
 
+  async uploadStudioPhoto(
+    itemId: string,
+    payload: {
+      content_base64?: string;
+      image_url?: string;
+      padding_pct?: number;
+      brightness?: number;
+      contrast?: number;
+      trim_white?: boolean;
+    }
+  ): Promise<{ catalog_item: CatalogItem; image_url: string; image_verified: boolean; image_source: string; storage: string }> {
+    return apiRequest(`/catalog/${encodeURIComponent(itemId)}/studio-photo`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async uploadPendingSubmissionStudioPhoto(
+    submissionId: string,
+    payload: {
+      content_base64?: string;
+      image_url?: string;
+      padding_pct?: number;
+      brightness?: number;
+      contrast?: number;
+      trim_white?: boolean;
+    }
+  ): Promise<{ id: string; image_url: string; storage: string }> {
+    return apiRequest(`/catalog/pending-submissions/${encodeURIComponent(submissionId)}/studio-photo`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async uploadCatalogImage(file: File): Promise<{ image_url: string; image_source: string; image_verified: boolean }> {
     const base64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();

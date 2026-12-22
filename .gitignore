@@ -97,6 +97,10 @@ physical_*.png
 *.db-shm
 *.db-wal
 scratch/
+studio_preview/
+*.studio_preview.html
+catalog_missing_or_weak_photos.csv
+*_studio_state.json
 
 scripts/harness/
 backend/app/static/uploads/

@@ -617,6 +617,7 @@ export function AdminApp() {
                 onReviewVendorProduct={handleReviewVendorProduct}
                 onUpdateSettings={handleUpdateSettings}
                 onCreatePromo={handleCreatePromo}
+                onRefreshCatalog={fetchAllData}
               />
             )}
 

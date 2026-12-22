@@ -14,8 +14,10 @@ import {
   XCircle,
   Search,
   ImageOff,
+  Sparkles,
 } from 'lucide-react';
 import { adminApi } from '../api';
+import { PhotoStudioModal, type PhotoStudioTarget } from './PhotoStudioModal';
 import type {
   CatalogItem,
   CategoryRecord,
@@ -56,6 +58,7 @@ interface CatalogSettingsViewProps {
   ) => Promise<void>;
   onUpdateSettings: (settings: Partial<PlatformSettings>) => Promise<void>;
   onCreatePromo: (code: string, discountPct: number, minOrder: number, maxDiscount: number) => Promise<void>;
+  onRefreshCatalog?: () => Promise<void>;
 }
 
 const DEFAULT_ICON_KEYS = [
@@ -311,6 +314,7 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
   onReviewVendorProduct,
   onUpdateSettings,
   onCreatePromo,
+  onRefreshCatalog,
 }) => {
   const [activeTab, setActiveTab] = useState<'catalog' | 'categories' | 'approvals' | 'pendingCatalog' | 'issues' | 'pricing' | 'promos'>('catalog');
   const [pendingCatalogItems, setPendingCatalogItems] = useState<any[]>([]);
@@ -323,7 +327,9 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
   const [csvResultMsg, setCsvResultMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('All');
-  const [showUnverifiedOnly, setShowUnverifiedOnly] = useState(false);
+  const [photoFilter, setPhotoFilter] = useState<'all' | 'verified' | 'needs_photo'>('all');
+  const [studioTarget, setStudioTarget] = useState<PhotoStudioTarget | null>(null);
+  const [studioOverrides, setStudioOverrides] = useState<Record<string, { image_url: string; image_verified: boolean; image_source: string }>>({});
 
   // Add / Edit Catalog Item Modal State
   const [showCatalogModal, setShowCatalogModal] = useState(false);
@@ -667,16 +673,40 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
     }
   };
 
-  const filteredCatalog = catalog.filter((item) => {
-    if (selectedCategoryFilter !== 'All' && item.category !== selectedCategoryFilter) return false;
-    if (showUnverifiedOnly && item.image_url && item.image_verified !== false) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const hay = `${item.name_en} ${item.name_hi} ${item.brand || ''} ${item.sku_barcode || ''} ${item.aliases || ''} ${item.category}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
+  const effectiveCatalog = catalog.map((item) => {
+    const ov = item.id ? studioOverrides[item.id] : undefined;
+    return ov ? { ...item, ...ov } : item;
   });
+
+  const photoPriorityRank = (item: CatalogItem): number => {
+    const u = (item.image_url || '').trim();
+    if (!u) return 0; // blank first
+    if (u.startsWith('/product-images/')) return 1; // legacy relative path next
+    if (item.image_verified === false) return 2; // unverified / external_needs_review next
+    return 3; // verified studio last
+  };
+
+  const filteredCatalog = effectiveCatalog
+    .filter((item) => {
+      if (selectedCategoryFilter !== 'All' && item.category !== selectedCategoryFilter) return false;
+      const u = (item.image_url || '').trim();
+      const isVerifiedStudio = Boolean(u) && item.image_verified !== false && !u.startsWith('/product-images/');
+      if (photoFilter === 'verified' && !isVerifiedStudio) return false;
+      if (photoFilter === 'needs_photo' && isVerifiedStudio) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const hay = `${item.name_en} ${item.name_hi} ${item.brand || ''} ${item.sku_barcode || ''} ${item.aliases || ''} ${item.category}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => (photoFilter === 'needs_photo' ? photoPriorityRank(a) - photoPriorityRank(b) : 0));
+
+  const needsPhotoCount = effectiveCatalog.filter((item) => {
+    const u = (item.image_url || '').trim();
+    return !u || item.image_verified === false || u.startsWith('/product-images/');
+  }).length;
+  const verifiedStudioCount = effectiveCatalog.length - needsPhotoCount;
 
   const allCategorySlugs = Array.from(
     new Set([
@@ -804,14 +834,29 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
                   </option>
                 ))}
               </select>
-              <label className="flex items-center space-x-1.5 text-xs font-semibold text-slate-600 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showUnverifiedOnly}
-                  onChange={(e) => setShowUnverifiedOnly(e.target.checked)}
-                />
-                <span>Missing / Unverified Image</span>
-              </label>
+              <div className="flex items-center bg-slate-100 rounded-xl p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setPhotoFilter('all')}
+                  className={`px-2.5 py-1 rounded-lg transition ${photoFilter === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  All ({effectiveCatalog.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPhotoFilter('verified')}
+                  className={`px-2.5 py-1 rounded-lg transition ${photoFilter === 'verified' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  Verified Studio ({verifiedStudioCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPhotoFilter('needs_photo')}
+                  className={`px-2.5 py-1 rounded-lg transition ${photoFilter === 'needs_photo' ? 'bg-white text-rose-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  Needs Better Photo ({needsPhotoCount})
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-2">
@@ -925,6 +970,25 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center space-x-1">
+                      {item.id && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStudioTarget({
+                              kind: 'catalog',
+                              id: item.id!,
+                              name: item.name_en,
+                              subtitle: `${item.category}${item.sku_barcode ? ` · ${item.sku_barcode}` : ''}`,
+                              currentImageUrl: item.image_url,
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-bold flex items-center gap-1 transition"
+                          title="Open Photo Studio (512×512 #FFFFFF WebP)"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Photo Studio</span>
+                        </button>
+                      )}
                       <button
                         onClick={() => openEditCatalogModal(item)}
                         className="text-slate-500 hover:text-emerald-700 p-1"
@@ -1222,7 +1286,23 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
                         <input value={draft.pack_size ?? sub.pack_size ?? ''} onChange={(e) => upd('pack_size', e.target.value)} placeholder="Pack Size" className="p-1.5 border border-slate-200 rounded-lg" />
                         <input type="number" value={draft.reference_mrp ?? sub.reference_mrp ?? ''} onChange={(e) => upd('reference_mrp', e.target.value)} placeholder="Ref MRP ₹" className="p-1.5 border border-slate-200 rounded-lg" />
                       </div>
-                      <div className="flex gap-2 pt-1">
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStudioTarget({
+                              kind: 'pending',
+                              id: sub.id,
+                              name: draft.name_en ?? sub.name_en ?? sub.barcode_normalized,
+                              subtitle: `Pending Barcode · ${sub.barcode_normalized}`,
+                              currentImageUrl: draft.image_url ?? sub.image_url ?? '',
+                            })
+                          }
+                          className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-[11px] font-bold flex items-center gap-1"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Upgrade Photo</span>
+                        </button>
                         <button onClick={() => void handlePublishCatalogSubmission(sub)} className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold">
                           Publish to global_catalog
                         </button>
@@ -1817,6 +1897,34 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {studioTarget && (
+        <PhotoStudioModal
+          target={studioTarget}
+          onClose={() => setStudioTarget(null)}
+          onSaved={(res) => {
+            if (res.kind === 'catalog') {
+              setStudioOverrides((prev) => ({
+                ...prev,
+                [res.id]: {
+                  image_url: res.image_url,
+                  image_verified: res.image_verified,
+                  image_source: res.image_source,
+                },
+              }));
+              if (onRefreshCatalog) void onRefreshCatalog();
+            } else {
+              setPendingCatalogItems((prev) =>
+                prev.map((row) => (row.id === res.id ? { ...row, image_url: res.image_url } : row))
+              );
+              setPendingCatDrafts((prev) => ({
+                ...prev,
+                [res.id]: { ...(prev[res.id] || {}), image_url: res.image_url },
+              }));
+            }
+          }}
+        />
       )}
     </div>
   );

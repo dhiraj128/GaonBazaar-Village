@@ -5177,6 +5177,189 @@ async def admin_delete_category(
     return {"message": f"Category {category_id} deleted successfully"}
 
 
+async def _read_studio_photo_payload(request: Request, file: Optional[UploadFile]) -> Dict[str, Any]:
+    """Reads studio photo bytes + framing options from multipart file or JSON payload (with SSRF guard on URLs)."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    raw_bytes: bytes = b""
+    padding_pct = 0.10
+    brightness = 1.0
+    contrast = 1.0
+    trim_white = True
+
+    if file is not None:
+        raw_bytes = await file.read()
+        form = await request.form()
+        if form.get("padding_pct") is not None:
+            padding_pct = float(form.get("padding_pct") or 0.10)
+        if form.get("brightness") is not None:
+            brightness = float(form.get("brightness") or 1.0)
+        if form.get("contrast") is not None:
+            contrast = float(form.get("contrast") or 1.0)
+        if form.get("trim_white") is not None:
+            trim_white = str(form.get("trim_white")).strip().lower() not in ("0", "false", "no")
+    else:
+        body = await request.json()
+        padding_pct = float(body.get("padding_pct") if body.get("padding_pct") is not None else 0.10)
+        brightness = float(body.get("brightness") if body.get("brightness") is not None else 1.0)
+        contrast = float(body.get("contrast") if body.get("contrast") is not None else 1.0)
+        if body.get("trim_white") is not None:
+            trim_white = bool(body.get("trim_white"))
+
+        b64 = str(body.get("content_base64") or "").strip()
+        img_url = str(body.get("image_url") or "").strip()
+        if b64:
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            try:
+                raw_bytes = base64.b64decode(b64, validate=True)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid base64 image payload") from exc
+        elif img_url:
+            parsed_url = urlparse(img_url)
+            if parsed_url.scheme not in ("https", "http") or not parsed_url.hostname:
+                raise HTTPException(status_code=400, detail="Only http/https image URLs are allowed")
+            try:
+                addrs = {info[4][0] for info in socket.getaddrinfo(parsed_url.hostname, None)}
+                for addr in addrs:
+                    ip = ipaddress.ip_address(addr)
+                    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+                        raise HTTPException(status_code=400, detail="Image URL resolves to a restricted network address")
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Unable to resolve image URL host") from exc
+
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+                resp = await client.get(img_url, headers={"User-Agent": "ApnaGaonBazaar-PhotoStudio/1.0"})
+            if resp.status_code != 200:
+                raise HTTPException(status_code=400, detail=f"Image URL returned HTTP {resp.status_code}")
+            ctype = (resp.headers.get("content-type") or "").lower().split(";", 1)[0].strip()
+            if ctype not in ("image/jpeg", "image/jpg", "image/png", "image/webp"):
+                raise HTTPException(status_code=400, detail="Image URL did not return JPEG, PNG, or WebP")
+            raw_bytes = resp.content
+        else:
+            raise HTTPException(status_code=400, detail="Provide multipart 'file', JSON 'content_base64', or JSON 'image_url'")
+
+    return {
+        "raw_bytes": raw_bytes,
+        "padding_pct": max(0.0, min(0.25, padding_pct)),
+        "brightness": max(0.6, min(1.6, brightness)),
+        "contrast": max(0.6, min(1.6, contrast)),
+        "trim_white": trim_white,
+    }
+
+
+@router.post("/catalog/{item_id}/studio-photo")
+async def upload_catalog_studio_photo(
+    item_id: str,
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    """
+    Admin Photo Studio upload: normalizes image into a uniform 512x512 #FFFFFF WebP
+    (pure Pillow — zero heavy ML deps on Render), uploads to Supabase Storage
+    `global-catalog` bucket, and marks `image_verified = true` + `is_catalog_verified = true`.
+    """
+    from app.services.barcode_service import normalize_barcode, upload_bytes_to_catalog_storage
+    from app.services.catalog_service import format_studio_product_webp, serialize_global_catalog_item
+
+    item = (await db.execute(select(GlobalCatalogItem).where(GlobalCatalogItem.id == item_id))).scalars().first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Catalog item not found")
+
+    opts = await _read_studio_photo_payload(request, file)
+    try:
+        webp_bytes = format_studio_product_webp(
+            opts["raw_bytes"],
+            size=512,
+            padding_pct=opts["padding_pct"],
+            quality=88,
+            brightness=opts["brightness"],
+            contrast=opts["contrast"],
+            trim_white=opts["trim_white"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    key_seed = normalize_barcode(getattr(item, "sku_barcode_normalized", None) or item.sku_barcode or "") or item.id
+    pub_url, storage_src = await upload_bytes_to_catalog_storage(webp_bytes, key_seed)
+    now_utc = datetime.now(timezone.utc)
+    item.image_url = pub_url
+    item.image_verified = True
+    item.is_catalog_verified = True
+    item.image_source = "admin_studio"
+    item.image_cached_at = now_utc
+
+    db.add(AuditLog(
+        actor_id=admin.get("sub") or "admin",
+        actor_role=admin.get("role") or "super_admin",
+        action="CATALOG_STUDIO_PHOTO_SAVED",
+        target_type="GLOBAL_CATALOG",
+        target_id=item.id,
+        details=f"Uploaded verified 512x512 studio WebP ({storage_src}) for {item.name_en}",
+    ))
+    await db.commit()
+    await db.refresh(item)
+    return {
+        "catalog_item": serialize_global_catalog_item(item),
+        "image_url": pub_url,
+        "image_verified": True,
+        "image_source": "admin_studio",
+        "storage": storage_src,
+    }
+
+
+@router.post("/catalog/pending-submissions/{submission_id}/studio-photo")
+async def upload_pending_submission_studio_photo(
+    submission_id: str,
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    """Uploads a studio-framed 512x512 #FFFFFF WebP directly onto a Pending Catalog submission."""
+    from app.services.barcode_service import upload_bytes_to_catalog_storage
+    from app.services.catalog_service import format_studio_product_webp
+
+    sub = (
+        await db.execute(select(PendingCatalogSubmission).where(PendingCatalogSubmission.id == submission_id))
+    ).scalars().first()
+    if not sub:
+        raise HTTPException(status_code=404, detail="Pending catalog submission not found")
+
+    opts = await _read_studio_photo_payload(request, file)
+    try:
+        webp_bytes = format_studio_product_webp(
+            opts["raw_bytes"],
+            size=512,
+            padding_pct=opts["padding_pct"],
+            quality=88,
+            brightness=opts["brightness"],
+            contrast=opts["contrast"],
+            trim_white=opts["trim_white"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    pub_url, storage_src = await upload_bytes_to_catalog_storage(webp_bytes, sub.barcode_normalized or sub.id)
+    sub.image_url = pub_url
+    db.add(AuditLog(
+        actor_id=admin.get("sub") or "admin",
+        actor_role=admin.get("role") or "super_admin",
+        action="PENDING_CATALOG_STUDIO_PHOTO",
+        target_type="PENDING_CATALOG_SUBMISSION",
+        target_id=sub.id,
+        details=f"Saved studio photo for barcode {sub.barcode_normalized} ({storage_src})",
+    ))
+    await db.commit()
+    return {"id": sub.id, "image_url": pub_url, "storage": storage_src}
+
+
 @router.post("/catalog/upload-image")
 async def admin_upload_catalog_image(
     request: Request,

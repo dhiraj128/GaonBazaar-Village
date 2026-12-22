@@ -65,14 +65,24 @@ def test_square_white_webp_pads_and_rejects_tiny_icons():
         assert r >= 250 and g >= 250 and b >= 250
 
     tiny = _make_sample_jpeg(32, 32)
-    with pytest.raises(ValueError, match="too small"):
+    with pytest.raises(ValueError, match="too low|too small"):
         make_square_white_webp(tiny, size=512)
 
 
 @pytest.mark.asyncio
 async def test_3tier_barcode_lookup_merge_cache_and_tier1_hit():
     bc = "8901491999112"
-    img_bytes = _make_sample_jpeg(240, 240)
+    # High-res 480x480 crisp synthetic packshot so quality gate (>=350px + sharpness) passes
+    from PIL import Image, ImageDraw
+    import io as _io
+    _im = Image.new("RGB", (480, 480), (255, 255, 255))
+    _dr = ImageDraw.Draw(_im)
+    _dr.rectangle([90, 90, 390, 390], fill=(210, 50, 30), outline=(20, 20, 20), width=4)
+    _dr.rectangle([110, 180, 370, 210], fill=(255, 230, 90))
+    _dr.rectangle([110, 260, 370, 285], fill=(255, 255, 255))
+    _buf = _io.BytesIO()
+    _im.save(_buf, format="JPEG", quality=92)
+    img_bytes = _buf.getvalue()
 
     class _FakeResp:
         def __init__(self, status_code: int, json_body=None, content: bytes = b"", headers=None):
@@ -114,7 +124,9 @@ async def test_3tier_barcode_lookup_merge_cache_and_tier1_hit():
         assert match is not None
         assert match["name_en"] == "Kurkure Masala Munch"
         assert match["pack_size"] == "1 pack (22 g)"
-        assert match["is_catalog_verified"] is True
+        assert match["image_verified"] is False
+        assert match["is_catalog_verified"] is False
+        assert match["image_source"] == "external_needs_review"
         assert match["image_url"].startswith("/static/uploads/global_catalog/") or "supabase.co/storage/v1/object/public/" in match["image_url"]
         for k in FORBIDDEN_VENDOR_KEYS:
             assert k not in match

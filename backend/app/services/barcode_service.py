@@ -180,6 +180,67 @@ def _extract_category_from_off_tags(tags: Any, fallback_cat: str) -> str:
     return fallback_cat
 
 
+_REJECT_IMAGE_MARKERS = (
+    "nutrition",
+    "ingredients",
+    "packaging",
+    "back_en",
+    "back_hi",
+    "back_fr",
+    "nutr_",
+    "ingr_",
+    "/back.",
+    "_back.",
+    "-back.",
+)
+
+
+def select_open_db_front_image_url(prod: Dict[str, Any]) -> str:
+    """
+    Strictly selects a high-resolution front-of-pack product image from Open Food /
+    Beauty / Products Facts payloads. NEVER falls back to nutrition, ingredients,
+    packaging, or back-panel photos.
+    """
+    if not isinstance(prod, dict):
+        return ""
+
+    def _is_usable_front_url(raw: Any) -> bool:
+        if not isinstance(raw, str):
+            return False
+        u = raw.strip()
+        if not u.startswith("https://"):
+            return False
+        low = u.lower()
+        return not any(tok in low for tok in _REJECT_IMAGE_MARKERS)
+
+    # 1. Highest-resolution front display image (prefer EN, HI, then any language)
+    selected = prod.get("selected_images")
+    if isinstance(selected, dict):
+        front = selected.get("front")
+        if isinstance(front, dict):
+            display = front.get("display")
+            if isinstance(display, dict):
+                for lang in ("en", "hi"):
+                    cand = display.get(lang)
+                    if _is_usable_front_url(cand):
+                        return cand.strip()
+                for cand in display.values():
+                    if _is_usable_front_url(cand):
+                        return cand.strip()
+
+    # 2. Explicit front-of-pack fields only
+    for key in ("image_front_url", "image_front_small_url"):
+        cand = prod.get(key)
+        if _is_usable_front_url(cand):
+            return cand.strip()
+
+    # 3. Last resort: only accept generic image_url if its filename explicitly indicates front pack
+    generic = prod.get("image_url")
+    if _is_usable_front_url(generic) and "front" in str(generic).lower():
+        return str(generic).strip()
+    return ""
+
+
 def _parse_open_db_product(src_name: str, data: Any, fallback_cat: str) -> Optional[Dict[str, Any]]:
     if not isinstance(data, dict) or data.get("status") != 1:
         return None
@@ -198,13 +259,7 @@ def _parse_open_db_product(src_name: str, data: Any, fallback_cat: str) -> Optio
     name_en = clean_product_title(raw_name, brand=brand) if raw_name else ""
     raw_qty = (prod.get("quantity") or prod.get("serving_size") or "").strip()
     pack_size = format_pack_size(raw_qty) if raw_qty else ""
-    raw_img = (
-        prod.get("image_front_url")
-        or prod.get("image_url")
-        or prod.get("image_front_small_url")
-        or ""
-    ).strip()
-    img_url = raw_img if raw_img.startswith("https://") else ""
+    img_url = select_open_db_front_image_url(prod)
     cat = _extract_category_from_off_tags(prod.get("categories_tags"), fallback_cat)
     if not (name_en or img_url or pack_size):
         return None
@@ -283,45 +338,31 @@ async def lookup_open_barcode_databases(
     return merged
 
 
-def make_square_white_webp(raw_bytes: bytes, size: int = 512) -> bytes:
+def make_square_white_webp(
+    raw_bytes: bytes,
+    size: int = 512,
+    *,
+    enforce_min_dim: int = 0,
+    max_aspect_ratio: float = 3.0,
+    check_sharpness: bool = False,
+    padding_pct: float = 0.10,
+    quality: int = 88,
+) -> bytes:
     """
-    Validates genuine raster image bytes (rejects broken/tiny placeholder icons < 64px),
-    resizes proportionally, and pads cleanly onto a square white 512x512 WebP canvas.
+    Delegates to catalog_service.format_studio_product_webp so backend auto-caching
+    and Admin Photo Studio share one uniform 512x512 pure #FFFFFF WebP framing pipeline.
     """
-    if not raw_bytes or len(raw_bytes) < 512:
-        raise ValueError("Image bytes empty or too small (likely placeholder icon)")
-    if len(raw_bytes) > 5 * 1024 * 1024:
-        raise ValueError("Image exceeds 5 MB limit")
+    from app.services.catalog_service import format_studio_product_webp
 
-    from PIL import Image, ImageOps, UnidentifiedImageError
-
-    try:
-        with Image.open(io.BytesIO(raw_bytes)) as chk:
-            chk.verify()
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            if img.format not in ("JPEG", "PNG", "WEBP", "MPO"):
-                raise ValueError(f"Unsupported image format: {img.format}")
-            img = ImageOps.exif_transpose(img)
-            w_px, h_px = img.size
-            if min(w_px, h_px) < 64:
-                raise ValueError(f"Image too small ({w_px}x{h_px}); rejected as placeholder")
-            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
-                rgba = img.convert("RGBA")
-                bg = Image.new("RGB", rgba.size, (255, 255, 255))
-                bg.paste(rgba, mask=rgba.split()[-1])
-                rgb = bg
-            else:
-                rgb = img.convert("RGB")
-            inner = max(64, size - 40)
-            rgb.thumbnail((inner, inner), Image.Resampling.LANCZOS)
-            canvas = Image.new("RGB", (size, size), (255, 255, 255))
-            offset = ((size - rgb.width) // 2, (size - rgb.height) // 2)
-            canvas.paste(rgb, offset)
-            buf = io.BytesIO()
-            canvas.save(buf, format="WEBP", quality=86, method=4)
-            return buf.getvalue()
-    except (UnidentifiedImageError, OSError) as exc:
-        raise ValueError(f"Invalid image data: {exc}") from exc
+    return format_studio_product_webp(
+        raw_bytes,
+        size=size,
+        padding_pct=padding_pct,
+        quality=quality,
+        enforce_min_dim=enforce_min_dim,
+        max_aspect_ratio=max_aspect_ratio,
+        check_sharpness=check_sharpness,
+    )
 
 
 def _supabase_storage_write_key() -> str:
@@ -405,10 +446,18 @@ async def download_and_cache_catalog_image(
         resp = await client.get(clean_url, headers={"User-Agent": USER_AGENT}, timeout=8.0)
         if resp.status_code != 200:
             return None
-        ctype = (resp.headers.get("content-type") or "").lower()
-        if "image/" not in ctype and not clean_url.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+        ctype = (resp.headers.get("content-type") or "").lower().split(";", 1)[0].strip()
+        if ctype not in ("image/jpeg", "image/jpg", "image/png", "image/webp"):
             return None
-        webp_bytes = make_square_white_webp(resp.content, size=512)
+        webp_bytes = make_square_white_webp(
+            resp.content,
+            size=512,
+            enforce_min_dim=350,
+            max_aspect_ratio=3.0,
+            check_sharpness=True,
+            padding_pct=0.10,
+            quality=88,
+        )
         cached_url, _src = await upload_bytes_to_catalog_storage(
             webp_bytes,
             barcode_norm,
@@ -521,9 +570,10 @@ async def resolve_barcode_3tier(
                 )
                 if cached:
                     gitem.image_url = cached
-                    gitem.image_verified = True
-                    gitem.is_catalog_verified = True
-                    gitem.image_source = "cached_open_db"
+                    # Auto-fetched external images require Admin studio review before marking verified
+                    gitem.image_verified = False
+                    gitem.is_catalog_verified = False
+                    gitem.image_source = "external_needs_review"
                     gitem.image_cached_at = datetime.now(timezone.utc)
                     await db.commit()
                     await db.refresh(gitem)
@@ -564,9 +614,10 @@ async def resolve_barcode_3tier(
             gitem.sku_barcode_normalized = norm_bc
         if cached_img_url and not _is_cached_storage_url(gitem.image_url):
             gitem.image_url = cached_img_url
-            gitem.image_verified = True
+            gitem.image_verified = False
+            gitem.image_source = "external_needs_review"
             gitem.image_cached_at = now_utc
-        gitem.is_catalog_verified = bool(cached_img_url or _is_cached_storage_url(gitem.image_url))
+        gitem.is_catalog_verified = bool(gitem.image_verified)
         gitem.barcode_source = ext_data["source"]
         await db.commit()
         await db.refresh(gitem)
@@ -590,9 +641,9 @@ async def resolve_barcode_3tier(
         image_url=cached_img_url,
         tags=tags,
         aliases=",".join(x for x in (canon_name_en.lower(), canon_name_hi, norm_bc) if x),
-        image_verified=bool(cached_img_url),
-        is_catalog_verified=bool(cached_img_url),
-        image_source="global_catalog_cached" if cached_img_url else ext_data["source"],
+        image_verified=False,
+        is_catalog_verified=False,
+        image_source="external_needs_review" if cached_img_url else ext_data["source"],
         barcode_source=ext_data["source"],
         image_cached_at=now_utc if cached_img_url else None,
         is_active=True,
