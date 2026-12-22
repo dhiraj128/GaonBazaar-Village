@@ -702,7 +702,7 @@ export const VendorApp: React.FC = () => {
               ram: v.ram || '',
               storage: v.storage || '',
               portion: v.portion || '',
-              vendor_price: String(v.vendor_price ?? v.customer_price ?? v.price ?? ''),
+              vendor_price: String(v.vendor_price ?? v.price ?? ''),
               mrp: v.mrp && v.mrp > 0 ? String(v.mrp) : '',
               stock_quantity: String(v.stock_quantity ?? 0),
               image_url: v.image_url || '',

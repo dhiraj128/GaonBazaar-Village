@@ -312,7 +312,15 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
   onUpdateSettings,
   onCreatePromo,
 }) => {
-  const [activeTab, setActiveTab] = useState<'catalog' | 'categories' | 'approvals' | 'issues' | 'pricing' | 'promos'>('catalog');
+  const [activeTab, setActiveTab] = useState<'catalog' | 'categories' | 'approvals' | 'pendingCatalog' | 'issues' | 'pricing' | 'promos'>('catalog');
+  const [pendingCatalogItems, setPendingCatalogItems] = useState<any[]>([]);
+  const [pendingCatDrafts, setPendingCatDrafts] = useState<Record<string, Record<string, any>>>({});
+  const [pendingCatLoading, setPendingCatLoading] = useState(false);
+  const [pendingCatMsg, setPendingCatMsg] = useState<string | null>(null);
+  const [showCsvModal, setShowCsvModal] = useState(false);
+  const [csvTextInput, setCsvTextInput] = useState('');
+  const [csvImporting, setCsvImporting] = useState(false);
+  const [csvResultMsg, setCsvResultMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('All');
   const [showUnverifiedOnly, setShowUnverifiedOnly] = useState(false);
@@ -388,6 +396,61 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
   const filteredApprovals = pendingVendorProducts.filter((p) =>
     approvalStatusFilter === 'ALL' ? true : normStatus(p.approval_status) === approvalStatusFilter
   );
+
+  useEffect(() => {
+    if (activeTab === 'pendingCatalog') {
+      setPendingCatLoading(true);
+      adminApi
+        .getPendingCatalogSubmissions('pending')
+        .then((rows) => setPendingCatalogItems(Array.isArray(rows) ? rows : []))
+        .catch(() => setPendingCatalogItems([]))
+        .finally(() => setPendingCatLoading(false));
+    }
+  }, [activeTab]);
+
+  const handlePublishCatalogSubmission = async (sub: any) => {
+    const draft = pendingCatDrafts[sub.id] || {};
+    setPendingCatMsg(null);
+    try {
+      await adminApi.publishPendingCatalogSubmission(sub.id, {
+        name_en: draft.name_en ?? sub.name_en,
+        name_hi: draft.name_hi ?? sub.name_hi,
+        brand: draft.brand ?? sub.brand,
+        category_key: draft.category_key ?? sub.category_key,
+        pack_size: draft.pack_size ?? sub.pack_size,
+        reference_mrp: draft.reference_mrp !== undefined ? Number(draft.reference_mrp) : (sub.reference_mrp ?? undefined),
+        image_url: draft.image_url ?? sub.image_url,
+        crop_pad_image: true,
+      });
+      setPendingCatalogItems((prev) => prev.filter((x) => x.id !== sub.id));
+      setPendingCatMsg(`Published barcode ${sub.barcode_normalized} to global_catalog.`);
+    } catch (e: any) {
+      alert(`Publish error: ${e?.message || 'Error'}`);
+    }
+  };
+
+  const handleDismissCatalogSubmission = async (sub: any) => {
+    try {
+      await adminApi.dismissPendingCatalogSubmission(sub.id);
+      setPendingCatalogItems((prev) => prev.filter((x) => x.id !== sub.id));
+    } catch (e: any) {
+      alert(`Dismiss error: ${e?.message || 'Error'}`);
+    }
+  };
+
+  const handleImportCsvSubmit = async () => {
+    if (!csvTextInput.trim()) return;
+    setCsvImporting(true);
+    setCsvResultMsg(null);
+    try {
+      const res = await adminApi.importCatalogCsv(csvTextInput);
+      setCsvResultMsg(`Imported CSV — total: ${res.total_rows}, inserted: ${res.inserted}, updated: ${res.updated}, skipped: ${res.skipped}`);
+    } catch (e: any) {
+      setCsvResultMsg(`CSV import error: ${e?.message || 'Failed'}`);
+    } finally {
+      setCsvImporting(false);
+    }
+  };
 
   const openAddCatalogModal = () => {
     setEditingItemId(null);
@@ -670,6 +733,19 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
             )}
           </button>
           <button
+            onClick={() => setActiveTab('pendingCatalog')}
+            className={`px-3 py-1.5 rounded-lg transition flex items-center space-x-1 ${
+              activeTab === 'pendingCatalog' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <span>Pending Catalog</span>
+            {pendingCatalogItems.length > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-sky-100 text-sky-800">
+                {pendingCatalogItems.length}
+              </span>
+            )}
+          </button>
+          <button
             onClick={() => setActiveTab('issues')}
             className={`px-3 py-1.5 rounded-lg transition flex items-center space-x-1 ${
               activeTab === 'issues' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -738,14 +814,54 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
               </label>
             </div>
 
-            <button
-              onClick={openAddCatalogModal}
-              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Product to Master Catalog</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowCsvModal((v) => !v)}
+                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import CSV</span>
+              </button>
+              <button
+                onClick={openAddCatalogModal}
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Product to Master Catalog</span>
+              </button>
+            </div>
           </div>
+
+          {showCsvModal && (
+            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <h4 className="font-bold text-slate-900">Bulk Import Indian FMCG CSV into global_catalog</h4>
+                <button onClick={() => setShowCsvModal(false)} className="text-slate-400 hover:text-slate-700">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 font-mono">
+                Columns: barcode,name_en,name_hi,brand,category_key,pack_size,reference_mrp,image_url
+              </p>
+              <textarea
+                rows={4}
+                value={csvTextInput}
+                onChange={(e) => setCsvTextInput(e.target.value)}
+                placeholder="barcode,name_en,name_hi,brand,category_key,pack_size,reference_mrp,image_url"
+                className="w-full p-2 border border-slate-200 rounded-xl font-mono text-[11px]"
+              />
+              <div className="flex items-center gap-3">
+                <button
+                  disabled={csvImporting || !csvTextInput.trim()}
+                  onClick={() => void handleImportCsvSubmit()}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold disabled:opacity-50"
+                >
+                  {csvImporting ? 'Importing...' : 'Run CSV Import'}
+                </button>
+                {csvResultMsg && <span className="text-[11px] font-semibold text-emerald-800">{csvResultMsg}</span>}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
             {filteredCatalog.map((item) => {
@@ -1046,6 +1162,72 @@ export const CatalogSettingsView: React.FC<CatalogSettingsViewProps> = ({
                         >
                           <XCircle className="w-3 h-3" />
                           <span>Reject</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 3b: Pending Catalog Queue (Vendor-submitted missing barcodes) */}
+      {activeTab === 'pendingCatalog' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between text-xs">
+            <span className="font-bold text-slate-700">
+              Pending Catalog Queue — Publish missing barcodes so every future shop scan hits Tier 1 cache
+            </span>
+            {pendingCatLoading && <span className="text-slate-400">Loading...</span>}
+          </div>
+          {pendingCatMsg && (
+            <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
+              {pendingCatMsg}
+            </div>
+          )}
+          {pendingCatalogItems.length === 0 ? (
+            <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center text-xs text-slate-500">
+              No pending barcode submissions in queue.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {pendingCatalogItems.map((sub: any) => {
+                const draft = pendingCatDrafts[sub.id] || {};
+                const imgResolved = adminApi.resolveMediaUrl(draft.image_url ?? sub.image_url ?? '');
+                const upd = (k: string, v: any) =>
+                  setPendingCatDrafts((prev) => ({ ...prev, [sub.id]: { ...(prev[sub.id] || {}), [k]: v } }));
+                return (
+                  <div key={sub.id} className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex gap-4 text-xs">
+                    <div className="w-20 h-20 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden">
+                      {imgResolved ? (
+                        <img src={imgResolved} alt={sub.name_en} className="w-full h-full object-contain p-1 bg-white" />
+                      ) : (
+                        <ImageOff className="w-5 h-5 text-slate-400" />
+                      )}
+                    </div>
+                    <div className="flex-1 space-y-1.5 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-800">
+                          {sub.barcode_normalized}
+                        </span>
+                        <span className="text-[10px] text-slate-500 truncate">{sub.shop_name || sub.submitted_by_store_id || ''}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                        <input value={draft.name_en ?? sub.name_en ?? ''} onChange={(e) => upd('name_en', e.target.value)} placeholder="Name EN" className="p-1.5 border border-slate-200 rounded-lg font-bold" />
+                        <input value={draft.name_hi ?? sub.name_hi ?? ''} onChange={(e) => upd('name_hi', e.target.value)} placeholder="Name HI" className="p-1.5 border border-slate-200 rounded-lg" />
+                        <input value={draft.brand ?? sub.brand ?? ''} onChange={(e) => upd('brand', e.target.value)} placeholder="Brand" className="p-1.5 border border-slate-200 rounded-lg" />
+                        <input value={draft.category_key ?? sub.category_key ?? ''} onChange={(e) => upd('category_key', e.target.value)} placeholder="Category" className="p-1.5 border border-slate-200 rounded-lg" />
+                        <input value={draft.pack_size ?? sub.pack_size ?? ''} onChange={(e) => upd('pack_size', e.target.value)} placeholder="Pack Size" className="p-1.5 border border-slate-200 rounded-lg" />
+                        <input type="number" value={draft.reference_mrp ?? sub.reference_mrp ?? ''} onChange={(e) => upd('reference_mrp', e.target.value)} placeholder="Ref MRP ₹" className="p-1.5 border border-slate-200 rounded-lg" />
+                      </div>
+                      <div className="flex gap-2 pt-1">
+                        <button onClick={() => void handlePublishCatalogSubmission(sub)} className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold">
+                          Publish to global_catalog
+                        </button>
+                        <button onClick={() => void handleDismissCatalogSubmission(sub)} className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold">
+                          Dismiss
                         </button>
                       </div>
                     </div>

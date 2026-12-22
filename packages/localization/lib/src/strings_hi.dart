@@ -604,4 +604,8 @@ const Map<String, String> stringsHi = {
   'vendor_status_live': 'लाइव',
   'vendor_status_in_review': 'समीक्षा में',
   'vendor_status_needs_fix': 'सुधार आवश्यक',
+  'vendor_matched_from_catalog': 'कैटलॉग से मिलान किया गया',
+  'vendor_search_catalog_by_name': 'नाम से खोजें',
+  'vendor_pack_size_label': 'पैक साइज',
+  'vendor_catalog_queued_hint': 'भविष्य के स्कैन के लिए कैटलॉग समीक्षा में भेजा गया।',
 };

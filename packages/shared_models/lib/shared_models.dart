@@ -9,3 +9,4 @@ export 'src/order_model.dart';
 export 'src/notification_model.dart';
 export 'src/category_model.dart';
 export 'src/geo_utils.dart';
+export 'src/barcode_utils.dart';

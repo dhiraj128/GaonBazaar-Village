@@ -240,13 +240,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex items-baseline space-x-1">
             <span className="text-xs font-bold text-slate-500">₹</span>
             <span className="text-3xl font-black text-slate-900">
-              {(overview?.revenue_today || overview?.total_gmv || 0).toLocaleString('en-IN')}
+              {(overview?.revenue_today ?? 0).toLocaleString('en-IN')}
             </span>
           </div>
           <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="text-slate-500">Total Pilot GMV:</span>
+            <span className="text-slate-500">Lifetime GMV:</span>
             <span className="font-bold text-slate-800">
-              ₹{(overview?.total_gmv || 0).toLocaleString('en-IN')}
+              ₹{(overview?.total_gmv ?? 0).toLocaleString('en-IN')}
             </span>
           </div>
         </div>
@@ -413,6 +413,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </h3>
             <p className="text-xs text-slate-600 mt-1">
               {(overview?.pending_vendor_approvals || 0) + (overview?.pending_runner_approvals || 0)} partners waiting ({overview?.pending_vendor_approvals || 0} Vendor • {overview?.pending_runner_approvals || 0} Runner) for manual verification.
+            </p>
+            <p className="text-[11px] font-semibold text-emerald-700 mt-1.5">
+              Product Reviews: {overview?.pending_product_reviews ?? 0} • Pending Catalog Barcodes: {overview?.pending_catalog_queue ?? 0}
             </p>
           </div>
           <button

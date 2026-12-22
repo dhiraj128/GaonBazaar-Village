@@ -604,4 +604,8 @@ const Map<String, String> stringsEn = {
   'vendor_status_live': 'Live',
   'vendor_status_in_review': 'In Review',
   'vendor_status_needs_fix': 'Needs Fix',
+  'vendor_matched_from_catalog': 'Matched from catalog',
+  'vendor_search_catalog_by_name': 'Search by Name',
+  'vendor_pack_size_label': 'Pack Size',
+  'vendor_catalog_queued_hint': 'Submitted to catalog review for future scans.',
 };

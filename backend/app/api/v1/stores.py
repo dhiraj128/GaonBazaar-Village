@@ -23,7 +23,7 @@ from app.services.geo_service import (
     resolve_store_delivery_radius_km,
 )
 from app.db.session import get_db
-from app.models.base import Category, GlobalCatalogItem, OrderItem, PayoutAccount, Store, StoreProduct, User
+from app.models.base import Category, GlobalCatalogItem, OrderItem, PayoutAccount, PendingCatalogSubmission, Store, StoreProduct, User
 from app.schemas.store import (
     AddProductToStoreRequest,
     CatalogTranslateRequest,
@@ -703,70 +703,6 @@ async def get_vendor_own_products(
     return [VendorProductResponse(**serialize_vendor_store_product(p)) for p in products]
 
 
-async def _lookup_openfood_or_beauty_barcode(clean: str) -> Optional[Dict[str, Any]]:
-    """
-    Respectful barcode fallback via Open Food Facts & Open Beauty Facts public APIs
-    for standard EAN-8/EAN-13/UPC-A consumer barcodes when not yet in local master catalog.
-    """
-    if settings.TESTING or not clean.isdigit() or not (8 <= len(clean) <= 14):
-        return None
-    headers = {"User-Agent": "ApnaGaonBazaar/1.0 (https://www.apnagaonbazaar.in)"}
-    sources = (
-        ("openfoodfacts", f"https://world.openfoodfacts.org/api/v2/product/{clean}.json", "Grocery"),
-        ("openbeautyfacts", f"https://world.openbeautyfacts.org/api/v2/product/{clean}.json", "PersonalCare"),
-    )
-    async with httpx.AsyncClient(timeout=4.0, headers=headers) as client:
-        for src_name, url, fallback_cat in sources:
-            try:
-                resp = await client.get(url)
-                if resp.status_code != 200:
-                    continue
-                data = resp.json()
-                if not isinstance(data, dict) or data.get("status") != 1:
-                    continue
-                prod = data.get("product")
-                if not isinstance(prod, dict):
-                    continue
-                name_en = (
-                    prod.get("product_name_en")
-                    or prod.get("product_name")
-                    or prod.get("generic_name")
-                    or ""
-                ).strip()
-                if not name_en:
-                    continue
-                raw_img = (
-                    prod.get("image_front_url")
-                    or prod.get("image_url")
-                    or prod.get("image_front_small_url")
-                    or ""
-                ).strip()
-                img_url = raw_img if raw_img.startswith("https://") else ""
-                thumb_url = (prod.get("image_front_thumb_url") or prod.get("image_front_small_url") or img_url).strip()
-                if not thumb_url.startswith("https://"):
-                    thumb_url = img_url
-                brand = (prod.get("brands") or "").split(",")[0].strip() or None
-                qty_str = (prod.get("quantity") or "").strip() or "1 unit"
-                return {
-                    "id": None,
-                    "name_en": name_en[:120],
-                    "name_hi": name_en[:120],
-                    "category": fallback_cat,
-                    "brand": brand,
-                    "variant": qty_str[:40],
-                    "permitted_variants": [qty_str[:40]],
-                    "sku_barcode": clean,
-                    "default_unit": qty_str[:40],
-                    "image_url": img_url,
-                    "thumbnail_url": thumb_url,
-                    "image_verified": False,
-                    "image_source": src_name,
-                }
-            except Exception:
-                continue
-    return None
-
-
 @router.get("/catalog/barcode/{barcode}")
 async def lookup_catalog_by_barcode(
     barcode: str,
@@ -774,21 +710,21 @@ async def lookup_catalog_by_barcode(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Barcode lookup matching EAN-13 / EAN-8 / UPC-A / UPC-E / Code 128 across
-    store inventory, verified master catalog, and public Open Food / Beauty Facts APIs.
+    ₹0 3-tier barcode lookup across vendor's own inventory, Supabase `global_catalog`,
+    and free open DBs (OFF / OBF / OPF) with automatic square white-pad WebP caching.
+    Strictly omits platform_markup, admin_markup_override, effective_markup, display_price.
     """
+    from app.services.barcode_service import (
+        barcode_lookup_variants,
+        normalize_barcode,
+        resolve_barcode_3tier,
+    )
+
     clean = "".join(ch for ch in (barcode or "").strip() if ch.isalnum() or ch in ("-", "_"))
     if not clean:
         raise HTTPException(status_code=400, detail="Barcode is required")
-    candidates = {clean}
-    if clean.isdigit():
-        if len(clean) == 12:
-            candidates.add("0" + clean)
-        elif len(clean) == 13 and clean.startswith("0"):
-            candidates.add(clean[1:])
-        stripped = clean.lstrip("0")
-        if stripped:
-            candidates.add(stripped)
+    norm_bc = normalize_barcode(clean)
+    candidates = barcode_lookup_variants(clean)
 
     store_product_payload = None
     in_store = False
@@ -802,36 +738,29 @@ async def lookup_catalog_by_barcode(
                 .options(selectinload(StoreProduct.global_item))
                 .where(
                     StoreProduct.store_id == st.id,
-                    StoreProduct.sku_barcode.in_(list(candidates)),
-                    or_(StoreProduct.approval_status != "ARCHIVED", StoreProduct.approval_status.is_(None)),
+                    StoreProduct.sku_barcode.in_(candidates),
+                    or_(func.lower(StoreProduct.approval_status) != "archived", StoreProduct.approval_status.is_(None)),
                 )
             )
             sp = sp_res.scalars().first()
             if sp:
                 in_store = True
-                store_product_payload = serialize_store_product(sp)
+                # Strict Vendor privacy: NEVER leak platform_markup / display_price / customer_price / item_margin
+                store_product_payload = serialize_vendor_store_product(sp)
 
-    gc_res = await db.execute(
-        select(GlobalCatalogItem).where(
-            GlobalCatalogItem.sku_barcode.in_(list(candidates)),
-            or_(GlobalCatalogItem.is_active == True, GlobalCatalogItem.is_active.is_(None)),
-        )
-    )
-    gitem = gc_res.scalars().first()
-    serialized_global = serialize_global_catalog_item(gitem) if gitem else None
-    external_item = None
-    if not serialized_global and not store_product_payload:
-        external_item = await _lookup_openfood_or_beauty_barcode(clean)
-
-    best_catalog_match = serialized_global or external_item
+    catalog_match, tier_hit = await resolve_barcode_3tier(db, clean)
+    is_verified_match = bool(catalog_match and catalog_match.get("is_catalog_verified"))
     return {
-        "found": bool(best_catalog_match or store_product_payload),
-        "barcode": clean,
+        "found": bool(catalog_match or store_product_payload),
+        "barcode": norm_bc or clean,
+        "barcode_normalized": norm_bc or None,
+        "tier_hit": tier_hit,
+        "is_catalog_verified": is_verified_match,
         "in_store": in_store,
         "store_product": store_product_payload,
-        "catalog_item": serialized_global,
-        "global_item": best_catalog_match,
-        "external_item": external_item,
+        "catalog_item": catalog_match,
+        "global_item": catalog_match,
+        "external_item": catalog_match if tier_hit in (2, 3) else None,
     }
 
 
@@ -1215,58 +1144,46 @@ async def add_vendor_product(
     stock_qty = sum(int(v.get("stock_quantity") or 0) for v in norm_variants) if norm_variants else max(0, int(data.stock_quantity or 0))
     is_in_stock = any(bool(v.get("in_stock")) for v in norm_variants) if norm_variants else (bool(data.in_stock) and stock_qty > 0)
 
-    # Auto-enrich global_catalog when a vendor saves a new packaged EAN/UPC barcode item OR a new product with specs
+    # Queue missing/unverified vendor-submitted EAN/UPC barcodes into Pending Catalog Queue
+    # (kept strictly separate from Pricing Approval Queue and never polluting global_catalog directly).
+    from app.services.barcode_service import format_pack_size, normalize_barcode
+
+    norm_bc = normalize_barcode(sku_barcode)
+    is_ean_barcode = bool(norm_bc and 8 <= len(norm_bc) <= 14)
+    if is_ean_barcode:
+        sku_barcode = norm_bc
+    eff_unit = format_pack_size(eff_unit) if eff_unit else "1 pack"
+    matched_verified = bool(
+        matched_global is not None
+        and (getattr(matched_global, "is_catalog_verified", False) or getattr(matched_global, "image_verified", False))
+    )
     enriched_global_id = None
-    is_ean_barcode = bool(sku_barcode and re.fullmatch(r"\d{8,14}", sku_barcode))
-    has_meaningful_specs = bool(specs_dict)
-    if not matched_global and (is_ean_barcode or (has_meaningful_specs and (name_en or "").strip())):
-        candidate_id = (
-            f"cat_bc_{sku_barcode}"
-            if is_ean_barcode
-            else f"cat_sp_{re.sub(r'[^a-z0-9]+', '_', (name_en or '').lower()).strip('_')[:36]}"
-        )
-        filters = [GlobalCatalogItem.id == candidate_id]
-        if is_ean_barcode:
-            filters.append(GlobalCatalogItem.sku_barcode == sku_barcode)
-        exists_bc = (
-            await db.execute(select(GlobalCatalogItem).where(or_(*filters)))
-        ).scalars().first()
-        if exists_bc:
-            enriched_global_id = exists_bc.id
-            if has_meaningful_specs and not (getattr(exists_bc, "specifications_json", None) or "").strip():
-                exists_bc.specifications_json = json.dumps(specs_dict, ensure_ascii=False)
-        else:
-            bc_tags = ",".join(
-                dict.fromkeys(
-                    t.strip().lower()
-                    for t in (category, brand or "", *(name_en or "").split())
-                    if t and t.strip()
+    if is_ean_barcode and not matched_verified:
+        existing_sub = (
+            await db.execute(
+                select(PendingCatalogSubmission).where(
+                    PendingCatalogSubmission.barcode_normalized == norm_bc,
+                    PendingCatalogSubmission.status == "pending",
                 )
-            )[:200]
-            bc_item = GlobalCatalogItem(
-                id=candidate_id,
+            )
+        ).scalars().first()
+        if existing_sub is None:
+            db.add(PendingCatalogSubmission(
+                barcode_normalized=norm_bc,
+                raw_barcode=data.sku_barcode or norm_bc,
+                submitted_by_store_id=store.id,
+                submitted_by_user_id=user_id,
                 name_en=name_en,
                 name_hi=name_hi,
-                category=category,
-                subcategory=subcategory,
                 brand=brand,
-                variant=variant or eff_unit or None,
-                permitted_variants=json.dumps([eff_unit] if eff_unit else [], ensure_ascii=False),
-                sku_barcode=sku_barcode if is_ean_barcode else sku_barcode,
-                default_unit=eff_unit,
-                suggested_mrp=float(pricing["mrp"] or pricing["vendor_price"]),
-                image_url=image_url,
-                tags=bc_tags,
-                aliases=",".join(x for x in ((name_en or "").lower(), name_hi or "", sku_barcode or "") if x),
-                specifications_json=json.dumps(specs_dict, ensure_ascii=False) if has_meaningful_specs else None,
-                requires_serial_tracking=False,
-                image_verified=False,
-                image_source=("vendor_barcode" if image_url else "none") if is_ean_barcode else ("vendor_specs" if image_url else "none"),
-                is_active=True,
-            )
-            db.add(bc_item)
-            await db.flush()
-            enriched_global_id = bc_item.id
+                category_key=category,
+                pack_size=eff_unit,
+                reference_mrp=float(pricing["mrp"]) if pricing.get("mrp") else None,
+                image_url=image_url or None,
+                status="pending",
+            ))
+        elif not existing_sub.image_url and image_url:
+            existing_sub.image_url = image_url
 
     product = StoreProduct(
         store_id=store.id,

@@ -35,6 +35,8 @@ export interface AdminOverview {
   approved_vendors_count?: number;
   approved_runners_count?: number;
   rejected_applications_count?: number;
+  pending_product_reviews?: number;
+  pending_catalog_queue?: number;
 }
 
 export interface ExceptionAlert {
@@ -87,6 +89,8 @@ export interface KycHistoryEvent {
   details?: string | null;
   created_at?: string | null;
 }
+
+export interface CatalogImageIssuesReport {
 
 export interface KycApplicationRecord {
   id: string;
@@ -593,6 +597,32 @@ export interface PendingVendorProduct {
   admin_review_notes?: string | null;
 }
 
+export interface DeliveryTier {
+  min_km: number;
+  max_km: number;
+  customer_fee: number;
+  runner_payout: number;
+  platform_share: number;
+}
+
+export interface PendingCatalogSubmission {
+  id: string;
+  barcode_normalized: string;
+  raw_barcode?: string | null;
+  submitted_by_store_id?: string | null;
+  shop_name?: string | null;
+  name_en: string;
+  name_hi?: string | null;
+  brand?: string | null;
+  category_key?: string | null;
+  pack_size?: string | null;
+  reference_mrp?: number | null;
+  image_url?: string | null;
+  status: 'pending' | 'published' | 'dismissed';
+  published_catalog_id?: string | null;
+  created_at?: string | null;
+}
+
 export interface CatalogImageIssuesReport {
   master_issues: CatalogItem[];
   store_issues: PendingVendorProduct[];
@@ -624,6 +654,7 @@ export interface PlatformSettings {
   platform_fee: number;
   vendor_commission_pct: number;
   cancel_window_seconds: number;
+  delivery_tiers?: DeliveryTier[];
 }
 
 export interface AdminVendorStorePin {

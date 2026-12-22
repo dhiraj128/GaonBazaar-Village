@@ -278,6 +278,9 @@ async def _preprovision_play_reviewer_on_startup() -> None:
 
 
 async def _preprovision_pilot_marketplace_on_startup() -> None:
+    # Disabled by default so production never auto-seeds fake/demo/pilot entities.
+    if os.getenv("ENABLE_PILOT_SEED_ON_STARTUP", "false").strip().lower() != "true":
+        return
     if not getattr(settings, "PILOT_ISOLATION_ENABLED", False):
         return
     try:
@@ -508,6 +511,30 @@ async def init_db_and_seed(force_full: bool = False):
         f"{add_gc_prefix}specifications_json TEXT;",
         f"{add_gc_prefix}requires_serial_tracking BOOLEAN DEFAULT FALSE;",
         f"{add_gc_prefix}return_window_hours INTEGER;",
+        f"{add_gc_prefix}sku_barcode_normalized VARCHAR(32);",
+        f"{add_gc_prefix}pack_size VARCHAR(64);",
+        f"{add_gc_prefix}is_catalog_verified BOOLEAN DEFAULT FALSE;",
+        f"{add_gc_prefix}barcode_source VARCHAR(40);",
+        f"{add_gc_prefix}image_cached_at TIMESTAMP;",
+        """CREATE TABLE IF NOT EXISTS pending_catalog_submissions (
+            id VARCHAR(36) PRIMARY KEY,
+            barcode_normalized VARCHAR(32) NOT NULL,
+            raw_barcode VARCHAR(64),
+            submitted_by_store_id VARCHAR(36),
+            submitted_by_user_id VARCHAR(36),
+            name_en VARCHAR(150) NOT NULL,
+            name_hi VARCHAR(150),
+            brand VARCHAR(80),
+            category_key VARCHAR(60),
+            pack_size VARCHAR(64),
+            reference_mrp FLOAT,
+            image_url VARCHAR(500),
+            status VARCHAR(24) NOT NULL DEFAULT 'pending',
+            published_catalog_id VARCHAR(50),
+            reviewed_by VARCHAR(36),
+            reviewed_at TIMESTAMP,
+            created_at TIMESTAMP
+        );""",
         f"{add_sp_prefix}gallery_urls_json TEXT;",
         f"{add_sp_prefix}specifications_json TEXT;",
         f"{add_sp_prefix}variants_json TEXT;",

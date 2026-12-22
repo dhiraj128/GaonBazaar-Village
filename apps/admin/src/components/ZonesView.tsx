@@ -131,24 +131,26 @@ export const ZonesView: React.FC<ZonesViewProps> = ({ settings }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
-              <tr>
-                <td className="py-3 px-4 font-medium">0.0 km – 3.0 km (Local Village)</td>
-                <td className="py-3 px-4 font-bold">₹15.00</td>
-                <td className="py-3 px-4 text-emerald-700 font-bold">100% (₹15.00)</td>
-                <td className="py-3 px-4 text-emerald-600 font-bold">Active</td>
-              </tr>
-              <tr>
-                <td className="py-3 px-4 font-medium">3.1 km – 5.0 km (Neighboring Hamlet)</td>
-                <td className="py-3 px-4 font-bold">₹25.00</td>
-                <td className="py-3 px-4 text-emerald-700 font-bold">100% (₹25.00)</td>
-                <td className="py-3 px-4 text-emerald-600 font-bold">Active</td>
-              </tr>
-              <tr>
-                <td className="py-3 px-4 font-medium">5.1 km – {settings.max_delivery_radius_km} km (Outer Store Tier)</td>
-                <td className="py-3 px-4 font-bold">₹35.00</td>
-                <td className="py-3 px-4 text-emerald-700 font-bold">100% (₹35.00)</td>
-                <td className="py-3 px-4 text-emerald-600 font-bold">Active</td>
-              </tr>
+              {(settings.delivery_tiers || []).length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-4 px-4 text-center text-slate-400">
+                    No delivery tiers returned from backend settings API.
+                  </td>
+                </tr>
+              ) : (
+                (settings.delivery_tiers || []).map((tier, idx) => (
+                  <tr key={idx}>
+                    <td className="py-3 px-4 font-medium">
+                      {tier.min_km.toFixed(1)} km – {tier.max_km.toFixed(1)} km
+                    </td>
+                    <td className="py-3 px-4 font-bold">₹{tier.customer_fee.toFixed(2)}</td>
+                    <td className="py-3 px-4 text-emerald-700 font-bold">
+                      ₹{tier.runner_payout.toFixed(2)} Runner / ₹{tier.platform_share.toFixed(2)} Platform (80/20)
+                    </td>
+                    <td className="py-3 px-4 text-emerald-600 font-bold">Active</td>
+                  </tr>
+                ))
+              )}
               <tr className="bg-rose-50/50">
                 <td className="py-3 px-4 font-bold text-rose-800">&gt; Store Delivery Radius (Default {settings.max_delivery_radius_km} km)</td>
                 <td className="py-3 px-4 text-rose-700 font-bold">BLOCKED</td>

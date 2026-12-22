@@ -789,6 +789,42 @@ export const adminApi = {
     });
   },
 
+  async getPendingCatalogSubmissions(statusFilter: string = 'pending'): Promise<any[]> {
+    return apiRequest(`/catalog/pending-submissions?status_filter=${encodeURIComponent(statusFilter)}`);
+  },
+
+  async publishPendingCatalogSubmission(
+    submissionId: string,
+    payload: {
+      name_en?: string;
+      name_hi?: string;
+      brand?: string;
+      category_key?: string;
+      pack_size?: string;
+      reference_mrp?: number;
+      image_url?: string;
+      crop_pad_image?: boolean;
+    }
+  ): Promise<any> {
+    return apiRequest(`/catalog/pending-submissions/${encodeURIComponent(submissionId)}/publish`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async dismissPendingCatalogSubmission(submissionId: string): Promise<any> {
+    return apiRequest(`/catalog/pending-submissions/${encodeURIComponent(submissionId)}/dismiss`, {
+      method: 'POST',
+    });
+  },
+
+  async importCatalogCsv(csvText: string): Promise<{ total_rows: number; inserted: number; updated: number; skipped: number; errors: any[] }> {
+    return apiRequest('/catalog/import-csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv_text: csvText }),
+    });
+  },
+
   async getCategoryMarkupRules(): Promise<any[]> {
     return apiRequest<any[]>('/pricing/markup-rules');
   },

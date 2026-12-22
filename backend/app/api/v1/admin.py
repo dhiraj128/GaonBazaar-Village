@@ -36,6 +36,7 @@ from app.models.base import (
     StoreProduct,
     PayoutAccount,
     PartnerPayout,
+    PendingCatalogSubmission,
     CodCashDeposit,
     PlatformSetting,
     generate_uuid,
@@ -810,6 +811,25 @@ async def get_admin_overview(
         [s for s in stores if _derive_partner_statuses(s, None, "vendor")["approval_status"] == "REJECTED"]
         + [r for r in runners if _derive_partner_statuses(r, None, "runner")["approval_status"] == "REJECTED"]
     )
+    sp_pend_rows = (
+        await db.execute(
+            select(StoreProduct, Store)
+            .join(Store, StoreProduct.store_id == Store.id)
+            .where(func.lower(StoreProduct.approval_status).in_(["pending_review", "pending_approval"]))
+        )
+    ).all()
+    pending_product_reviews = sum(
+        1 for sp, st in sp_pend_rows
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_store_id(st.id), target_is_pilot=is_pilot_record(st))
+    )
+    pending_catalog_queue = int(
+        (
+            await db.execute(
+                select(func.count(PendingCatalogSubmission.id)).where(PendingCatalogSubmission.status == "pending")
+            )
+        ).scalar()
+        or 0
+    )
 
     return {
         "pilot_area": f"{settings.PILOT_DISTRICT} Operations, {settings.PILOT_STATE}",
@@ -835,6 +855,8 @@ async def get_admin_overview(
         "cash_to_collect_cod": round(cod_to_collect, 2),
         "pending_vendor_approvals": len(pending_vendors),
         "pending_runner_approvals": len(pending_runners),
+        "pending_product_reviews": pending_product_reviews,
+        "pending_catalog_queue": pending_catalog_queue,
         "approved_vendors_count": len(approved_vendors),
         "approved_runners_count": len(approved_runners),
         "rejected_applications_count": len(rejected_apps),
@@ -5515,6 +5537,346 @@ async def review_vendor_product(
     return out
 
 
+class PendingCatalogPublishRequest(BaseModel):
+    name_en: Optional[str] = None
+    name_hi: Optional[str] = None
+    brand: Optional[str] = None
+    category_key: Optional[str] = None
+    pack_size: Optional[str] = None
+    reference_mrp: Optional[float] = None
+    image_url: Optional[str] = None
+    crop_pad_image: bool = True
+
+
+class CatalogCsvImportRequest(BaseModel):
+    csv_text: str
+
+
+@router.get("/catalog/pending-submissions")
+async def list_pending_catalog_submissions(
+    status_filter: str = Query("pending", description="pending | published | dismissed | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    stmt = select(PendingCatalogSubmission).order_by(PendingCatalogSubmission.created_at.desc())
+    flt = (status_filter or "pending").strip().lower()
+    if flt != "all":
+        stmt = stmt.where(PendingCatalogSubmission.status == flt)
+    rows = (await db.execute(stmt)).scalars().all()
+    store_ids = {r.submitted_by_store_id for r in rows if r.submitted_by_store_id}
+    store_map: Dict[str, str] = {}
+    if store_ids:
+        st_rows = (await db.execute(select(Store).where(Store.id.in_(list(store_ids))))).scalars().all()
+        store_map = {s.id: s.shop_name for s in st_rows}
+    return [
+        {
+            "id": r.id,
+            "barcode_normalized": r.barcode_normalized,
+            "raw_barcode": r.raw_barcode,
+            "submitted_by_store_id": r.submitted_by_store_id,
+            "shop_name": store_map.get(r.submitted_by_store_id or "", None),
+            "name_en": r.name_en,
+            "name_hi": r.name_hi,
+            "brand": r.brand,
+            "category_key": r.category_key,
+            "pack_size": r.pack_size,
+            "reference_mrp": r.reference_mrp,
+            "image_url": r.image_url,
+            "status": r.status,
+            "published_catalog_id": r.published_catalog_id,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/catalog/pending-submissions/{submission_id}/publish")
+async def publish_pending_catalog_submission(
+    submission_id: str,
+    req: PendingCatalogPublishRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    from app.services.barcode_service import (
+        clean_product_title,
+        download_and_cache_catalog_image,
+        format_pack_size,
+        normalize_barcode,
+    )
+    from app.services.catalog_service import translate_product_name
+
+    sub = (
+        await db.execute(select(PendingCatalogSubmission).where(PendingCatalogSubmission.id == submission_id))
+    ).scalars().first()
+    if not sub:
+        raise HTTPException(status_code=404, detail="Pending catalog submission not found")
+
+    norm_bc = normalize_barcode(sub.barcode_normalized) or sub.barcode_normalized
+    brand_val = (req.brand if req.brand is not None else sub.brand or "").strip() or None
+    name_en_val = clean_product_title((req.name_en or sub.name_en or "").strip(), brand=brand_val)
+    if not name_en_val:
+        raise HTTPException(status_code=400, detail="name_en is required to publish")
+    name_hi_val = (req.name_hi or sub.name_hi or "").strip() or translate_product_name(name_en_val, source_lang="en").get("name_hi") or name_en_val
+    cat_val = (req.category_key or sub.category_key or "Grocery").strip() or "Grocery"
+    pack_val = format_pack_size(req.pack_size or sub.pack_size)
+    ref_mrp = float(req.reference_mrp if req.reference_mrp is not None else (sub.reference_mrp or 0.0))
+    raw_img = (req.image_url if req.image_url is not None else (sub.image_url or "")).strip()
+    final_img = raw_img
+    if raw_img.startswith(("https://", "http://")) and req.crop_pad_image:
+        cached = await download_and_cache_catalog_image(raw_img, norm_bc)
+        if cached:
+            final_img = cached
+
+    now_utc = datetime.now(timezone.utc)
+    gc = (
+        await db.execute(
+            select(GlobalCatalogItem).where(
+                or_(
+                    GlobalCatalogItem.sku_barcode_normalized == norm_bc,
+                    GlobalCatalogItem.sku_barcode == norm_bc,
+                    GlobalCatalogItem.id == f"cat_bc_{norm_bc}",
+                )
+            )
+        )
+    ).scalars().first()
+    if gc is None:
+        gc = GlobalCatalogItem(
+            id=f"cat_bc_{norm_bc}",
+            name_en=name_en_val,
+            name_hi=name_hi_val,
+            category=cat_val,
+            brand=brand_val,
+            variant=pack_val,
+            pack_size=pack_val,
+            permitted_variants=json.dumps([pack_val], ensure_ascii=False),
+            sku_barcode=norm_bc,
+            sku_barcode_normalized=norm_bc,
+            default_unit=pack_val,
+            suggested_mrp=ref_mrp,
+            image_url=final_img,
+            image_verified=bool(final_img),
+            is_catalog_verified=True,
+            image_source="admin_curated" if final_img else "none",
+            barcode_source="admin_curated",
+            image_cached_at=now_utc if final_img else None,
+            is_active=True,
+        )
+        db.add(gc)
+    else:
+        gc.name_en = name_en_val
+        gc.name_hi = name_hi_val
+        gc.category = cat_val
+        gc.brand = brand_val
+        gc.variant = pack_val
+        gc.pack_size = pack_val
+        gc.default_unit = pack_val
+        gc.sku_barcode = norm_bc
+        gc.sku_barcode_normalized = norm_bc
+        if ref_mrp > 0:
+            gc.suggested_mrp = ref_mrp
+        if final_img:
+            gc.image_url = final_img
+            gc.image_verified = True
+            gc.image_cached_at = now_utc
+        gc.is_catalog_verified = True
+        gc.barcode_source = "admin_curated"
+
+    await db.flush()
+    sub.status = "published"
+    sub.published_catalog_id = gc.id
+    sub.reviewed_by = admin.get("sub") or "admin"
+    sub.reviewed_at = now_utc
+
+    # Also backfill link on matching StoreProduct rows that lacked a verified catalog link
+    sp_rows = (
+        await db.execute(select(StoreProduct).where(StoreProduct.sku_barcode == norm_bc))
+    ).scalars().all()
+    for sp in sp_rows:
+        if not sp.global_product_id:
+            sp.global_product_id = gc.id
+            sp.is_master_linked = True
+
+    db.add(AuditLog(
+        actor_id=admin.get("sub") or "admin",
+        actor_role=admin.get("role") or "super_admin",
+        action="CATALOG_SUBMISSION_PUBLISHED",
+        target_type="GLOBAL_CATALOG",
+        target_id=gc.id,
+        details=f"Published barcode {norm_bc} as '{name_en_val}' ({pack_val}) from submission {sub.id}",
+    ))
+    await db.commit()
+    await db.refresh(gc)
+    return {"message": "Published to global_catalog", "catalog_item": serialize_global_catalog_item(gc), "submission_id": sub.id}
+
+
+@router.post("/catalog/pending-submissions/{submission_id}/dismiss")
+async def dismiss_pending_catalog_submission(
+    submission_id: str,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    sub = (
+        await db.execute(select(PendingCatalogSubmission).where(PendingCatalogSubmission.id == submission_id))
+    ).scalars().first()
+    if not sub:
+        raise HTTPException(status_code=404, detail="Pending catalog submission not found")
+    sub.status = "dismissed"
+    sub.reviewed_by = admin.get("sub") or "admin"
+    sub.reviewed_at = datetime.now(timezone.utc)
+    db.add(AuditLog(
+        actor_id=admin.get("sub") or "admin",
+        actor_role=admin.get("role") or "super_admin",
+        action="CATALOG_SUBMISSION_DISMISSED",
+        target_type="PENDING_CATALOG_SUBMISSION",
+        target_id=sub.id,
+        details=f"Dismissed barcode {sub.barcode_normalized} ({sub.name_en})",
+    ))
+    await db.commit()
+    return {"message": "Submission dismissed", "id": sub.id, "status": "dismissed"}
+
+
+@router.post("/catalog/import-csv")
+async def import_global_catalog_csv(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_super_admin),
+):
+    """
+    Bulk-import licensed/compiled Indian FMCG SKU lists into `global_catalog`.
+    Accepts multipart CSV file OR JSON {"csv_text": "..."}.
+    Columns: barcode, name_en, name_hi, brand, category_key, pack_size, reference_mrp, image_url.
+    """
+    from app.services.barcode_service import (
+        clean_product_title,
+        download_and_cache_catalog_image,
+        format_pack_size,
+        normalize_barcode,
+    )
+    from app.services.catalog_service import translate_product_name
+
+    if file is not None:
+        raw_text = (await file.read()).decode("utf-8-sig", errors="replace")
+    else:
+        body = await request.json()
+        raw_text = str(body.get("csv_text") or "")
+    if not raw_text.strip():
+        raise HTTPException(status_code=400, detail="CSV content is empty")
+
+    reader = csv.DictReader(io.StringIO(raw_text))
+    total_rows = 0
+    inserted = 0
+    updated = 0
+    skipped = 0
+    errors: List[Dict[str, Any]] = []
+    seen_in_batch: Dict[str, GlobalCatalogItem] = {}
+    now_utc = datetime.now(timezone.utc)
+
+    for idx, row in enumerate(reader, start=2):
+        total_rows += 1
+        norm_bc = normalize_barcode(row.get("barcode") or row.get("sku_barcode") or "")
+        name_raw = (row.get("name_en") or "").strip()
+        if not norm_bc or len(norm_bc) < 8 or len(norm_bc) > 14 or not name_raw:
+            skipped += 1
+            errors.append({"row": idx, "reason": "Valid 8-14 digit barcode and name_en are required"})
+            continue
+        brand_val = (row.get("brand") or "").strip() or None
+        name_en_val = clean_product_title(name_raw, brand=brand_val)
+        name_hi_val = (row.get("name_hi") or "").strip() or translate_product_name(name_en_val, source_lang="en").get("name_hi") or name_en_val
+        cat_val = (row.get("category_key") or row.get("category") or "Grocery").strip() or "Grocery"
+        pack_val = format_pack_size(row.get("pack_size") or row.get("default_unit") or "1 pack")
+        try:
+            ref_mrp = float(row.get("reference_mrp") or row.get("mrp") or 0)
+            if ref_mrp < 0:
+                raise ValueError("negative mrp")
+        except ValueError:
+            skipped += 1
+            errors.append({"row": idx, "barcode": norm_bc, "reason": "Invalid reference_mrp"})
+            continue
+
+        raw_img = (row.get("image_url") or "").strip()
+        final_img = raw_img
+        if raw_img.startswith(("https://", "http://")) and "supabase.co/storage/v1/object/public/" not in raw_img:
+            cached = await download_and_cache_catalog_image(raw_img, norm_bc)
+            if cached:
+                final_img = cached
+
+        existing = seen_in_batch.get(norm_bc)
+        if existing is None:
+            existing = (
+                await db.execute(
+                    select(GlobalCatalogItem).where(
+                        or_(
+                            GlobalCatalogItem.sku_barcode_normalized == norm_bc,
+                            GlobalCatalogItem.sku_barcode == norm_bc,
+                            GlobalCatalogItem.id == f"cat_bc_{norm_bc}",
+                        )
+                    )
+                )
+            ).scalars().first()
+        if existing is None:
+            new_item = GlobalCatalogItem(
+                id=f"cat_bc_{norm_bc}",
+                name_en=name_en_val,
+                name_hi=name_hi_val,
+                category=cat_val,
+                brand=brand_val,
+                variant=pack_val,
+                pack_size=pack_val,
+                permitted_variants=json.dumps([pack_val], ensure_ascii=False),
+                sku_barcode=norm_bc,
+                sku_barcode_normalized=norm_bc,
+                default_unit=pack_val,
+                suggested_mrp=ref_mrp,
+                image_url=final_img,
+                image_verified=bool(final_img),
+                is_catalog_verified=True,
+                image_source="csv_import" if final_img else "none",
+                barcode_source="csv_import",
+                image_cached_at=now_utc if final_img else None,
+                is_active=True,
+            )
+            db.add(new_item)
+            seen_in_batch[norm_bc] = new_item
+            inserted += 1
+        else:
+            existing.name_en = name_en_val
+            existing.name_hi = name_hi_val
+            existing.category = cat_val
+            existing.brand = brand_val
+            existing.variant = pack_val
+            existing.pack_size = pack_val
+            existing.default_unit = pack_val
+            existing.sku_barcode_normalized = norm_bc
+            if ref_mrp > 0:
+                existing.suggested_mrp = ref_mrp
+            if final_img:
+                existing.image_url = final_img
+                existing.image_verified = True
+                existing.image_cached_at = now_utc
+            existing.is_catalog_verified = True
+            existing.barcode_source = "csv_import"
+            seen_in_batch[norm_bc] = existing
+            updated += 1
+
+    db.add(AuditLog(
+        actor_id=admin.get("sub") or "admin",
+        actor_role=admin.get("role") or "super_admin",
+        action="CATALOG_CSV_IMPORT",
+        target_type="GLOBAL_CATALOG",
+        target_id="bulk_csv",
+        details=f"CSV import: total={total_rows}, inserted={inserted}, updated={updated}, skipped={skipped}",
+    ))
+    await db.commit()
+    return {
+        "total_rows": total_rows,
+        "inserted": inserted,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors[:50],
+    }
+
+
 @router.delete("/catalog/{item_id}")
 async def delete_master_catalog_item(
     item_id: str,
@@ -5546,16 +5908,31 @@ async def get_platform_settings(
                 apply_persisted_platform_settings(persisted)
         except Exception:
             pass
+    live_stores = (
+        await db.execute(select(Store).where(Store.is_approved == True, Store.is_pilot == False))
+    ).scalars().all()
+    seen_locs = set()
+    live_localities = []
+    for st in live_stores:
+        if is_reviewer_store_id(st.id):
+            continue
+        vname = (st.village or st.district or "").strip()
+        if not vname or vname.lower() in seen_locs:
+            continue
+        seen_locs.add(vname.lower())
+        live_localities.append({
+            "name": vname,
+            "pincode": st.pin_code or "",
+            "lat": float(st.latitude or 0.0),
+            "lng": float(st.longitude or 0.0),
+        })
     return {
         "pilot_block": settings.PILOT_BLOCK,
         "pilot_district": settings.PILOT_DISTRICT,
         "pilot_state": settings.PILOT_STATE,
         "coverage_mode": "PAN_INDIA_DYNAMIC_STORE_RADIUS",
-        "pilot_localities": [
-            {"name": "Tengari", "pincode": "843128", "lat": 26.1950, "lng": 85.3450},
-            {"name": "Shibai Patti", "pincode": "843128", "lat": 26.2250, "lng": 85.3600},
-            {"name": "Chaturshi", "pincode": "843128", "lat": 26.2100, "lng": 85.3550}
-        ],
+        "pilot_localities": live_localities,
+        "delivery_tiers": ACTIVE_PRICING_POLICY.get("tiers", []),
         "max_delivery_radius_km": settings.MAX_DELIVERY_RADIUS_KM,
         "default_delivery_radius_km": settings.DEFAULT_DELIVERY_RADIUS_KM,
         "max_configurable_delivery_radius_km": settings.MAX_CONFIGURABLE_DELIVERY_RADIUS_KM,

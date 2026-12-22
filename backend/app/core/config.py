@@ -475,6 +475,8 @@ class Settings(BaseSettings):
     PLAY_REVIEW_RUNNER_CODE_HASH: str = ""
     CASHFREE_BASE_URL: str = "https://api.cashfree.com/verification"
     SUPABASE_URL: str = "https://vxewgvrjhjpntfvsmuez.supabase.co"
+    SUPABASE_SERVICE_ROLE_KEY: Optional[str] = None
+    SUPABASE_CATALOG_BUCKET: str = "global-catalog"
     SUPABASE_ANON_KEY: str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ4ZXdndnJqaGpwbnRmdnNtdWV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM1NDkwMzcsImV4cCI6MjEwOTEyNTAzN30.3jUR0U9RGcgc2q-zeWX7OeWaFqugSHOFdDieYoGFIwQ"
 
     @property

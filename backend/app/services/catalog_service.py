@@ -1639,20 +1639,27 @@ def serialize_global_catalog_item(item: GlobalCatalogItem) -> Dict[str, Any]:
         raw_img = REPLACED_LOCAL_ASSET_URLS[item.id]
     specs = _parse_json_dict(getattr(item, "specifications_json", None))
     warranty_val = (str(specs.get("warranty") or "").strip() or None)
+    pack_val = getattr(item, "pack_size", None) or item.default_unit
+    ref_mrp = float(item.suggested_mrp) if (item.suggested_mrp and float(item.suggested_mrp) > 0) else None
     return {
         "id": item.id,
         "name_en": item.name_en,
         "name_hi": item.name_hi,
         "category": item.category,
+        "category_key": item.category,
         "subcategory": getattr(item, "subcategory", None),
         "brand": getattr(item, "brand", None),
         "variant": getattr(item, "variant", None) or item.default_unit,
+        "pack_size": pack_val,
+        "unit_label": pack_val,
         "permitted_variants": parse_variants(
             getattr(item, "permitted_variants", None), item.default_unit
         ),
         "sku_barcode": getattr(item, "sku_barcode", None),
+        "sku_barcode_normalized": getattr(item, "sku_barcode_normalized", None),
         "default_unit": item.default_unit,
         "suggested_mrp": item.suggested_mrp,
+        "reference_mrp": ref_mrp,
         "image_url": raw_img,
         "thumbnail_url": _thumb_url_for(raw_img),
         "tags": item.tags,
@@ -1661,7 +1668,9 @@ def serialize_global_catalog_item(item: GlobalCatalogItem) -> Dict[str, Any]:
         "warranty_info": warranty_val,
         "requires_serial_tracking": bool(getattr(item, "requires_serial_tracking", False)),
         "image_verified": bool(getattr(item, "image_verified", True)) and bool(raw_img),
+        "is_catalog_verified": bool(getattr(item, "is_catalog_verified", False) or (bool(getattr(item, "image_verified", True)) and bool(raw_img))),
         "image_source": getattr(item, "image_source", None) or "master_catalog",
+        "barcode_source": getattr(item, "barcode_source", None),
         "is_active": bool(getattr(item, "is_active", True)),
     }
 
@@ -3145,12 +3154,17 @@ async def validate_and_store_product_image(
     obj_name = f"{safe_folder}/{base_hex}.jpg"
     thumb_obj_name = f"{safe_folder}/{base_hex}_thumb.jpg"
 
-    # Attempt Supabase Storage CDN upload in non-test environments
-    if not settings.TESTING and settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY:
+    # Attempt Supabase Storage CDN upload in non-test environments (prefer service role key)
+    storage_key = (
+        getattr(settings, "SUPABASE_SERVICE_ROLE_KEY", None)
+        or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or settings.SUPABASE_ANON_KEY
+    )
+    if not settings.TESTING and settings.SUPABASE_URL and storage_key:
         upload_url = f"{settings.SUPABASE_URL}/storage/v1/object/product-images/{obj_name}"
         headers = {
-            "apikey": settings.SUPABASE_ANON_KEY,
-            "Authorization": f"Bearer {settings.SUPABASE_ANON_KEY}",
+            "apikey": storage_key,
+            "Authorization": f"Bearer {storage_key}",
             "Content-Type": "image/jpeg",
             "x-upsert": "true",
         }

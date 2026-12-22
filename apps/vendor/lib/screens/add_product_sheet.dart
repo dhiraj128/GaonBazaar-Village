@@ -781,23 +781,25 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
 
   Future<void> _handleBarcodeResult(String barcode) async {
     final isHi = widget.state.isHindi;
+    final cleanBc = normalizeBarcode(barcode);
+    final matchBc = cleanBc.isNotEmpty ? cleanBc : barcode.trim();
     // Also check local inventory immediately for instant offline duplicate detection
     final localMatch = widget.state.myProducts.where(
-      (p) => (p.skuBarcode ?? '').trim().toLowerCase() == barcode.toLowerCase(),
+      (p) => normalizeBarcode(p.skuBarcode) == matchBc && matchBc.isNotEmpty || (p.skuBarcode ?? '').trim().toLowerCase() == barcode.toLowerCase(),
     );
     if (localMatch.isNotEmpty) {
       final existing = localMatch.first;
       setState(() {
         _duplicateBanner = isHi
-            ? 'यह बारकोड ($barcode) आपकी दुकान में पहले से है: ${existing.nameHi}। आप इसका स्टॉक या कीमत बदल सकते हैं।'
-            : 'Barcode $barcode already exists in your store (${existing.nameEn}). Switched to Edit mode to update stock/price.';
+            ? 'यह बारकोड ($matchBc) आपकी दुकान में पहले से है: ${existing.nameHi}। आप इसका स्टॉक या कीमत बदल सकते हैं।'
+            : 'Barcode $matchBc already exists in your store (${existing.nameEn}). Switched to Edit mode to update stock/price.';
       });
       _loadEditingProduct(existing);
       return;
     }
 
     setState(() => _isSearching = true);
-    final res = await widget.state.lookupBarcode(barcode);
+    final res = await widget.state.lookupBarcode(matchBc);
     if (!mounted) return;
     setState(() => _isSearching = false);
 
@@ -805,46 +807,50 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
       final sp = GBProduct.fromJson(Map<String, dynamic>.from(res['store_product'] as Map));
       setState(() {
         _duplicateBanner = isHi
-            ? 'यह बारकोड ($barcode) आपकी दुकान में पहले से जुड़ा है। नीचे से स्टॉक/कीमत अपडेट करें।'
-            : 'Barcode $barcode is already in your inventory. Update price/stock below.';
+            ? 'यह बारकोड ($matchBc) आपकी दुकान में पहले से जुड़ा है। नीचे से स्टॉक/कीमत अपडेट करें।'
+            : 'Barcode $matchBc is already in your inventory. Update price/stock below.';
       });
       _loadEditingProduct(sp);
       return;
     }
 
-    final foundCatalog = res['global_item'] ?? res['catalog_item'] ?? res['external_item'];
+    final foundCatalog = res['catalog_item'] ?? res['global_item'] ?? res['external_item'];
     if (res['found'] == true && foundCatalog is Map) {
       final itemMap = Map<String, dynamic>.from(foundCatalog);
-      final isExternal = res['external_item'] != null && res['catalog_item'] == null;
-      if (isExternal) {
+      final isVerified = res['is_catalog_verified'] == true || itemMap['is_catalog_verified'] == true;
+      if (isVerified || (itemMap['id'] != null && itemMap['id'].toString().isNotEmpty)) {
+        _applyMasterItem(itemMap);
+        if (_skuCtrl.text.trim().isEmpty) _skuCtrl.text = matchBc;
+      } else {
         final extName = (itemMap['name_en'] ?? itemMap['name_hi'] ?? '').toString();
-        _enterCustomProductMode(extName, barcode);
+        _enterCustomProductMode(extName, matchBc);
         _productNameCtrl.text = extName;
         _nameEnCtrl.text = (itemMap['name_en'] ?? '').toString();
         _nameHiCtrl.text = (itemMap['name_hi'] ?? itemMap['name_en'] ?? '').toString();
         final extBrand = (itemMap['brand'] ?? '').toString();
         _brandCtrl.text = _isRealBrand(extBrand) ? extBrand : '';
-        _parseUnitIntoFields((itemMap['default_unit'] ?? '').toString());
+        _parseUnitIntoFields(formatPackSizeLabel((itemMap['pack_size'] ?? itemMap['default_unit'] ?? '').toString()));
         _imageUrl = (itemMap['image_url'] ?? '').toString();
-        _skuCtrl.text = barcode;
-      } else {
-        _applyMasterItem(itemMap);
-        if (_skuCtrl.text.trim().isEmpty) _skuCtrl.text = barcode;
+        _skuCtrl.text = matchBc;
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isHi ? 'बारकोड से प्रोडक्ट की जानकारी मिल गई' : 'Product details loaded from barcode'),
+          content: Text(
+            isVerified
+                ? GBLocalizations.of(context).tr('vendor_matched_from_catalog')
+                : (isHi ? 'बारकोड से प्रोडक्ट की जानकारी मिल गई' : 'Product details loaded from barcode'),
+          ),
           backgroundColor: GBColors.success,
         ),
       );
     } else {
-      _enterCustomProductMode('', barcode);
+      _enterCustomProductMode('', matchBc);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             isHi
-                ? 'बारकोड $barcode कैटलॉग में नहीं मिला — नया प्रोडक्ट जोड़ें'
-                : 'Barcode $barcode not in master catalog — enter product details',
+                ? 'बारकोड $matchBc कैटलॉग में नहीं मिला — नया प्रोडक्ट जोड़ें या नाम से खोजें'
+                : 'Barcode $matchBc not in catalog — search by name or enter details',
           ),
         ),
       );
@@ -2292,26 +2298,39 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                                 spacing: 8,
                                 runSpacing: 6,
                                 children: [
-                                  OutlinedButton.icon(
-                                    onPressed: _isUploadingPhoto ? null : () => _pickAndUploadPhoto(ImageSource.camera),
-                                    icon: const Icon(Icons.camera_alt_outlined, size: 15),
-                                    label: Text(isHi ? 'कैमरा' : 'Camera', style: const TextStyle(fontSize: 11)),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                      minimumSize: Size.zero,
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  if (!(_selectedMaster != null && _selectedMaster!['is_catalog_verified'] == true && _imageUrl.trim().isNotEmpty)) ...[
+                                    OutlinedButton.icon(
+                                      onPressed: _isUploadingPhoto ? null : () => _pickAndUploadPhoto(ImageSource.camera),
+                                      icon: const Icon(Icons.camera_alt_outlined, size: 15),
+                                      label: Text(isHi ? 'कैमरा' : 'Camera', style: const TextStyle(fontSize: 11)),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      ),
                                     ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: _isUploadingPhoto ? null : () => _pickAndUploadPhoto(ImageSource.gallery),
-                                    icon: const Icon(Icons.photo_library_outlined, size: 15),
-                                    label: Text(isHi ? 'गैलरी' : 'Gallery', style: const TextStyle(fontSize: 11)),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                      minimumSize: Size.zero,
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    OutlinedButton.icon(
+                                      onPressed: _isUploadingPhoto ? null : () => _pickAndUploadPhoto(ImageSource.gallery),
+                                      icon: const Icon(Icons.photo_library_outlined, size: 15),
+                                      label: Text(isHi ? 'गैलरी' : 'Gallery', style: const TextStyle(fontSize: 11)),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      ),
                                     ),
-                                  ),
+                                  ] else
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.verified_outlined, size: 14, color: GBColors.success),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          GBLocalizations.of(context).tr('vendor_matched_from_catalog'),
+                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: GBColors.success),
+                                        ),
+                                      ],
+                                    ),
                                   if (_imageUrl.trim().isNotEmpty)
                                     OutlinedButton.icon(
                                       onPressed: _isUploadingPhoto ? null : () => _pickAndUploadPhoto(ImageSource.gallery, asExtraGallery: true),
@@ -2397,7 +2416,84 @@ class _VendorAddProductSheetState extends State<_VendorAddProductSheet> {
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  if (_selectedMaster != null) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        const Icon(Icons.lock_outline, size: 13, color: GBColors.success),
+                        const SizedBox(width: 4),
+                        Text(
+                          GBLocalizations.of(context).tr('vendor_matched_from_catalog'),
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: GBColors.success),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const Key('vendor_search_by_name_btn'),
+                          onPressed: () {
+                            setState(() {
+                              _customMode = false;
+                              _selectedMaster = null;
+                            });
+                            _runSearch(_productNameCtrl.text.trim());
+                          },
+                          icon: const Icon(Icons.search, size: 15),
+                          label: Text(
+                            GBLocalizations.of(context).tr('vendor_search_catalog_by_name'),
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                        if (_isEanBarcode(_skuCtrl.text.trim()))
+                          Text(
+                            GBLocalizations.of(context).tr('vendor_catalog_queued_hint'),
+                            style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  if (!(_isFashionCat || _isElectronicsCat)) ...[
+                    Text(
+                      GBLocalizations.of(context).tr('vendor_pack_size_label'),
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.grey.shade700),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: kQuickPackSizeChips.map((chip) {
+                        final formatted = formatPackSizeLabel(chip);
+                        final selected = _unitCtrl.text.trim() == formatted || _unitCtrl.text.trim() == chip;
+                        return ChoiceChip(
+                          key: Key('pack_chip_$chip'),
+                          label: Text(chip, style: const TextStyle(fontSize: 11)),
+                          selected: selected,
+                          visualDensity: VisualDensity.compact,
+                          selectedColor: GBColors.primary.withValues(alpha: 0.18),
+                          onSelected: (_) {
+                            setState(() {
+                              _selectedVariant = formatted;
+                              _parseUnitIntoFields(formatted);
+                              _unitCtrl.text = formatted;
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
 
                   if (_permittedVariants.length > 1) ...[
                     Wrap(

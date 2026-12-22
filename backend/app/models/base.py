@@ -284,18 +284,45 @@ class GlobalCatalogItem(Base):
     variant = Column(String(100), nullable=True)
     permitted_variants = Column(Text, nullable=True)  # JSON array string e.g. ["50 g","100 g","200 g"]
     sku_barcode = Column(String(64), nullable=True, index=True)
+    sku_barcode_normalized = Column(String(32), nullable=True, unique=True, index=True)
+    pack_size = Column(String(64), nullable=True)
     default_unit = Column(String(30), nullable=False)
     suggested_mrp = Column(Float, nullable=False)
     image_url = Column(String(500), nullable=False)
     tags = Column(String(200), nullable=True) # comma separated
     aliases = Column(Text, nullable=True)  # Hinglish/English/Hindi search synonyms
     image_verified = Column(Boolean, default=True, nullable=False)
+    is_catalog_verified = Column(Boolean, default=False, server_default=text("false"), nullable=False)
     image_source = Column(String(50), default="master_catalog", nullable=True)
+    barcode_source = Column(String(40), nullable=True)
+    image_cached_at = Column(UTCDateTime, nullable=True)
     gallery_urls_json = Column(Text, nullable=True)
     specifications_json = Column(Text, nullable=True)
     requires_serial_tracking = Column(Boolean, default=False, nullable=False)
     return_window_hours = Column(Integer, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
+
+
+class PendingCatalogSubmission(Base):
+    __tablename__ = "pending_catalog_submissions"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    barcode_normalized = Column(String(32), nullable=False, index=True)
+    raw_barcode = Column(String(64), nullable=True)
+    submitted_by_store_id = Column(String(36), ForeignKey("stores.id", ondelete="SET NULL"), nullable=True)
+    submitted_by_user_id = Column(String(36), nullable=True)
+    name_en = Column(String(150), nullable=False)
+    name_hi = Column(String(150), nullable=True)
+    brand = Column(String(80), nullable=True)
+    category_key = Column(String(60), nullable=True)
+    pack_size = Column(String(64), nullable=True)
+    reference_mrp = Column(Float, nullable=True)
+    image_url = Column(String(500), nullable=True)
+    status = Column(String(24), nullable=False, default="pending")  # pending | published | dismissed
+    published_catalog_id = Column(String(50), nullable=True)
+    reviewed_by = Column(String(36), nullable=True)
+    reviewed_at = Column(UTCDateTime, nullable=True)
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
 
 class StoreProduct(Base):
     __tablename__ = "store_products"

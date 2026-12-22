@@ -220,6 +220,7 @@ void main() {
     expect(find.byKey(const Key('vendor_price_field')), findsOneWidget);
     expect(find.textContaining('Printed MRP'), findsOneWidget);
     expect(find.textContaining('Customer Sees'), findsNothing);
+    expect(find.byKey(const Key('pack_chip_1 pack')), findsOneWidget);
 
     Navigator.of(tester.element(find.byKey(const Key('vendor_price_field')))).pop();
     await tester.pumpAndSettle();
@@ -266,5 +267,14 @@ void main() {
     expect(find.textContaining('आपका बिक्री मूल्य'), findsOneWidget);
     expect(find.textContaining('ग्राहक मूल्य'), findsNothing);
     expect(find.textContaining('Optional'), findsNothing);
+    expect(find.byKey(const Key('vendor_search_by_name_btn')), findsOneWidget);
+    expect(find.text('नाम से खोजें'), findsOneWidget);
+  });
+
+  test('normalizeBarcode and formatPackSizeLabel work cleanly', () {
+    expect(normalizeBarcode(' 890-1491 367219 '), '8901491367219');
+    expect(formatPackSizeLabel('22g'), '1 pack (22 g)');
+    expect(formatPackSizeLabel(''), '1 pack');
+    expect(formatPackSizeLabel('1 kg'), '1 kg');
   });
 }
