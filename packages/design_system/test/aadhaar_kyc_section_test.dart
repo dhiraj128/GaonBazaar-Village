@@ -25,12 +25,24 @@ void main() {
       expect(noQrHi, contains('क्यूआर'));
       expect(RegExp(r'[A-Za-z]{2,}').hasMatch(noQrHi), isFalse);
 
+      final invalidPwdEn = formatFriendlyAadhaarKycError(
+        'INVALID_PDF_PASSWORD: wrong password',
+        isHindi: false,
+      );
+      expect(
+        invalidPwdEn,
+        'Wrong password. Use the first 4 CAPITAL letters of your name + 4-digit birth year (no spaces). Example: Dhiraj, 1995 → DHIR1995.',
+      );
+
       final invalidPwdHi = formatFriendlyAadhaarKycError(
         'INVALID_PDF_PASSWORD: wrong password',
         isHindi: true,
       );
-      expect(invalidPwdHi, contains('गलत पीडीएफ पासवर्ड'));
-      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(invalidPwdHi), isFalse);
+      expect(
+        invalidPwdHi,
+        'गलत पासवर्ड। नाम के पहले 4 बड़े अंग्रेजी अक्षर + जन्म वर्ष (4 अंक) बिना स्पेस डालें। उदाहरण: धीरज, 1995 → DHIR1995।',
+      );
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(invalidPwdHi.replaceAll('DHIR1995', '')), isFalse);
 
       final timeoutHi = formatFriendlyAadhaarKycError('QR_EXTRACT_TIMEOUT', isHindi: true);
       expect(timeoutHi, contains('समय'));
@@ -233,6 +245,82 @@ void main() {
       expect(find.text('ऑफलाइन ई-केवाईसी शेयर कोड दर्ज करें'), findsOneWidget);
       expect(find.textContaining('Offline e-KYC'), findsNothing);
       expect(find.textContaining('ZIP'), findsNothing);
+      expect(find.byKey(const Key('eaadhaar_pdf_password_example')), findsNothing);
+      final zipField = tester.widget<TextField>(find.byKey(const Key('eaadhaar_pdf_password_field')));
+      expect(zipField.textCapitalization, TextCapitalization.none);
+    });
+
+    testWidgets('shows clear e-Aadhaar PDF password rule & DHIR1995 example in EN and HI', (tester) async {
+      final enCtrl = TextEditingController();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: AadhaarQrKycSection(
+                isHindi: false,
+                status: AadhaarQrScanStatus.verificationFailed,
+                onScanWithCamera: () {},
+                onUploadDocument: () {},
+                selectedFileName: 'eaadhaar.pdf',
+                needsPdfPassword: true,
+                pdfPasswordController: enCtrl,
+                onSubmitPdfPassword: () {},
+                errorMessage: formatFriendlyAadhaarKycError('PDF_PASSWORD_REQUIRED', isHindi: false),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        find.text('Enter the first 4 letters of your name (CAPITAL) + your birth year (YYYY). No spaces.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Example: Name: Dhiraj | Birth Year: 1995 → Password: DHIR1995'),
+        findsOneWidget,
+      );
+      final enExampleRect = tester.getRect(find.byKey(const Key('eaadhaar_pdf_password_example')));
+      final enFieldRect = tester.getRect(find.byKey(const Key('eaadhaar_pdf_password_field')));
+      expect(enExampleRect.bottom, lessThanOrEqualTo(enFieldRect.top));
+      final enField = tester.widget<TextField>(find.byKey(const Key('eaadhaar_pdf_password_field')));
+      expect(enField.textCapitalization, TextCapitalization.characters);
+      expect(enField.decoration?.hintText, 'e.g. DHIR1995');
+
+      final hiCtrl = TextEditingController();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: AadhaarQrKycSection(
+                isHindi: true,
+                status: AadhaarQrScanStatus.verificationFailed,
+                onScanWithCamera: () {},
+                onUploadDocument: () {},
+                selectedFileName: 'eaadhaar.pdf',
+                needsPdfPassword: true,
+                pdfPasswordController: hiCtrl,
+                onSubmitPdfPassword: () {},
+                errorMessage: formatFriendlyAadhaarKycError('INVALID_PDF_PASSWORD', isHindi: true),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      const hiDesc =
+          'आधार पर लिखे नाम के पहले 4 अक्षर (बड़े अंग्रेजी अक्षर) + जन्म का वर्ष (YYYY) डालें। बीच में स्पेस न रखें।';
+      const hiExample = 'उदाहरण: नाम: धीरज | जन्म वर्ष: 1995 → पासवर्ड: DHIR1995';
+      const hiErr =
+          'गलत पासवर्ड। नाम के पहले 4 बड़े अंग्रेजी अक्षर + जन्म वर्ष (4 अंक) बिना स्पेस डालें। उदाहरण: धीरज, 1995 → DHIR1995।';
+      expect(find.text(hiDesc), findsOneWidget);
+      expect(find.text(hiExample), findsOneWidget);
+      expect(find.text(hiErr), findsOneWidget);
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(hiDesc.replaceAll('YYYY', '')), isFalse);
+      expect(RegExp(r'[A-Za-z]{2,}').hasMatch(hiExample.replaceAll('DHIR1995', '')), isFalse);
+      final hiField = tester.widget<TextField>(find.byKey(const Key('eaadhaar_pdf_password_field')));
+      expect(hiField.textCapitalization, TextCapitalization.characters);
+      expect(hiField.decoration?.hintText, 'जैसे: DHIR1995');
     });
 
     testWidgets('Screen 2 renders vertical Name + Front/Back Camera & Gallery options in Hindi & submits cleanly',

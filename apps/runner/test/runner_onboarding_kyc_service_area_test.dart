@@ -80,6 +80,9 @@ class _OnboardingMockRunnerApi extends GBApiClient {
   Map<String, dynamic>? submittedRunnerPayload;
   Map<String, dynamic>? updatedServiceAreaPayload;
   String? capturedQrData;
+  String? capturedPdfPassword;
+  bool simulateLockedPdfOnce = false;
+  bool simulateWrongPdfPassword = false;
 
   @override
   Future<void> probeAndSelectHost() async {}
@@ -136,6 +139,22 @@ class _OnboardingMockRunnerApi extends GBApiClient {
     bool retryOnUnauthorized = true,
   }) async {
     capturedQrData = qrData;
+    capturedPdfPassword = pdfPassword;
+    if (simulateLockedPdfOnce && (pdfPassword == null || pdfPassword.isEmpty)) {
+      simulateLockedPdfOnce = false;
+      return ApiResponse(
+        isSuccess: false,
+        statusCode: 400,
+        errorMessage: 'PDF_PASSWORD_REQUIRED: e-Aadhaar PDF is password protected.',
+      );
+    }
+    if (simulateWrongPdfPassword && pdfPassword != 'DHIR1995') {
+      return ApiResponse(
+        isSuccess: false,
+        statusCode: 400,
+        errorMessage: 'INVALID_PDF_PASSWORD: The PDF password entered is incorrect.',
+      );
+    }
     return ApiResponse(
       isSuccess: true,
       statusCode: 200,
@@ -604,5 +623,83 @@ void main() {
     expect(find.byIcon(Icons.logout), findsNothing);
     expect(find.text('Sign Out'), findsNothing);
     expect(find.text('लॉग आउट करें'), findsNothing);
+  });
+
+  testWidgets('Runner onboarding hides top-right logout and shows Hindi PDF password example with trim & retry',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'gb_runner_locale': 'hi',
+      'gb_r_onboarding_draft_v2_u_r1': jsonEncode({
+        'page': 2,
+        'vehicle_type': 'Bicycle',
+        'village': 'Chaturshi',
+        'district': 'Muzaffarpur',
+        'lat': 26.32,
+        'lng': 85.26,
+        'service_area_confirmed': true,
+      }),
+    });
+    final api = _OnboardingMockRunnerApi()
+      ..simulateLockedPdfOnce = true
+      ..simulateWrongPdfPassword = true;
+    final state = RunnerAppState(apiClient: api, skipHostProbe: true)
+      ..currentLocale = 'hi'
+      ..hasSavedLocale = true
+      ..authToken = 'tok_r'
+      ..currentUser = GBUser(id: 'u_r1', phone: '9800000003', name: 'Mahesh', role: 'runner');
+
+    await tester.pumpWidget(
+      _wrapRunner(
+        state,
+        RunnerOnboardingWizard(
+          onPickDocumentFile: () async => PickedKycFile(
+            fileName: 'eaadhaar.pdf',
+            bytes: Uint8List.fromList(utf8.encode('%PDF-1.4-locked')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Onboarding AppBar must not show a top-right logout/exit icon.
+    expect(find.byIcon(Icons.logout_rounded), findsNothing);
+    expect(find.byIcon(Icons.logout), findsNothing);
+    expect(find.text('लॉग आउट'), findsNothing);
+    expect(find.text('Sign Out'), findsNothing);
+
+    await _scrollTo(tester, find.byKey(const Key('btn_upload_aadhaar_file')));
+    await tester.tap(find.byKey(const Key('btn_upload_aadhaar_file')));
+    await tester.pumpAndSettle();
+
+    await _scrollTo(tester, find.byKey(const Key('eaadhaar_pdf_password_field')));
+    const hiDesc =
+        'आधार पर लिखे नाम के पहले 4 अक्षर (बड़े अंग्रेजी अक्षर) + जन्म का वर्ष (YYYY) डालें। बीच में स्पेस न रखें।';
+    const hiExample = 'उदाहरण: नाम: धीरज | जन्म वर्ष: 1995 → पासवर्ड: DHIR1995';
+    const hiErr =
+        'गलत पासवर्ड। नाम के पहले 4 बड़े अंग्रेजी अक्षर + जन्म वर्ष (4 अंक) बिना स्पेस डालें। उदाहरण: धीरज, 1995 → DHIR1995।';
+    expect(find.text(hiDesc), findsOneWidget);
+    expect(find.text(hiExample), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('eaadhaar_pdf_password_field'))).decoration?.hintText,
+      'जैसे: DHIR1995',
+    );
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('eaadhaar_pdf_password_field'))).textCapitalization,
+      TextCapitalization.characters,
+    );
+
+    // Wrong password retry keeps the example visible in Hindi.
+    await tester.enterText(find.byKey(const Key('eaadhaar_pdf_password_field')), 'WRONG123');
+    await tester.tap(find.byKey(const Key('btn_unlock_eaadhaar_pdf')));
+    await tester.pumpAndSettle();
+    expect(find.text(hiErr), findsOneWidget);
+    expect(find.byKey(const Key('eaadhaar_pdf_password_example')), findsOneWidget);
+
+    // Leading/trailing spaces are trimmed before sending to backend.
+    await tester.enterText(find.byKey(const Key('eaadhaar_pdf_password_field')), '  DHIR1995  ');
+    await tester.tap(find.byKey(const Key('btn_unlock_eaadhaar_pdf')));
+    await tester.pumpAndSettle();
+    expect(api.capturedPdfPassword, equals('DHIR1995'));
+    expect(find.byKey(const Key('kyc_verified_banner')), findsOneWidget);
   });
 }

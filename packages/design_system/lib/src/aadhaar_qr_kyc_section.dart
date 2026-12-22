@@ -148,6 +148,7 @@ class AadhaarKycLabels {
   final String btnUnlock;
   final String pdfPwdTitle;
   final String pdfPwdDesc;
+  final String pdfPwdExample;
   final String pdfPwdHint;
   final String zipShareTitle;
   final String zipShareDesc;
@@ -213,6 +214,7 @@ class AadhaarKycLabels {
     required this.btnUnlock,
     required this.pdfPwdTitle,
     required this.pdfPwdDesc,
+    this.pdfPwdExample = 'Example: Name: Dhiraj | Birth Year: 1995 → Password: DHIR1995',
     required this.pdfPwdHint,
     required this.zipShareTitle,
     required this.zipShareDesc,
@@ -282,8 +284,9 @@ class AadhaarKycLabels {
     btnRescan: 'Scan Again',
     btnUnlock: 'Unlock',
     pdfPwdTitle: 'e-Aadhaar PDF Password Required',
-    pdfPwdDesc: 'First 4 UPPERCASE letters of your name + birth year (8 characters). Never stored.',
-    pdfPwdHint: 'Enter PDF password',
+    pdfPwdDesc: 'Enter the first 4 letters of your name (CAPITAL) + your birth year (YYYY). No spaces.',
+    pdfPwdExample: 'Example: Name: Dhiraj | Birth Year: 1995 → Password: DHIR1995',
+    pdfPwdHint: 'e.g. DHIR1995',
     zipShareTitle: 'Offline e-KYC Share Code Required',
     zipShareDesc: 'Enter the 4-character Share Code you set on UIDAI. It is never stored.',
     zipShareHint: 'Enter 4-char Share Code',
@@ -309,7 +312,7 @@ class AadhaarKycLabels {
     errNoQr:
         'No valid QR code found. Try Option 3 to download a new e-Aadhaar, or Option 4 to upload Aadhaar manually.',
     errInvalidPwd:
-        'Incorrect PDF password. Enter the first 4 UPPERCASE letters of your name + birth year (e.g. RAMK1994).',
+        'Wrong password. Use the first 4 CAPITAL letters of your name + 4-digit birth year (no spaces). Example: Dhiraj, 1995 → DHIR1995.',
     errPdfPwdRequired:
         'This e-Aadhaar PDF is password protected. Please enter the PDF password to unlock.',
     errShareCodeRequired: 'Enter the 4-character Share Code set during UIDAI download.',
@@ -353,8 +356,9 @@ class AadhaarKycLabels {
     btnRescan: 'फिर से स्कैन करें',
     btnUnlock: 'अनलॉक',
     pdfPwdTitle: 'ई-आधार पीडीएफ पासवर्ड दर्ज करें',
-    pdfPwdDesc: 'नाम के पहले 4 बड़े अंग्रेज़ी अक्षर और जन्म वर्ष (कुल 8 अक्षर)। पासवर्ड सहेजा नहीं जाता।',
-    pdfPwdHint: 'पीडीएफ पासवर्ड दर्ज करें',
+    pdfPwdDesc: 'आधार पर लिखे नाम के पहले 4 अक्षर (बड़े अंग्रेजी अक्षर) + जन्म का वर्ष (YYYY) डालें। बीच में स्पेस न रखें।',
+    pdfPwdExample: 'उदाहरण: नाम: धीरज | जन्म वर्ष: 1995 → पासवर्ड: DHIR1995',
+    pdfPwdHint: 'जैसे: DHIR1995',
     zipShareTitle: 'ऑफलाइन ई-केवाईसी शेयर कोड दर्ज करें',
     zipShareDesc: 'आधिकारिक वेबसाइट पर बनाया गया 4 अंकों का शेयर कोड दर्ज करें। यह सहेजा नहीं जाता।',
     zipShareHint: '4 अंकों का शेयर कोड',
@@ -381,7 +385,7 @@ class AadhaarKycLabels {
     errNoQr:
         'कोई मान्य क्यूआर कोड नहीं मिला। कृपया विकल्प 3 से नया ई-आधार डाउनलोड करें या विकल्प 4 से मैन्युअल अपलोड करें।',
     errInvalidPwd:
-        'गलत पीडीएफ पासवर्ड। नाम के पहले 4 बड़े अंग्रेज़ी अक्षर और जन्म वर्ष दर्ज करें।',
+        'गलत पासवर्ड। नाम के पहले 4 बड़े अंग्रेजी अक्षर + जन्म वर्ष (4 अंक) बिना स्पेस डालें। उदाहरण: धीरज, 1995 → DHIR1995।',
     errPdfPwdRequired:
         'यह ई-आधार पीडीएफ पासवर्ड से सुरक्षित है। कृपया अनलॉक करने के लिए पासवर्ड दर्ज करें।',
     errShareCodeRequired:
@@ -462,6 +466,7 @@ String formatFriendlyAadhaarKycError(
   if (low.contains('invalid_pdf_password') ||
       low.contains('password entered is incorrect') ||
       low.contains('wrong password') ||
+      low.contains('गलत पासवर्ड') ||
       low.contains('गलत पीडीएफ पासवर्ड')) {
     return l.errInvalidPwd;
   }
@@ -772,6 +777,18 @@ class AadhaarQrKycSection extends StatelessWidget {
                     color: isDark ? Colors.amber.shade100 : Colors.black87,
                   ),
                 ),
+                if (!_isOfflineZip) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    l.pdfPwdExample,
+                    key: const Key('eaadhaar_pdf_password_example'),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.amber.shade100 : Colors.black87,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -780,6 +797,9 @@ class AadhaarQrKycSection extends StatelessWidget {
                         key: const Key('eaadhaar_pdf_password_field'),
                         controller: pdfPasswordController,
                         obscureText: true,
+                        textCapitalization: _isOfflineZip
+                            ? TextCapitalization.none
+                            : TextCapitalization.characters,
                         decoration: InputDecoration(
                           isDense: true,
                           hintText: _isOfflineZip ? l.zipShareHint : l.pdfPwdHint,

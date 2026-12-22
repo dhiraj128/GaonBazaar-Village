@@ -651,6 +651,7 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
       btnUnlock: loc.tr('kyc_btn_unlock'),
       pdfPwdTitle: loc.tr('kyc_pdf_pwd_title'),
       pdfPwdDesc: loc.tr('kyc_pdf_pwd_desc'),
+      pdfPwdExample: loc.tr('kyc_pdf_pwd_example'),
       pdfPwdHint: loc.tr('kyc_pdf_pwd_hint'),
       zipShareTitle: loc.tr('kyc_zip_share_title'),
       zipShareDesc: loc.tr('kyc_zip_share_desc'),
@@ -821,11 +822,12 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
 
     try {
       final isZip = file.fileName.toLowerCase().trim().endsWith('.zip');
+      final trimmedPwd = pdfPassword?.trim();
       final res = await state.verifyAadhaarQr(
         fileBytes: file.bytes,
         fileName: file.fileName,
-        pdfPassword: isZip ? null : pdfPassword,
-        shareCode: isZip ? pdfPassword : null,
+        pdfPassword: isZip ? null : trimmedPwd,
+        shareCode: isZip ? trimmedPwd : null,
         consentAccepted: true,
       );
       if (!mounted) return;
@@ -1389,20 +1391,6 @@ class _VendorOnboardingWizardState extends State<VendorOnboardingWizard>
           isHi ? 'दुकानदार पंजीकरण' : 'Vendor Onboarding',
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout_rounded),
-            tooltip: isHi ? 'लॉग आउट' : 'Sign Out',
-            onPressed: () async {
-              await state.logout();
-              if (!context.mounted) return;
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const VendorAuthScreen()),
-                (r) => false,
-              );
-            },
-          ),
-        ],
       ),
       body: Column(
         children: [
