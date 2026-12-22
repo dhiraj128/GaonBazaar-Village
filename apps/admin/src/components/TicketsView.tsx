@@ -2,14 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { Headphones, CheckCircle2, AlertCircle, Clock, MessageSquare, Send, ChevronDown, ChevronUp, Tag, ExternalLink } from 'lucide-react';
 import { adminApi } from '../api';
 import { resolveMediaUrl } from '../portals/shared/apiClient';
-import type { SupportTicketItem } from '../types';
+import type { AdminDataScope, SupportTicketItem } from '../types';
 
 interface TicketsViewProps {
   tickets?: SupportTicketItem[];
   onUpdateStatus?: (id: string, status: 'OPEN' | 'RESOLVED' | 'CLOSED') => Promise<void>;
+  scope?: AdminDataScope;
 }
 
-export const TicketsView: React.FC<TicketsViewProps> = ({ tickets: initialTickets, onUpdateStatus }) => {
+export const TicketsView: React.FC<TicketsViewProps> = ({ tickets: initialTickets, onUpdateStatus, scope = 'production' }) => {
   const [tickets, setTickets] = useState<SupportTicketItem[]>(initialTickets || []);
   const [loading, setLoading] = useState(!initialTickets);
   const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
@@ -23,11 +24,11 @@ export const TicketsView: React.FC<TicketsViewProps> = ({ tickets: initialTicket
     } else {
       loadTickets();
     }
-  }, [initialTickets]);
+  }, [initialTickets, scope]);
 
   const loadTickets = async () => {
     setLoading(true);
-    const data = await adminApi.getTickets();
+    const data = await adminApi.getTickets(undefined, undefined, scope);
     setTickets(data);
     setLoading(false);
   };

@@ -99,7 +99,10 @@ router = APIRouter(prefix="/admin", tags=["Super Admin Operations"])
 
 
 async def _load_pilot_id_sets(db: AsyncSession) -> Dict[str, set]:
-    """Load store, runner, and order ID sets tagged as pilot for secondary ledger scoping."""
+    """Load user, store, runner, and order ID sets tagged as pilot for secondary ledger/log scoping."""
+    u_ids = set(
+        (await db.execute(select(User.id).where(or_(User.is_pilot == True, User.id.like("PILOT_%"))))).scalars().all()
+    )
     s_ids = set(
         (await db.execute(select(Store.id).where(or_(Store.is_pilot == True, Store.id.like("PILOT_%"))))).scalars().all()
     )
@@ -109,7 +112,39 @@ async def _load_pilot_id_sets(db: AsyncSession) -> Dict[str, set]:
     o_ids = set(
         (await db.execute(select(Order.id).where(or_(Order.is_pilot == True, Order.id.like("PILOT_%"))))).scalars().all()
     )
-    return {"stores": s_ids, "runners": r_ids, "orders": o_ids}
+    return {"users": u_ids, "stores": s_ids, "runners": r_ids, "orders": o_ids}
+
+
+def _audit_log_scope_flags(entry: AuditLog, pilot_sets: Dict[str, set]) -> tuple[bool, bool]:
+    """Classify an audit log row as (is_reviewer, is_pilot) for strict Admin Panel scoping."""
+    actor_id = str(getattr(entry, "actor_id", "") or "")
+    target_id = str(getattr(entry, "target_id", "") or "")
+    details = str(getattr(entry, "details", "") or "")
+    is_rev = (
+        is_reviewer_user_id(actor_id)
+        or is_reviewer_user_id(target_id)
+        or is_reviewer_store_id(target_id)
+        or is_reviewer_runner_id(target_id)
+        or is_reviewer_order_id(target_id)
+        or "rev_play_" in actor_id
+        or "rev_play_" in target_id
+        or "rev_play_" in details
+        or "rev_ord_" in target_id
+        or "rev_ord_" in details
+    )
+    is_pilot = (
+        is_pilot_id(actor_id)
+        or is_pilot_id(target_id)
+        or actor_id in pilot_sets["users"]
+        or target_id in pilot_sets["users"]
+        or target_id in pilot_sets["stores"]
+        or target_id in pilot_sets["runners"]
+        or target_id in pilot_sets["orders"]
+        or "PILOT_" in actor_id
+        or "PILOT_" in target_id
+        or "PILOT_" in details
+    )
+    return is_rev, is_pilot
 
 # ---------------------------------------------------------
 # WebSocket Connection Manager for Real-Time Live Feed & Map
@@ -281,26 +316,7 @@ ADMIN_WHITELISTED_PHONES = {"9800000099", "9800000098", "admin@gaonbazaar.in", "
 
 # Dynamic in-memory stores for runtime operational alerts and promo codes
 _ACTIVE_SOS_ALERTS: List[Dict[str, Any]] = []
-_ACTIVE_PROMO_CODES: List[Dict[str, Any]] = [
-    {
-        "id": "promo_gaon20",
-        "code": "GAON20",
-        "discount_pct": 20.0,
-        "min_order_value": 149.0,
-        "max_discount": 50.0,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "is_active": True,
-    },
-    {
-        "id": "promo_village50",
-        "code": "VILLAGE50",
-        "discount_pct": 15.0,
-        "min_order_value": 299.0,
-        "max_discount": 100.0,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "is_active": True,
-    }
-]
+_ACTIVE_PROMO_CODES: List[Dict[str, Any]] = []
 
 
 # ---------------------------------------------------------
@@ -2052,6 +2068,7 @@ async def assign_runner_legacy(
 # ---------------------------------------------------------
 @router.get("/map/riders")
 async def get_map_riders(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -2063,13 +2080,27 @@ async def get_map_riders(
     runners_res = await db.execute(
         select(Runner).options(selectinload(Runner.user), selectinload(Runner.orders))
     )
-    runners = runners_res.scalars().all()
+    runners = [
+        r for r in runners_res.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_runner_id(r.id) or is_reviewer_user_id(r.user_id),
+            target_is_pilot=is_pilot_record(r),
+        )
+    ]
 
     # Active assigned orders map
     active_orders_res = await db.execute(
         select(Order).where(Order.status.in_(["RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"]))
     )
-    active_orders = active_orders_res.scalars().all()
+    active_orders = [
+        o for o in active_orders_res.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(o.id),
+            target_is_pilot=is_pilot_record(o),
+        )
+    ]
     assigned_orders_by_runner = {o.runner_id: o for o in active_orders if o.runner_id}
 
     rider_pins = []
@@ -2161,6 +2192,7 @@ async def ping_rider_location(
 
 @router.get("/map/heatmaps")
 async def get_demand_heatmaps(
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
@@ -2175,17 +2207,38 @@ async def get_demand_heatmaps(
             Order.status.in_(["PLACED", "ACCEPTED", "PACKED", "RUNNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"]),
         )
     )
-    active_orders = res_orders.scalars().all()
+    active_orders = [
+        o for o in res_orders.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_order_id(o.id),
+            target_is_pilot=is_pilot_record(o),
+        )
+    ]
 
     # Query all approved stores to define operating clusters
     res_stores = await db.execute(select(Store).where(Store.is_approved == True))
-    stores = res_stores.scalars().all()
+    stores = [
+        st for st in res_stores.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_store_id(st.id),
+            target_is_pilot=is_pilot_record(st),
+        )
+    ]
 
     # Query online available runners
     res_runners = await db.execute(
         select(Runner).where(and_(Runner.is_online == True, Runner.is_approved == True))
     )
-    online_runners = res_runners.scalars().all()
+    online_runners = [
+        r for r in res_runners.scalars().all()
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_runner_id(r.id) or is_reviewer_user_id(r.user_id),
+            target_is_pilot=is_pilot_record(r),
+        )
+    ]
     available_runners_count = len(online_runners)
 
     # Initialize clusters from stores
@@ -3092,13 +3145,15 @@ async def record_manual_payout(
 async def get_payout_history(
     partner_type: Optional[str] = Query(None),
     partner_id: Optional[str] = Query(None),
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_super_admin)
 ):
     """
     Returns full ledger history of all recorded manual payouts.
-    Filterable by partner_type ('vendor' or 'runner') and partner_id.
+    Filterable by partner_type ('vendor' or 'runner'), partner_id, and scope.
     """
+    pilot_sets = await _load_pilot_id_sets(db)
     query = select(PartnerPayout)
     if partner_type:
         query = query.where(PartnerPayout.partner_type == partner_type.lower().strip())
@@ -3107,7 +3162,15 @@ async def get_payout_history(
 
     query = query.order_by(PartnerPayout.payment_date.desc())
     res = await db.execute(query)
-    payouts = res.scalars().all()
+    payouts = []
+    for p in res.scalars().all():
+        pt = str(p.partner_type or "").lower()
+        pid = str(p.partner_id or "")
+        p_is_rev = is_reviewer_store_id(pid) if pt == "vendor" else is_reviewer_runner_id(pid)
+        p_is_pilot = (pid in pilot_sets["stores"] or is_pilot_id(pid)) if pt == "vendor" else (pid in pilot_sets["runners"] or is_pilot_id(pid))
+        if not is_admin_scope_match(scope, target_is_rev=p_is_rev, target_is_pilot=p_is_pilot):
+            continue
+        payouts.append(p)
 
     return [
         {
@@ -4477,16 +4540,29 @@ async def create_promotional_promo_code(
 async def get_support_tickets(
     category: Optional[str] = None,
     status: Optional[str] = None,
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
+    pilot_sets = await _load_pilot_id_sets(db)
     query = select(SupportTicket).options(selectinload(SupportTicket.messages), selectinload(SupportTicket.user)).order_by(SupportTicket.created_at.desc())
     if category:
         query = query.where(SupportTicket.category == category)
     if status:
         query = query.where(SupportTicket.status == status)
     res = await db.execute(query)
-    tickets = res.scalars().all()
+    tickets = []
+    for t in res.scalars().all():
+        t_is_rev = is_reviewer_user_id(t.user_id) or (bool(t.order_id) and is_reviewer_order_id(t.order_id))
+        t_is_pilot = (
+            (t.user is not None and is_pilot_record(t.user))
+            or str(t.user_id or "") in pilot_sets["users"]
+            or is_pilot_id(t.user_id)
+            or (bool(t.order_id) and (str(t.order_id) in pilot_sets["orders"] or is_pilot_id(t.order_id)))
+        )
+        if not is_admin_scope_match(scope, target_is_rev=t_is_rev, target_is_pilot=t_is_pilot):
+            continue
+        tickets.append(t)
     return [
         {
             "id": t.id,
@@ -4865,9 +4941,11 @@ async def list_partner_adjustments(
     partner_type: Optional[str] = None,
     partner_id: Optional[str] = None,
     order_id: Optional[str] = None,
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_super_admin),
 ):
+    pilot_sets = await _load_pilot_id_sets(db)
     q = select(PartnerLedgerAdjustment)
     if partner_type:
         q = q.where(PartnerLedgerAdjustment.partner_type == partner_type.lower())
@@ -4875,7 +4953,31 @@ async def list_partner_adjustments(
         q = q.where(PartnerLedgerAdjustment.partner_id == partner_id)
     if order_id:
         q = q.where(PartnerLedgerAdjustment.order_id == order_id)
-    rows = (await db.execute(q.order_by(PartnerLedgerAdjustment.created_at.desc()).limit(200))).scalars().all()
+    all_rows = (await db.execute(q.order_by(PartnerLedgerAdjustment.created_at.desc()).limit(500))).scalars().all()
+    rows = []
+    for a in all_rows:
+        pt = str(a.partner_type or "").lower()
+        pid = str(a.partner_id or "")
+        uid = str(a.user_id or "")
+        oid = str(a.order_id or "")
+        a_is_rev = (
+            (is_reviewer_store_id(pid) if pt == "vendor" else is_reviewer_runner_id(pid))
+            or is_reviewer_user_id(uid)
+            or (bool(oid) and is_reviewer_order_id(oid))
+        )
+        a_is_pilot = (
+            (pid in pilot_sets["stores"] if pt == "vendor" else pid in pilot_sets["runners"])
+            or uid in pilot_sets["users"]
+            or (bool(oid) and oid in pilot_sets["orders"])
+            or is_pilot_id(pid)
+            or is_pilot_id(uid)
+            or is_pilot_id(oid)
+        )
+        if not is_admin_scope_match(scope, target_is_rev=a_is_rev, target_is_pilot=a_is_pilot):
+            continue
+        rows.append(a)
+        if len(rows) >= 200:
+            break
     return [
         {
             "id": a.id,
@@ -5177,11 +5279,13 @@ async def get_audit_logs(
     action: Optional[str] = None,
     target_type: Optional[str] = None,
     actor_id: Optional[str] = None,
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
     limit: int = Query(200, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_super_admin),
 ):
+    pilot_sets = await _load_pilot_id_sets(db)
     q = select(AuditLog)
     if action:
         q = q.where(AuditLog.action.ilike(f"%{action.strip()}%"))
@@ -5189,5 +5293,11 @@ async def get_audit_logs(
         q = q.where(AuditLog.target_type.ilike(f"%{target_type.strip()}%"))
     if actor_id:
         q = q.where(AuditLog.actor_id == actor_id.strip())
-    res = await db.execute(q.order_by(AuditLog.created_at.desc()).offset(offset).limit(limit))
-    return res.scalars().all()
+    fetch_limit = min(2000, max((offset + limit) * 3, 500))
+    res = await db.execute(q.order_by(AuditLog.created_at.desc()).limit(fetch_limit))
+    filtered = []
+    for entry in res.scalars().all():
+        e_is_rev, e_is_pilot = _audit_log_scope_flags(entry, pilot_sets)
+        if is_admin_scope_match(scope, target_is_rev=e_is_rev, target_is_pilot=e_is_pilot):
+            filtered.append(entry)
+    return filtered[offset:offset + limit]

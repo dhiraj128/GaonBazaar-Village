@@ -23,6 +23,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import type {
+  AdminDataScope,
   PendingKycApplicant,
   KycSideBySideDetail,
   DirectoryUser,
@@ -41,6 +42,7 @@ interface KycUsersViewProps {
   onReject: (type: 'vendor' | 'runner', id: string, reason: string) => Promise<void>;
   onToggleUserStatus: (userId: string, isActive: boolean, reason?: string) => Promise<void>;
   lang?: Language;
+  scope?: AdminDataScope;
 }
 
 export const KycUsersView: React.FC<KycUsersViewProps> = ({
@@ -51,6 +53,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
   onReject,
   onToggleUserStatus,
   lang = 'en',
+  scope = 'production',
 }) => {
   const t = translations[lang];
   const [activeTab, setActiveTab] = useState<'pending' | 'directory' | 'customers'>('pending');
@@ -73,7 +76,7 @@ export const KycUsersView: React.FC<KycUsersViewProps> = ({
   const loadCustomersFraudList = async () => {
     setLoadingCustomers(true);
     try {
-      const list = await adminApi.getCustomers();
+      const list = await adminApi.getCustomers(scope);
       setCustomersList(Array.isArray(list) ? list : []);
     } finally {
       setLoadingCustomers(false);

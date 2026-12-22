@@ -23,7 +23,7 @@ import {
   Clock,
   Sparkles
 } from 'lucide-react';
-import type { SettlementLedger, CodReconciliationItem, PartnerPayoutItem } from '../types';
+import type { AdminDataScope, SettlementLedger, CodReconciliationItem, PartnerPayoutItem } from '../types';
 import type { Language } from '../i18n';
 import { translations } from '../i18n';
 import { adminApi } from '../api';
@@ -36,6 +36,7 @@ interface FinancialsLedgerViewProps {
   onDownloadRunnerCsv: () => Promise<void>;
   onRefresh?: () => Promise<void>;
   lang?: Language;
+  scope?: AdminDataScope;
 }
 
 export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
@@ -46,6 +47,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
   onDownloadRunnerCsv,
   onRefresh,
   lang = 'en',
+  scope = 'production',
 }) => {
   const t = translations[lang];
   const [activeTab, setActiveTab] = useState<'vendors' | 'runners' | 'cod' | 'history'>('vendors');
@@ -148,7 +150,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
   const fetchHistory = async () => {
     setIsLoadingHistory(true);
     try {
-      const data = await adminApi.getPayoutHistory();
+      const data = await adminApi.getPayoutHistory(undefined, undefined, scope);
       setPayoutHistory(data);
     } catch (e) {
       console.error('Failed to load payout history', e);
@@ -161,7 +163,7 @@ export const FinancialsLedgerView: React.FC<FinancialsLedgerViewProps> = ({
     if (activeTab === 'history') {
       fetchHistory();
     }
-  }, [activeTab]);
+  }, [activeTab, scope]);
 
   const handleOpenPayoutModal = (
     type: 'vendor' | 'runner',

@@ -160,15 +160,15 @@ export function AdminApp() {
         adminApi.getPendingKyc(dataScope),
         adminApi.getActiveDirectory(undefined, undefined, dataScope),
         adminApi.getOrders(dataScope),
-        adminApi.getMapRiders(),
-        adminApi.getDemandHeatmaps(),
+        adminApi.getMapRiders(dataScope),
+        adminApi.getDemandHeatmaps(dataScope),
         adminApi.getCodReconciliation(dataScope),
         adminApi.getSettlements(dataScope),
         adminApi.getCatalog(),
         adminApi.getSettings(),
         adminApi.getPromos(),
-        adminApi.getTickets(),
-        adminApi.getAuditLogs(),
+        adminApi.getTickets(undefined, undefined, dataScope),
+        adminApi.getAuditLogs(undefined, dataScope),
         adminApi.getCategories(),
         adminApi.getPendingVendorProducts('ALL', dataScope),
         adminApi.getCatalogImageIssues(dataScope),
@@ -538,6 +538,7 @@ export function AdminApp() {
                 onReject={handleRejectKyc}
                 onToggleUserStatus={handleToggleUserStatus}
                 lang={lang}
+                scope={dataScope}
               />
             )}
 
@@ -576,6 +577,7 @@ export function AdminApp() {
                 onDownloadRunnerCsv={handleDownloadRunnerCsv}
                 onRefresh={fetchAllData}
                 lang={lang}
+                scope={dataScope}
               />
             )}
 
@@ -600,7 +602,7 @@ export function AdminApp() {
             )}
 
             {currentTab === 'tickets' && (
-              <TicketsView tickets={tickets} onUpdateStatus={handleUpdateTicketStatus} />
+              <TicketsView tickets={tickets} onUpdateStatus={handleUpdateTicketStatus} scope={dataScope} />
             )}
 
             {currentTab === 'refunds' && <RefundsView scope={dataScope} />}

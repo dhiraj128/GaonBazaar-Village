@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { Users, Phone, MapPin, ShoppingBag, ShieldCheck, Search } from 'lucide-react';
 import { adminApi } from '../api';
-import type { CustomerItem } from '../types';
+import type { AdminDataScope, CustomerItem } from '../types';
 
 interface CustomersViewProps {
   customers?: CustomerItem[];
+  scope?: AdminDataScope;
 }
 
-export const CustomersView: React.FC<CustomersViewProps> = ({ customers: initialCustomers }) => {
+export const CustomersView: React.FC<CustomersViewProps> = ({ customers: initialCustomers, scope = 'production' }) => {
   const [customers, setCustomers] = useState<CustomerItem[]>(initialCustomers || []);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(!initialCustomers);
@@ -19,11 +20,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ customers: initial
     } else {
       loadCustomers();
     }
-  }, [initialCustomers]);
+  }, [initialCustomers, scope]);
 
   const loadCustomers = async () => {
     setLoading(true);
-    const data = await adminApi.getCustomers();
+    const data = await adminApi.getCustomers(scope);
     setCustomers(data);
     setLoading(false);
   };

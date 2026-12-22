@@ -372,8 +372,8 @@ export const adminApi = {
   },
 
   // Module 4: Live Map Tracking & Heatmaps
-  async getMapRiders(): Promise<RiderMapPin[]> {
-    return apiRequest<RiderMapPin[]>('/map/riders');
+  async getMapRiders(scope?: AdminDataScope): Promise<RiderMapPin[]> {
+    return apiRequest<RiderMapPin[]>(withScope('/map/riders', scope));
   },
 
   async pingRiderLocation(runnerId: string, lat: number, lng: number, status: string = 'IDLE'): Promise<any> {
@@ -383,8 +383,8 @@ export const adminApi = {
     });
   },
 
-  async getDemandHeatmaps(): Promise<DemandHeatmapZone[]> {
-    return apiRequest<DemandHeatmapZone[]>('/map/heatmaps');
+  async getDemandHeatmaps(scope?: AdminDataScope): Promise<DemandHeatmapZone[]> {
+    return apiRequest<DemandHeatmapZone[]>(withScope('/map/heatmaps', scope));
   },
 
   async notifyRidersToRedZone(zoneName: string, lat: number, lng: number, message?: string): Promise<any> {
@@ -425,10 +425,11 @@ export const adminApi = {
     });
   },
 
-  async getPayoutHistory(partnerType?: string, partnerId?: string): Promise<any[]> {
+  async getPayoutHistory(partnerType?: string, partnerId?: string, scope?: AdminDataScope): Promise<any[]> {
     const params = new URLSearchParams();
     if (partnerType) params.append('partner_type', partnerType);
     if (partnerId) params.append('partner_id', partnerId);
+    if (scope) params.append('scope', scope);
     return apiRequest<any[]>(`/settlements/payout-history?${params.toString()}`);
   },
 
@@ -623,10 +624,11 @@ export const adminApi = {
     return apiRequest<CustomerItem[]>(withScope('/customers', scope));
   },
 
-  async getTickets(category?: string, status?: string): Promise<SupportTicketItem[]> {
+  async getTickets(category?: string, status?: string, scope?: AdminDataScope): Promise<SupportTicketItem[]> {
     const params = new URLSearchParams();
     if (category) params.append('category', category);
     if (status) params.append('status', status);
+    if (scope) params.append('scope', scope);
     return apiRequest<SupportTicketItem[]>(`/tickets?${params.toString()}`);
   },
 
@@ -644,11 +646,15 @@ export const adminApi = {
     });
   },
 
-  async getAuditLogs(filters?: { action?: string; target_type?: string; actor_id?: string }): Promise<AuditLogItem[]> {
+  async getAuditLogs(
+    filters?: { action?: string; target_type?: string; actor_id?: string },
+    scope?: AdminDataScope
+  ): Promise<AuditLogItem[]> {
     const qs = new URLSearchParams();
     if (filters?.action) qs.set('action', filters.action);
     if (filters?.target_type) qs.set('target_type', filters.target_type);
     if (filters?.actor_id) qs.set('actor_id', filters.actor_id);
+    if (scope) qs.set('scope', scope);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiRequest<AuditLogItem[]>(`/audit-logs${suffix}`);
   },
@@ -691,11 +697,15 @@ export const adminApi = {
     });
   },
 
-  async getPartnerAdjustments(filters?: { partner_type?: string; partner_id?: string; order_id?: string }): Promise<any[]> {
+  async getPartnerAdjustments(
+    filters?: { partner_type?: string; partner_id?: string; order_id?: string },
+    scope?: AdminDataScope
+  ): Promise<any[]> {
     const qs = new URLSearchParams();
     if (filters?.partner_type) qs.set('partner_type', filters.partner_type);
     if (filters?.partner_id) qs.set('partner_id', filters.partner_id);
     if (filters?.order_id) qs.set('order_id', filters.order_id);
+    if (scope) qs.set('scope', scope);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiRequest<any[]>(`/partners/adjustments${suffix}`);
   },
