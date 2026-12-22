@@ -32,6 +32,9 @@ export interface AdminOverview {
   cash_to_collect_cod: number;
   pending_vendor_approvals: number;
   pending_runner_approvals: number;
+  approved_vendors_count?: number;
+  approved_runners_count?: number;
+  rejected_applications_count?: number;
 }
 
 export interface ExceptionAlert {
@@ -64,8 +67,136 @@ export interface HourlyTrendsData {
   total_yesterday_orders: number;
 }
 
+export interface KycHistoryEvent {
+  id: string;
+  action: string;
+  account_id?: string | null;
+  account_name?: string | null;
+  role?: string | null;
+  target_type?: string | null;
+  target_id?: string | null;
+  previous_status?: string | null;
+  new_status?: string | null;
+  previous_kyc_status?: string | null;
+  new_kyc_status?: string | null;
+  actor_id?: string | null;
+  actor_name?: string | null;
+  actor_role?: string | null;
+  reason?: string | null;
+  remarks?: string | null;
+  details?: string | null;
+  created_at?: string | null;
+}
+
+export interface KycApplicationRecord {
+  id: string;
+  user_id: string;
+  type: 'VENDOR' | 'RUNNER';
+  name: string;
+  shop_name?: string | null;
+  vehicle_type?: string | null;
+  vehicle_number?: string | null;
+  phone: string;
+  village: string;
+  district?: string;
+  state?: string;
+  pincode?: string | null;
+  address?: string;
+  is_pilot?: boolean;
+  is_active: boolean;
+  is_online?: boolean;
+  is_approved: boolean;
+  account_status: 'ACTIVE' | 'SUSPENDED' | string;
+  approval_status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CORRECTION_REQUESTED' | string;
+  entity_status?: string;
+  kyc_status: string;
+  kyc_mode: string;
+  payout_verification_status?: string;
+  status: string;
+  rejection_reason?: string | null;
+  created_at?: string | null;
+  registered_at?: string | null;
+  kyc_submitted_at?: string | null;
+  verified_at?: string | null;
+  verified_by_id?: string | null;
+  verified_by_name?: string | null;
+  verified_by_role?: string | null;
+  rejected_at?: string | null;
+  rejected_by_id?: string | null;
+  rejected_by_name?: string | null;
+  rejected_by_role?: string | null;
+  last_action?: string | null;
+  last_action_at?: string | null;
+  last_action_by_name?: string | null;
+  history_count?: number;
+}
+
+export interface KycApplicationsResponse {
+  scope: string;
+  counts: {
+    pending: number;
+    pending_only: number;
+    correction_requested: number;
+    approved: number;
+    rejected: number;
+    all_applications: number;
+    all_users: number;
+  };
+  items: KycApplicationRecord[];
+}
+
+export interface AccountDetailRecord {
+  id: string;
+  full_name: string;
+  account_name?: string | null;
+  phone: string;
+  email?: string | null;
+  role: string;
+  preferred_language?: string;
+  is_pilot?: boolean;
+  store_name?: string | null;
+  partner_id?: string | null;
+  partner_type?: 'VENDOR' | 'RUNNER' | null;
+  vehicle_type?: string | null;
+  vehicle_number?: string | null;
+  village?: string | null;
+  district?: string | null;
+  pincode?: string | null;
+  address?: string | null;
+  addresses_count: number;
+  orders_count: number;
+  is_active: boolean;
+  is_online?: boolean | null;
+  is_approved: boolean;
+  account_status: string;
+  approval_status: string;
+  entity_status?: string;
+  kyc_status: string;
+  kyc_mode: string;
+  kyc_verification_method?: string;
+  digital_signature_verified?: boolean;
+  age_verified_18_plus?: boolean;
+  documents_submitted?: boolean;
+  payout_verification_status?: string;
+  payout_method?: string | null;
+  payout_account_masked?: string | null;
+  registered_at?: string | null;
+  kyc_submitted_at?: string | null;
+  verified_at?: string | null;
+  verified_by_id?: string | null;
+  verified_by_name?: string | null;
+  verified_by_role?: string | null;
+  rejected_at?: string | null;
+  rejected_by_id?: string | null;
+  rejected_by_name?: string | null;
+  rejected_by_role?: string | null;
+  rejection_reason?: string | null;
+  history: KycHistoryEvent[];
+}
+
 export interface PendingKycApplicant {
   id: string;
+  user_id?: string;
   type: 'VENDOR' | 'RUNNER';
   name: string;
   shop_name?: string;
@@ -73,18 +204,34 @@ export interface PendingKycApplicant {
   phone: string;
   village: string;
   pincode?: string;
+  account_status?: string;
+  approval_status?: string;
   kyc_status?: string;
-  kyc_mode?: 'UIDAI_SIGNATURE_VERIFIED' | 'MANUAL_DOCUMENT_REVIEW' | 'NOT_VERIFIED' | string;
+  kyc_mode?: 'UIDAI_SIGNATURE_VERIFIED' | 'MANUAL_KYC_VERIFIED' | 'MANUAL_DOCUMENT_REVIEW' | 'CORRECTION_REQUESTED' | 'REJECTED' | 'NOT_VERIFIED' | string;
+  rejection_reason?: string | null;
   dob?: string | null;
   age_18_plus?: boolean;
-  status: 'Pending' | 'Approved' | 'Rejected' | 'PENDING' | 'ACTIVE';
+  status: string;
   created_at?: string;
+  kyc_submitted_at?: string | null;
 }
 
 export interface KycSideBySideDetail {
   applicant_type: 'VENDOR' | 'RUNNER';
   id: string;
+  user_id?: string;
   is_approved: boolean;
+  account_status?: string;
+  approval_status?: string;
+  entity_status?: string;
+  kyc_mode?: string;
+  rejection_reason?: string | null;
+  verified_at?: string | null;
+  verified_by_name?: string | null;
+  verified_by_id?: string | null;
+  rejected_at?: string | null;
+  rejected_by_name?: string | null;
+  verification_history?: KycHistoryEvent[];
   user_submitted: {
     name: string;
     shop_name?: string;
@@ -163,12 +310,30 @@ export interface KycSideBySideDetail {
 export interface DirectoryUser {
   id: string;
   name: string;
+  account_name?: string;
   phone: string;
-  role: 'customer' | 'vendor' | 'runner' | 'admin' | string;
+  role: 'customer' | 'vendor' | 'runner' | 'admin' | 'hub_manager' | string;
   is_active: boolean;
+  is_online?: boolean | null;
+  is_pilot?: boolean;
+  account_status?: string;
+  approval_status?: string;
+  kyc_status?: string;
+  kyc_mode?: string;
+  partner_id?: string | null;
+  partner_type?: 'VENDOR' | 'RUNNER' | null;
   village?: string;
-  store_name?: string;
-  runner_vehicle?: string;
+  district?: string;
+  pincode?: string | null;
+  store_name?: string | null;
+  runner_vehicle?: string | null;
+  rejection_reason?: string | null;
+  kyc_submitted_at?: string | null;
+  verified_at?: string | null;
+  verified_by_name?: string | null;
+  rejected_at?: string | null;
+  rejected_by_name?: string | null;
+  history_count?: number;
   orders_count: number;
   created_at?: string;
 }

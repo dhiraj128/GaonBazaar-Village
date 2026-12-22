@@ -4,6 +4,8 @@ import type {
   ExceptionAlert,
   HourlyTrendsData,
   PendingKycApplicant,
+  KycApplicationsResponse,
+  AccountDetailRecord,
   KycSideBySideDetail,
   DirectoryUser,
   OrderItemRecord,
@@ -248,16 +250,65 @@ export const adminApi = {
     return apiRequest<PendingKycApplicant[]>(withScope('/kyc/pending', scope));
   },
 
+  async getKycApplications(params?: {
+    status?: 'all' | 'pending' | 'approved' | 'rejected' | 'correction_requested';
+    role?: 'all' | 'vendor' | 'runner';
+    query?: string;
+    date_from?: string;
+    date_to?: string;
+    sort?: 'latest_registered' | 'latest_verified';
+    scope?: AdminDataScope;
+  }): Promise<KycApplicationsResponse> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.role) qs.set('role', params.role);
+    if (params?.query) qs.set('query', params.query);
+    if (params?.date_from) qs.set('date_from', params.date_from);
+    if (params?.date_to) qs.set('date_to', params.date_to);
+    if (params?.sort) qs.set('sort', params.sort);
+    if (params?.scope) qs.set('scope', params.scope);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<KycApplicationsResponse>(`/kyc/applications${suffix}`);
+  },
+
+  async getAccountDetails(userId: string): Promise<AccountDetailRecord> {
+    return apiRequest<AccountDetailRecord>(`/users/${encodeURIComponent(userId)}/details`);
+  },
+
   async getKycSideBySide(type: 'vendor' | 'runner', id: string): Promise<KycSideBySideDetail> {
     return apiRequest<KycSideBySideDetail>(`/kyc/${type}/${id}`);
   },
 
-  async approveKyc(type: 'vendor' | 'runner', id: string): Promise<{ message: string; is_approved: boolean }> {
-    return apiRequest(`/kyc/${type}/${id}/approve`, { method: 'POST' });
+  async approveKyc(
+    type: 'vendor' | 'runner',
+    id: string,
+    remarks?: string
+  ): Promise<{ message: string; is_approved: boolean; approval_status?: string; kyc_status?: string }> {
+    const qs = remarks && remarks.trim() ? `?remarks=${encodeURIComponent(remarks.trim())}` : '';
+    return apiRequest(`/kyc/${type}/${id}/approve${qs}`, { method: 'POST' });
   },
 
-  async rejectKyc(type: 'vendor' | 'runner', id: string, reason: string): Promise<{ message: string; is_approved: boolean }> {
-    return apiRequest(`/kyc/${type}/${id}/reject?reason=${encodeURIComponent(reason)}`, { method: 'POST' });
+  async rejectKyc(
+    type: 'vendor' | 'runner',
+    id: string,
+    reason: string,
+    remarks?: string
+  ): Promise<{ message: string; is_approved: boolean; approval_status?: string; kyc_status?: string }> {
+    const qs = new URLSearchParams({ reason });
+    if (remarks && remarks.trim()) qs.set('remarks', remarks.trim());
+    return apiRequest(`/kyc/${type}/${id}/reject?${qs.toString()}`, { method: 'POST' });
+  },
+
+  async requestKycCorrection(
+    type: 'vendor' | 'runner',
+    id: string,
+    reason: string,
+    remarks?: string
+  ): Promise<{ message: string; approval_status: string; reason: string }> {
+    return apiRequest(`/kyc/${type}/${id}/request-correction`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, remarks }),
+    });
   },
 
   async verifyVendorDetails(

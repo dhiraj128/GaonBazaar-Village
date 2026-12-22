@@ -115,6 +115,346 @@ async def _load_pilot_id_sets(db: AsyncSession) -> Dict[str, set]:
     return {"users": u_ids, "stores": s_ids, "runners": r_ids, "orders": o_ids}
 
 
+def _derive_partner_statuses(entity: Any, owner_user: Optional[User], kind: str) -> Dict[str, Any]:
+    """
+    Canonical separation of:
+    - account_status (ACTIVE / SUSPENDED — login availability only, NEVER treated as KYC verified)
+    - approval_status (PENDING / APPROVED / REJECTED / CORRECTION_REQUESTED — admin onboarding decision)
+    - kyc_status & kyc_mode (document verification evidence; never fabricates UIDAI QR verification)
+    """
+    is_active = bool(owner_user.is_active) if owner_user is not None else True
+    account_status = "ACTIVE" if is_active else "SUSPENDED"
+
+    raw_entity_status = str(getattr(entity, "status", "") or "").strip().lower()
+    is_approved = bool(getattr(entity, "is_approved", False))
+    rejection_reason = (getattr(entity, "rejection_reason", None) or "").strip() or None
+
+    if is_approved:
+        approval_status = "APPROVED"
+    elif raw_entity_status == "correction_requested":
+        approval_status = "CORRECTION_REQUESTED"
+    elif raw_entity_status == "rejected" or rejection_reason:
+        approval_status = "REJECTED"
+    else:
+        approval_status = "PENDING"
+
+    kyc_status = (getattr(owner_user, "kyc_status", None) or "unverified").strip() if owner_user else "unverified"
+    raw_data = owner_user.aadhaar_data if (owner_user and isinstance(owner_user.aadhaar_data, dict)) else {}
+    sig_verified = raw_data.get("digital_signature_verified") is True
+    raw_docs = raw_data.get("manual_documents") if isinstance(raw_data.get("manual_documents"), dict) else {}
+    has_manual_docs = bool(raw_docs.get("aadhaar_front_data_url") and raw_docs.get("aadhaar_back_data_url"))
+    manual_submitted = bool(raw_data.get("manual_review_submitted") is True or has_manual_docs)
+
+    if sig_verified and kyc_status in ("aadhaar_qr_verified", "verified"):
+        kyc_mode = "UIDAI_SIGNATURE_VERIFIED"
+    elif kyc_status == "sandbox_demo_approved":
+        kyc_mode = "SANDBOX_DEMO_APPROVED"
+    elif kyc_status == "manual_kyc_verified":
+        kyc_mode = "MANUAL_KYC_VERIFIED"
+    elif kyc_status == "correction_requested":
+        kyc_mode = "CORRECTION_REQUESTED"
+    elif kyc_status == "rejected":
+        kyc_mode = "REJECTED"
+    elif kyc_status == "manual_review_pending" or manual_submitted:
+        kyc_mode = "MANUAL_DOCUMENT_REVIEW"
+    else:
+        kyc_mode = "NOT_VERIFIED"
+
+    kyc_submitted_at = (
+        raw_data.get("submitted_at")
+        or raw_data.get("consent_timestamp")
+        or (getattr(entity, "created_at", None).isoformat() if getattr(entity, "created_at", None) else None)
+    )
+    return {
+        "account_status": account_status,
+        "approval_status": approval_status,
+        "entity_status": raw_entity_status or ("approved" if is_approved else "pending_admin_approval"),
+        "kyc_status": kyc_status,
+        "kyc_mode": kyc_mode,
+        "kyc_submitted_at": str(kyc_submitted_at) if kyc_submitted_at else None,
+        "rejection_reason": rejection_reason,
+        "digital_signature_verified": sig_verified,
+        "manual_review_submitted": manual_submitted,
+        "role": kind.lower(),
+    }
+
+
+def _derive_user_kyc_mode(user: User) -> Dict[str, Any]:
+    account_status = "ACTIVE" if bool(user.is_active) else "SUSPENDED"
+    kyc_status = (getattr(user, "kyc_status", None) or "unverified").strip()
+    raw_data = user.aadhaar_data if isinstance(user.aadhaar_data, dict) else {}
+    sig_verified = raw_data.get("digital_signature_verified") is True
+    manual_submitted = bool(raw_data.get("manual_review_submitted") is True)
+    if sig_verified and kyc_status in ("aadhaar_qr_verified", "verified"):
+        kyc_mode = "UIDAI_SIGNATURE_VERIFIED"
+    elif kyc_status == "sandbox_demo_approved":
+        kyc_mode = "SANDBOX_DEMO_APPROVED"
+    elif kyc_status == "manual_kyc_verified":
+        kyc_mode = "MANUAL_KYC_VERIFIED"
+    elif kyc_status == "correction_requested":
+        kyc_mode = "CORRECTION_REQUESTED"
+    elif kyc_status == "rejected":
+        kyc_mode = "REJECTED"
+    elif kyc_status == "manual_review_pending" or manual_submitted:
+        kyc_mode = "MANUAL_DOCUMENT_REVIEW"
+    else:
+        kyc_mode = "NOT_VERIFIED"
+    return {
+        "account_status": account_status,
+        "kyc_status": kyc_status,
+        "kyc_mode": kyc_mode,
+        "kyc_submitted_at": raw_data.get("submitted_at") or raw_data.get("consent_timestamp"),
+        "digital_signature_verified": sig_verified,
+    }
+
+
+async def _resolve_admin_actor(db: AsyncSession, admin_payload: dict) -> tuple[str, str, str]:
+    actor_id = str(admin_payload.get("sub") or "usr_admin_01")
+    actor_role = str(admin_payload.get("role") or "admin")
+    actor_name = str(admin_payload.get("name") or "").strip()
+    if not actor_name:
+        adm_user = (await db.execute(select(User).where(User.id == actor_id))).scalars().first()
+        if adm_user and adm_user.name:
+            actor_name = adm_user.name.strip()
+    if not actor_name:
+        actor_name = "Super Admin" if actor_role in ("super_admin", "admin") else actor_role.replace("_", " ").title()
+    return actor_id, actor_name, actor_role
+
+
+async def _load_admin_names_map(db: AsyncSession, actor_ids: set[str]) -> Dict[str, str]:
+    clean = {aid for aid in actor_ids if aid}
+    if not clean:
+        return {}
+    rows = (await db.execute(select(User.id, User.name).where(User.id.in_(clean)))).all()
+    return {str(uid): (str(nm).strip() if nm else str(uid)) for uid, nm in rows}
+
+
+def _parse_audit_metadata(entry: AuditLog) -> Dict[str, Any]:
+    raw = getattr(entry, "metadata_json", None)
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _serialize_audit_history_item(entry: AuditLog, admin_names_by_id: Dict[str, str]) -> Dict[str, Any]:
+    meta = _parse_audit_metadata(entry)
+    action = str(entry.action or "")
+    actor_id = str(entry.actor_id or "")
+    actor_name = (
+        str(getattr(entry, "actor_name", None) or "").strip()
+        or str(meta.get("admin_name") or "").strip()
+        or admin_names_by_id.get(actor_id)
+        or actor_id
+        or "System"
+    )
+    prev_status = meta.get("previous_status")
+    new_status = meta.get("new_status")
+    reason = meta.get("reason")
+    if not new_status:
+        if action.endswith("_KYC_APPROVED"):
+            new_status = "APPROVED"
+        elif action.endswith("_KYC_REJECTED"):
+            new_status = "REJECTED"
+        elif "CORRECTION_REQUESTED" in action:
+            new_status = "CORRECTION_REQUESTED"
+        elif action == "USER_SUSPENDED":
+            prev_status = prev_status or "ACTIVE"
+            new_status = "SUSPENDED"
+        elif action == "USER_ACTIVATED":
+            prev_status = prev_status or "SUSPENDED"
+            new_status = "ACTIVE"
+    if not reason and entry.details and "Reason:" in entry.details:
+        reason = entry.details.split("Reason:", 1)[1].strip() or None
+    return {
+        "id": entry.id,
+        "action": action,
+        "account_id": meta.get("account_id") or entry.target_id,
+        "account_name": meta.get("account_name"),
+        "role": meta.get("role"),
+        "target_type": entry.target_type,
+        "target_id": entry.target_id,
+        "previous_status": prev_status,
+        "new_status": new_status,
+        "previous_kyc_status": meta.get("previous_kyc_status"),
+        "new_kyc_status": meta.get("new_kyc_status"),
+        "actor_id": actor_id,
+        "actor_name": actor_name,
+        "actor_role": entry.actor_role or "admin",
+        "reason": reason,
+        "remarks": meta.get("remarks"),
+        "details": entry.details,
+        "created_at": entry.created_at.isoformat() if entry.created_at else None,
+    }
+
+
+async def _load_kyc_history_by_targets(
+    db: AsyncSession,
+    target_ids: set[str],
+) -> Dict[str, List[Dict[str, Any]]]:
+    clean = {tid for tid in target_ids if tid}
+    if not clean:
+        return {}
+    rows = (
+        await db.execute(
+            select(AuditLog)
+            .where(AuditLog.target_id.in_(clean))
+            .order_by(AuditLog.created_at.desc())
+        )
+    ).scalars().all()
+    admin_names = await _load_admin_names_map(db, {str(r.actor_id or "") for r in rows})
+    by_target: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+        item = _serialize_audit_history_item(row, admin_names)
+        by_target.setdefault(str(row.target_id), []).append(item)
+    return by_target
+
+
+def _record_kyc_audit_log(
+    db: AsyncSession,
+    *,
+    actor_id: str,
+    actor_name: str,
+    actor_role: str,
+    action: str,
+    target_type: str,
+    target_id: str,
+    user_id: str,
+    account_name: str,
+    role: str,
+    previous_status: str,
+    new_status: str,
+    previous_kyc_status: str,
+    new_kyc_status: str,
+    reason: Optional[str] = None,
+    remarks: Optional[str] = None,
+    details: str,
+) -> AuditLog:
+    metadata = {
+        "account_id": target_id,
+        "user_id": user_id,
+        "account_name": account_name,
+        "role": role,
+        "previous_status": previous_status,
+        "new_status": new_status,
+        "previous_kyc_status": previous_kyc_status,
+        "new_kyc_status": new_kyc_status,
+        "admin_id": actor_id,
+        "admin_name": actor_name,
+        "admin_role": actor_role,
+        "reason": reason,
+        "remarks": remarks,
+    }
+    entry = AuditLog(
+        actor_id=actor_id,
+        actor_name=actor_name,
+        actor_role=actor_role,
+        action=action,
+        target_type=target_type,
+        target_id=target_id,
+        details=details,
+        metadata_json=json.dumps(metadata, ensure_ascii=False),
+    )
+    db.add(entry)
+    return entry
+
+
+def _extract_decision_summary(history: List[Dict[str, Any]]) -> Dict[str, Any]:
+    kyc_events = [
+        h for h in history
+        if any(k in str(h.get("action") or "") for k in ("KYC_APPROVED", "KYC_REJECTED", "CORRECTION_REQUESTED", "DECISION_CHANGED"))
+    ]
+    approved_ev = next((h for h in kyc_events if h.get("new_status") == "APPROVED" or "KYC_APPROVED" in str(h.get("action"))), None)
+    rejected_ev = next((h for h in kyc_events if h.get("new_status") == "REJECTED" or "KYC_REJECTED" in str(h.get("action"))), None)
+    latest_ev = kyc_events[0] if kyc_events else None
+    return {
+        "verified_at": approved_ev.get("created_at") if approved_ev else None,
+        "verified_by_id": approved_ev.get("actor_id") if approved_ev else None,
+        "verified_by_name": approved_ev.get("actor_name") if approved_ev else None,
+        "verified_by_role": approved_ev.get("actor_role") if approved_ev else None,
+        "rejected_at": rejected_ev.get("created_at") if rejected_ev else None,
+        "rejected_by_id": rejected_ev.get("actor_id") if rejected_ev else None,
+        "rejected_by_name": rejected_ev.get("actor_name") if rejected_ev else None,
+        "rejected_by_role": rejected_ev.get("actor_role") if rejected_ev else None,
+        "last_action": latest_ev.get("action") if latest_ev else None,
+        "last_action_at": latest_ev.get("created_at") if latest_ev else None,
+        "last_action_by_name": latest_ev.get("actor_name") if latest_ev else None,
+        "history_count": len(history),
+    }
+
+
+def _build_kyc_application_item(
+    entity: Any,
+    owner_user: Optional[User],
+    kind: str,
+    history: List[Dict[str, Any]],
+    payout_rec: Optional[PayoutAccount] = None,
+) -> Dict[str, Any]:
+    st_info = _derive_partner_statuses(entity, owner_user, kind)
+    dec = _extract_decision_summary(history)
+    is_vendor = kind.upper() == "VENDOR"
+    village = entity.village if is_vendor else (entity.service_area_village or entity.service_area_district or "")
+    district = entity.district if is_vendor else (entity.service_area_district or "")
+    state = entity.state if is_vendor else (entity.service_area_state or "")
+    pincode = entity.pin_code if is_vendor else entity.service_area_pin_code
+    panchayat = entity.panchayat if is_vendor else entity.service_area_panchayat
+    landmark = entity.landmark if is_vendor else None
+    address_parts = [p for p in [village, landmark, panchayat, district, state] if p and str(p).strip()]
+    formatted_addr = ", ".join(address_parts) + (f" - {pincode}" if pincode else "")
+    payout_status = (
+        payout_rec.verification_status
+        if payout_rec and payout_rec.verification_status
+        else ("VERIFIED" if (owner_user and getattr(owner_user, "payout_account_verified", False)) else "PENDING_VERIFICATION")
+    )
+    return {
+        "id": entity.id,
+        "user_id": entity.owner_id if is_vendor else entity.user_id,
+        "type": "VENDOR" if is_vendor else "RUNNER",
+        "name": entity.owner_name if is_vendor else entity.full_name,
+        "shop_name": entity.shop_name if is_vendor else None,
+        "vehicle_type": None if is_vendor else entity.vehicle_type,
+        "vehicle_number": None if is_vendor else entity.vehicle_number,
+        "phone": owner_user.phone if owner_user else "",
+        "village": village or "",
+        "district": district or "",
+        "state": state or "",
+        "pincode": pincode,
+        "address": formatted_addr,
+        "is_pilot": is_pilot_record(entity),
+        "is_active": st_info["account_status"] == "ACTIVE",
+        "is_online": bool(getattr(entity, "is_online", False)),
+        "is_approved": bool(getattr(entity, "is_approved", False)),
+        "account_status": st_info["account_status"],
+        "approval_status": st_info["approval_status"],
+        "entity_status": st_info["entity_status"],
+        "kyc_status": st_info["kyc_status"],
+        "kyc_mode": st_info["kyc_mode"],
+        "payout_verification_status": payout_status,
+        "status": st_info["approval_status"],
+        "rejection_reason": st_info["rejection_reason"],
+        "created_at": entity.created_at.isoformat() if entity.created_at else None,
+        "registered_at": owner_user.created_at.isoformat() if (owner_user and owner_user.created_at) else (entity.created_at.isoformat() if entity.created_at else None),
+        "kyc_submitted_at": st_info["kyc_submitted_at"],
+        "verified_at": dec["verified_at"],
+        "verified_by_id": dec["verified_by_id"],
+        "verified_by_name": dec["verified_by_name"],
+        "verified_by_role": dec["verified_by_role"],
+        "rejected_at": dec["rejected_at"],
+        "rejected_by_id": dec["rejected_by_id"],
+        "rejected_by_name": dec["rejected_by_name"],
+        "rejected_by_role": dec["rejected_by_role"],
+        "last_action": dec["last_action"],
+        "last_action_at": dec["last_action_at"],
+        "last_action_by_name": dec["last_action_by_name"],
+        "history_count": dec["history_count"],
+    }
+
+
 def _audit_log_scope_flags(entry: AuditLog, pilot_sets: Dict[str, set]) -> tuple[bool, bool]:
     """Classify an audit log row as (is_reviewer, is_pilot) for strict Admin Panel scoping."""
     actor_id = str(getattr(entry, "actor_id", "") or "")
@@ -448,8 +788,20 @@ async def get_admin_overview(
         and o.payment_status != "PAID"
     )
 
-    pending_vendors = [s for s in stores if not s.is_approved]
-    pending_runners = [r for r in runners if not r.is_approved]
+    pending_vendors = [
+        s for s in stores
+        if _derive_partner_statuses(s, None, "vendor")["approval_status"] in ("PENDING", "CORRECTION_REQUESTED")
+    ]
+    pending_runners = [
+        r for r in runners
+        if _derive_partner_statuses(r, None, "runner")["approval_status"] in ("PENDING", "CORRECTION_REQUESTED")
+    ]
+    approved_vendors = [s for s in stores if s.is_approved]
+    approved_runners = [r for r in runners if r.is_approved]
+    rejected_apps = (
+        [s for s in stores if _derive_partner_statuses(s, None, "vendor")["approval_status"] == "REJECTED"]
+        + [r for r in runners if _derive_partner_statuses(r, None, "runner")["approval_status"] == "REJECTED"]
+    )
 
     return {
         "pilot_area": f"{settings.PILOT_DISTRICT} Operations, {settings.PILOT_STATE}",
@@ -474,7 +826,10 @@ async def get_admin_overview(
         "revenue_today": round(revenue_today, 2),
         "cash_to_collect_cod": round(cod_to_collect, 2),
         "pending_vendor_approvals": len(pending_vendors),
-        "pending_runner_approvals": len(pending_runners)
+        "pending_runner_approvals": len(pending_runners),
+        "approved_vendors_count": len(approved_vendors),
+        "approved_runners_count": len(approved_runners),
+        "rejected_applications_count": len(rejected_apps),
     }
 
 
@@ -672,6 +1027,143 @@ async def get_hourly_order_trends(
 # ---------------------------------------------------------
 # Module 2: KYC & User Management (The Gatekeeper)
 # ---------------------------------------------------------
+@router.get("/kyc/applications")
+async def get_kyc_applications(
+    status: str = Query("all", description="all | pending | approved | rejected | correction_requested"),
+    role: str = Query("all", description="all | vendor | runner"),
+    query: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    sort: str = Query("latest_registered", description="latest_registered | latest_verified"),
+    scope: str = Query("production", description="production | pilot | sandbox | all"),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    """
+    Unified KYC verification status registry powering Pending Verification,
+    Verified / Approved, and Rejected tabs with immutable decision attribution.
+    """
+    vendors = (await db.execute(select(Store).options(selectinload(Store.owner)))).scalars().all()
+    runners = (await db.execute(select(Runner).options(selectinload(Runner.user)))).scalars().all()
+
+    scoped_vendors = [
+        v for v in vendors
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_store_id(v.id) or is_reviewer_user_id(v.owner_id),
+            target_is_pilot=is_pilot_record(v),
+        )
+    ]
+    scoped_runners = [
+        r for r in runners
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_runner_id(r.id) or is_reviewer_user_id(r.user_id),
+            target_is_pilot=is_pilot_record(r),
+        )
+    ]
+
+    all_target_ids = {v.id for v in scoped_vendors} | {r.id for r in scoped_runners}
+    all_user_ids = {v.owner_id for v in scoped_vendors if v.owner_id} | {r.user_id for r in scoped_runners if r.user_id}
+    history_map = await _load_kyc_history_by_targets(db, all_target_ids | all_user_ids)
+
+    payouts_by_user: Dict[str, PayoutAccount] = {}
+    if all_user_ids:
+        pa_rows = (
+            await db.execute(
+                select(PayoutAccount)
+                .where(PayoutAccount.user_id.in_(all_user_ids), PayoutAccount.is_active == True)
+                .order_by(PayoutAccount.created_at.desc())
+            )
+        ).scalars().all()
+        for pa in pa_rows:
+            payouts_by_user.setdefault(pa.user_id, pa)
+
+    all_items: List[Dict[str, Any]] = []
+    for v in scoped_vendors:
+        combined_hist = sorted(
+            history_map.get(v.id, []) + history_map.get(v.owner_id, []),
+            key=lambda x: str(x.get("created_at") or ""),
+            reverse=True,
+        )
+        all_items.append(_build_kyc_application_item(v, v.owner, "VENDOR", combined_hist, payouts_by_user.get(v.owner_id)))
+    for r in scoped_runners:
+        combined_hist = sorted(
+            history_map.get(r.id, []) + history_map.get(r.user_id, []),
+            key=lambda x: str(x.get("created_at") or ""),
+            reverse=True,
+        )
+        all_items.append(_build_kyc_application_item(r, r.user, "RUNNER", combined_hist, payouts_by_user.get(r.user_id)))
+
+    # Accurate scope-wide tab counts (before status/role/search filters)
+    all_users_rows = (await db.execute(select(User.id, User.is_pilot))).all()
+    all_users_count = sum(
+        1 for uid, u_pilot in all_users_rows
+        if is_admin_scope_match(
+            scope,
+            target_is_rev=is_reviewer_user_id(uid),
+            target_is_pilot=bool(u_pilot) or is_pilot_id(uid),
+        )
+    )
+    counts = {
+        "pending": sum(1 for i in all_items if i["approval_status"] in ("PENDING", "CORRECTION_REQUESTED") and i["is_active"]),
+        "pending_only": sum(1 for i in all_items if i["approval_status"] == "PENDING" and i["is_active"]),
+        "correction_requested": sum(1 for i in all_items if i["approval_status"] == "CORRECTION_REQUESTED"),
+        "approved": sum(1 for i in all_items if i["approval_status"] == "APPROVED"),
+        "rejected": sum(1 for i in all_items if i["approval_status"] == "REJECTED"),
+        "all_applications": len(all_items),
+        "all_users": all_users_count,
+    }
+
+    st_filter = (status or "all").strip().lower()
+    role_filter = (role or "all").strip().lower()
+    q_clean = (query or "").strip().lower()
+
+    filtered = []
+    for item in all_items:
+        app_st = item["approval_status"].lower()
+        if st_filter == "pending" and not (app_st in ("pending", "correction_requested") and item["is_active"]):
+            continue
+        if st_filter == "approved" and app_st != "approved":
+            continue
+        if st_filter == "rejected" and app_st != "rejected":
+            continue
+        if st_filter == "correction_requested" and app_st != "correction_requested":
+            continue
+        if role_filter in ("vendor", "runner") and item["type"].lower() != role_filter:
+            continue
+        if q_clean:
+            hay = " ".join([
+                str(item.get("name") or ""),
+                str(item.get("shop_name") or ""),
+                str(item.get("phone") or ""),
+                str(item.get("id") or ""),
+                str(item.get("user_id") or ""),
+                str(item.get("village") or ""),
+            ]).lower()
+            if q_clean not in hay:
+                continue
+        ref_date = str(item.get("verified_at") or item.get("rejected_at") or item.get("created_at") or "")[:10]
+        if date_from and ref_date and ref_date < date_from[:10]:
+            continue
+        if date_to and ref_date and ref_date > date_to[:10]:
+            continue
+        filtered.append(item)
+
+    if sort == "latest_verified":
+        filtered.sort(
+            key=lambda x: str(x.get("verified_at") or x.get("rejected_at") or x.get("last_action_at") or x.get("created_at") or ""),
+            reverse=True,
+        )
+    else:
+        filtered.sort(
+            key=lambda x: str(x.get("registered_at") or x.get("created_at") or ""),
+            reverse=True,
+        )
+
+    return {"scope": scope, "counts": counts, "items": filtered}
+
+
 @router.get("/kyc/pending")
 async def get_all_pending_kyc(
     scope: str = Query("production", description="production | pilot | sandbox | all"),
@@ -679,7 +1171,8 @@ async def get_all_pending_kyc(
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
     """
-    Pending Approvals Queue: List of newly registered Vendors/Runners waiting for KYC approval.
+    Pending Approvals Queue: Strictly returns Vendors/Runners waiting for verification
+    or awaiting requested document correction (excludes Approved & Rejected accounts).
     """
     vendors_res = await db.execute(
         select(Store).options(selectinload(Store.owner)).where(Store.is_approved == False)
@@ -701,9 +1194,13 @@ async def get_all_pending_kyc(
             continue
         if v.owner is not None and not v.owner.is_active:
             continue
+        st_info = _derive_partner_statuses(v, v.owner, "vendor")
+        if st_info["approval_status"] not in ("PENDING", "CORRECTION_REQUESTED"):
+            continue
         kyc_info = evaluate_user_onboarding_kyc(v.owner)
         results.append({
             "id": v.id,
+            "user_id": v.owner_id,
             "type": "VENDOR",
             "name": v.owner_name,
             "shop_name": v.shop_name,
@@ -711,16 +1208,16 @@ async def get_all_pending_kyc(
             "village": v.village,
             "pincode": v.pin_code,
             "is_pilot": is_pilot_record(v),
-            "kyc_status": kyc_info["kyc_status"],
-            "kyc_mode": (
-                "UIDAI_SIGNATURE_VERIFIED"
-                if kyc_info["aadhaar_verified"]
-                else ("MANUAL_DOCUMENT_REVIEW" if kyc_info["manual_kyc_submitted"] else "NOT_VERIFIED")
-            ),
+            "account_status": st_info["account_status"],
+            "approval_status": st_info["approval_status"],
+            "kyc_status": st_info["kyc_status"],
+            "kyc_mode": st_info["kyc_mode"],
+            "rejection_reason": st_info["rejection_reason"],
             "dob": kyc_info["dob"],
             "age_18_plus": kyc_info["age_verified_18_plus"],
-            "status": "Pending",
+            "status": "Correction Requested" if st_info["approval_status"] == "CORRECTION_REQUESTED" else "Pending",
             "created_at": v.created_at.isoformat() if v.created_at else None,
+            "kyc_submitted_at": st_info["kyc_submitted_at"],
         })
     for r in pending_runners:
         if not is_admin_scope_match(
@@ -731,9 +1228,13 @@ async def get_all_pending_kyc(
             continue
         if r.user is not None and not r.user.is_active:
             continue
+        st_info = _derive_partner_statuses(r, r.user, "runner")
+        if st_info["approval_status"] not in ("PENDING", "CORRECTION_REQUESTED"):
+            continue
         kyc_info = evaluate_user_onboarding_kyc(r.user)
         results.append({
             "id": r.id,
+            "user_id": r.user_id,
             "type": "RUNNER",
             "name": r.full_name,
             "vehicle_type": r.vehicle_type,
@@ -741,16 +1242,16 @@ async def get_all_pending_kyc(
             "village": r.service_area_village or r.service_area_district or "",
             "pincode": r.service_area_pin_code,
             "is_pilot": is_pilot_record(r),
-            "kyc_status": kyc_info["kyc_status"],
-            "kyc_mode": (
-                "UIDAI_SIGNATURE_VERIFIED"
-                if kyc_info["aadhaar_verified"]
-                else ("MANUAL_DOCUMENT_REVIEW" if kyc_info["manual_kyc_submitted"] else "NOT_VERIFIED")
-            ),
+            "account_status": st_info["account_status"],
+            "approval_status": st_info["approval_status"],
+            "kyc_status": st_info["kyc_status"],
+            "kyc_mode": st_info["kyc_mode"],
+            "rejection_reason": st_info["rejection_reason"],
             "dob": kyc_info["dob"],
             "age_18_plus": kyc_info["age_verified_18_plus"],
-            "status": "Pending",
+            "status": "Correction Requested" if st_info["approval_status"] == "CORRECTION_REQUESTED" else "Pending",
             "created_at": r.created_at.isoformat() if r.created_at else None,
+            "kyc_submitted_at": st_info["kyc_submitted_at"],
         })
     return results
 
@@ -758,9 +1259,12 @@ async def get_all_pending_kyc(
 def _build_admin_aadhaar_review_sections(user_obj: Optional[User], *, context_note: Optional[str] = None) -> Dict[str, Any]:
     """Builds truthful KYC document URLs & UIDAI/manual review verification flags for Super Admin."""
     kyc_info = evaluate_user_onboarding_kyc(user_obj)
-    is_qr_verified = kyc_info["aadhaar_verified"]
-    is_manual_submitted = kyc_info["manual_kyc_submitted"]
-    manual_docs = kyc_info["manual_documents"] if isinstance(kyc_info.get("manual_documents"), dict) else {}
+    raw_data = user_obj.aadhaar_data if (user_obj and isinstance(user_obj.aadhaar_data, dict)) else {}
+    kyc_status_val = (getattr(user_obj, "kyc_status", None) or "unverified").strip() if user_obj else "unverified"
+    is_qr_verified = bool(kyc_info["aadhaar_verified"])
+    manual_docs = raw_data.get("manual_documents") if isinstance(raw_data.get("manual_documents"), dict) else {}
+    has_raw_docs = bool(manual_docs.get("aadhaar_front_data_url") or manual_docs.get("aadhaar_back_data_url") or manual_docs.get("selfie_data_url"))
+    is_manual_submitted = bool(kyc_info["manual_kyc_submitted"] or raw_data.get("manual_review_submitted") is True or has_raw_docs)
     legacy_photo = user_obj.kyc_photo_url if user_obj else None
 
     front_url = manual_docs.get("aadhaar_front_data_url")
@@ -772,6 +1276,18 @@ def _build_admin_aadhaar_review_sections(user_obj: Optional[User], *, context_no
         uidai_status = "VERIFIED_UIDAI_SECURE_QR"
         liveness_check = "UIDAI_SECURE_QR_CRYPTOGRAPHIC_MATCH"
         face_confidence = "HIGH"
+    elif kyc_status_val == "manual_kyc_verified":
+        uidai_status = "MANUAL_KYC_ADMIN_VERIFIED"
+        liveness_check = "MANUAL_DOCUMENTS_REVIEWED_BY_ADMIN"
+        face_confidence = "ADMIN_REVIEWED"
+    elif kyc_status_val == "correction_requested":
+        uidai_status = "CORRECTION_REQUESTED"
+        liveness_check = "DOCUMENT_CORRECTION_REQUESTED"
+        face_confidence = "MANUAL_CHECK_REQUIRED"
+    elif kyc_status_val == "rejected":
+        uidai_status = "REJECTED"
+        liveness_check = "APPLICATION_REJECTED"
+        face_confidence = "NOT_VERIFIED"
     elif is_manual_submitted:
         uidai_status = "MANUAL_DOCUMENT_SUBMITTED"
         liveness_check = "MANUAL_DOCUMENT_REVIEW_REQUIRED"
@@ -781,8 +1297,15 @@ def _build_admin_aadhaar_review_sections(user_obj: Optional[User], *, context_no
         liveness_check = "NOT_VERIFIED"
         face_confidence = "NOT_VERIFIED"
 
-    raw_data = user_obj.aadhaar_data if (user_obj and isinstance(user_obj.aadhaar_data, dict)) else {}
     sanitized_qr_meta = {k: v for k, v in raw_data.items() if k != "manual_documents"} if is_qr_verified else None
+    dob_val = kyc_info["dob"] or (str(raw_data.get("dob") or "").strip() or None)
+    age_years_val = kyc_info["age_years"] if kyc_info["age_years"] is not None else raw_data.get("age_years")
+    age_18_val = bool(kyc_info["age_verified_18_plus"] or raw_data.get("age_verified_18_plus") is True)
+    method_val = (
+        kyc_info["verification_method"]
+        if kyc_info["verification_method"] not in (None, "", "NONE")
+        else (raw_data.get("verification_method") or ("UIDAI_SECURE_QR" if is_qr_verified else ("MANUAL_DOCUMENT_UPLOAD" if is_manual_submitted else "NONE")))
+    )
 
     liveness_block: Dict[str, Any] = {
         "liveness_score": 0.99 if is_qr_verified else None,
@@ -791,10 +1314,10 @@ def _build_admin_aadhaar_review_sections(user_obj: Optional[User], *, context_no
         "aadhaar_uidai_status": uidai_status,
         "digital_signature_verified": is_qr_verified,
         "manual_review_submitted": is_manual_submitted,
-        "verification_method": kyc_info["verification_method"],
-        "dob": kyc_info["dob"],
-        "age_years": kyc_info["age_years"],
-        "age_18_plus": kyc_info["age_verified_18_plus"],
+        "verification_method": method_val,
+        "dob": dob_val,
+        "age_years": age_years_val,
+        "age_18_plus": age_18_val,
         "review_mode": "MANUAL_ADMIN_REVIEW_REQUIRED",
     }
     if context_note:
@@ -805,11 +1328,11 @@ def _build_admin_aadhaar_review_sections(user_obj: Optional[User], *, context_no
         "aadhaar_document_url": doc_url,
         "aadhaar_front_url": front_url,
         "aadhaar_back_url": back_url,
-        "dob": kyc_info["dob"],
-        "age_years": kyc_info["age_years"],
-        "age_verified_18_plus": kyc_info["age_verified_18_plus"],
+        "dob": dob_val,
+        "age_years": age_years_val,
+        "age_verified_18_plus": age_18_val,
         "masked_aadhaar": user_obj.aadhaar_number if user_obj else None,
-        "kyc_status": kyc_info["kyc_status"],
+        "kyc_status": kyc_status_val,
         "aadhaar_liveness": liveness_block,
         "aadhaar_secure_qr": sanitized_qr_meta,
     }
@@ -939,11 +1462,31 @@ async def get_kyc_side_by_side_detail(
             (owner_user and getattr(owner_user, "payout_account_verified", False))
             or verification_status == "VERIFIED"
         )
+        st_info = _derive_partner_statuses(store, owner_user, "vendor")
+        v_hist_map = await _load_kyc_history_by_targets(db, {store.id, store.owner_id})
+        v_history = sorted(
+            v_hist_map.get(store.id, []) + v_hist_map.get(store.owner_id, []),
+            key=lambda x: str(x.get("created_at") or ""),
+            reverse=True,
+        )
+        v_dec = _extract_decision_summary(v_history)
 
         return {
             "applicant_type": "VENDOR",
             "id": store.id,
+            "user_id": store.owner_id,
             "is_approved": store.is_approved,
+            "account_status": st_info["account_status"],
+            "approval_status": st_info["approval_status"],
+            "entity_status": st_info["entity_status"],
+            "kyc_mode": st_info["kyc_mode"],
+            "rejection_reason": st_info["rejection_reason"],
+            "verified_at": v_dec["verified_at"],
+            "verified_by_name": v_dec["verified_by_name"],
+            "verified_by_id": v_dec["verified_by_id"],
+            "rejected_at": v_dec["rejected_at"],
+            "rejected_by_name": v_dec["rejected_by_name"],
+            "verification_history": v_history,
             "user_submitted": {
                 "name": store.owner_name,
                 "shop_name": shop_name,
@@ -1093,10 +1636,31 @@ async def get_kyc_side_by_side_detail(
             "PENDING_VAHAN_VERIFICATION" if runner.driving_licence_no else "NOT_CONFIGURED"
         )
 
+        r_st_info = _derive_partner_statuses(runner, runner_user, "runner")
+        r_hist_map = await _load_kyc_history_by_targets(db, {runner.id, runner.user_id})
+        r_history = sorted(
+            r_hist_map.get(runner.id, []) + r_hist_map.get(runner.user_id, []),
+            key=lambda x: str(x.get("created_at") or ""),
+            reverse=True,
+        )
+        r_dec = _extract_decision_summary(r_history)
+
         return {
             "applicant_type": "RUNNER",
             "id": runner.id,
+            "user_id": runner.user_id,
             "is_approved": runner.is_approved,
+            "account_status": r_st_info["account_status"],
+            "approval_status": r_st_info["approval_status"],
+            "entity_status": r_st_info["entity_status"],
+            "kyc_mode": r_st_info["kyc_mode"],
+            "rejection_reason": r_st_info["rejection_reason"],
+            "verified_at": r_dec["verified_at"],
+            "verified_by_name": r_dec["verified_by_name"],
+            "verified_by_id": r_dec["verified_by_id"],
+            "rejected_at": r_dec["rejected_at"],
+            "rejected_by_name": r_dec["rejected_by_name"],
+            "verification_history": r_history,
             "user_submitted": {
                 "name": runner.full_name,
                 "account_holder_name": account_holder_name,
@@ -1158,6 +1722,11 @@ async def get_kyc_side_by_side_detail(
         raise HTTPException(status_code=400, detail="Invalid applicant_type. Must be 'vendor' or 'runner'")
 
 
+class KycDecisionRequest(BaseModel):
+    reason: Optional[str] = None
+    remarks: Optional[str] = None
+
+
 @router.post("/kyc/{applicant_type}/{applicant_id}/approve")
 async def approve_kyc_application(
     applicant_type: str,
@@ -1166,11 +1735,18 @@ async def approve_kyc_application(
     _admin: dict = Depends(require_hub_manager_or_super_admin),
     verify_payout: bool = Query(False),
     verify_gst: bool = Query(False),
+    remarks: Optional[str] = Query(None),
 ):
     """
-    Approve & Unlock App: Activates vendor/runner store and broadcasts unlock event.
+    Approve & Unlock App: Synchronizes is_approved, status='approved', user.kyc_status
+    (never falsely claiming UIDAI signature verification on manual uploads),
+    and appends an immutable audit history record.
     """
     app_type = applicant_type.lower()
+    actor_id, actor_name, actor_role = await _resolve_admin_actor(db, _admin)
+    remarks_clean = remarks.strip() if isinstance(remarks, str) and remarks.strip() else None
+    now_iso = datetime.now(timezone.utc).isoformat()
+
     if app_type == "vendor":
         res = await db.execute(select(Store).where(Store.id == applicant_id))
         st = res.scalars().first()
@@ -1179,10 +1755,29 @@ async def approve_kyc_application(
         owner_chk = (await db.execute(select(User).where(User.id == st.owner_id))).scalars().first()
         if owner_chk is not None and not owner_chk.is_active:
             raise HTTPException(status_code=400, detail="Cannot approve a suspended vendor account")
+
+        prev_info = _derive_partner_statuses(st, owner_chk, "vendor")
+        prev_approval = prev_info["approval_status"]
+        prev_kyc = prev_info["kyc_status"]
+
         st.is_approved = True
+        st.status = "approved"
         st.onboarding_submitted = True
         st.is_online = True
         st.rejection_reason = None
+
+        new_kyc = prev_kyc
+        if owner_chk is not None:
+            raw_data = dict(owner_chk.aadhaar_data) if isinstance(owner_chk.aadhaar_data, dict) else {}
+            sig_verified = raw_data.get("digital_signature_verified") is True
+            if not sig_verified and prev_kyc in ("manual_review_pending", "correction_requested", "rejected"):
+                new_kyc = "manual_kyc_verified"
+                owner_chk.kyc_status = new_kyc
+            raw_data["approval_status"] = "APPROVED"
+            raw_data["admin_reviewed_at"] = now_iso
+            raw_data["admin_reviewed_by"] = actor_id
+            owner_chk.aadhaar_data = raw_data
+
         if verify_payout is True and owner_chk is not None:
             owner_chk.payout_account_verified = True
             pa = (
@@ -1196,20 +1791,32 @@ async def approve_kyc_application(
                     pa.verified_beneficiary_name = pa.account_holder_name or st.owner_name
         if verify_gst is True and (getattr(st, "gst_number", None) or "").strip():
             st.gst_verification_status = "VERIFIED"
-        await db.commit()
 
-        audit = AuditLog(
-            actor_id=_admin.get("sub") or "admin",
-            actor_role=_admin.get("role") or "admin",
-            action="VENDOR_KYC_APPROVED",
+        action_name = "VENDOR_KYC_APPROVED"
+        details_txt = (
+            f"Approved store {st.shop_name} ({st.id}) [{prev_approval} -> APPROVED] by {actor_name} ({actor_role})"
+            + (f". Remarks: {remarks_clean}" if remarks_clean else "")
+        )
+        _record_kyc_audit_log(
+            db,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            actor_role=actor_role,
+            action=action_name,
             target_type="STORE",
             target_id=st.id,
-            details=f"Approved store {st.shop_name} ({st.id}) by {_admin.get('role', 'admin')}"
+            user_id=st.owner_id,
+            account_name=st.shop_name or st.owner_name,
+            role="vendor",
+            previous_status=prev_approval,
+            new_status="APPROVED",
+            previous_kyc_status=prev_kyc,
+            new_kyc_status=new_kyc,
+            remarks=remarks_clean,
+            details=details_txt,
         )
-        db.add(audit)
         await db.commit()
 
-        # Broadcast via WebSocket
         await admin_ws_manager.broadcast({
             "type": "KYC_STATUS_UPDATED",
             "applicant_type": "VENDOR",
@@ -1218,7 +1825,12 @@ async def approve_kyc_application(
             "name": st.shop_name
         })
 
-        return {"message": f"Store '{st.shop_name}' approved and unlocked successfully", "is_approved": True}
+        return {
+            "message": f"Store '{st.shop_name}' approved and unlocked successfully",
+            "is_approved": True,
+            "approval_status": "APPROVED",
+            "kyc_status": new_kyc,
+        }
 
     elif app_type == "runner":
         res = await db.execute(select(Runner).where(Runner.id == applicant_id))
@@ -1228,24 +1840,53 @@ async def approve_kyc_application(
         r_user_chk = (await db.execute(select(User).where(User.id == rn.user_id))).scalars().first()
         if r_user_chk is not None and not r_user_chk.is_active:
             raise HTTPException(status_code=400, detail="Cannot approve a suspended runner account")
+
+        prev_info = _derive_partner_statuses(rn, r_user_chk, "runner")
+        prev_approval = prev_info["approval_status"]
+        prev_kyc = prev_info["kyc_status"]
+
         rn.is_approved = True
+        rn.status = "approved"
         rn.onboarding_submitted = True
         rn.is_online = True
         rn.rejection_reason = None
-        await db.commit()
 
-        audit = AuditLog(
-            actor_id=_admin.get("sub") or "admin",
-            actor_role=_admin.get("role") or "admin",
+        new_kyc = prev_kyc
+        if r_user_chk is not None:
+            raw_data = dict(r_user_chk.aadhaar_data) if isinstance(r_user_chk.aadhaar_data, dict) else {}
+            sig_verified = raw_data.get("digital_signature_verified") is True
+            if not sig_verified and prev_kyc in ("manual_review_pending", "correction_requested", "rejected"):
+                new_kyc = "manual_kyc_verified"
+                r_user_chk.kyc_status = new_kyc
+            raw_data["approval_status"] = "APPROVED"
+            raw_data["admin_reviewed_at"] = now_iso
+            raw_data["admin_reviewed_by"] = actor_id
+            r_user_chk.aadhaar_data = raw_data
+
+        details_txt = (
+            f"Approved runner {rn.full_name} ({rn.id}) [{prev_approval} -> APPROVED] by {actor_name} ({actor_role})"
+            + (f". Remarks: {remarks_clean}" if remarks_clean else "")
+        )
+        _record_kyc_audit_log(
+            db,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            actor_role=actor_role,
             action="RUNNER_KYC_APPROVED",
             target_type="RUNNER",
             target_id=rn.id,
-            details=f"Approved runner {rn.full_name} ({rn.id}) by {_admin.get('role', 'admin')}"
+            user_id=rn.user_id,
+            account_name=rn.full_name,
+            role="runner",
+            previous_status=prev_approval,
+            new_status="APPROVED",
+            previous_kyc_status=prev_kyc,
+            new_kyc_status=new_kyc,
+            remarks=remarks_clean,
+            details=details_txt,
         )
-        db.add(audit)
         await db.commit()
 
-        # Broadcast via WebSocket
         await admin_ws_manager.broadcast({
             "type": "KYC_STATUS_UPDATED",
             "applicant_type": "RUNNER",
@@ -1254,7 +1895,14 @@ async def approve_kyc_application(
             "name": rn.full_name
         })
 
-        return {"message": f"Runner partner '{rn.full_name}' approved and unlocked successfully", "is_approved": True}
+        return {
+            "message": f"Runner partner '{rn.full_name}' approved and unlocked successfully",
+            "is_approved": True,
+            "approval_status": "APPROVED",
+            "kyc_status": new_kyc,
+        }
+    else:
+        raise HTTPException(status_code=400, detail="Invalid applicant_type. Must be 'vendor' or 'runner'")
 
 
 class VendorDetailsVerificationRequest(BaseModel):
@@ -1333,63 +1981,245 @@ async def verify_vendor_payout_and_gst_details(
     }
 
 
+@router.post("/kyc/{applicant_type}/{applicant_id}/request-correction")
+async def request_kyc_correction(
+    applicant_type: str,
+    applicant_id: str,
+    reason: Optional[str] = Query(None),
+    req: Optional[KycDecisionRequest] = None,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    """Request document correction from a Vendor or Runner and preserve audit history."""
+    app_type = applicant_type.lower()
+    final_reason = (
+        (req.reason if req and req.reason else None)
+        or (reason.strip() if reason else None)
+        or "Please re-upload clear and legible KYC documents for verification."
+    )
+    remarks = req.remarks.strip() if req and req.remarks else None
+    actor_id, actor_name, actor_role = await _resolve_admin_actor(db, _admin)
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    if app_type == "vendor":
+        st = (await db.execute(select(Store).where(Store.id == applicant_id))).scalars().first()
+        if not st:
+            raise HTTPException(status_code=404, detail="Store not found")
+        owner = (await db.execute(select(User).where(User.id == st.owner_id))).scalars().first()
+        prev_info = _derive_partner_statuses(st, owner, "vendor")
+        st.is_approved = False
+        st.is_online = False
+        st.status = "correction_requested"
+        st.rejection_reason = final_reason
+        if owner is not None:
+            raw_data = dict(owner.aadhaar_data) if isinstance(owner.aadhaar_data, dict) else {}
+            if raw_data.get("digital_signature_verified") is not True:
+                owner.kyc_status = "correction_requested"
+            raw_data["approval_status"] = "CORRECTION_REQUESTED"
+            raw_data["admin_reviewed_at"] = now_iso
+            raw_data["admin_reviewed_by"] = actor_id
+            owner.aadhaar_data = raw_data
+        _record_kyc_audit_log(
+            db,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            actor_role=actor_role,
+            action="VENDOR_KYC_CORRECTION_REQUESTED",
+            target_type="STORE",
+            target_id=st.id,
+            user_id=st.owner_id,
+            account_name=st.shop_name or st.owner_name,
+            role="vendor",
+            previous_status=prev_info["approval_status"],
+            new_status="CORRECTION_REQUESTED",
+            previous_kyc_status=prev_info["kyc_status"],
+            new_kyc_status=owner.kyc_status if owner else "correction_requested",
+            reason=final_reason,
+            remarks=remarks,
+            details=f"Requested document correction for store {st.shop_name} [{prev_info['approval_status']} -> CORRECTION_REQUESTED]. Reason: {final_reason}",
+        )
+        await db.commit()
+        return {"message": f"Document correction requested for '{st.shop_name}'.", "approval_status": "CORRECTION_REQUESTED", "reason": final_reason}
+
+    elif app_type == "runner":
+        rn = (await db.execute(select(Runner).where(Runner.id == applicant_id))).scalars().first()
+        if not rn:
+            raise HTTPException(status_code=404, detail="Runner not found")
+        owner = (await db.execute(select(User).where(User.id == rn.user_id))).scalars().first()
+        prev_info = _derive_partner_statuses(rn, owner, "runner")
+        rn.is_approved = False
+        rn.is_online = False
+        rn.status = "correction_requested"
+        rn.rejection_reason = final_reason
+        if owner is not None:
+            raw_data = dict(owner.aadhaar_data) if isinstance(owner.aadhaar_data, dict) else {}
+            if raw_data.get("digital_signature_verified") is not True:
+                owner.kyc_status = "correction_requested"
+            raw_data["approval_status"] = "CORRECTION_REQUESTED"
+            raw_data["admin_reviewed_at"] = now_iso
+            raw_data["admin_reviewed_by"] = actor_id
+            owner.aadhaar_data = raw_data
+        _record_kyc_audit_log(
+            db,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            actor_role=actor_role,
+            action="RUNNER_KYC_CORRECTION_REQUESTED",
+            target_type="RUNNER",
+            target_id=rn.id,
+            user_id=rn.user_id,
+            account_name=rn.full_name,
+            role="runner",
+            previous_status=prev_info["approval_status"],
+            new_status="CORRECTION_REQUESTED",
+            previous_kyc_status=prev_info["kyc_status"],
+            new_kyc_status=owner.kyc_status if owner else "correction_requested",
+            reason=final_reason,
+            remarks=remarks,
+            details=f"Requested document correction for runner {rn.full_name} [{prev_info['approval_status']} -> CORRECTION_REQUESTED]. Reason: {final_reason}",
+        )
+        await db.commit()
+        return {"message": f"Document correction requested for '{rn.full_name}'.", "approval_status": "CORRECTION_REQUESTED", "reason": final_reason}
+    else:
+        raise HTTPException(status_code=400, detail="Invalid applicant_type. Must be 'vendor' or 'runner'")
+
+
 @router.post("/kyc/{applicant_type}/{applicant_id}/reject")
 async def reject_kyc_application(
     applicant_type: str,
     applicant_id: str,
     reason: Optional[str] = "Documents unclear. Please re-upload clear Aadhaar and Bank Passbook.",
+    remarks: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
     """
-    Reject & Request Re-upload: Flags reason and prompts re-upload in partner app.
+    Reject & Request Re-upload: Moves application to Rejected tab, stores reason,
+    synchronizes status='rejected' and kyc_status, and appends immutable audit history.
     """
     app_type = applicant_type.lower()
+    actor_id, actor_name, actor_role = await _resolve_admin_actor(db, _admin)
+    remarks_clean = remarks.strip() if isinstance(remarks, str) and remarks.strip() else None
+    now_iso = datetime.now(timezone.utc).isoformat()
+    final_reason = (reason or "Documents unclear. Please re-upload clear Aadhaar and Bank Passbook.").strip()
+
     if app_type == "vendor":
         res = await db.execute(select(Store).where(Store.id == applicant_id))
         st = res.scalars().first()
         if not st:
             raise HTTPException(status_code=404, detail="Store not found")
+        owner = (await db.execute(select(User).where(User.id == st.owner_id))).scalars().first()
+        prev_info = _derive_partner_statuses(st, owner, "vendor")
         st.is_approved = False
         st.is_online = False
-        st.rejection_reason = reason
-        await db.commit()
+        st.status = "rejected"
+        st.rejection_reason = final_reason
+        new_kyc = prev_info["kyc_status"]
+        if owner is not None:
+            raw_data = dict(owner.aadhaar_data) if isinstance(owner.aadhaar_data, dict) else {}
+            if raw_data.get("digital_signature_verified") is not True:
+                new_kyc = "rejected"
+                owner.kyc_status = new_kyc
+            raw_data["approval_status"] = "REJECTED"
+            raw_data["admin_reviewed_at"] = now_iso
+            raw_data["admin_reviewed_by"] = actor_id
+            owner.aadhaar_data = raw_data
 
-        audit = AuditLog(
-            actor_id=_admin.get("sub") or "admin",
-            actor_role=_admin.get("role") or "admin",
+        _record_kyc_audit_log(
+            db,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            actor_role=actor_role,
             action="VENDOR_KYC_REJECTED",
             target_type="STORE",
             target_id=st.id,
-            details=f"Rejected store {st.shop_name}. Reason: {reason}"
+            user_id=st.owner_id,
+            account_name=st.shop_name or st.owner_name,
+            role="vendor",
+            previous_status=prev_info["approval_status"],
+            new_status="REJECTED",
+            previous_kyc_status=prev_info["kyc_status"],
+            new_kyc_status=new_kyc,
+            reason=final_reason,
+            remarks=remarks_clean,
+            details=f"Rejected store {st.shop_name} [{prev_info['approval_status']} -> REJECTED]. Reason: {final_reason}",
         )
-        db.add(audit)
         await db.commit()
+        await admin_ws_manager.broadcast({
+            "type": "KYC_STATUS_UPDATED",
+            "applicant_type": "VENDOR",
+            "id": st.id,
+            "status": "REJECTED",
+            "name": st.shop_name
+        })
 
-        return {"message": f"Store '{st.shop_name}' rejected. Request for re-upload sent.", "is_approved": False, "reason": reason}
+        return {
+            "message": f"Store '{st.shop_name}' rejected. Request for re-upload sent.",
+            "is_approved": False,
+            "approval_status": "REJECTED",
+            "kyc_status": new_kyc,
+            "reason": final_reason,
+        }
 
     elif app_type == "runner":
         res = await db.execute(select(Runner).where(Runner.id == applicant_id))
         rn = res.scalars().first()
         if not rn:
             raise HTTPException(status_code=404, detail="Runner not found")
+        owner = (await db.execute(select(User).where(User.id == rn.user_id))).scalars().first()
+        prev_info = _derive_partner_statuses(rn, owner, "runner")
         rn.is_approved = False
         rn.is_online = False
-        rn.rejection_reason = reason
-        await db.commit()
+        rn.status = "rejected"
+        rn.rejection_reason = final_reason
+        new_kyc = prev_info["kyc_status"]
+        if owner is not None:
+            raw_data = dict(owner.aadhaar_data) if isinstance(owner.aadhaar_data, dict) else {}
+            if raw_data.get("digital_signature_verified") is not True:
+                new_kyc = "rejected"
+                owner.kyc_status = new_kyc
+            raw_data["approval_status"] = "REJECTED"
+            raw_data["admin_reviewed_at"] = now_iso
+            raw_data["admin_reviewed_by"] = actor_id
+            owner.aadhaar_data = raw_data
 
-        audit = AuditLog(
-            actor_id=_admin.get("sub") or "admin",
-            actor_role=_admin.get("role") or "admin",
+        _record_kyc_audit_log(
+            db,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            actor_role=actor_role,
             action="RUNNER_KYC_REJECTED",
             target_type="RUNNER",
             target_id=rn.id,
-            details=f"Rejected runner {rn.full_name}. Reason: {reason}"
+            user_id=rn.user_id,
+            account_name=rn.full_name,
+            role="runner",
+            previous_status=prev_info["approval_status"],
+            new_status="REJECTED",
+            previous_kyc_status=prev_info["kyc_status"],
+            new_kyc_status=new_kyc,
+            reason=final_reason,
+            remarks=remarks_clean,
+            details=f"Rejected runner {rn.full_name} [{prev_info['approval_status']} -> REJECTED]. Reason: {final_reason}",
         )
-        db.add(audit)
         await db.commit()
+        await admin_ws_manager.broadcast({
+            "type": "KYC_STATUS_UPDATED",
+            "applicant_type": "RUNNER",
+            "id": rn.id,
+            "status": "REJECTED",
+            "name": rn.full_name
+        })
 
-        return {"message": f"Runner '{rn.full_name}' rejected. Request for re-upload sent.", "is_approved": False, "reason": reason}
+        return {
+            "message": f"Runner '{rn.full_name}' rejected. Request for re-upload sent.",
+            "is_approved": False,
+            "approval_status": "REJECTED",
+            "kyc_status": new_kyc,
+            "reason": final_reason,
+        }
+    else:
+        raise HTTPException(status_code=400, detail="Invalid applicant_type. Must be 'vendor' or 'runner'")
 
 
 # Active Directory & User Suspension
@@ -1397,44 +2227,312 @@ async def reject_kyc_application(
 async def get_active_directory(
     query: Optional[str] = None,
     role: Optional[str] = None,
+    verification_status: Optional[str] = None,
     scope: str = Query("production", description="production | pilot | sandbox | all"),
     db: AsyncSession = Depends(get_db),
     _admin: dict = Depends(require_hub_manager_or_super_admin)
 ):
     """
-    Active Directory: Searchable database of all Customers, Vendors, and Runners.
+    Active Directory: Searchable database of all Users with distinct account activation,
+    application approval, and KYC document verification statuses.
     """
     stmt = select(User).options(
         selectinload(User.store),
         selectinload(User.runner),
-        selectinload(User.orders)
+        selectinload(User.orders),
+        selectinload(User.addresses),
     )
     if role:
         stmt = stmt.where(User.role == role)
     if query:
         q = f"%{query.strip()}%"
-        stmt = stmt.where(or_(User.name.ilike(q), User.phone.ilike(q)))
+        stmt = stmt.where(or_(User.name.ilike(q), User.phone.ilike(q), User.id.ilike(q)))
 
     res = await db.execute(stmt)
-    users = res.scalars().all()
+    users = [
+        u for u in res.scalars().all()
+        if is_admin_scope_match(scope, target_is_rev=is_reviewer_user_id(u.id), target_is_pilot=is_pilot_record(u))
+    ]
+    target_ids: set[str] = set()
+    for u in users:
+        target_ids.add(u.id)
+        if u.store:
+            target_ids.add(u.store.id)
+        if u.runner:
+            target_ids.add(u.runner.id)
+    history_map = await _load_kyc_history_by_targets(db, target_ids)
+
+    vf = (verification_status or "").strip().lower()
     results = []
     for u in users:
-        if not is_admin_scope_match(scope, target_is_rev=is_reviewer_user_id(u.id), target_is_pilot=is_pilot_record(u)):
-            continue
+        partner_id = None
+        partner_type = None
+        display_name = u.name or "User"
+        village = u.primary_village or ""
+        district = ""
+        pincode = None
+        is_online = None
+        rejection_reason = None
+        kyc_submitted_at = None
+
+        if u.store:
+            partner_id = u.store.id
+            partner_type = "VENDOR"
+            st_info = _derive_partner_statuses(u.store, u, "vendor")
+            approval_status = st_info["approval_status"]
+            account_status = st_info["account_status"]
+            kyc_status = st_info["kyc_status"]
+            kyc_mode = st_info["kyc_mode"]
+            display_name = u.store.owner_name or display_name
+            village = u.store.village or village
+            district = u.store.district or ""
+            pincode = u.store.pin_code
+            is_online = bool(u.store.is_online)
+            rejection_reason = st_info["rejection_reason"]
+            kyc_submitted_at = st_info["kyc_submitted_at"]
+            combined_hist = sorted(
+                history_map.get(u.store.id, []) + history_map.get(u.id, []),
+                key=lambda x: str(x.get("created_at") or ""),
+                reverse=True,
+            )
+        elif u.runner:
+            partner_id = u.runner.id
+            partner_type = "RUNNER"
+            st_info = _derive_partner_statuses(u.runner, u, "runner")
+            approval_status = st_info["approval_status"]
+            account_status = st_info["account_status"]
+            kyc_status = st_info["kyc_status"]
+            kyc_mode = st_info["kyc_mode"]
+            display_name = u.runner.full_name or display_name
+            village = u.runner.service_area_village or u.runner.service_area_district or village
+            district = u.runner.service_area_district or ""
+            pincode = u.runner.service_area_pin_code
+            is_online = bool(u.runner.is_online)
+            rejection_reason = st_info["rejection_reason"]
+            kyc_submitted_at = st_info["kyc_submitted_at"]
+            combined_hist = sorted(
+                history_map.get(u.runner.id, []) + history_map.get(u.id, []),
+                key=lambda x: str(x.get("created_at") or ""),
+                reverse=True,
+            )
+        else:
+            u_info = _derive_user_kyc_mode(u)
+            approval_status = "NOT_APPLICABLE"
+            account_status = u_info["account_status"]
+            kyc_status = u_info["kyc_status"]
+            kyc_mode = u_info["kyc_mode"]
+            kyc_submitted_at = u_info["kyc_submitted_at"]
+            combined_hist = history_map.get(u.id, [])
+
+        if vf and vf != "all":
+            if vf != approval_status.lower() and vf != kyc_mode.lower() and vf != kyc_status.lower():
+                continue
+
+        dec = _extract_decision_summary(combined_hist)
         results.append({
             "id": u.id,
-            "name": u.name or "User",
+            "name": display_name,
+            "account_name": u.name or "User",
             "phone": u.phone,
             "role": u.role,
-            "is_active": u.is_active,
+            "is_active": bool(u.is_active),
+            "is_online": is_online,
             "is_pilot": is_pilot_record(u),
-            "village": u.primary_village or (u.store.village if u.store else ""),
+            "account_status": account_status,
+            "approval_status": approval_status,
+            "kyc_status": kyc_status,
+            "kyc_mode": kyc_mode,
+            "partner_id": partner_id,
+            "partner_type": partner_type,
+            "village": village,
+            "district": district,
+            "pincode": pincode,
             "store_name": u.store.shop_name if u.store else None,
             "runner_vehicle": u.runner.vehicle_type if u.runner else None,
+            "rejection_reason": rejection_reason,
+            "kyc_submitted_at": kyc_submitted_at,
+            "verified_at": dec["verified_at"],
+            "verified_by_name": dec["verified_by_name"],
+            "rejected_at": dec["rejected_at"],
+            "rejected_by_name": dec["rejected_by_name"],
+            "history_count": dec["history_count"],
             "orders_count": len(u.orders) if u.orders else 0,
-            "created_at": u.created_at.isoformat() if u.created_at else None
+            "created_at": u.created_at.isoformat() if u.created_at else None,
         })
     return results
+
+
+@router.get("/users/{user_id}/details")
+async def get_admin_account_details(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_hub_manager_or_super_admin),
+):
+    """
+    Complete Admin Account Details view with separate Account / Approval / KYC statuses,
+    safe non-sensitive payout/address summary, and permanent append-only verification history.
+    Never returns OTPs, passwords, API secrets, or full unmasked Aadhaar numbers.
+    """
+    u = (
+        await db.execute(
+            select(User)
+            .options(
+                selectinload(User.store),
+                selectinload(User.runner),
+                selectinload(User.addresses),
+                selectinload(User.orders),
+            )
+            .where(User.id == user_id)
+        )
+    ).scalars().first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    target_ids = {u.id}
+    if u.store:
+        target_ids.add(u.store.id)
+    if u.runner:
+        target_ids.add(u.runner.id)
+    hist_map = await _load_kyc_history_by_targets(db, target_ids)
+    combined_hist: List[Dict[str, Any]] = []
+    for tid in target_ids:
+        combined_hist.extend(hist_map.get(tid, []))
+    # Deduplicate by audit row ID and sort newest-first
+    seen_ids = set()
+    history = []
+    for h in sorted(combined_hist, key=lambda x: str(x.get("created_at") or ""), reverse=True):
+        if h["id"] not in seen_ids:
+            seen_ids.add(h["id"])
+            history.append(h)
+
+    pa = (
+        await db.execute(
+            select(PayoutAccount)
+            .where(PayoutAccount.user_id == u.id, PayoutAccount.is_active == True)
+            .order_by(PayoutAccount.created_at.desc())
+        )
+    ).scalars().first()
+    payout_status = (
+        pa.verification_status
+        if pa and pa.verification_status
+        else ("VERIFIED" if getattr(u, "payout_account_verified", False) else ("PENDING_VERIFICATION" if pa else "NOT_CONFIGURED"))
+    )
+
+    dec = _extract_decision_summary(history)
+    raw_data = u.aadhaar_data if isinstance(u.aadhaar_data, dict) else {}
+    safe_docs_present = False
+    if isinstance(raw_data.get("manual_documents"), dict):
+        md = raw_data["manual_documents"]
+        safe_docs_present = bool(md.get("aadhaar_front_data_url") or md.get("aadhaar_back_data_url") or md.get("selfie_data_url"))
+
+    if u.store:
+        st_info = _derive_partner_statuses(u.store, u, "vendor")
+        full_name = u.store.owner_name or u.name or "Vendor"
+        store_name = u.store.shop_name
+        partner_id = u.store.id
+        partner_type = "VENDOR"
+        is_online = bool(u.store.is_online)
+        location_parts = [p for p in [u.store.village, u.store.landmark, u.store.panchayat, u.store.block, u.store.district, u.store.state] if p]
+        address_str = ", ".join(location_parts) + (f" - {u.store.pin_code}" if u.store.pin_code else "")
+        village = u.store.village
+        district = u.store.district
+        pincode = u.store.pin_code
+        vehicle_type = None
+        vehicle_number = None
+    elif u.runner:
+        st_info = _derive_partner_statuses(u.runner, u, "runner")
+        full_name = u.runner.full_name or u.name or "Runner"
+        store_name = None
+        partner_id = u.runner.id
+        partner_type = "RUNNER"
+        is_online = bool(u.runner.is_online)
+        location_parts = [p for p in [u.runner.service_area_village, u.runner.service_area_panchayat, u.runner.service_area_block, u.runner.service_area_district, u.runner.service_area_state] if p]
+        address_str = ", ".join(location_parts) + (f" - {u.runner.service_area_pin_code}" if u.runner.service_area_pin_code else "")
+        village = u.runner.service_area_village
+        district = u.runner.service_area_district
+        pincode = u.runner.service_area_pin_code
+        vehicle_type = u.runner.vehicle_type
+        vehicle_number = u.runner.vehicle_number
+    else:
+        u_info = _derive_user_kyc_mode(u)
+        st_info = {
+            "account_status": u_info["account_status"],
+            "approval_status": "NOT_APPLICABLE",
+            "entity_status": str(u.status or "active"),
+            "kyc_status": u_info["kyc_status"],
+            "kyc_mode": u_info["kyc_mode"],
+            "kyc_submitted_at": u_info["kyc_submitted_at"],
+            "rejection_reason": None,
+            "digital_signature_verified": u_info["digital_signature_verified"],
+        }
+        full_name = u.name or "User"
+        store_name = None
+        partner_id = None
+        partner_type = None
+        is_online = None
+        default_addr = next((a for a in (u.addresses or []) if not getattr(a, "is_deleted", False)), None)
+        if default_addr:
+            location_parts = [p for p in [default_addr.village, default_addr.landmark, default_addr.block, default_addr.district, default_addr.state] if p]
+            address_str = ", ".join(location_parts) + (f" - {default_addr.pin_code}" if default_addr.pin_code else "")
+            village = default_addr.village
+            district = default_addr.district
+            pincode = default_addr.pin_code
+        else:
+            address_str = u.primary_village or ""
+            village = u.primary_village
+            district = None
+            pincode = None
+        vehicle_type = None
+        vehicle_number = None
+
+    return {
+        "id": u.id,
+        "full_name": full_name,
+        "account_name": u.name,
+        "phone": u.phone,
+        "email": u.email,
+        "role": u.role,
+        "preferred_language": u.preferred_language,
+        "is_pilot": is_pilot_record(u),
+        "store_name": store_name,
+        "partner_id": partner_id,
+        "partner_type": partner_type,
+        "vehicle_type": vehicle_type,
+        "vehicle_number": vehicle_number,
+        "village": village,
+        "district": district,
+        "pincode": pincode,
+        "address": address_str,
+        "addresses_count": len([a for a in (u.addresses or []) if not getattr(a, "is_deleted", False)]),
+        "orders_count": len(u.orders or []),
+        "is_active": bool(u.is_active),
+        "is_online": is_online,
+        "is_approved": bool(u.store.is_approved) if u.store else (bool(u.runner.is_approved) if u.runner else False),
+        "account_status": st_info["account_status"],
+        "approval_status": st_info["approval_status"],
+        "entity_status": st_info["entity_status"],
+        "kyc_status": st_info["kyc_status"],
+        "kyc_mode": st_info["kyc_mode"],
+        "kyc_verification_method": raw_data.get("verification_method") or ("UIDAI_SECURE_QR" if st_info.get("digital_signature_verified") else ("MANUAL_DOCUMENT_UPLOAD" if safe_docs_present else "NONE")),
+        "digital_signature_verified": bool(st_info.get("digital_signature_verified")),
+        "age_verified_18_plus": bool(raw_data.get("age_verified_18_plus")),
+        "documents_submitted": safe_docs_present,
+        "payout_verification_status": payout_status,
+        "payout_method": pa.payout_method if pa else None,
+        "payout_account_masked": mask_bank_account_number(pa.account_number) if (pa and pa.account_number) else None,
+        "registered_at": u.created_at.isoformat() if u.created_at else None,
+        "kyc_submitted_at": st_info.get("kyc_submitted_at"),
+        "verified_at": dec["verified_at"] or raw_data.get("admin_reviewed_at") if st_info["approval_status"] == "APPROVED" else dec["verified_at"],
+        "verified_by_id": dec["verified_by_id"] or raw_data.get("admin_reviewed_by") if st_info["approval_status"] == "APPROVED" else dec["verified_by_id"],
+        "verified_by_name": dec["verified_by_name"],
+        "verified_by_role": dec["verified_by_role"],
+        "rejected_at": dec["rejected_at"],
+        "rejected_by_id": dec["rejected_by_id"],
+        "rejected_by_name": dec["rejected_by_name"],
+        "rejected_by_role": dec["rejected_by_role"],
+        "rejection_reason": st_info.get("rejection_reason"),
+        "history": history,
+    }
 
 
 @router.patch("/users/{user_id}/status")
@@ -1452,6 +2550,8 @@ async def toggle_user_suspension(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    prev_active = bool(user.is_active)
+    actor_id, actor_name, actor_role = await _resolve_admin_actor(db, _admin)
     user.is_active = req.is_active
     if req.is_active:
         reinstate_user_sessions(user.id)
@@ -1466,15 +2566,24 @@ async def toggle_user_suspension(
             rn_obj.is_online = False
     action_name = "USER_ACTIVATED" if req.is_active else "USER_SUSPENDED"
 
-    audit = AuditLog(
-        actor_id=_admin.get("sub") or "admin",
-        actor_role=_admin.get("role") or "admin",
+    _record_kyc_audit_log(
+        db,
+        actor_id=actor_id,
+        actor_name=actor_name,
+        actor_role=actor_role,
         action=action_name,
         target_type="USER",
         target_id=user.id,
-        details=f"User {user.name} ({user.phone}) status updated to is_active={user.is_active}. Reason: {req.reason or 'Admin action'}"
+        user_id=user.id,
+        account_name=user.name or user.phone,
+        role=user.role or "customer",
+        previous_status="ACTIVE" if prev_active else "SUSPENDED",
+        new_status="ACTIVE" if user.is_active else "SUSPENDED",
+        previous_kyc_status=str(user.kyc_status or "unverified"),
+        new_kyc_status=str(user.kyc_status or "unverified"),
+        reason=req.reason or "Admin action",
+        details=f"User {user.name} ({user.phone}) account_status changed [{'ACTIVE' if prev_active else 'SUSPENDED'} -> {'ACTIVE' if user.is_active else 'SUSPENDED'}]. Reason: {req.reason or 'Admin action'}",
     )
-    db.add(audit)
     await db.commit()
 
     return {
@@ -1553,11 +2662,11 @@ async def update_store_delivery_radius(
 
 @router.post("/vendors/{store_id}/approve")
 async def approve_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
-    return await approve_kyc_application("vendor", store_id, db=db, _admin=_admin, verify_payout=False, verify_gst=False)
+    return await approve_kyc_application("vendor", store_id, db=db, _admin=_admin, verify_payout=False, verify_gst=False, remarks=None)
 
 @router.post("/vendors/{store_id}/reject")
 async def reject_vendor_legacy(store_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
-    return await reject_kyc_application("vendor", store_id, "Rejected by admin", db, _admin)
+    return await reject_kyc_application("vendor", store_id, reason="Rejected by admin", remarks=None, db=db, _admin=_admin)
 
 @router.get("/runners")
 async def get_all_runners(
@@ -1585,11 +2694,11 @@ async def get_pending_runners(
 
 @router.post("/runners/{runner_id}/approve")
 async def approve_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
-    return await approve_kyc_application("runner", runner_id, db=db, _admin=_admin, verify_payout=False, verify_gst=False)
+    return await approve_kyc_application("runner", runner_id, db=db, _admin=_admin, verify_payout=False, verify_gst=False, remarks=None)
 
 @router.post("/runners/{runner_id}/reject")
 async def reject_runner_legacy(runner_id: str, db: AsyncSession = Depends(get_db), _admin: dict = Depends(require_hub_manager_or_super_admin)):
-    return await reject_kyc_application("runner", runner_id, "Rejected by admin", db, _admin)
+    return await reject_kyc_application("runner", runner_id, reason="Rejected by admin", remarks=None, db=db, _admin=_admin)
 
 
 # ---------------------------------------------------------

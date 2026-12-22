@@ -22,6 +22,7 @@ import type {
   ExceptionAlert,
   HourlyTrendsData,
   PendingKycApplicant,
+  KycApplicationsResponse,
   DirectoryUser,
   OrderItemRecord,
   RiderMapPin,
@@ -69,6 +70,7 @@ export function AdminApp() {
   const [alerts, setAlerts] = useState<ExceptionAlert[]>([]);
   const [trends, setTrends] = useState<HourlyTrendsData | null>(null);
   const [pendingKyc, setPendingKyc] = useState<PendingKycApplicant[]>([]);
+  const [kycApplications, setKycApplications] = useState<KycApplicationsResponse | null>(null);
   const [directoryUsers, setDirectoryUsers] = useState<DirectoryUser[]>([]);
   const [orders, setOrders] = useState<OrderItemRecord[]>([]);
   const [riders, setRiders] = useState<RiderMapPin[]>([]);
@@ -153,6 +155,7 @@ export function AdminApp() {
         pendProds,
         imgIss,
         vendorsRes,
+        kycAppsRes,
       ] = await Promise.allSettled([
         adminApi.getOverview(dataScope),
         adminApi.getCriticalAlerts(dataScope),
@@ -173,6 +176,7 @@ export function AdminApp() {
         adminApi.getPendingVendorProducts('ALL', dataScope),
         adminApi.getCatalogImageIssues(dataScope),
         adminApi.getVendors(dataScope),
+        adminApi.getKycApplications({ scope: dataScope }),
       ]);
 
       if (ov.status === 'fulfilled') setOverview(ov.value);
@@ -194,6 +198,7 @@ export function AdminApp() {
       if (pendProds.status === 'fulfilled') setPendingVendorProducts(pendProds.value);
       if (imgIss.status === 'fulfilled') setImageIssues(imgIss.value);
       if (vendorsRes.status === 'fulfilled') setStores(Array.isArray(vendorsRes.value) ? vendorsRes.value : []);
+      if (kycAppsRes.status === 'fulfilled') setKycApplications(kycAppsRes.value);
     } catch (err) {
       console.error('Failed to sync admin data', err);
     } finally {
@@ -224,7 +229,10 @@ export function AdminApp() {
           setAlerts((prev) => [event.data, ...prev.filter((a) => a.id !== event.data.id)]);
         } else if (event.type === 'KYC_STATUS_UPDATED') {
           adminApi.getPendingKyc(dataScope).then(setPendingKyc).catch(() => {});
+          adminApi.getKycApplications({ scope: dataScope }).then(setKycApplications).catch(() => {});
           adminApi.getActiveDirectory(undefined, undefined, dataScope).then(setDirectoryUsers).catch(() => {});
+          adminApi.getOverview(dataScope).then(setOverview).catch(() => {});
+          adminApi.getAuditLogs(undefined, dataScope).then(setAuditLogs).catch(() => {});
         }
       },
       (err) => {
@@ -284,13 +292,18 @@ export function AdminApp() {
     return adminApi.getKycSideBySide(type, id);
   };
 
-  const handleApproveKyc = async (type: 'vendor' | 'runner', id: string) => {
-    await adminApi.approveKyc(type, id);
+  const handleApproveKyc = async (type: 'vendor' | 'runner', id: string, remarks?: string) => {
+    await adminApi.approveKyc(type, id, remarks);
     await fetchAllData();
   };
 
-  const handleRejectKyc = async (type: 'vendor' | 'runner', id: string, reason: string) => {
-    await adminApi.rejectKyc(type, id, reason);
+  const handleRejectKyc = async (type: 'vendor' | 'runner', id: string, reason: string, remarks?: string) => {
+    await adminApi.rejectKyc(type, id, reason, remarks);
+    await fetchAllData();
+  };
+
+  const handleRequestCorrection = async (type: 'vendor' | 'runner', id: string, reason: string, remarks?: string) => {
+    await adminApi.requestKycCorrection(type, id, reason, remarks);
     await fetchAllData();
   };
 
@@ -532,10 +545,12 @@ export function AdminApp() {
             {currentTab === 'users' && (
               <KycUsersView
                 pendingApplicants={pendingKyc}
+                kycApplications={kycApplications}
                 directoryUsers={directoryUsers}
                 onOpenSideBySide={handleOpenSideBySide}
                 onApprove={handleApproveKyc}
                 onReject={handleRejectKyc}
+                onRequestCorrection={handleRequestCorrection}
                 onToggleUserStatus={handleToggleUserStatus}
                 lang={lang}
                 scope={dataScope}
